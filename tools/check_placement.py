@@ -126,7 +126,7 @@ def validate(final, inputs):
             'ui_symbols': checked, 'resident_symbols': {n: final[n] for n in RESIDENT}}
 
 
-def contributions(path, objects):
+def contributions(path, objects=None):
     """Read allocated input sections after the linker's discarded-section listing."""
     body = path.read_text().split('Linker script and memory map', 1)
     if len(body) != 2:
@@ -140,7 +140,7 @@ def contributions(path, objects):
         elif not line.startswith('                0x'):
             section = None
         item = re.match(r'\s*(0x[0-9a-f]+)\s+(0x[0-9a-f]+)\s+(\S+)\s*$', line)
-        if item and section and item[3] in objects:
+        if item and section and (objects is None or item[3] in objects):
             address, size = int(item[1], 16), int(item[2], 16)
             if size:
                 found.append({'section': section, 'address': address,

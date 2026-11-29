@@ -12,10 +12,18 @@
 #include "runtime.h"
 #include <kernel/fs/tiku_tfs.h>
 #include <kernel/process/tiku_process.h>
+#include <kernel/process/tiku_process_resources.h>
 
 #include <kernel/vfs/tree/tiku_vfs_tree_data.h>
 #include <stdio.h>
 #include <string.h>
+
+/* The image builder fills this section from the final ELF and link map. */
+_Static_assert(sizeof(tiku_process_image_owner_t) == 16 &&
+               sizeof(tiku_process_image_t) == 12 + 16 * TIKU_PROCESS_MAX,
+               "P4X process image table requires RV32 words");
+static const uint8_t image_storage[sizeof(tiku_process_image_t)]
+    __attribute__((used, section(".process_image"))) = {0};
 
 /* The file store is a separate span of volatile PSRAM after the desktop image. */
 static tiku_tfs_t files;

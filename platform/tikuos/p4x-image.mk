@@ -36,6 +36,7 @@ P4_FLAGS += -DSURFACE_PPA=$(SURFACE_PPA) -D_DEFAULT_SOURCE -DTIKU_MEM_NVM_ENABLE
     -I$(DESKTOP_FOUNDATION)/packages/shell/system/shared/shell -Iapplications/board/gui
 
 ifdef P4X_FLASH_BOOT
+P4_FLAGS += -DTIKU_PROCESS_IMAGE_ENABLE=1
 shell_commands := ps timer queue echo calc clear ls cd read tree
 shell_flags := $(shell awk '$$1 == sprintf("%cifndef",35) && $$2 ~ /^TIKU_SHELL_CMD_/ {print $$2}' shell/tiku_shell_config.h)
 shell_enabled := HELP $(shell echo $(shell_commands) | tr a-z A-Z)
@@ -73,8 +74,17 @@ desktop-ram-archive:
 $(desktop_archive): desktop-ram-archive
 	@test -s "$@"
 
-$(BUILD_DIR)/native.elf: $(P4_OBJS) $(surface_objs) $(desktop_archive) $(surface)/platform/tikuos/p4x.ld $(surface)/platform/tikuos/p4x-image.mk
-	$(P4_CC) $(P4_ARCH) -nostdlib -Wl,--gc-sections,-Map=$(@:.elf=.map) \
+ifdef P4X_FLASH_BOOT
+p4x_linked := $(BUILD_DIR)/native-linked.elf
+$(BUILD_DIR)/native.elf: $(p4x_linked) $(surface)/tools/p4x_process_image.py $(surface)/tools/check_placement.py
+	$(PYTHON) $(surface)/tools/p4x_process_image.py $(P4_TOOL) $< $(BUILD_DIR)/native.map $(BUILD_DIR)/process-image.bin
+	$(P4_OBJCOPY) --update-section .process_image=$(BUILD_DIR)/process-image.bin $< $@
+else
+p4x_linked := $(BUILD_DIR)/native.elf
+endif
+
+$(p4x_linked): $(P4_OBJS) $(surface_objs) $(desktop_archive) $(surface)/platform/tikuos/p4x.ld $(surface)/platform/tikuos/p4x-image.mk
+	$(P4_CC) $(P4_ARCH) -nostdlib -Wl,--gc-sections,-Map=$(BUILD_DIR)/native.map \
 	    -T$(surface)/platform/tikuos/p4x.ld -Wl,-u,tiku_trk_builtins,-u,_open $(session_wrap) \
 	    $(P4_OBJS) $(surface_objs) -Wl,--start-group $(desktop_archive) -lc -lm -lnosys -lgcc -Wl,--end-group -o $@
 	$(P4_SIZE) $@

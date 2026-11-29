@@ -94,6 +94,23 @@ prompt on opening and releases its console capture on close. The desktop
 registers its event process and associates the desktop worker and the
 runtime and scanout PSRAM arenas with its PID.
 
+The P4X kernel registers TikuSurface at boot. In `ps`, the three `(img)`
+columns report linked bytes by component. SRAM and PSRAM give their resident
+sizes, including code, constants and static data. Flash gives the initialized
+payload stored for those same components. Zero-initialized data occupies RAM.
+The flash figure excludes the boot image wrapper, documents and bonds.
+`Shared/other` includes common code, section padding and linked components
+without a registered PID. Its bytes and the PID rows sum to `Image total` in
+each column. The boot stack is a separate reservation outside the ELF sections.
+
+`PSRAM(res)` gives the capacity of the process's registered PSRAM arenas.
+A dash marks an unreported quantity. `Wakes` counts calls to the event
+process since it started, modulo 65,536. `read /proc/<pid>/resources` also
+lists the individual arenas and the worker's stack capacity, context switches
+and cumulative CPU cycles. The desktop worker stack occupies part of the
+runtime arena. Tracker and the built-in application views share that worker.
+A program with its own registered TikuOS process has its own PID.
+
 ## Checks
 
 The native image's post-link step refuses a system call taken from libnosys,

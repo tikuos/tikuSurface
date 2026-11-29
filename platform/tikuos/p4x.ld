@@ -48,6 +48,10 @@ SECTIONS
         . = ALIGN(4);
     } > SRAM
     .p4x_hash (TYPE = SHT_PROGBITS) : { __payload_digest = .; BYTE(0); . += 31; } > SRAM
+    .process_image : ALIGN(4) {
+        tiku_process_image = .;
+        KEEP(*(.process_image))
+    } > SRAM
     .rodata : ALIGN(4) {
         *(.rodata .rodata.* .srodata .srodata.*)
         . = ALIGN(4);
