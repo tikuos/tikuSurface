@@ -88,6 +88,12 @@ Child processes and dynamically installed desktop applications need a
 process loader. The current image starts its linked applications through
 the Deskbar. `execvp` and `fork` return `ENOSYS`.
 
+On the P4X flash image, TikuOS starts the shell at boot. USB and the
+graphical Terminal share its command line. Terminal displays the current
+prompt on opening and releases its console capture on close. The desktop
+registers its event process and associates the desktop worker and the
+runtime and scanout PSRAM arenas with its PID.
+
 ## Checks
 
 The native image's post-link step refuses a system call taken from libnosys,

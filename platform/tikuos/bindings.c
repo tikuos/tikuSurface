@@ -5,6 +5,10 @@
  */
 #include "runtime.h"
 #include "boot.h"
+#if TIKU_P4X_PSRAM_BOOT
+#include "p4x_services.h"
+#include <kernel/process/tiku_process_resources.h>
+#endif
 #if SURFACE_NATIVE_DESKTOP
 #include "../../desktop/local_programs.h"
 #endif
@@ -40,6 +44,16 @@ void *surface_os_reserve_frames(size_t bytes)
         return NULL;
     return frames.buf;
 }
+#endif
+
+#if TIKU_P4X_PSRAM_BOOT
+static const tiku_process_reservation_t desktop_arenas[] = {
+    {"runtime", &arena}, {"scanout", &frames}
+};
+static const tiku_process_resources_t desktop_resources = {
+    .reservations = desktop_arenas, .count = sizeof desktop_arenas / sizeof desktop_arenas[0],
+    .worker = &surface_desktop_worker
+};
 #endif
 
 int surface_os_release(void *base)
@@ -94,7 +108,7 @@ TIKU_PROCESS_THREAD(surface_process, ev, data)
     TIKU_PROCESS_END();
 }
 
-#if SURFACE_NATIVE_DESKTOP
+#if SURFACE_NATIVE_DESKTOP && !defined(TIKU_P4X_PSRAM_BOOT)
 #include "tiku_gui.h"
 #include "tiku_draw_program.h"
 #include "../../desktop/terminal.h"
@@ -113,9 +127,23 @@ static void form_exited(const tiku_process_observation_t *r, void *unused)
 int tiku_application_start(void)
 {
     if (!surface_os_in_owner()) return 0;
+#if TIKU_P4X_PSRAM_BOOT
+    if (!surface_p4x_services_start()) return 0;
+    if (tiku_process_register("TikuSurface", &surface_process) < 0) return 0;
+#endif
     int started = surface_runtime_start();
     surface_runtime_stats_t state;
     surface_runtime_stats(&state);
+#if TIKU_P4X_PSRAM_BOOT
+    if (!state.running) {
+        tiku_process_exit(&surface_process);
+        return 0;
+    }
+    if (!tiku_process_is_running(&surface_process))
+        tiku_process_start(&surface_process, NULL);
+    surface_process.resources = &desktop_resources;
+    tiku_process_poll(&surface_process);
+#else
     if (state.running && !tiku_process_is_running(&surface_process)) {
         tiku_process_start(&surface_process, NULL);
 #if SURFACE_NATIVE_DESKTOP
@@ -126,6 +154,7 @@ int tiku_application_start(void)
         tiku_process_poll(&surface_process);
 #endif
     }
+#endif
     return started;
 }
 

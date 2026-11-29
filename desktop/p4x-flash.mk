@@ -2,7 +2,7 @@
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
 # SPDX-License-Identifier: Apache-2.0
 P4X_FLASH_BOOT := 1
-include tikuSurface/tests/p4x/ram.mk
+include tikuSurface/platform/tikuos/p4x-image.mk
 
 .PHONY: install-p4x-desktop
 install-p4x-desktop: surface-p4x-ram

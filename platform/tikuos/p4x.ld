@@ -5,7 +5,7 @@
  *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  *
- * ram.ld - P4X SRAM loader and PSRAM desktop for RAM qualification.
+ * p4x.ld - P4X SRAM bootstrap and PSRAM desktop image.
  *
  * The image links into the board-selected span of HP SRAM with a 4 KiB
  * stack at its top; the 64-byte fault record sits below the LP ROM data at
@@ -26,14 +26,21 @@ SECTIONS
 {
     .surface_assets : ALIGN(64) {
         __assets_start = .;
+        *tiku_shell*.o(.text* .rodata* .srodata*)
+        *tiku_console.o(.text* .rodata* .srodata*)
+        *console_io.o(.text* .rodata* .srodata*)
+        *terminal_io.o(.text* .rodata* .srodata*)
         *libsurface_desktop.a:*(.text .text.* .rodata .rodata.* .srodata .srodata.* .data .data.* .sdata .sdata.*)
         . = ALIGN(4);
         __assets_end = .;
     } > ASSETS
     .surface_zero (NOLOAD) : ALIGN(64) {
+        __p4x_psram_bss_start = .;
+        *tiku_shell_cmd_read.o(.bss* .sbss*)
         __surface_psram_bss_start = .;
         *libsurface_desktop.a:*(.bss .bss.* .sbss .sbss.* COMMON)
         __surface_psram_bss_end = .;
+        *tiku_proc_vfs.o(.retained .retained.*)
     } > ZEROS
     .text : ALIGN(64) {
         KEEP(*(.text.entry))

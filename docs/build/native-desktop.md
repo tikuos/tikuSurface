@@ -317,7 +317,9 @@ On the ESP32-P4X-Function-EV-Board with silicon revision 3.2 and 16 MiB
 flash, the ROM loads TikuOS from offset `0x2000`. TikuOS initializes
 PSRAM, copies the desktop from offset `0x50000` and checks its SHA-256
 before starting TikuSurface. Power or reset starts the desktop without a
-host computer. The file store, settings and recordings still use RAM.
+host computer. The kernel starts the shell, registers TikuSurface and runs
+the scheduler. USB and the graphical Terminal accept the same shell commands.
+The file store, settings and recordings use RAM.
 
 From the matching TikuOS checkout, with the Espressif RISC-V toolchain on
 the path and esptool 5.6 installed in the selected Python interpreter, run

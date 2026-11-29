@@ -43,7 +43,7 @@ def await_desktop(wire):
     seen = bytearray()
     while time.monotonic() < deadline:
         if time.monotonic() >= next_query:
-            wire.write(b"v")
+            wire.write(b"read /sys/desktop\r")
             next_query = time.monotonic() + 1
         chunk = wire.read(wire.in_waiting or 1)
         if chunk:
@@ -52,7 +52,7 @@ def await_desktop(wire):
             match = re.search(rb"TikuOS [^\r\n]+ TikuSurface flash frames=([1-9][0-9]*) ready=1\r?\n", seen)
             if match:
                 return
-            if b"FAIL " in seen or b"TRAP " in seen:
+            if b"FAIL " in seen or b"TRAP " in seen or b"P4X boot: " in seen:
                 break
             del seen[:-2048]
     raise RuntimeError("flash boot did not report a ready desktop")

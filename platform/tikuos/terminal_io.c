@@ -9,6 +9,9 @@
 #include <kernel/process/tiku_process.h>
 #include <kernel/threads/tiku_thread.h>
 #include <limits.h>
+#if TIKU_P4X_PSRAM_BOOT
+#include <shell/tiku_shell.h>
+#endif
 
 TIKU_PROCESS(terminal_process, "Terminal");
 static void *capture;
@@ -42,6 +45,9 @@ static int claim(void *storage)
         surface_terminal_exited(&terminal_process);
         return -1;
     }
+#if TIKU_P4X_PSRAM_BOOT
+    tiku_shell_redisplay();
+#endif
     return ++generation;
 }
 
@@ -63,7 +69,11 @@ static int transfer(void *arg)
     struct transfer *t = arg;
     if (!capture || t->handle != generation) return -1;
     if (t->lost) return surface_os_console_read(capture, t->output, t->size, t->lost);
-    return surface_os_console_write(capture, t->input, t->size);
+    int n = surface_os_console_write(capture, t->input, t->size);
+#if TIKU_P4X_PSRAM_BOOT
+    if (n > 0) tiku_process_poll(&tiku_shell_process);
+#endif
+    return n;
 }
 
 int surface_terminal_read(int handle, void *buf, size_t size, unsigned *lost)

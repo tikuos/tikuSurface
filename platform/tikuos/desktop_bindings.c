@@ -33,7 +33,12 @@ extern struct tiku_process surface_process;
 extern char __surface_psram_bss_start[] __attribute__((weak));
 extern char __surface_psram_bss_end[] __attribute__((weak));
 
-static tiku_thread_t desktop_worker;
+#if TIKU_P4X_PSRAM_BOOT
+#include "p4x_services.h"
+tiku_thread_t surface_desktop_worker;
+#else
+static tiku_thread_t surface_desktop_worker;
+#endif
 static tiku_waitq_t desktop_queue;
 
 int surface_os_desktop_start(void (*entry)(void *), void *arg, void *stack, size_t bytes)
@@ -42,11 +47,11 @@ int surface_os_desktop_start(void (*entry)(void *), void *arg, void *stack, size
         bytes < TIKU_THREAD_STACK_MIN) {
         return -1;
     }
-    memset(&desktop_worker, 0, sizeof desktop_worker);
-    desktop_worker.stack_base = stack;
-    desktop_worker.stack_size = bytes;
-    desktop_worker.name = "desktop";
-    return tiku_thread_start(&desktop_worker, entry, arg);
+    memset(&surface_desktop_worker, 0, sizeof surface_desktop_worker);
+    surface_desktop_worker.stack_base = stack;
+    surface_desktop_worker.stack_size = bytes;
+    surface_desktop_worker.name = "desktop";
+    return tiku_thread_start(&surface_desktop_worker, entry, arg);
 }
 
 int surface_os_desktop_call(int (*fn)(void *), void *context)
@@ -87,7 +92,12 @@ void surface_os_desktop_exit(void)
 
 void surface_os_desktop_print(const void *bytes, size_t length)
 {
+#if TIKU_P4X_PSRAM_BOOT
+    (void)bytes;
+    (void)length;
+#else
     if (tiku_thread_in_kernel()) tiku_console_write(bytes, length);
+#endif
 }
 
 void surface_os_desktop_statics(void **base, size_t *bytes)
@@ -104,7 +114,7 @@ void surface_os_desktop_unlock(void) { tiku_atomic_exit(); }
 
 size_t surface_os_desktop_sample(uintptr_t *out, size_t capacity, size_t scan_words)
 {
-    return tiku_thread_sample(&desktop_worker, out, capacity, scan_words);
+    return tiku_thread_sample(&surface_desktop_worker, out, capacity, scan_words);
 }
 
 int surface_os_desktop_jobs_memory(void *memory, size_t bytes)
@@ -195,12 +205,12 @@ unsigned surface_os_desktop_canary_faults(void)
 
 int surface_os_in_desktop(void)
 {
-    return tiku_thread_self() == &desktop_worker;
+    return tiku_thread_self() == &surface_desktop_worker;
 }
 
 int surface_os_desktop_blocked(void)
 {
-    return desktop_worker.state == TIKU_THREAD_BLOCKED;
+    return surface_desktop_worker.state == TIKU_THREAD_BLOCKED;
 }
 
 /* The SD clock the card is mounted at; the media service accepts up to
