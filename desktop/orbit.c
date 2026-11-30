@@ -150,7 +150,8 @@ tiku_window_t *surface_orbit_open(tiku_workspace_t *workspace, tiku_rect_t area,
         tiku_window_set_opaque(window, 1);
         previous_bounds = position_satellites(tiku_window_content(window));
         tiku_window_set_handlers(window, NULL, NULL, closed);
-        tiku_window_set_size_controls(window, 0, 0);
+        window->min_width = 196;
+        window->min_height = 118;
     }
     tiku_workspace_activate(workspace, window);
     if (dirty) *dirty = 1;

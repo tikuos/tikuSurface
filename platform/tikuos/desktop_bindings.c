@@ -256,3 +256,133 @@ int surface_os_mouse_read(uint32_t *sequence, int *dx, int *dy, unsigned *button
     return 0;
 #endif
 }
+
+#if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD)
+#include "../../desktop/bluetooth.h"
+#include <interfaces/bluetooth/tiku_hog.h>
+#include <interfaces/bluetooth/tiku_bt.h>
+#include <stdio.h>
+#include <string.h>
+
+int surface_os_bt_report(surface_bt_report_t *out)
+{
+    tiku_hog_input_t r;
+    if (!tiku_hog_read(&r))
+        return 0;
+    memcpy(out->keys, r.keys, sizeof out->keys);
+    out->dx = r.dx;
+    out->dy = r.dy;
+    out->wheel = r.wheel;
+    out->buttons = r.buttons;
+    out->connected = r.connected;
+    return 1;
+}
+
+static int peer_order(const surface_bt_peer_t *a, const surface_bt_peer_t *b)
+{
+    int x = a->handle >= 0 ? 0 : a->bond >= 0 ? 1 : a->input ? 2 : a->name[0] ? 3 : 4;
+    int y = b->handle >= 0 ? 0 : b->bond >= 0 ? 1 : b->input ? 2 : b->name[0] ? 3 : 4;
+    if (x != y)
+        return x - y;
+    int cmp = strcmp(a->name, b->name);
+    return cmp ? cmp : memcmp(a->address, b->address, 6);
+}
+
+int surface_os_bt_view(void *context)
+{
+    surface_bt_view_t *v = context;
+    surface_bt_peer_t p = v->selected;
+    int rc = 0;
+    switch (v->op) {
+    case SURFACE_BT_SCAN:
+        rc = tiku_hog_scan();
+        break;
+    case SURFACE_BT_CONNECT:
+        rc = tiku_hog_connect(p.type, p.address);
+        break;
+    case SURFACE_BT_FORGET:
+        rc = p.bond >= 0 && tiku_bt_peer_bond(p.type, p.address) == p.bond ? tiku_hog_forget(p.bond)
+                                                                           : -1;
+        break;
+    case SURFACE_BT_DISCONNECT: {
+        tiku_bt_connection_t active[2];
+        unsigned n = tiku_bt_connections(active, 2);
+        rc = -1;
+        for (unsigned i = 0; i < n; i++)
+            if (active[i].handle == p.handle && active[i].peer_addr_type == p.type &&
+                !memcmp(active[i].peer_addr, p.address, 6))
+                rc = tiku_hog_disconnect(p.handle);
+        break;
+    }
+    case SURFACE_BT_ACCEPT:
+    case SURFACE_BT_REJECT:
+        rc = tiku_bt_auth_confirm(v->op == SURFACE_BT_ACCEPT);
+        break;
+    }
+    memset(v, 0, sizeof *v);
+    v->scanning = tiku_bt_is_scanning();
+    snprintf(v->status, sizeof v->status, "%s", tiku_hog_status());
+    uint32_t number = 0;
+    v->auth = tiku_bt_auth_pending(&number);
+    v->passkey = number;
+    tiku_bt_scan_entry_t results[TIKU_BT_SCAN_MAX];
+    unsigned n = tiku_bt_scan_results(results, TIKU_BT_SCAN_MAX);
+    for (unsigned i = 0; i < n; i++) {
+        tiku_bt_scan_entry_t *e = &results[i];
+        if (e->evt_type != 0 && e->evt_type != 1 && e->evt_type != 4)
+            continue;
+        surface_bt_peer_t *row = &v->peers[v->count++];
+        memcpy(row->address, e->addr, 6);
+        row->type = e->addr_type;
+        row->input = e->hid;
+        row->bond = tiku_bt_peer_bond(row->type, row->address);
+        row->handle = -1;
+        snprintf(row->name, sizeof row->name, "%.*s", (int)e->name_len, e->name);
+    }
+    for (unsigned slot = 0; slot < TIKU_BT_BOND_MAX; slot++) {
+        unsigned i = 0;
+        while (i < v->count && v->peers[i].bond != (int)slot)
+            i++;
+        if (i < v->count || v->count == SURFACE_BT_ROWS)
+            continue;
+        tiku_bt_bond_record_t b;
+        if (tiku_bt_bond_load(slot, &b) || b.magic != TIKU_BT_BOND_MAGIC)
+            continue;
+        surface_bt_peer_t *row = &v->peers[v->count++];
+        memcpy(row->address, b.peer_addr, 6);
+        row->type = b.peer_addr_type;
+        row->bond = slot;
+        row->handle = -1;
+    }
+    tiku_bt_connection_t active[2];
+    n = tiku_bt_connections(active, 2);
+    for (unsigned j = 0; j < n; j++) {
+        int bond = tiku_bt_peer_bond(active[j].peer_addr_type, active[j].peer_addr);
+        for (unsigned i = 0; i < v->count; i++) {
+            surface_bt_peer_t *row = &v->peers[i];
+            if ((row->type == active[j].peer_addr_type &&
+                 !memcmp(row->address, active[j].peer_addr, 6)) ||
+                (bond >= 0 && row->bond == bond)) {
+                row->handle = active[j].handle;
+                row->type = active[j].peer_addr_type;
+                memcpy(row->address, active[j].peer_addr, 6);
+            }
+        }
+    }
+    for (unsigned i = 0; i < v->count; i++) {
+        surface_bt_peer_t *row = &v->peers[i];
+        if (row->bond >= 0 && !row->name[0])
+            snprintf(row->name, sizeof row->name, "%s", tiku_hog_bond_name(row->bond));
+    }
+    for (unsigned i = 1; i < v->count; i++) {
+        surface_bt_peer_t row = v->peers[i];
+        unsigned j = i;
+        while (j && peer_order(&row, &v->peers[j - 1]) < 0) {
+            v->peers[j] = v->peers[j - 1];
+            j--;
+        }
+        v->peers[j] = row;
+    }
+    return rc;
+}
+#endif

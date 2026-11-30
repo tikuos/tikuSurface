@@ -33,6 +33,7 @@ def until(wire, marker, seconds):
     print(flush=True)
     if marker not in seen:
         raise RuntimeError(f"board did not reach {marker!r}")
+    return seen
 
 def capture(wire, path):
     end = time.monotonic() + 95
@@ -240,6 +241,58 @@ def check_recorder(wire):
         saved = samples
 
 
+def launch_terminal(wire):
+    open_menu(wire)
+    pick_row(wire, b"U", True)
+    pick_row(wire, b"n", True)
+    wire.write(b"N")
+    until(wire, b"TERMINAL open\r\n", 5)
+
+
+def check_terminal(wire, path):
+    # Leave other windows open to exercise Terminal's first frame allocation.
+    open_menu(wire)
+    pick_row(wire, b"s", True)
+    pick_row(wire, b"j", True)
+    launch_touch(wire, True)
+    open_menu(wire)
+    pick_row(wire, b"u", True)
+    pick_row(wire, b"R", True)
+    launch_terminal(wire)
+    if path:
+        # The first prompt is visible before the host types a character.
+        for _ in range(3):
+            prompt = capture(wire, path.with_stem(path.stem + "-prompt"))
+            stride = 1 + 1024 * 3
+            colors = {bytes(prompt[y * stride + 1 + x * 3:y * stride + 4 + x * 3])
+                      for y in range(273, 291) for x in range(192, 266)}
+            if len(colors) > 2:
+                break
+        else:
+            raise RuntimeError("Terminal opened without painting its initial prompt")
+    wire.write(b"E")
+    until(wire, b"  42\r\n", 8)
+    if path:
+        # The result and next prompt are below the input line in the 80x20 grid.
+        for _ in range(3):
+            result = capture(wire, path.with_stem(path.stem + "-terminal"))
+            if region_changes(prompt, result, 192, 290, 200, 40) > 80:
+                break
+        else:
+            raise RuntimeError("Terminal ran the calculation but did not paint its output")
+    # The close button and its magnified position on the 1024 by 600 fixture.
+    tap_at(wire, 194, 71)
+    tap_at(wire, 194, 161)
+    wire.write(b"N")
+    until(wire, b"TERMINAL closed\r\n", 5)
+    launch_terminal(wire)
+    wire.write(b"V")
+    result = until(wire, b"000000\r\n", 8)
+    if not re.search(rb"\r\n(?:40000000|400000000)\r\n", result):
+        raise RuntimeError("Terminal did not read a P4X CPU frequency")
+    print("PASS Terminal menu launch, calculation, close, reopen and CPU frequency read")
+
+
 def check_live_row(wire):
     """Check the conversion workload of successive steady Tracker clock frames."""
     end = time.monotonic() + 12
@@ -277,7 +330,10 @@ def main():
     parser.add_argument("--serial", required=True)
     parser.add_argument("--corrupt-segment", action="store_true", help="verify rejection of one modified byte")
     parser.add_argument("--test-menu", action="store_true", help="tap the Deskbar in software and compare its open and closed frames")
+    parser.add_argument("--test-terminal", action="store_true", help="launch Terminal from Utilities and run a shell command")
     parser.add_argument("--test-recorder", action="store_true", help="record two takes and verify their WAV files on the board")
+    parser.add_argument("--test-bluetooth-window", action="store_true", help="open Bluetooth through the Deskbar and scan with its button")
+    parser.add_argument("--test-bluetooth", action="store_true", help="run an LE scan through the desktop Bluetooth service")
     parser.add_argument("--test-live-row", action="store_true", help="check conversion bounds while Tracker displays the live clock row")
     parser.add_argument("--test-app", action="store_true", help="launch Touch from the Deskbar and verify its saved preference")
     parser.add_argument("--require-ppa", action="store_true",
@@ -325,6 +381,30 @@ def main():
                 sys.exit(0)
             until(wire, b"PASS native desktop frame\r\n", 80)
             until(wire, b"PASS native desktop ready\r\n", 155)
+            if args.test_bluetooth:
+                until(wire, b"PASS Bluetooth HCI ready", 15)
+                wire.write(b"B")
+                until(wire, b"Bluetooth scan 0", 10)
+                time.sleep(13)
+                wire.write(b"L")
+                until(wire, b"Bluetooth Scan complete reports=", 10)
+                print(wire.readline().decode(errors="replace"), flush=True)
+            if args.test_terminal:
+                check_terminal(wire, args.capture)
+            if args.test_bluetooth_window:
+                if not args.test_bluetooth:
+                    until(wire, b"PASS Bluetooth HCI ready", 15)
+                open_menu(wire)
+                pick_row(wire, b"s", True)
+                pick_row(wire, b"j", True)
+                if menu_state(wire) != b"MENU CLOSED":
+                    raise RuntimeError("Bluetooth did not open from Settings")
+                if args.capture:
+                    capture(wire, args.capture.with_name(args.capture.stem + "-paired.png"))
+                tap_at(wire, 670, 204)
+                wire.write(b"L")
+                until(wire, b"Bluetooth Scanning reports=", 8)
+                print("PASS scan from Bluetooth Preferences", flush=True)
             if args.test_live_row:
                 check_live_row(wire)
             if args.capture:

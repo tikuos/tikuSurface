@@ -186,7 +186,8 @@ tiku_window_t *surface_mouse_preferences_open(tiku_workspace_t *workspace, tiku_
                          SURFACE_MOUSE_MAX / SURFACE_MOUSE_STEP,
                          surface_mouse_settings().speed / SURFACE_MOUSE_STEP, 1);
         tiku_window_set_handlers(window, event, NULL, closed);
-        tiku_window_set_size_controls(window, 0, 0);
+        window->min_width = 260;
+        window->min_height = 216;
         save_failed = 0;
     }
     tiku_workspace_activate(workspace,window);

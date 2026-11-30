@@ -25,6 +25,10 @@
 #include "board.h"
 #include "gesture.h"
 #include "../shell/touch_map.h"
+#if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD)
+#include "bluetooth.h"
+#include "hid_keyboard.h"
+#endif
 #include "mouse.h"
 #include "tiku_event.h"
 #include "tiku_trk_deskbar.h"
@@ -840,6 +844,57 @@ static int mouse_input(uint64_t now)
         unsigned buttons;
         if (!surface_os_mouse_read(&rt.mouse_sequence, &dx, &dy, &buttons, &connected)) break;
         int attached = connected && !rt.mouse_connected;
+#if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD)
+static surface_bt_report_t bt_report;
+static uint8_t held_keys[32];
+static int bt_pending, caps_lock;
+
+static void enqueue_hid_event(tiku_input_event_t e, uint64_t now)
+{
+    unsigned head = devices.head;
+    e.time_us = now;
+    devices.from_mouse[head % SURFACE_DESKTOP_EVENTS] = e.type == TIKU_EVENT_WHEEL;
+    devices.events[head % SURFACE_DESKTOP_EVENTS] = e;
+    __atomic_store_n(&devices.head, head + 1, __ATOMIC_RELEASE);
+}
+
+static int bluetooth_report(uint64_t now, int *dx, int *dy, unsigned *buttons, int *connected,
+                            int *posted)
+{
+    if (!bt_pending && !surface_os_bt_report(&bt_report))
+        return 0;
+    bt_pending = 1;
+    for (unsigned i = 0; i < 256; i++) {
+        unsigned usage = (i + 224) % 256, mask = 1u << (usage % 8), b = usage / 8;
+        if (!((bt_report.keys[b] ^ held_keys[b]) & mask))
+            continue;
+        if (devices.head - devices.tail >= SURFACE_DESKTOP_EVENTS - 5)
+            return 0;
+        held_keys[b] ^= mask;
+        int down = !!(held_keys[b] & mask);
+        if (usage == 57 && down)
+            caps_lock = !caps_lock;
+        tiku_input_event_t key;
+        if (surface_hid_key(usage, down, bt_report.keys[28], caps_lock, &key)) {
+            enqueue_hid_event(key, now);
+            *posted = 1;
+        }
+    }
+    if (bt_report.wheel) {
+        tiku_input_event_t e = {
+            .type = TIKU_EVENT_WHEEL, .x = rt.pointer.x, .y = rt.pointer.y, .dy = -bt_report.wheel};
+        enqueue_hid_event(e, now);
+        *posted = 1;
+    }
+    *dx = bt_report.dx;
+    *dy = bt_report.dy;
+    *buttons = bt_report.buttons;
+    *connected = bt_report.connected;
+    bt_pending = 0;
+    return 1;
+}
+#endif
+
         rt.mouse_connected = connected;
         if (rt.touch_active || rt.mouse_blocked) {
             rt.mouse_blocked = buttons != 0;
@@ -850,7 +905,12 @@ static int mouse_input(uint64_t now)
         if (attached || dx || dy || changed) rt.mouse_visible = connected;
         if (!connected) rt.mouse_visible = 0;
         if (moved || attached) {
+#if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD)
+        if (!bluetooth_report(now, &dx, &dy, &buttons, &connected, &posted))
+            break;
+#else
             post_button(TIKU_EVENT_POINTER_MOVE, rt.pointer.x, rt.pointer.y, 0, 1, now);
+#endif
             posted = 1;
         }
         for (unsigned i = 0; i < 3; ++i) {

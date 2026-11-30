@@ -485,7 +485,7 @@ $(BUILD)/test-navigation: tests/test_navigation.c tests/heap_trap.c $(PRODUCT) $
 navigation-test: $(BUILD)/test-navigation
 	$(BUILD)/test-navigation
 
-$(BUILD)/test-keymap: tests/test_keymap.c platform/host/keymap.c platform/host/keymap.h $(HEADERS) $(LIBS) mk/host.mk | $(BUILD)
+$(BUILD)/test-keymap: tests/test_keymap.c platform/host/keymap.c platform/host/keymap.h desktop/hid_keyboard.c desktop/hid_keyboard.h $(HEADERS) $(LIBS) mk/host.mk | $(BUILD)
 	$(CC) $(FLAGS) $(filter %.c,$^) $(SDK_LIBRARIES) -o $@
 .PHONY: keymap-test
 keymap-test: $(BUILD)/test-keymap
@@ -561,7 +561,7 @@ test: mouse-motion-test
 $(BUILD)/test-mouse-settings: tests/test_mouse_settings.c desktop/mouse_preferences.c desktop/touch_preferences.c desktop/touch_preferences.h platform/tikuos/presentation.c \
     foundation/kits/interface/tiku_text_layout_paint.c desktop/mouse.h | $(BUILD)
 	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) -std=gnu11 -Wall -Wextra -Werror $(CFLAGS) \
-	    -Idesktop -Ifoundation/packages/shell/system/desktop $(addprefix -Ifoundation/kits/,support interface) \
+	    -Idesktop -Ifoundation/kits/application -Ifoundation/packages/shell/system/desktop $(addprefix -Ifoundation/kits/,support interface) \
 	    -ffunction-sections -fdata-sections $(filter %.c,$^) $(SDK_LIBRARIES) -Wl,--gc-sections -lm -o $@
 .PHONY: mouse-settings-test
 mouse-settings-test: $(BUILD)/test-mouse-settings
@@ -570,10 +570,21 @@ test: mouse-settings-test
 
 $(BUILD)/test-orbit: tests/test_orbit.c desktop/orbit.c desktop/host.c desktop/orbit.h desktop/bridge.h $(LIBS) | $(BUILD)
 	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) $(CFLAGS) -std=gnu11 -Wall -Wextra -Werror \
-	    -Idesktop -Ifoundation/packages/shell/system/desktop $(addprefix -Ifoundation/kits/,support interface device storage) \
+	    -Idesktop -Ifoundation/kits/application -Ifoundation/packages/shell/system/desktop $(addprefix -Ifoundation/kits/,support interface device storage) \
 	    -ffunction-sections -fdata-sections $(filter %.c,$^) $(SDK_LIBRARIES) \
 	    -Wl,--gc-sections,--wrap=tiku_text -lm -o $@
 .PHONY: orbit-test
 orbit-test: $(BUILD)/test-orbit
 	$(BUILD)/test-orbit
 test: orbit-test
+
+$(BUILD)/test-bluetooth-settings: tests/test_bluetooth_preferences.c desktop/bluetooth_preferences.c desktop/bluetooth.h \
+        foundation/kits/interface/tiku_text_layout_paint.c $(LIBS) | $(BUILD)
+	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) $(CFLAGS) -std=gnu11 -Wall -Wextra -Werror \
+	    -DTIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD=1 -Idesktop -Ifoundation/kits/application -Ifoundation/packages/shell/system/desktop \
+	    $(addprefix -Ifoundation/kits/,interface support translation storage) -ffunction-sections -fdata-sections \
+	    $(filter %.c,$^) $(SDK_LIBRARIES) -Wl,--gc-sections -lm -o $@
+.PHONY: bluetooth-settings-test
+bluetooth-settings-test: $(BUILD)/test-bluetooth-settings
+	$(BUILD)/test-bluetooth-settings
+test: bluetooth-settings-test

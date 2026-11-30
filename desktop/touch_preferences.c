@@ -106,7 +106,8 @@ tiku_window_t *surface_touch_preferences_open(tiku_workspace_t *workspace, tiku_
         window = tiku_workspace_open(workspace, "Touch Preferences", frame, paint, dirty, NULL);
         if (!window) return NULL;
         tiku_window_set_handlers(window, event, NULL, closed);
-        tiku_window_set_size_controls(window, 0, 0);
+        window->min_width = 245;
+        window->min_height = 166;
     }
     tiku_workspace_activate(workspace, window);
     if (dirty) *dirty = 1;
