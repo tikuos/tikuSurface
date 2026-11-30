@@ -130,3 +130,57 @@ refusal above them; a size-only link does not establish successful startup.
 Runtime `peak_bytes` includes its own state, alignment and allocation gaps.
 `live_bytes` counts currently allocated payloads. Admission uses the peak extent
 against the complete PSRAM reservation.
+
+## Detached Editor for the ESP32-S31
+
+The Korvo package profile links the shared Editor kit and the TikuOS BASIC job
+service into the firmware. The application and its manifest are built separately.
+From the TikuSurface checkout, with the RISC-V cross-compiler on PATH, run
+
+```sh
+python3 tools/build_app_sdk.py --target esp32-s31 --packages --editor-kit \
+    --desktop /path/to/TikuDesktop --archive build/s31-editor-sdk.zip \
+    --table build/s31-editor-exports.o
+python3 tools/package_editor.py --sdk build/s31-editor-sdk.zip \
+    --desktop /path/to/TikuDesktop --output build/editor.tsp
+```
+
+Link the generated export table and its implementations into the matching
+package-enabled firmware. The bundle declares its SDK identity. The loader
+checks that identity before invoking the Editor. The packager reserves 1,344 KiB
+of private heap on the Korvo and 2 MiB on the P4X. The process launcher also
+reserves a 64 KiB worker stack. Pass `--heap-bytes` to select a different
+reservation for a measured workload.
+
+## Detached Terminal
+
+The `--terminal` SDK option exports the four shell stream operations used by
+Stomme Terminal. The shell, stream and its kernel-owned console reservation
+belong to the base firmware. Build the module with a board SDK, the Stomme
+Terminal source and TikuDesktop's Terminal manifest. From the TikuSurface
+checkout, create the S31 SDK and package with the cross-compiler on PATH.
+
+```sh
+mkdir -p build/terminal
+python3 tools/build_app_sdk.py --target esp32-s31 --packages --terminal \
+    --desktop /path/to/TikuDesktop --archive build/terminal/sdk.zip \
+    --table build/terminal/exports.o
+python3 tools/package_terminal.py --sdk build/terminal/sdk.zip \
+    --desktop /path/to/TikuDesktop --output build/terminal/terminal.tsp
+```
+
+For a firmware that also exports the Editor kit, pass `--editor-kit` when
+building its S31 SDK. Use that same SDK to build Editor and Terminal.
+The S31 package reserves 1,773,568 bytes of worker heap. The client keeps
+one 800 × 480 canvas and 500 rows of scrollback across window resizes.
+
+Use `--target esp32-p4x` for the P4X archive. Each package requires firmware
+with the matching export table. For the P4X production desktop, pass
+`SURFACE_EXTERNAL_TERMINAL=1` to the firmware make command and build the
+`surface-p4x-ram` and `surface-p4x-terminal-package` targets. This produces
+the base firmware and `packages/terminal.tsp` under `BUILD_DIR`. Install
+the package in the application store to expose its Utilities entry. Its
+manifest requests 3,276,800 bytes for the VT100 grid, scrollback and an
+application canvas sized for the 1024 × 600 panel. Each resize reuses the
+canvas. The desktop retains the published frame in its own heap.
+The standard firmware profile keeps the built-in Terminal.

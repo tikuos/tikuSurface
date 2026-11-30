@@ -5,7 +5,7 @@
 #
 # DESKTOP_FOUNDATION names the Stomme checkout carrying packages/shell.
 # DESKTOP_ASSETS names the TikuDesktop checkout whose strings, sounds and
-# icons the desktop shows.
+# icons the desktop shows, and whose Editor runs on the P4X.
 DESKTOP_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))..)
 DESKTOP_FOUNDATION ?= $(DESKTOP_ROOT)/foundation
 DESKTOP_ASSETS ?=
@@ -20,7 +20,11 @@ endif
 F := $(DESKTOP_FOUNDATION)
 DESKTOP_SHELL_SRCS := $(shell python3 $(DESKTOP_ROOT)/desktop/sources.py --foundation $(F) --kind shell)
 DESKTOP_KIT_SRCS := $(filter-out interface/tiku_font.c,$(shell python3 $(DESKTOP_ROOT)/desktop/sources.py --foundation $(F) --kind kits))
+SURFACE_TASK_MANAGER ?= 0
 DESKTOP_PLATFORM_SRCS := $(wildcard $(DESKTOP_ROOT)/desktop/*.c)
+ifeq ($(SURFACE_TASK_MANAGER),0)
+DESKTOP_PLATFORM_SRCS := $(filter-out %/task_manager.c,$(DESKTOP_PLATFORM_SRCS))
+endif
 # The candidate's panel presentation and touch-settings codec, unchanged.
 DESKTOP_SURFACE_SRCS := platform/tikuos/presentation.c shell/settings.c desktop/heap_profile.c
 # The last code point the desktop's faces carry; see tools/desktop_fonts.py.
@@ -49,14 +53,18 @@ DESKTOP_ARCH ?= -march=rv32imafc_zicsr_zifencei -mabi=ilp32f
 # and that poll writes unsaved session records at most once an hour.
 # Navigation menus open four levels deep: on an 800-pixel screen no more
 # cascading submenus fit beside one another.  Window content caches and
-# folder windows' kept pixels take at most 1 MiB each; windows past that
-# draw without them.
+# folder windows' kept pixels take at most 1 MiB each. The compact Korvo
+# Editor profile limits each cache to 256 KiB for the second Editor window.
+DESKTOP_CACHE_BYTES := 1048576
+ifeq ($(SURFACE_S31_COMPACT_TRACKER)$(SURFACE_S31_EDITOR_KIT),11)
+DESKTOP_CACHE_BYTES := 262144
+endif
 DESKTOP_LIMITS := -DTIKU_TRK_POSES_MAX=256 -DTIKU_STATE_UPDATE_BYTES=262144 \
     -DTIKU_TRK_NATIVE_ENTRIES_MAX=128 -DTIKU_TRK_RESOURCE_PROVIDERS=128 \
-    -DTIKU_REMOTE_PACKET_ONLY=1 -DTIKU_REMOTE_SESSIONS=2 -DTIKU_EVENTS_MAX=32 -DTIKU_SHELL_POLL_SCALE=10 \
+    -DTIKU_REMOTE_PACKET_ONLY=1 -DTIKU_REMOTE_SESSIONS=$(if $(filter 1,$(SURFACE_APP_PROCESSES)),4,2) -DTIKU_EVENTS_MAX=32 -DTIKU_SHELL_POLL_SCALE=10 \
     -DTIKU_TRK_RECORD_AUTOSAVE_MS=3600000 \
-    -DTIKU_TRK_NAV_DEPTH=4 -DTIKU_WINDOW_CACHE_BYTES=1048576 \
-    -DTIKU_TRK_KEPT_PIXELS_BYTES=1048576
+    -DTIKU_TRK_NAV_DEPTH=4 -DTIKU_WINDOW_CACHE_BYTES=$(DESKTOP_CACHE_BYTES) \
+    -DTIKU_TRK_KEPT_PIXELS_BYTES=$(DESKTOP_CACHE_BYTES)
 # 1: a mark under the finger, a slop before the pointer moves and double taps
 # landing on the first tap (desktop/gesture.h); 0: raw touch contacts.
 SURFACE_TOUCH_MODE ?= 1
@@ -65,10 +73,51 @@ SURFACE_TOUCH_MODE ?= 1
 DESKTOP_CFLAGS := $(DESKTOP_BOARD_FLAGS) $(DESKTOP_ARCH) -Os -g -std=gnu11 -D_DEFAULT_SOURCE -D_GNU_SOURCE \
     -ffunction-sections -fdata-sections -fstack-usage -Wall -Wno-unused-parameter \
     -DTIKU_SURFACE_TIKUOS=1 -DSURFACE_NATIVE_DESKTOP=1 -DSURFACE_LCD_ENABLE=1 -DTIKU_WORK_WORKERS=1 \
-    -DSURFACE_TOUCH_MODE=$(SURFACE_TOUCH_MODE) \
+    -DSURFACE_TOUCH_MODE=$(SURFACE_TOUCH_MODE) -DSURFACE_TASK_MANAGER=$(SURFACE_TASK_MANAGER) \
     -DTIKU_STATE_XATTR=1 \
     -include $(DESKTOP_ROOT)/desktop/tikuos_libc.h \
     -include $(DESKTOP_GEN)/tiku_sdk_identity.h $(DESKTOP_LIMITS) $(DESKTOP_INCLUDES)
+
+ifeq ($(SURFACE_APP_PROCESSES),1)
+DESKTOP_CFLAGS += -DTIKU_SHELL_PACKAGE_PROCESSES=1 -DSURFACE_APP_PROCESSES=1
+$(DESKTOP_BUILD)/kits/interface/tiku_window.o: private DESKTOP_CFLAGS += -DTIKU_WINDOW_OPAQUE_BANDS=1
+ifeq ($(DESKTOP_BOARD),esp32_p4x_function_ev_board)
+ifeq ($(SURFACE_EXTERNAL_TERMINAL),1)
+$(DESKTOP_BUILD)/kits/application/tiku_remote.o: private DESKTOP_CFLAGS += \
+    -include $(DESKTOP_ROOT)/system/product/surface_panel.h '-DTIKU_REMOTE_FRAME_RESERVE_PIXELS=(SURFACE_DESKTOP_W * SURFACE_DESKTOP_H)'
+$(DESKTOP_BUILD)/kits/application/tiku_remote.o: $(DESKTOP_ROOT)/desktop/desktop.mk
+endif
+# These loops paint each visible pixel or row during a Deskbar presentation.
+P4X_RASTER_OBJECTS := $(addprefix $(DESKTOP_BUILD)/,kits/interface/tiku_gfx.o \
+    kits/translation/tiku_iconpaint.o shell/system/deskbar/bar/tiku_trk_deskbar_draw.o)
+$(P4X_RASTER_OBJECTS): private DESKTOP_CFLAGS += -O2
+$(P4X_RASTER_OBJECTS): $(DESKTOP_ROOT)/desktop/desktop.mk
+$(DESKTOP_BUILD)/kits/translation/tiku_iconpaint.o: private DESKTOP_CFLAGS += -DTIKU_ICON_RASTER_ROWS=1
+endif
+else
+DESKTOP_PLATFORM_SRCS := $(filter-out %/app_session.c %/app_files.c,$(DESKTOP_PLATFORM_SRCS))
+endif
+ifeq ($(SURFACE_PACKAGES),1)
+DESKTOP_CFLAGS += -DTIKU_SHELL_PACKAGE_HOST=1
+endif
+ifeq ($(SURFACE_APP_JOBS),1)
+DESKTOP_CFLAGS += -DSURFACE_APP_JOBS=1 -I$(DESKTOP_ROOT)/product/include
+endif
+
+ifeq ($(SURFACE_S31_COMPACT_TRACKER),1)
+ifeq ($(DESKTOP_BOARD),esp32s31_korvo1)
+DESKTOP_CFLAGS += -DSURFACE_S31_COMPACT_TRACKER=1 -DTIKU_TRK_NAV_PACKED=1
+ifeq ($(SURFACE_S31_EDITOR_KIT),1)
+DESKTOP_CFLAGS += -DSURFACE_S31_EDITOR_KIT=1
+# At four animation slots, the pixel copies use at most 256 KiB.
+$(DESKTOP_BUILD)/kits/interface/tiku_window_alloc.o: $(DESKTOP_ROOT)/desktop/desktop.mk
+$(DESKTOP_BUILD)/kits/interface/tiku_window_alloc.o: private DESKTOP_CFLAGS += -DTIKU_WINDOW_GHOST_PIXELS=16384
+DESKTOP_PLATFORM_SRCS := $(filter-out %/editor_runner.c,$(DESKTOP_PLATFORM_SRCS))
+endif
+else
+$(error SURFACE_S31_COMPACT_TRACKER requires the S31 Korvo)
+endif
+endif
 
 # An argument list that does not match its format is an error in the shell,
 # which prints with the format strings of system/product/tiku_shell_product.h,
@@ -78,15 +127,49 @@ DESKTOP_FORMAT_CFLAGS := -Werror=format -Wno-error=format-truncation
 # Windows of Stomme's applications linked into the desktop, which opens
 # them in its own workspace (desktop/builtins.c lists them).
 DESKTOP_APP_SRCS := apps/image/tiku_image_window.c apps/terminal/tiku_term.c
+ifeq ($(SURFACE_EXTERNAL_TERMINAL),1)
+DESKTOP_CFLAGS += -DSURFACE_EXTERNAL_TERMINAL=1
+DESKTOP_APP_SRCS := $(filter-out apps/terminal/tiku_term.c,$(DESKTOP_APP_SRCS))
+endif
 DESKTOP_APP_INCLUDES := -I$(F)/packages/apps/apps/image -I$(F)/packages/apps/apps/shared \
     -I$(DESKTOP_ASSETS)/apps/shared
 
-DESKTOP_OBJS := $(addprefix $(DESKTOP_BUILD)/apps/,$(DESKTOP_APP_SRCS:.c=.o)) \
+ifeq ($(DESKTOP_BOARD),esp32_p4x_function_ev_board)
+DESKTOP_EDIT_DIR := $(DESKTOP_ASSETS)/apps/editor
+ifeq ($(SURFACE_EXTERNAL_EDITOR),1)
+DESKTOP_CFLAGS += -DSURFACE_EXTERNAL_EDITOR=1
+DESKTOP_PLATFORM_SRCS := $(filter-out %/editor_runner.c,$(DESKTOP_PLATFORM_SRCS))
+else
+DESKTOP_EDIT_OBJS := $(patsubst $(DESKTOP_EDIT_DIR)/%.c,$(DESKTOP_BUILD)/editor/%.o,$(wildcard $(DESKTOP_EDIT_DIR)/*.c))
+DESKTOP_APP_SRCS += $(filter-out apps/editor/tiku_editor_main.c,$(patsubst $(F)/packages/apps/%,%,$(wildcard $(F)/packages/apps/apps/editor/*.c)))
+endif
+DESKTOP_APP_INCLUDES += -I$(DESKTOP_EDIT_DIR)
+endif
+ifneq ($(filter esp32_p4x_function_ev_board,$(DESKTOP_BOARD))$(filter 1,$(SURFACE_S31_EDITOR_KIT)),)
+DESKTOP_KIT_SRCS += $(patsubst $(F)/kits/%,%,$(wildcard $(F)/kits/editor/*.c))
+endif
+
+DESKTOP_OBJS := $(DESKTOP_EDIT_OBJS) $(addprefix $(DESKTOP_BUILD)/apps/,$(DESKTOP_APP_SRCS:.c=.o)) \
     $(addprefix $(DESKTOP_BUILD)/shell/,$(DESKTOP_SHELL_SRCS:.c=.o)) \
     $(addprefix $(DESKTOP_BUILD)/kits/,$(DESKTOP_KIT_SRCS:.c=.o)) \
     $(DESKTOP_BUILD)/assets/tiku_icons_tiku.o $(DESKTOP_BUILD)/fonts/tiku_font.o \
     $(addprefix $(DESKTOP_BUILD)/surface/,$(DESKTOP_SURFACE_SRCS:.c=.o)) \
     $(patsubst $(DESKTOP_ROOT)/desktop/%.c,$(DESKTOP_BUILD)/platform/%.o,$(DESKTOP_PLATFORM_SRCS))
+# Bind the ESP newlib regex workspace to the calling application. Release
+# still uses free(), which selects the allocator that owns the pointer.
+ifeq ($(SURFACE_APP_PROCESSES),1)
+ifneq ($(filter editor/tiku_edit_regex.c,$(DESKTOP_KIT_SRCS)),)
+DESKTOP_LIBC := $(shell $(DESKTOP_CC) $(DESKTOP_ARCH) -print-file-name=libc.a)
+DESKTOP_REGEX_OBJS := $(addprefix $(DESKTOP_BUILD)/newlib/,libc_a-regcomp.o libc_a-regexec.o)
+DESKTOP_OBJS += $(DESKTOP_REGEX_OBJS)
+$(DESKTOP_REGEX_OBJS): $(DESKTOP_BUILD)/newlib/%.o: $(DESKTOP_LIBC) $(DESKTOP_ROOT)/desktop/desktop.mk
+	@mkdir -p $(@D)
+	$(DESKTOP_AR) p $< $(@F) > $@.input
+	$(patsubst %gcc,%objcopy,$(DESKTOP_CC)) --redefine-sym malloc=surface_app_malloc \
+	    --redefine-sym realloc=surface_app_realloc --redefine-sym reallocf=surface_app_reallocf $@.input $@.tmp
+	@mv $@.tmp $@ && rm -f $@.input
+endif
+endif
 DESKTOP_HEADERS := $(DESKTOP_GEN)/tiku_sdk_identity.h $(DESKTOP_GEN)/tiku_strings_default.h \
     $(DESKTOP_GEN)/tiku_scores_default.h $(DESKTOP_GEN)/tiku_saslprep_tables.h
 
@@ -115,9 +198,20 @@ $(DESKTOP_BUILD)/shell/%.o: $(F)/packages/shell/%.c $(DESKTOP_HEADERS)
 	@mkdir -p $(@D)
 	$(DESKTOP_CC) $(DESKTOP_CFLAGS) $(DESKTOP_FORMAT_CFLAGS) $(DESKTOP_EXTRA) -MMD -MP -c -o $@ $<
 $(DESKTOP_BUILD)/apps/apps/terminal/tiku_term.o: private DESKTOP_CFLAGS += -DTIKU_TERM_EXTERNAL_STREAM=1 -DTIKU_APP_EMBED=1 -DTIKU_TERM_ROWS=20
+$(DESKTOP_BUILD)/editor/tiku_editor_run.o: private DESKTOP_EXTRA := -DTIKU_EDITOR_NATIVE_RUNNER=1
+$(DESKTOP_BUILD)/platform/editor_runner.o: private DESKTOP_CFLAGS += $(DESKTOP_APP_INCLUDES)
+$(DESKTOP_BUILD)/editor/%.o: $(DESKTOP_EDIT_DIR)/%.c $(DESKTOP_HEADERS)
+	@mkdir -p $(@D)
+	$(DESKTOP_CC) $(DESKTOP_CFLAGS) $(DESKTOP_APP_INCLUDES) $(DESKTOP_FORMAT_CFLAGS) $(DESKTOP_EXTRA) -MMD -MP -c -o $@ $<
 $(DESKTOP_BUILD)/apps/%.o: $(F)/packages/apps/%.c $(DESKTOP_HEADERS)
 	@mkdir -p $(@D)
 	$(DESKTOP_CC) $(DESKTOP_CFLAGS) $(DESKTOP_APP_INCLUDES) $(DESKTOP_FORMAT_CFLAGS) -MMD -MP -c -o $@ $<
+ifeq ($(SURFACE_APP_PROCESSES),1)
+$(addprefix $(DESKTOP_BUILD)/kits/editor/,tiku_editdoc.o tiku_editdoc_alloc.o): private DESKTOP_CFLAGS += -DTIKU_EDITOR_OWNER_STATE=1
+# Surface pixels, draw lists and document buffers belong to their caller.
+$(addprefix $(DESKTOP_BUILD)/kits/,interface/tiku_gfx.o interface/tiku_dl.o editor/tiku_editdoc_alloc.o): private DESKTOP_CFLAGS += -Dmalloc=surface_app_malloc -Dcalloc=surface_app_calloc -Drealloc=surface_app_realloc
+endif
+$(DESKTOP_BUILD)/kits/editor/tiku_editdoc.o $(DESKTOP_BUILD)/kits/editor/tiku_editdoc_alloc.o: private DESKTOP_CFLAGS += -DTIKU_EDITOR_SINGLE_THREAD=1
 $(DESKTOP_BUILD)/kits/interface/tiku_gfx.o: private DESKTOP_CFLAGS += -DTIKU_GFX_NATIVE_RASTER=$(if $(filter 0,$(SURFACE_PPA_PAINT)),0,1)
 $(DESKTOP_BUILD)/kits/%.o: $(F)/kits/%.c $(DESKTOP_HEADERS)
 	@mkdir -p $(@D)
@@ -125,6 +219,7 @@ $(DESKTOP_BUILD)/kits/%.o: $(F)/kits/%.c $(DESKTOP_HEADERS)
 $(DESKTOP_BUILD)/assets/tiku_icons_tiku.o: $(DESKTOP_ASSETS)/kits/translation/tiku_icons_tiku.c $(DESKTOP_HEADERS)
 	@mkdir -p $(@D)
 	$(DESKTOP_CC) $(DESKTOP_CFLAGS) -MMD -MP -c -o $@ $<
+$(DESKTOP_BUILD)/platform/terminal.o: private DESKTOP_CFLAGS += -I$(F)/packages/apps/apps/terminal
 $(DESKTOP_BUILD)/platform/builtins.o: private DESKTOP_CFLAGS += $(DESKTOP_APP_INCLUDES)
 $(DESKTOP_BUILD)/platform/%.o: $(DESKTOP_ROOT)/desktop/%.c $(DESKTOP_HEADERS)
 	@mkdir -p $(@D)

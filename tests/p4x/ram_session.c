@@ -3,12 +3,21 @@
  * ram_session.c - Run and capture the native desktop with volatile board storage.
  * SPDX-License-Identifier: Apache-2.0
  */
+#include <arch/esp32p4/tiku_sdmmc_arch.h>
+#include <arch/esp32p4/tiku_hosted_ble_arch.h>
+#include <arch/esp32p4/tiku_nvm_arch.h>
+#include <interfaces/bluetooth/tiku_bt.h>
+#include <interfaces/bluetooth/tiku_hog.h>
 #include <tiku.h>
 #include "runtime.h"
+#include "terminal.h"
+#include <services/console/tiku_console.h>
+#include <shell/tiku_shell_io.h>
 #include "display.h"
 #include "boot.h"
 #include "bridge_os.h"
 #include "settings_io.h"
+#include "p4x_store.h"
 #include "tiku_trk_splash.h"
 #include <kernel/fs/tiku_tfs.h>
 #include <kernel/vfs/tree/tiku_vfs_tree_random.h>
@@ -31,7 +40,7 @@
 #include <services/audio/tiku_mic_vfs.h>
 #include <services/audio/tiku_mic.h>
 
-extern uint8_t __assets_start[], __assets_end[], __surface_psram_bss_start[], __surface_psram_bss_end[];
+extern uint8_t __assets_start[], __assets_end[], __p4x_psram_bss_start[], __surface_psram_bss_end[];
 extern const uint8_t __payload_digest[];
 extern struct tiku_process surface_process;
 
@@ -51,9 +60,9 @@ static void write_usb(const void *bytes, size_t n)
         tiku_usb_serial_jtag_poll();
     }
 }
-void tiku_console_write(const void *bytes, size_t n)
+void __wrap_surface_os_desktop_print(const void *bytes, size_t n)
 {
-    if (!standalone) write_usb(bytes, n);
+    if (!standalone && tiku_thread_in_kernel()) write_usb(bytes, n);
 }
 static void message(const char *s)
 {
@@ -119,7 +128,7 @@ struct tiku_trk_deskbar;
 extern int tiku_trk_deskbar_menu_open(const struct tiku_trk_deskbar *bar);
 extern int tiku_trk_deskbar_menu_point(const struct tiku_trk_deskbar *bar,
                                        const char *label, int *x, int *y);
-static unsigned settings_row, touch_row;
+static unsigned settings_row, touch_row, bluetooth_row;
 
 static unsigned row_point(const struct tiku_trk_deskbar *bar, const char *label)
 {
@@ -130,14 +139,17 @@ static unsigned row_point(const struct tiku_trk_deskbar *bar, const char *label)
 
 void __real_tiku_trk_deskbar_draw(struct tiku_trk_deskbar *bar, tiku_surface_t *surface);
 static volatile int drawn_menu_open;
-static unsigned audio_row, recorder_row;
+static unsigned audio_row, recorder_row, utilities_row, terminal_row;
 void __wrap_tiku_trk_deskbar_draw(struct tiku_trk_deskbar *bar, tiku_surface_t *surface)
 {
     __real_tiku_trk_deskbar_draw(bar, surface);
     __atomic_store_n(&settings_row, row_point(bar, "Settings"), __ATOMIC_RELEASE);
+    __atomic_store_n(&bluetooth_row, row_point(bar, "Bluetooth"), __ATOMIC_RELEASE);
     __atomic_store_n(&touch_row, row_point(bar, "Touch"), __ATOMIC_RELEASE);
     __atomic_store_n(&audio_row, row_point(bar, "Audio"), __ATOMIC_RELEASE);
     __atomic_store_n(&recorder_row, row_point(bar, "Sound Recorder"), __ATOMIC_RELEASE);
+    __atomic_store_n(&utilities_row, row_point(bar, "Utilities"), __ATOMIC_RELEASE);
+    __atomic_store_n(&terminal_row, row_point(bar, "Terminal"), __ATOMIC_RELEASE);
     drawn_menu_open = tiku_trk_deskbar_menu_open(bar);
 }
 
@@ -213,6 +225,12 @@ static unsigned measured_cpu_khz(void)
     return 0;
 }
 
+static void terminal_exited(const tiku_process_observation_t *event, void *context)
+{
+    (void)context;
+    if (event->transition == TIKU_PROCESS_EXITING) surface_terminal_exited(event->process);
+}
+
 int __wrap_tiku_p4x_panel_pattern(void)
 {
     unsigned khz = measured_cpu_khz();
@@ -227,15 +245,24 @@ int __wrap_tiku_p4x_panel_pattern(void)
         message("FAIL segment\r\n"); return -4;
     }
     message("PASS linked segment\r\n");
-    memset(__surface_psram_bss_start, 0, (uintptr_t)__surface_psram_bss_end - (uintptr_t)__surface_psram_bss_start);
+    memset(__p4x_psram_bss_start, 0, (uintptr_t)__surface_psram_bss_end - (uintptr_t)__p4x_psram_bss_start);
     uint8_t *base = (uint8_t *)(TIKU_P4_PSRAM_BASE + 0x10000u);
     int tier = tiku_tier_init();
     int attach = tier ? -99 : tiku_tier_attach_psram(base, (uintptr_t)__assets_start - (uintptr_t)base);
-    int fs = tiku_tfs_init(&files, &ram_files);
+    int flash = tiku_p4x_boot_flash_init();
+    int onboard = flash ? -1 : surface_p4x_store_mount(&files, ram_files.base, ram_files.size);
+    int fs = onboard == 0 ? 0 : tiku_tfs_init(&files, &ram_files);
+    message(onboard == 0 ? "Onboard documents mounted\r\n" : "Onboard documents unavailable\r\n");
     int mount = 0;
     for (size_t i = 0; i < sizeof sys_nodes / sizeof sys_nodes[0] && !mount; ++i)
         mount = tiku_vfs_mount("/sys", &sys_nodes[i]);
     tiku_trng_arch_init();
+    int durable = flash ? -2 : tiku_p4_nvm_init();
+    int host = tiku_p4_sdmmc_boot_quiesce();
+    int radio_starting = host ? 0 : 2;
+    snprintf(report, sizeof report, "Bluetooth startup storage=%d bus=%d pending=%d\r\n", durable,
+             host, radio_starting);
+    message(report);
     int dev = tiku_vfs_mount("/", &dev_node);
     if (!dev) dev = tiku_vfs_mount("/dev", tiku_mic_vfs_dev());
     if (!mount) mount = tiku_vfs_mount("/sys", tiku_mic_vfs_sys());
@@ -245,6 +272,11 @@ int __wrap_tiku_p4x_panel_pattern(void)
                  tier, attach, fs, mount, dev);
         message(why); return -4;
     }
+    /* The desktop consumes USB diagnostics. Terminal supplies shell input through the console queue. */
+    static const tiku_console_wire_t window_input;
+    tiku_console_set_wire(&window_input);
+    tiku_shell_io_set_backend(&tiku_shell_io_uart);
+    if (!tiku_process_observer_add(terminal_exited, NULL)) { message("FAIL Terminal observer\r\n"); return -4; }
     message("PASS RAM services\r\n");
     if (!surface_runtime_start()) { message("FAIL native startup\r\n"); return -4; }
     tiku_process_start(&surface_process, NULL);
@@ -256,8 +288,36 @@ int __wrap_tiku_p4x_panel_pattern(void)
     unsigned splash_frames = 0;
     uint8_t coords[4];
     unsigned received = sizeof coords;
+#ifndef P4X_FLASH_BOOT
+    uint8_t peer[7];
+    unsigned peer_bytes = sizeof peer;
+    uint64_t peer_deadline = 0;
+#endif
     uint64_t tap_deadline = 0;
     for (;;) {
+        if (radio_starting == 2 && boot_finished == 2) {
+            radio_starting = !tiku_p4_hosted_ble_open();
+        }
+        if (radio_starting == 1) {
+            int ready = tiku_p4_hosted_ble_prepare();
+            if (ready) {
+                radio_starting = 0;
+                int registered =
+                    ready > 0 ? tiku_bt_register_transport(&tiku_p4_hosted_ble_transport) : -1;
+                int stack = registered ? -1 : tiku_bt_init();
+                if (!stack) {
+                    tiku_hog_init(durable == 0);
+                    message("PASS Bluetooth HCI ready\r\n");
+                } else {
+                    tiku_p4_hosted_ble_close();
+                    snprintf(report, sizeof report,
+                             "Bluetooth unavailable startup=%d register=%d host=%d\r\n", ready,
+                             registered, stack);
+                    message(report);
+                }
+            }
+        }
+        tiku_hog_poll((uint32_t)(surface_os_time() / 1000u));
         tiku_sched_run_once();
         if (tiku_thread_worker_ready()) tiku_thread_kernel_block();
         surface_frame_stats_t stats;
@@ -270,7 +330,7 @@ int __wrap_tiku_p4x_panel_pattern(void)
             boot_finished = 2;
             message("PASS native desktop ready\r\n");
         }
-        tiku_usb_serial_jtag_poll();
+        tiku_serial_jtag_poll();
         int c = tiku_usb_serial_jtag_getc();
         if (received < sizeof coords && surface_os_time() >= tap_deadline) {
             received = sizeof coords;
@@ -285,6 +345,57 @@ int __wrap_tiku_p4x_panel_pattern(void)
                 message(posted ? "Pointer tap queued\r\n" : "FAIL pointer tap\r\n");
             }
             continue;
+        }
+#ifndef P4X_FLASH_BOOT
+        if (peer_bytes < sizeof peer && surface_os_time() >= peer_deadline)
+            peer_bytes = sizeof peer;
+        if (peer_bytes < sizeof peer && c >= 0) {
+            peer[peer_bytes++] = c;
+            if (peer_bytes == sizeof peer) {
+                int rc = tiku_hog_connect(peer[0], peer + 1);
+                snprintf(report, sizeof report, "Bluetooth connect %d\r\n", rc);
+                message(report);
+            }
+            continue;
+        }
+        if (c == 'H') {
+            peer_bytes = 0;
+            peer_deadline = surface_os_time() + 1000000;
+            continue;
+        }
+        if (c == 'B') {
+            int rc = tiku_hog_scan();
+            snprintf(report, sizeof report, "Bluetooth scan %d\r\n", rc);
+            message(report);
+        } else if (c == 'L') {
+            tiku_bt_scan_entry_t rows[TIKU_BT_SCAN_MAX];
+            unsigned n = tiku_bt_scan_results(rows, TIKU_BT_SCAN_MAX);
+            snprintf(report, sizeof report, "Bluetooth %s reports=%u links=%u\r\n",
+                     tiku_hog_status(), n, tiku_bt_connection_count());
+            message(report);
+            snprintf(report, sizeof report, "HID mouse=%u keyboard=%u encrypted=%d\r\n",
+                     tiku_hog_mouse_reports(), tiku_hog_keyboard_reports(),
+                     tiku_bt_security() == 3);
+            message(report);
+            for (unsigned i = 0; i < n; i++) {
+                snprintf(report, sizeof report, "BLE %u %02X%02X%02X%02X%02X%02X %.*s\r\n",
+                         rows[i].addr_type, rows[i].addr[0], rows[i].addr[1], rows[i].addr[2],
+                         rows[i].addr[3], rows[i].addr[4], rows[i].addr[5], (int)rows[i].name_len,
+                         rows[i].name);
+                message(report);
+            }
+        }
+#endif
+        if (c == 'b') {
+            unsigned bonds = 0;
+            for (unsigned slot = 0; slot < TIKU_BT_BOND_MAX; slot++) {
+                tiku_bt_bond_record_t bond;
+                if (!tiku_bt_bond_load(slot,&bond) && bond.magic == TIKU_BT_BOND_MAGIC) bonds++;
+            }
+            snprintf(report,sizeof report,"BT ready=%d bonds=%u links=%u mouse=%u keys=%u\r\n",
+                     tiku_bt_is_ready(),bonds,tiku_bt_connection_count(),tiku_hog_mouse_reports(),
+                     tiku_hog_keyboard_reports());
+            message(report);
         }
         if (c == 'v') {
 #ifdef P4X_FLASH_BOOT
@@ -330,9 +441,22 @@ int __wrap_tiku_p4x_panel_pattern(void)
                      (unsigned long)mic.dropped, (unsigned long)mic.faults, mic.peak);
             message(audio);
         }
-        if (c == 's' || c == 'a' || c == 'u' || c == 'R') {
-            unsigned *row = c == 's' ? &settings_row : c == 'a' ? &touch_row :
-                            c == 'u' ? &audio_row : &recorder_row;
+        if (c == 'N') {
+            struct tiku_process *term = tiku_process_find_by_name("terminal");
+            message(term && tiku_process_is_running(term) ? "TERMINAL open\r\n" : "TERMINAL closed\r\n");
+        }
+        if (c == 'E' || c == 'V') {
+            const char *command = c == 'E' ? "calc 6 * 7\r" : "read /sys/cpu/freq\r";
+            if (!surface_runtime_keys(command, strlen(command))) message("FAIL Terminal input\r\n");
+        }
+        if (c == 's' || c == 'a' || c == 'u' || c == 'j' || c == 'R' || c == 'U' || c == 'n') {
+            unsigned *row = c == 's'   ? &settings_row
+                            : c == 'a' ? &touch_row
+                            : c == 'u' ? &audio_row
+                            : c == 'j' ? &bluetooth_row
+                            : c == 'U' ? &utilities_row
+                            : c == 'n' ? &terminal_row
+                                       : &recorder_row;
             unsigned pos = __atomic_load_n(row, __ATOMIC_ACQUIRE);
             snprintf(report, sizeof report, "ROW %u %u\r\n", pos >> 16, pos & 0xffffu);
             message(report);

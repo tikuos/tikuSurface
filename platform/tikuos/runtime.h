@@ -67,10 +67,24 @@ int surface_runtime_touch_log(char *buffer, size_t capacity);
 #include "../../system/product/surface_panel.h"
 #define SURFACE_FRAMES_BYTES (2u * SURFACE_SCANOUT_BYTES)
 #if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD)
-/* Includes the app and session pixel buffers for windows on the 1024 x 600 panel. */
-#define SURFACE_RUNTIME_BYTES (16u * 1024u * 1024u)
+/* The detached Terminal holds its application canvas in the worker arena. */
+#if SURFACE_APP_PROCESSES && SURFACE_EXTERNAL_TERMINAL
+#define SURFACE_RUNTIME_BYTES (15u * 1024u * 1024u)
 #else
-#define SURFACE_RUNTIME_BYTES (12050u * 1024u)
+#define SURFACE_RUNTIME_BYTES (16u * 1024u * 1024u)
+#endif
+#else
+#if SURFACE_S31_COMPACT_TRACKER
+#define SURFACE_TRACKER_STACK_SAVING (608u * 1024u)
+#else
+#define SURFACE_TRACKER_STACK_SAVING 0u
+#endif
+#if SURFACE_S31_EDITOR_KIT
+#define SURFACE_S31_APP_HEAP_RESERVE (960u * 1024u)
+#else
+#define SURFACE_S31_APP_HEAP_RESERVE 0u
+#endif
+#define SURFACE_RUNTIME_BYTES (12050u * 1024u - SURFACE_TRACKER_STACK_SAVING - SURFACE_S31_APP_HEAP_RESERVE)
 #endif
 #else
 #define SURFACE_RUNTIME_BYTES (1536000u + (SURFACE_IMAGE?8388608u:SURFACE_NOTES?3145728u:SURFACE_DIFF?1048576u:SURFACE_READER?786432u:SURFACE_DESKTOP?786432u:262144u) + 65536u + 4096u + SURFACE_LCD_ENABLE * 1536000u)

@@ -63,7 +63,7 @@ $(BUILD)/test-posix-card: tests/test_posix_card.c desktop/posix.c $(MEDIA_CLIENT
 	$(CC) $(CARD_FIXTURE_FLAGS) -c tests/tikuos/card_fixture.c -o $(BUILD)/card-fixture.o
 	$(CC) $(CARD_FIXTURE_FLAGS) -c platform/tikuos/media_io.c -o $(BUILD)/card-media-io.o
 	$(foreach f,$(MEDIA_CORE),$(CC) $(CARD_FIXTURE_FLAGS) -c $(f) -o $(BUILD)/card-$(notdir $(f:.c=.o)) &&) true
-	$(CC) $(POSIX_LAYER_FLAGS) -Wl,--wrap=calloc -Itests tests/test_posix_card.c desktop/posix.c $(MEDIA_CLIENT) $(BUILD)/card-fixture.o \
+	$(CC) $(POSIX_LAYER_FLAGS) -DSURFACE_APP_PROCESSES=1 -DTIKU_SHELL_PACKAGE_HOST=1 -Wl,--wrap=calloc -Itests tests/test_posix_card.c desktop/posix.c $(MEDIA_CLIENT) $(BUILD)/card-fixture.o \
 	    $(BUILD)/card-media-io.o $(foreach f,$(MEDIA_CORE),$(BUILD)/card-$(notdir $(f:.c=.o))) -o $@
 
 $(BUILD)/test-media-transfer-browser: tests/tikuos/test_media_transfer_browser.c tests/tikuos/test_media.c platform/tikuos/media.c platform/tikuos/media_io.c $(MEDIA_CORE) $(TIKUOS_ROOT)/services/storage/tiku_media_transfer.c $(TIKUOS_ROOT)/services/storage/tiku_media_transfer.h $(HOST) $(PRODUCT) $(HEADERS) mk/tikuos-test.mk | $(BUILD)
@@ -545,3 +545,57 @@ $(BUILD)/test-desktop-requests: tests/tikuos/test_desktop_requests.c desktop/run
 	    -I$(SDK_ROOT)/include -Ifoundation/packages/shell/system/deskbar -Ifoundation/packages/shell/system/shared/ui \
 	    $(addprefix -Ifoundation/kits/,storage support interface device) \
 	    $< desktop/host.c desktop/mouse_motion.c shell/settings.c -Wl,--gc-sections -pthread -o $@
+
+P4X_STORE_SRC := platform/tikuos/p4x_store.c $(TIKUOS_ROOT)/kernel/fs/tiku_tfs.c
+P4X_STORE_FLAGS := $(KERNEL_FLAGS) -DTIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD=1 -DTIKU_TFS_NAME_MAX=64 \
+    -DTIKU_TFS_MIN_SLOTS=16 -DTIKU_TFS_MAX_SLOTS=4096 -DTIKU_TFS_SLOT_DATA=4092 -DTIKU_TFS_SECT=4096 \
+    -Iplatform/tikuos -Idesktop -ffunction-sections -fdata-sections
+$(BUILD)/p4x_packages.o: platform/tikuos/p4x_store.c platform/tikuos/p4x_store.h desktop/documents.h | $(BUILD)
+	$(CC) $(P4X_STORE_FLAGS) -DSURFACE_P4X_PACKAGE_STORE=1 -c $< -o $@
+$(BUILD)/test-p4x-store: tests/test_p4x_store.c $(P4X_STORE_SRC) $(BUILD)/p4x_packages.o platform/tikuos/p4x_store.h desktop/documents.h | $(BUILD)
+	$(CC) $(P4X_STORE_FLAGS) $< $(P4X_STORE_SRC) $(BUILD)/p4x_packages.o -Wl,--gc-sections -o $@
+.PHONY: p4x-store-test
+p4x-store-test: $(BUILD)/test-p4x-store
+	$<
+
+$(BUILD)/test-basic-jobs $(BUILD)/test-basic-worker-jobs: tests/tikuos/test_basic_jobs.c tests/p4x/basic_job_consumer.c platform/tikuos/editor_basic.c desktop/editor_basic.h product/include/tiku_app_basic.h | $(BUILD)
+	$(CC) $(KERNEL_FLAGS) -D_DEFAULT_SOURCE -DTIKU_THREADS_ENABLE=1 -DTIKU_BASIC_JOB_OWNER_ENABLE=1 -DSURFACE_APP_JOBS=1 $(if $(filter %-worker-jobs,$@),-DSURFACE_APP_PROCESSES=1) -Idesktop -Iproduct/include $(filter %.c,$^) -o $@
+
+.PHONY: basic-jobs-test
+basic-jobs-test: $(BUILD)/test-basic-jobs $(BUILD)/test-basic-worker-jobs
+	$(BUILD)/test-basic-jobs
+	$(BUILD)/test-basic-worker-jobs
+
+module_includes := -Iplatform/tikuos -Iproduct/sdk $(addprefix -Ifoundation/kits/,application interface support)
+module_sources := tests/p4x/test_module_lifetime.c platform/tikuos/app_module.c
+$(BUILD)/test-module-lifetime: $(module_sources) platform/tikuos/app_module.h platform/tikuos/app_descriptor.h product/sdk/app_exports.h | $(BUILD)
+	$(CC) -I$(TIKUOS_ROOT) -include $(BENCH)/include/tiku.h $(KERNEL_FLAGS) $(module_includes) $(module_sources) -o $@
+
+.PHONY: module-lifetime-test
+module-lifetime-test: $(BUILD)/test-module-lifetime
+	$<
+
+module_file_sources := tests/p4x/test_app_file.c platform/tikuos/app_file.c $(TIKUOS_ROOT)/kernel/fs/tiku_tfs.c
+$(BUILD)/test-app-file: $(module_file_sources) platform/tikuos/app_module.h | $(BUILD)
+	$(CC) $(KERNEL_FLAGS) -DTIKU_TFS_HOLD_ENABLE=1 -Iplatform/tikuos $(module_file_sources) -o $@
+
+.PHONY: module-file-test
+module-file-test: $(BUILD)/test-app-file
+	$<
+
+.PHONY: module-package-test
+module-package-test: $(BUILD)/test-app-package
+	$<
+$(BUILD)/test-app-package: tests/p4x/test_app_package.c platform/tikuos/app_package.c \
+        foundation/kits/support/tiku_manifest.c foundation/kits/support/tiku_manifest_parse.inl platform/tikuos/app_package.h foundation/kits/support/tiku_manifest.h | $(BUILD)
+	$(CC) $(KERNEL_FLAGS) -Iplatform/tikuos -Ifoundation/kits/support $(filter %.c,$^) -o $@
+
+.PHONY: module-media-test
+module-media-test: $(BUILD)/test-app-media
+	$<
+$(BUILD)/test-app-media: tests/tikuos/test_app_media.c tests/tikuos/card_fixture.c platform/tikuos/media_io.c \
+        platform/tikuos/app_media.c platform/tikuos/app_package.c foundation/kits/support/tiku_manifest.c \
+        $(TIKUOS_ROOT)/compat/posix/tiku_posix_media.c $(MEDIA_CORE) tests/tikuos/card_fixture.h \
+        platform/tikuos/app_media.h platform/tikuos/app_package.h foundation/kits/support/tiku_manifest_parse.inl | $(BUILD)
+	$(CC) $(CARD_FIXTURE_FLAGS) -D_DEFAULT_SOURCE -Ifoundation/kits/support -ffunction-sections -fdata-sections \
+	    $(filter %.c,$^) -Wl,--gc-sections -o $@

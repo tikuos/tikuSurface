@@ -7,7 +7,7 @@
  *
  * p4x.ld - P4X SRAM bootstrap and PSRAM desktop image.
  *
- * The image links into the board-selected span of HP SRAM with a 4 KiB
+ * The image links into the board-selected span of HP SRAM with a 12 KiB
  * stack at its top; the 64-byte fault record sits below the LP ROM data at
  * 0x5010fa80.  Any other .persistent or .retained section fails the link.
  *
@@ -26,17 +26,51 @@ SECTIONS
 {
     .surface_assets : ALIGN(64) {
         __assets_start = .;
+        *process_io.o(.text* .rodata* .srodata*)
         *tiku_shell*.o(.text* .rodata* .srodata*)
+        *surface_app_exports.o(.rodata* .srodata*)
+        *tiku_elf32.o(.text* .rodata* .srodata*)
+        *app_file.o(.text* .rodata* .srodata*)
+        *package-store/kernel/fs/tiku_tfs.o(.text* .rodata* .srodata*)
+        *app-store/kernel/fs/tiku_tfs.o(.text.tfs_*held .text.tiku_tfs_hold .text.tiku_tfs_release .text.tiku_tfs_open_w .text.tiku_tfs_commit .text.tiku_tfs_map)
+        *app_tlsf.o(.text* .rodata* .srodata*)
+        *tiku_posix_app_heap.o(.text* .rodata* .srodata*)
+        *app_worker.o(.text* .rodata* .srodata*)
+        *app_module.o(.text* .rodata* .srodata*)
+        *app_descriptor.o(.text* .rodata* .srodata*)
+        *editor_basic.o(.text* .rodata* .srodata*)
+        *app_catalog.o(.text* .rodata* .srodata*)
+        *app_package.o(.text* .rodata* .srodata*)
+        *p4x_package_volume.o(.text* .rodata* .srodata*)
+        *p4x_packages.o(.text* .rodata* .srodata*)
+        *p4x_store.o(.text* .rodata* .srodata*)
+        *libc.a:libc_a-reg*.o(.text* .rodata* .srodata*)
+        *tiku_basic.o(.text* .rodata* .srodata*)
         *tiku_console.o(.text* .rodata* .srodata*)
         *console_io.o(.text* .rodata* .srodata*)
         *terminal_io.o(.text* .rodata* .srodata*)
+        *tiku_kits_crypto_p256.o(.text* .rodata* .srodata*)
+        *tiku_kits_crypto_aes128.o(.text* .rodata* .srodata*)
+        *tiku_hog.o(.text* .rodata* .srodata*)
+        *tiku_hid_report.o(.text* .rodata* .srodata*)
+        *tiku_bt.o(.text* .rodata* .srodata* .data* .sdata*)
         *libsurface_desktop.a:*(.text .text.* .rodata .rodata.* .srodata .srodata.* .data .data.* .sdata .sdata.*)
         . = ALIGN(4);
         __assets_end = .;
     } > ASSETS
+    ASSERT(SIZEOF(.surface_assets) <= 0x230000, "desktop payload overlaps onboard packages")
     .surface_zero (NOLOAD) : ALIGN(64) {
         __p4x_psram_bss_start = .;
         *tiku_shell_cmd_read.o(.bss* .sbss*)
+        *tiku_nvm_arch.o(.bss.snapshot .bss.mirror)
+        *tiku_hog.o(.bss* .sbss* COMMON)
+        *editor_basic.o(.bss* .sbss* COMMON)
+        *p4x_package_volume.o(.bss* .sbss* COMMON)
+        *app_worker.o(.bss* .sbss* COMMON)
+        *p4x_packages.o(.bss* .sbss* COMMON)
+        *p4x_store.o(.bss* .sbss* COMMON)
+        *tiku_basic.o(.bss* .sbss* COMMON)
+        *tiku_bt.o(.bss* .sbss* COMMON)
         __surface_psram_bss_start = .;
         *libsurface_desktop.a:*(.bss .bss.* .sbss .sbss.* COMMON)
         __surface_psram_bss_end = .;
@@ -64,6 +98,12 @@ SECTIONS
     } > SRAM
     .bss (NOLOAD) : ALIGN(16) {
         __bss_start = .;
+        __uninit_start = .;
+        *tiku_bt.o(.persistent .persistent.*)
+        *tiku_hog_names.o(.persistent .persistent.*)
+        . = ALIGN(4);
+        __uninit_end = .;
+        *(.p4.ipc.sdmmc_descriptor .p4.ipc)
         *(.bss .bss.* .sbss .sbss.* COMMON)
         . = ALIGN(16);
         __bss_end = .;
@@ -76,13 +116,13 @@ SECTIONS
         *(.persistent .persistent.* .retained .retained.*)
     } > SRAM
     __stack = ORIGIN(SRAM) + LENGTH(SRAM);
-    __stack_bottom = __stack - 4K;
+    __stack_bottom = __stack - 12K;
     __tier_sram_start = ALIGN(__bss_end, 64);
     __tier_sram_end = __stack_bottom;
     __tier_sram_extra_start = __stack_bottom;
     __tier_sram_extra_end = __stack_bottom;
     ASSERT(__tier_sram_start <= __tier_sram_end, "internal memory tier overlaps stack")
-    ASSERT(__bss_end <= __stack_bottom, "P4 diagnostic overlaps stack")
-    ASSERT(SIZEOF(.forbidden) == 0, "P4 diagnostic must be storage-free")
+    ASSERT(__bss_end <= __stack_bottom, "P4X kernel overlaps boot stack")
+    ASSERT(SIZEOF(.forbidden) == 0, "Unexpected persistent or retained section in P4X desktop image")
     /DISCARD/ : { *(.comment .note .note.*) }
 }

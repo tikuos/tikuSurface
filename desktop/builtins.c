@@ -9,6 +9,7 @@
 #include "camera.h"
 #include "recorder.h"
 #include "orbit.h"
+#include "task_manager.h"
 #include "tiku_posix.h"
 #include <fcntl.h>
 #include "tiku_app_product.h"
@@ -84,9 +85,29 @@ static int basic_start(void)
     return ok;
 }
 
+#if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD)
+#if !SURFACE_EXTERNAL_EDITOR
+extern const tiku_app_descriptor_t tiku_edit_app;
+#endif
+tiku_window_t *surface_bluetooth_open(tiku_workspace_t *, tiku_rect_t, int *, const char *);
+void surface_bluetooth_tick(int64_t now);
+#endif
+
 const tiku_trk_builtin_t *tiku_trk_builtins(int *count)
 {
     static const tiku_trk_builtin_t list[] = {
+#if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD)
+#if !SURFACE_EXTERNAL_EDITOR
+        {.id = "editor", .name = "Editor", .types = "text/", .icon = "editor",
+         .category = "documents", .descriptor = &tiku_edit_app},
+#endif
+        {.id = "bluetooth-prefs",
+         .name = "Bluetooth",
+         .icon = "section_radio",
+         .category = "settings",
+         .open = surface_bluetooth_open,
+         .tick = surface_bluetooth_tick},
+#endif
         {.id = "mouse-prefs", .name = "Mouse", .icon = "folder_prefs",
          .category = "settings", .open = surface_mouse_preferences_open},
 #if SURFACE_TOUCH_MODE
@@ -94,11 +115,17 @@ const tiku_trk_builtin_t *tiku_trk_builtins(int *count)
          .category = "settings", .open = surface_touch_preferences_open},
 #endif
         {"camera", "Camera", "image/png,image/jpeg,image/bmp,image/x-ms-bmp",
-         "camera", "graphics", camera_entry, camera_tick, NULL},
+         "camera", "graphics", camera_entry, camera_tick, NULL, NULL},
         {"recorder", "Sound Recorder", "audio/wav,audio/x-wav", "sound_recorder", "audio",
-         recorder_entry, surface_recorder_tick, NULL},
+         recorder_entry, surface_recorder_tick, NULL, NULL},
+#if SURFACE_TASK_MANAGER
+        {.id = "task-manager", .name = "Task Manager", .icon = "tool_monitor",
+         .category = "utilities", .open = surface_task_manager_open, .tick = surface_task_manager_tick},
+#endif
+#if !SURFACE_EXTERNAL_TERMINAL
         {.id = "terminal", .name = TIKU_PRODUCT_TERMINAL_NAME, .icon = "terminal",
          .category = "utilities", .start = surface_terminal_start},
+#endif
         {.id = "orbit", .name = "Orbit", .icon = "application", .category = "demos",
          .open = surface_orbit_open, .tick = surface_orbit_tick},
         {.id = "basic-counter", .name = "BASIC Counter", .icon = "calculator",

@@ -13,7 +13,7 @@ import subprocess
 import sys
 
 PSRAM_STATIC = (0x50F60000, 0x51000000)
-IROM = (0x40020020, 0x40020020 + 2048 * 1024 - 32)
+IROM_START = 0x40020020
 
 
 def symbols(elf, nm):
@@ -31,6 +31,8 @@ def main():
     parser.add_argument('--elf', required=True)
     parser.add_argument('--map', required=True)
     parser.add_argument('--nm', default=None)
+    parser.add_argument('--irom-kib', choices=(2048, 2112), type=int, default=2048,
+                        help='instruction window selected by the S31 image profile')
     args = parser.parse_args()
     nm = args.nm
     if nm is None:
@@ -53,8 +55,9 @@ def main():
     start, end = s['__surface_psram_bss_start'], s['__surface_psram_bss_end']
     if not (PSRAM_STATIC[0] <= start <= end <= PSRAM_STATIC[1]):
         errors.append('statics outside the top PSRAM section')
-    if not (IROM[0] <= s['__tiku_s31_irom_start'] <= s['__tiku_s31_irom_end'] <= IROM[1]):
-        errors.append('flash code outside the 2 MB window')
+    limit = IROM_START + args.irom_kib * 1024 - 32
+    if not (IROM_START <= s['__tiku_s31_irom_start'] <= s['__tiku_s31_irom_end'] <= limit):
+        errors.append('flash code outside the configured instruction window')
     print('desktop placement: flash code %d bytes, PSRAM statics %d bytes, SRAM end 0x%x' %
           (s['__tiku_s31_irom_end'] - s['__tiku_s31_irom_start'], end - start, s['__bss_end']))
     for e in errors:

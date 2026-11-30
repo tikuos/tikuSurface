@@ -44,7 +44,19 @@
  * seen on the panel is 2,739,456 bytes.  The stack is painted with
  * STACK_PAINT at start; the status line reports the deepest use seen and
  * the kernel's stack canary faults. */
-#define STACK_BYTES (2816u * 1024u)
+#if TIKU_SHELL_PACKAGE_PROCESSES
+/* Two further remote session records add 235,984 bytes to tracker_run(). */
+#define DESKTOP_STACK_BYTES (3072u * 1024u)
+#else
+#define DESKTOP_STACK_BYTES (2816u * 1024u)
+#endif
+#if SURFACE_S31_COMPACT_TRACKER
+#include "tiku_trk_navmenu.h"
+_Static_assert(sizeof(tiku_trk_nav_t) <= 24576, "packed navigation required for the S31 stack");
+#define STACK_BYTES (DESKTOP_STACK_BYTES - SURFACE_TRACKER_STACK_SAVING)
+#else
+#define STACK_BYTES DESKTOP_STACK_BYTES
+#endif
 #define STACK_PAINT 0xa5a5a5a5u
 /* The stack of the desktop's job thread (TIKU_WORK_WORKERS in
  * desktop/desktop.mk), from compat/posix.  The deepest frame a job reaches
@@ -832,18 +844,6 @@ void surface_desktop_cursor_shape(int shape)
     __atomic_store_n(&rt.mouse_shape, shape, __ATOMIC_RELEASE);
 }
 
-/** @brief A touch holds the pointer until lift; a mouse drag holds it until
- * its buttons are up. Leave room in the input ring for a complete report. */
-static int mouse_input(uint64_t now)
-{
-    static const unsigned button_number[] = {1, 3, 2};
-    int posted = 0;
-    surface_mouse_settings_t prefs = surface_mouse_settings();
-    for (unsigned n = 0; n < 16 && devices.head - devices.tail <= SURFACE_DESKTOP_EVENTS - 4; ++n) {
-        int dx, dy, connected;
-        unsigned buttons;
-        if (!surface_os_mouse_read(&rt.mouse_sequence, &dx, &dy, &buttons, &connected)) break;
-        int attached = connected && !rt.mouse_connected;
 #if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD)
 static surface_bt_report_t bt_report;
 static uint8_t held_keys[32];
@@ -895,6 +895,23 @@ static int bluetooth_report(uint64_t now, int *dx, int *dy, unsigned *buttons, i
 }
 #endif
 
+/** @brief A touch holds the pointer until lift; a mouse drag holds it until
+ * its buttons are up. Leave room in the input ring for a complete report. */
+static int mouse_input(uint64_t now)
+{
+    static const unsigned button_number[] = {1, 3, 2};
+    int posted = 0;
+    surface_mouse_settings_t prefs = surface_mouse_settings();
+    for (unsigned n = 0; n < 16 && devices.head - devices.tail <= SURFACE_DESKTOP_EVENTS - 4; ++n) {
+        int dx, dy, connected;
+        unsigned buttons;
+#if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD)
+        if (!bluetooth_report(now, &dx, &dy, &buttons, &connected, &posted))
+            break;
+#else
+        if (!surface_os_mouse_read(&rt.mouse_sequence, &dx, &dy, &buttons, &connected)) break;
+#endif
+        int attached = connected && !rt.mouse_connected;
         rt.mouse_connected = connected;
         if (rt.touch_active || rt.mouse_blocked) {
             rt.mouse_blocked = buttons != 0;
@@ -905,12 +922,7 @@ static int bluetooth_report(uint64_t now, int *dx, int *dy, unsigned *buttons, i
         if (attached || dx || dy || changed) rt.mouse_visible = connected;
         if (!connected) rt.mouse_visible = 0;
         if (moved || attached) {
-#if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD)
-        if (!bluetooth_report(now, &dx, &dy, &buttons, &connected, &posted))
-            break;
-#else
             post_button(TIKU_EVENT_POINTER_MOVE, rt.pointer.x, rt.pointer.y, 0, 1, now);
-#endif
             posted = 1;
         }
         for (unsigned i = 0; i < 3; ++i) {

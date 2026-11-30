@@ -78,6 +78,9 @@ void surface_desktop_card(surface_media_io_t *io);
 /** @brief Changes made to the card's names by another client since the
  *  desktop started, as the kernel's turns count them; any thread. */
 unsigned surface_desktop_card_foreign(void);
+/** @brief Invalidate card listings after the package store publishes or
+ * removes a file through the desktop's media client. Any worker may notify. */
+void surface_desktop_card_published(void);
 /** @brief Monotonic microseconds since boot. */
 uint64_t surface_desktop_now_us(void);
 /** @brief On the desktop thread: hand the kernel camera request @p kind with
