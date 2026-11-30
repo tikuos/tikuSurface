@@ -4,6 +4,8 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "terminal.h"
+#include "local_programs.h"
+#include "bridge_os.h"
 #include "tiku_remote.h"
 #include "tiku_event.h"
 #include <assert.h>
@@ -14,8 +16,40 @@
 static tiku_remote_listener_t listener;
 static int live, busy, quota, closed, interrupted;
 static const char *output;
+static uint64_t now_us;
+
+uint64_t surface_os_time(void)
+{
+    return now_us;
+}
 static char accepted[48];
 static size_t count;
+/* A local Terminal must still publish when the desktop cannot afford a second frame. */
+int __wrap_tiku_remote_frame_copy(tiku_remote_session_t *session, uint32_t id, int w, int h,
+                                 const void *pixels)
+{
+    (void)session; (void)id; (void)w; (void)h; (void)pixels;
+    return 0;
+}
+static int program_available, attached;
+
+int surface_program_attach(surface_program_buffers_t *buffers)
+{
+    assert(buffers && !attached);
+    if (!program_available) return -1;
+    attached = 1;
+    return 23;
+}
+void surface_program_detach(int generation) { assert(attached && generation == 23); attached = 0; }
+int surface_program_ready(void *ctx) { (void)ctx; return 0; }
+int surface_program_read(int generation, void *buf, size_t n) { abort(); }
+int surface_program_send(int generation, uint32_t type, const void *buf, uint32_t n)
+{
+    assert(attached && generation == 23 && type == TIKU_RMSG_WELCOME && buf && n == 8);
+    return 0;
+}
+void surface_os_desktop_wake(void) {}
+void surface_os_desktop_wait(int (*ready)(void *), void *ctx, uint64_t us) { abort(); }
 
 int surface_terminal_claim(void *storage)
 {
@@ -59,20 +93,85 @@ void surface_terminal_release(int handle)
 int main(void)
 {
     static unsigned char tag;
-    surface_terminal_bind(&listener);
+    assert(tiku_remote_listen(&listener) == 0);
     assert(surface_terminal_start());
     tiku_remote_window_t *w = &listener.session[0].win[0];
-    assert(w->opened && w->frame && w->has_menus && !strcmp(w->title, "Terminal"));
+    assert(w->opened && tiku_remote_pixels(w) && w->has_menus && !strcmp(w->title, "Terminal"));
     w->window = (void *)&tag;
+    assert(w->wants_size && !w->frame && w->overlay);
+    int initial_w = w->fw, initial_h = w->fh;
+    tiku_event_t resize = {.type = TIKU_EVENT_RESIZE, .width = 997, .height = 537};
+    tiku_remote_event(&listener, w->window, &resize);
+    assert(w->fw == resize.width && w->fh == resize.height);
+    resize.width = initial_w;
+    resize.height = initial_h;
+    tiku_remote_event(&listener, w->window, &resize);
+    assert(w->fw == initial_w && w->fh == initial_h);
     size_t bytes = (size_t)w->fw * w->fh * 4;
     void *snapshot = malloc(bytes);
     assert(snapshot);
-    memcpy(snapshot, w->frame, bytes);
+    memcpy(snapshot, tiku_remote_pixels(w), bytes);
     output = "tikuOS:/> hello\r\n";
-    assert(surface_terminal_poll() && memcmp(snapshot, w->frame, bytes));
+    assert(surface_terminal_poll() && memcmp(snapshot, tiku_remote_pixels(w), bytes));
+    /* Isolate one echo after opening, then erase it before the desktop paints. */
+    memcpy(snapshot, tiku_remote_pixels(w), bytes);
+    w->damage = (tiku_rect_t){0};
+    output = "x";
+    assert(surface_terminal_poll() == TIKU_REMOTE_REGION);
+    tiku_rect_t band = w->damage;
+    assert(band.w == w->fw && band.h > 0 && band.h < w->fh / 10);
+    size_t row = (size_t)w->fw * sizeof *w->frame;
+    size_t start = row * (size_t)band.y, end = start + row * (size_t)band.h;
+    assert(end <= bytes);
+    assert(!memcmp(snapshot, tiku_remote_pixels(w), start));
+    assert(memcmp((char *)snapshot + start, (const char *)tiku_remote_pixels(w) + start, end - start));
+    assert(!memcmp((char *)snapshot + end, (const char *)tiku_remote_pixels(w) + end, bytes - end));
+    output = "\b \b";
+    assert(surface_terminal_poll() == TIKU_REMOTE_REGION);
+    assert(!memcmp(snapshot, tiku_remote_pixels(w), bytes));
+    now_us = 499999;
+    assert(!surface_terminal_poll());
+    now_us++;
+    assert(surface_terminal_poll() == TIKU_REMOTE_REGION);
+    assert(memcmp(snapshot, tiku_remote_pixels(w), bytes));
+    assert(w->damage.h == band.h);
+    quota = 1;
+    tiku_event_t letter = {.type = TIKU_EVENT_KEY_DOWN, .key = 'a'};
+    tiku_remote_event(&listener, w->window, &letter);
+    assert(surface_terminal_poll() && !memcmp(snapshot, tiku_remote_pixels(w), bytes));
+    assert(count == 1 && accepted[0] == 'a');
+    quota = 0;
+    count = 0;
+    now_us += 499999;
+    assert(!surface_terminal_poll());
+    now_us++;
+    assert(surface_terminal_poll() && memcmp(snapshot, tiku_remote_pixels(w), bytes));
+    tiku_event_t focus = {.type = TIKU_EVENT_DEACTIVATED};
+    tiku_remote_event(&listener, w->window, &focus);
+    surface_terminal_poll();
+    now_us += 1000000;
+    assert(!surface_terminal_poll() && memcmp(snapshot, tiku_remote_pixels(w), bytes));
+    focus.type = TIKU_EVENT_ACTIVATED;
+    tiku_remote_event(&listener, w->window, &focus);
+    assert(surface_terminal_poll() && !memcmp(snapshot, tiku_remote_pixels(w), bytes));
+    output = "\x1b[?25l";
+    surface_terminal_poll();
+    now_us += 1000000;
+    assert(!surface_terminal_poll() && memcmp(snapshot, tiku_remote_pixels(w), bytes));
+    output = "\x1b[?25h";
+    assert(surface_terminal_poll() && !memcmp(snapshot, tiku_remote_pixels(w), bytes));
     int k = w->menus.menu[0].nitem - 1;
     assert(!strcmp(w->menus.menu[0].item[k].label, "Touch keyboard"));
     tiku_remote_pick(&listener, w->window, w->menus.menu[0].item[k].command);
+    tiku_surface_t *with_keys = tiku_surface_new(w->fw, w->fh, 0);
+    assert(with_keys);
+    memcpy(with_keys->px, tiku_remote_pixels(w), bytes);
+    w->overlay(with_keys, (tiku_rect_t){0, 0, w->fw, w->fh});
+    size_t above = (size_t)(w->fh - 140) * row;
+    assert(!memcmp(with_keys->px, snapshot, above));
+    assert(memcmp((char *)with_keys->px + above, (char *)snapshot + above, bytes - above));
+    assert(!memcmp(tiku_remote_pixels(w), snapshot, bytes));
+    tiku_surface_free(with_keys);
     tiku_event_t tap = {.type = TIKU_EVENT_POINTER_DOWN, .x = 1, .y = w->fh - 139};
     tiku_remote_event(&listener, w->window, &tap);
     assert(count == 0);
@@ -95,8 +194,20 @@ int main(void)
     assert(closed == 2 && !w->opened);
     busy = 1;
     assert(surface_terminal_start() && w->opened && !live);
-    surface_terminal_stop();
+    tiku_remote_shutdown(&listener);
     assert(closed == 2);
+    busy = 0;
+    program_available = 1;
+    assert(tiku_remote_listen(&listener) == 0 && attached);
+    assert(surface_terminal_start() && listener.session[1].win[0].opened);
+    surface_program_reconnect();
+    assert(tiku_remote_poll(&listener) && tiku_remote_poll(&listener));
+    assert(live && attached && listener.session[1].win[0].opened);
+    tiku_remote_shutdown(&listener);
+    assert(!live && !attached && closed == 3);
+    assert(tiku_remote_listen(&listener) == 0);
+    assert(surface_terminal_start() && tiku_remote_pixels(&listener.session[1].win[0]));
+    tiku_remote_shutdown(&listener);
     free(snapshot);
-    puts("PASS Terminal pixels, touch key, input retry, Return, interrupt, close, competing backend and owner exit");
+    puts("PASS Terminal pixels, caret timing and focus, touch key, input retry, Return, interrupt, close, competing backend and owner exit");
 }

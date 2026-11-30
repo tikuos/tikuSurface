@@ -9,8 +9,9 @@
 #include <kernel/process/tiku_process.h>
 #include <kernel/threads/tiku_thread.h>
 #include <limits.h>
-#if TIKU_P4X_PSRAM_BOOT
+#if SURFACE_TERMINAL_PRIVATE_SHELL || TIKU_P4X_PSRAM_BOOT
 #include <shell/tiku_shell.h>
+#include <services/console/tiku_console.h>
 #endif
 
 TIKU_PROCESS(terminal_process, "Terminal");
@@ -20,6 +21,9 @@ static int generation;
 void surface_terminal_exited(const struct tiku_process *owner)
 {
     if (owner == &terminal_process && capture) {
+#if SURFACE_TERMINAL_PRIVATE_SHELL
+        tiku_process_exit(&tiku_shell_process);
+#endif
         (void)surface_os_console_close(capture);
         capture = NULL;
     }
@@ -45,7 +49,12 @@ static int claim(void *storage)
         surface_terminal_exited(&terminal_process);
         return -1;
     }
-#if TIKU_P4X_PSRAM_BOOT
+#if SURFACE_TERMINAL_PRIVATE_SHELL
+    tiku_console_inject_clear();
+    tiku_shell_init();
+    if (!tiku_process_is_running(&tiku_shell_process))
+        tiku_process_start(&tiku_shell_process, NULL);
+#elif TIKU_P4X_PSRAM_BOOT
     tiku_shell_redisplay();
 #endif
     return ++generation;
@@ -70,7 +79,7 @@ static int transfer(void *arg)
     if (!capture || t->handle != generation) return -1;
     if (t->lost) return surface_os_console_read(capture, t->output, t->size, t->lost);
     int n = surface_os_console_write(capture, t->input, t->size);
-#if TIKU_P4X_PSRAM_BOOT
+#if SURFACE_TERMINAL_PRIVATE_SHELL || TIKU_P4X_PSRAM_BOOT
     if (n > 0) tiku_process_poll(&tiku_shell_process);
 #endif
     return n;

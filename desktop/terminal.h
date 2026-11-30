@@ -9,10 +9,16 @@
 
 struct tiku_remote_listener;
 struct tiku_process;
+#if SURFACE_EXTERNAL_TERMINAL
+static inline void surface_terminal_bind(struct tiku_remote_listener *listener) { (void)listener; }
+static inline int surface_terminal_poll(void) { return 0; }
+static inline void surface_terminal_stop(void) {}
+#else
 void surface_terminal_bind(struct tiku_remote_listener *listener);
 int surface_terminal_start(void);
 int surface_terminal_poll(void);
 void surface_terminal_stop(void);
+#endif
 int surface_terminal_claim(void *storage);
 int surface_terminal_read(int handle, void *bytes, size_t len, unsigned *lost);
 int surface_terminal_write(int handle, const void *bytes, size_t len);

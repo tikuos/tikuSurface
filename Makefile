@@ -23,6 +23,12 @@ test: check test-host
 test-foundation: check
 	$(FOUNDATION_MAKE) FOUNDATION_PROFILE=portable-ui BUILD=build/surface-host test test-tools check-sdk
 
+.PHONY: sdk-basic-job
+sdk-basic-job:
+	@test -n "$(SDK_INCLUDE)" || { echo "Set SDK_INCLUDE to the application SDK include directory"; exit 1; }
+	install -d "$(SDK_INCLUDE)"
+	install -m 644 product/include/tiku_app_basic.h "$(SDK_INCLUDE)/tiku_app_basic.h"
+
 sdk-host: check-foundation
 	$(FOUNDATION_MAKE) FOUNDATION_PROFILE=portable-ui BUILD=build/surface-host check-sdk
 
@@ -49,7 +55,7 @@ capture: host
 
 .PHONY: test-tikuos
 test-tikuos: sdk-host
-	$(MAKE) -f mk/tikuos-test.mk diagnostics-test desktop-requests-test
+	$(MAKE) -f mk/tikuos-test.mk diagnostics-test desktop-requests-test p4x-store-test basic-jobs-test module-lifetime-test module-file-test module-package-test module-media-test
 
 .PHONY: test-display
 test-display:
@@ -109,15 +115,35 @@ test-native-session:
 	"$(SESSION_HOST_BUILD)/tests/test_remote_close"
 	$(CC) -std=gnu11 -D_DEFAULT_SOURCE -g -fsanitize=address,undefined \
 	    $(addprefix -I$(DESKTOP_FOUNDATION)/kits/,support device storage interface translation application media) \
-	    -DTIKU_APP_EMBED=1 -DTIKU_TERM_EXTERNAL_STREAM=1 -Idesktop \
+	    -DTIKU_APP_EMBED=1 -DTIKU_TERM_EXTERNAL_STREAM=1 -DTIKU_REMOTE_PACKET_ONLY=1 -Idesktop \
+	    -I"$(DESKTOP_FOUNDATION)/packages/apps/apps/terminal" \
 	    -I"$(DESKTOP_ASSETS)/apps/shared" -I"$(DESKTOP_ASSETS)/kits/translation" tests/test_native_terminal.c \
-	    desktop/terminal.c "$(DESKTOP_FOUNDATION)/packages/apps/apps/terminal/tiku_term.c" \
+	    desktop/terminal.c desktop/local_session.c "$(DESKTOP_FOUNDATION)/kits/application/tiku_remote.c" \
+	    "$(DESKTOP_FOUNDATION)/packages/apps/apps/terminal/tiku_term.c" \
 	    -Wl,--start-group "$(SESSION_HOST_BUILD)"/lib/*.a -Wl,--end-group -lm -pthread \
-	    -o "$(SESSION_HOST_BUILD)/tests/test_native_terminal"
+	    -Wl,--wrap=tiku_remote_frame_copy -o "$(SESSION_HOST_BUILD)/tests/test_native_terminal"
 	"$(SESSION_HOST_BUILD)/tests/test_native_terminal"
+	$(CC) -std=gnu11 -g -fsanitize=address,undefined -DSURFACE_EXTERNAL_TERMINAL=1 \
+	    -Idesktop -I"$(DESKTOP_FOUNDATION)/packages/apps/apps/terminal" \
+	    tests/test_terminal_stream.c desktop/terminal.c -o "$(SESSION_HOST_BUILD)/tests/test_terminal_stream"
+	"$(SESSION_HOST_BUILD)/tests/test_terminal_stream"
+	$(CC) -std=gnu11 -g -fsanitize=address,undefined -DSURFACE_EXTERNAL_TERMINAL=1 -DSURFACE_APP_PROCESSES=1 \
+	    -Idesktop -I"$(DESKTOP_FOUNDATION)/packages/apps/apps/terminal" \
+	    tests/test_terminal_stream.c desktop/terminal.c -o "$(SESSION_HOST_BUILD)/tests/test_terminal_worker_stream"
+	"$(SESSION_HOST_BUILD)/tests/test_terminal_worker_stream"
 	$(CC) -std=gnu11 -D_DEFAULT_SOURCE -g -fsanitize=address,undefined \
 	    $(addprefix -I$(DESKTOP_FOUNDATION)/kits/,support device storage interface translation application media) \
 	    "$(DESKTOP_FOUNDATION)/tests/kits/test_remote_packets.c" \
 	    -Wl,--start-group "$(SESSION_HOST_BUILD)"/lib/*.a -Wl,--end-group -lm -pthread \
 	    -o "$(SESSION_HOST_BUILD)/tests/test_remote_packets"
 	"$(SESSION_HOST_BUILD)/tests/test_remote_packets"
+
+APP_SDK_ARCHIVE ?= build/sdk/p4x-app-sdk.zip
+.PHONY: sdk-p4x-app
+sdk-p4x-app:
+	$(PYTHON) tools/build_app_sdk.py $(if $(DESKTOP_FOUNDATION),--foundation "$(DESKTOP_FOUNDATION)") --desktop "$(DESKTOP_ASSETS)" --cross "$(CROSS_COMPILE)" \
+	    --archive "$(APP_SDK_ARCHIVE)"
+
+.PHONY: test-p4x-app-sdk
+test-p4x-app-sdk: sdk-p4x-app
+	$(PYTHON) tests/p4x/check_app_sdk.py "$(APP_SDK_ARCHIVE)" --cross "$(CROSS_COMPILE)"
