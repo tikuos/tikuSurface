@@ -588,3 +588,15 @@ $(BUILD)/test-bluetooth-settings: tests/test_bluetooth_preferences.c desktop/blu
 bluetooth-settings-test: $(BUILD)/test-bluetooth-settings
 	$(BUILD)/test-bluetooth-settings
 test: bluetooth-settings-test
+
+$(BUILD)/test-task-manager-packages: private TASK_MANAGER_CFLAGS := -DSURFACE_APP_PROCESSES=1
+$(BUILD)/test-task-manager $(BUILD)/test-task-manager-packages: tests/test_task_manager.c desktop/task_manager.c desktop/task_manager.h desktop/task_snapshot.h $(LIBS) | $(BUILD)
+	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) $(CFLAGS) $(TASK_MANAGER_CFLAGS) -std=gnu11 -Wall -Wextra -Werror \
+	    -Idesktop -Ifoundation/kits/application -Ifoundation/packages/shell/system/desktop $(addprefix -Ifoundation/kits/,interface support storage) \
+	    -ffunction-sections -fdata-sections $(filter %.c,$^) $(SDK_LIBRARIES) \
+	    -Wl,--gc-sections,--wrap=tiku_text_line_draw -lm -o $@
+.PHONY: task-manager-test
+task-manager-test: $(BUILD)/test-task-manager $(BUILD)/test-task-manager-packages
+	$(BUILD)/test-task-manager
+	$(BUILD)/test-task-manager-packages
+test: task-manager-test
