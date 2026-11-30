@@ -8,6 +8,7 @@
 #include "bridge_os.h"
 #include "tiku_posix.h"
 #include <fcntl.h>
+#include <locale.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -142,4 +143,19 @@ int tiku_sys_memory_map(char *out, size_t max)
     }
     if (node_text("/sys/mem/nvm_map", text, sizeof text) > 0) tagged(out, max, &at, "nvm", text);
     return (int)at;
+}
+
+void *tiku_sys_locale_utf8(void)
+{
+    return newlocale(LC_CTYPE_MASK | LC_COLLATE_MASK, "C.UTF-8", (locale_t)0);
+}
+
+void *tiku_sys_locale_use(void *locale)
+{
+    return uselocale((locale_t)locale);
+}
+
+void tiku_sys_locale_free(void *locale)
+{
+    if (locale) freelocale((locale_t)locale);
 }
