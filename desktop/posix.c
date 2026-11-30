@@ -1241,7 +1241,7 @@ static void seed(const char *path, const char *text, mode_t mode)
  * heap hook and no allocator lock. */
 
 extern char **environ;
-static char *desktop_environment[] = { "HOME=/home", "USER=tiku", "LANG=en_US.UTF-8", NULL };
+static char *desktop_environment[] = { "HOME=/home", "XDG_DOCUMENTS_DIR=/home/Documents", "USER=tiku", "LANG=en_US.UTF-8", NULL };
 
 /** @brief Build the file tree and the environment the desktop starts in. */
 static int mkdir_locked(const char *path, mode_t mode);
@@ -1265,6 +1265,27 @@ static int surface_desktop_files_locked(void)
             node_new(home, ".config", S_IFDIR | 0755) == NULL ||
             node_new(home, ".local", S_IFDIR | 0755) == NULL)
             return -1;
+static rnode_t *document_dir;
+
+/** Translate a regular file directly beneath the onboard Documents directory. */
+static int document_key(const char *path, char key[PATH_MAX])
+{
+    if (!document_dir || !path || !*path) return 0;
+    const char *slash = strrchr(path, '/');
+    const char *name = slash ? slash + 1 : path;
+    if (!*name || !strcmp(name, ".") || !strcmp(name, "..")) return 0;
+    size_t len = slash ? (size_t)(slash - path) : 0;
+    if (len >= PATH_MAX) return 0;
+    char parent[PATH_MAX];
+    if (slash) {
+        memcpy(parent, path, len);
+        parent[len] = 0;
+    }
+    if (lookup(slash ? (len ? parent : "/") : cwd) != document_dir) return 0;
+    snprintf(key, PATH_MAX, "/data/doc/%s", name);
+    return 1;
+}
+
         seed("/proc/self/mounts",
              "tikufs / ramfs rw 0 0\ncard /Card mfs rw 0 0\n", 0644);
     } else {
@@ -1293,9 +1314,13 @@ static int surface_desktop_files_locked(void)
         /* No card: Desktop and Documents say so and take nothing new. */
         rnode_t *n;
 
-        seed("/home/Documents/Welcome.txt", "TikuSurface runs TikuDesktop's shell on TikuOS.\n", 0644);
+        if (surface_os_documents_ready()) {
+            if (make_dirs("/home/Documents") != 0) return -1;
+            document_dir = lookup("/home/Documents");
+        }
+        else seed("/home/Documents/Welcome.txt", "TikuSurface runs TikuDesktop's shell on TikuOS.\n", 0644);
         seed("/home/Desktop/" SURFACE_HOME_NOTE, SURFACE_HOME_NOTE_TEXT, 0444);
-        seed("/home/Documents/" SURFACE_HOME_NOTE, SURFACE_HOME_NOTE_TEXT, 0444);
+        if (!document_dir) seed("/home/Documents/" SURFACE_HOME_NOTE, SURFACE_HOME_NOTE_TEXT, 0444);
         if ((n = lookup("/home/Desktop")) != NULL) n->frozen = 1;
         if ((n = lookup("/home/Documents")) != NULL) n->frozen = 1;
     }
@@ -1350,6 +1375,7 @@ static int fd_idle(fd_t *f, unsigned gen)
 typedef struct {
     const char *path, *key, *seed;
     rnode_t *copy;    /* the published content; NULL until loaded */
+#endif
 } stored_t;
 static stored_t stored[] = {
     { "/home/.config/TrackerSettings", "/data/ts/settings", "GenerateImageThumbnails off\n", NULL },
@@ -1894,6 +1920,12 @@ again:
             if (n != NULL && parent->card != NULL) {
                 /* A new card file is published at its close, empty or not. */
                 if (card_mark(n, card_name, strlen(card_name)) != 0) {
+    char document[PATH_MAX];
+    if (document_key(path, document)) {
+        fd = open_kernel_file(free_descriptor(), document, flags);
+        if (fd >= 0) fds[fd].stored = -1;
+        return fd;
+    }
                     removed(n);
                     node_detach(n);
                     node_free(n);
@@ -2361,6 +2393,7 @@ int _isatty(int fd) { return fd >= 0 && fd < FIRST_FD; }
  *         O_APPEND and O_NONBLOCK; read and write for the three standard
  *         streams.  F_SETFL: 0, with O_APPEND and O_NONBLOCK taken from the
  *         argument.  F_GETFD and F_SETFD: 0; there is no exec to close a
+    if (document_key(path, kernel)) return stored_stat(tiku_posix_stat(kernel, st), st);
  *         descriptor on.  Any other command: -1 with EINVAL.
  */
 static int _fcntl_locked(int fd, int cmd, int arg)
@@ -2894,6 +2927,10 @@ static int _link_locked(const char *old, const char *new)
     (void)old; (void)new;
     errno = EPERM;
     return -1;
+    if (document_key(path, key)) {
+        WITHOUT_LAYER(r, tiku_posix_unlink(key));
+        return r;
+    }
 }
 
 static int is_ancestor(const rnode_t *a, const rnode_t *n)
@@ -2938,6 +2975,12 @@ static int _rename_locked(const char *old, const char *new)
     if (S_ISDIR(from->mode) && is_ancestor(from, parent)) {
         errno = EINVAL;
         return -1;
+    }
+    int da = document_key(old, ka), db = document_key(new, kb);
+    if (da || db) {
+        if (!da || !db) { errno = EXDEV; return -1; }
+        WITHOUT_LAYER(r, tiku_posix_rename(ka, kb));
+        return r;
     }
     if (to == from) return 0;
     if (from->frozen || parent->frozen || (from->parent != NULL && from->parent->frozen)) {
@@ -3046,7 +3089,7 @@ static int access_locked(const char *path, int mode)
     struct stat st;
     rnode_t *n;
 
-    if (stored_path(path, kernel, sizeof kernel, NULL) >= 0) {
+    if (document_key(path, kernel) || stored_path(path, kernel, sizeof kernel, NULL) >= 0) {
         if (_stat_locked(path, &st) != 0) return -1;
         if (mode & X_OK) {
             errno = EACCES;
@@ -3094,8 +3137,9 @@ static char *realpath_locked(const char *path, char *resolved)
     char key[PATH_MAX], full[PATH_MAX];
     struct stat st;
 
-    if (stored_path(path, key, sizeof key, NULL) >= 0) {
-        const char *at = under(path, "/home", full);
+    int document = document_key(path, key);
+    if (document || stored_path(path, key, sizeof key, NULL) >= 0) {
+        const char *at = document ? key + sizeof "/data/doc/" - 1u : under(path, "/home", full);
         char *out = resolved;
 
         if (_stat_locked(path, &st) != 0) return NULL;
@@ -3103,7 +3147,7 @@ static char *realpath_locked(const char *path, char *resolved)
             errno = ENOMEM;
             return NULL;
         }
-        snprintf(out, PATH_MAX, "%s", at);
+        snprintf(out, PATH_MAX, "%s%s", document ? "/home/Documents/" : "", at);
         return out;
     }
     rnode_t *n = lookup(path), *chain[64];
@@ -3161,7 +3205,7 @@ static int chmod_locked(const char *path, mode_t mode)
     char key[PATH_MAX];
     struct stat st;
 
-    if (stored_path(path, key, sizeof key, NULL) >= 0)
+    if (document_key(path, key) || stored_path(path, key, sizeof key, NULL) >= 0)
         return _stat_locked(path, &st) != 0 ? -1 : stored_mode(mode);
     rnode_t *n = lookup(path);
 
@@ -3444,6 +3488,8 @@ static DIR *opendir_locked(const char *path)
     d = calloc(1, sizeof *d);
     if (d == NULL) {
         errno = ENOMEM;
+    surface_document_name_t *documents;
+    size_t count, index;
         return NULL;
     }
     d->dir = n;
@@ -3456,7 +3502,7 @@ static DIR *opendir_locked(const char *path)
 
 static struct dirent *readdir_locked(DIR *dp)
 {
-    rdir_t *d = (rdir_t *)dp;
+    rdir_t *d = dir_of(dp);
 
     if (d == NULL) {
         errno = EBADF;
@@ -3479,7 +3525,7 @@ static struct dirent *readdir_locked(DIR *dp)
 
 static void rewinddir_locked(DIR *dp)
 {
-    rdir_t *d = (rdir_t *)dp;
+    rdir_t *d = dir_of(dp);
 
     if (d == NULL) return;
     d->at = d->dir->child;
@@ -3488,7 +3534,7 @@ static void rewinddir_locked(DIR *dp)
 
 static int closedir_locked(DIR *dp)
 {
-    rdir_t *d = (rdir_t *)dp, **p;
+    rdir_t *d = dir_of(dp), **p;
 
     if (d == NULL) {
         errno = EBADF;
@@ -3529,6 +3575,17 @@ int nanosleep(const struct timespec *request, struct timespec *remain)
 }
 
 long sysconf(int name)
+    if (d->dir == document_dir) {
+        if (d->index == d->count) return NULL;
+        const char *name = d->documents[d->index++];
+        char key[sizeof *d->documents + 10];
+        snprintf(key, sizeof key, "/data/doc/%s", name);
+        struct stat st;
+        d->entry.d_ino = tiku_posix_stat(key, &st) == 0 ? st.st_ino : 0;
+        d->entry.d_type = DT_REG;
+        snprintf(d->entry.d_name, sizeof d->entry.d_name, "%s", name);
+        return &d->entry;
+    }
 {
     switch (name) {
     case _SC_PAGESIZE: return 4096;
@@ -3544,6 +3601,7 @@ int getloadavg(double loadavg[], int count) { (void)loadavg; (void)count; return
 
 int execlp(const char *file, const char *arg, ...) { (void)file; (void)arg; errno = ENOSYS; return -1; }
 int execvp(const char *file, char *const argv[]) { (void)file; (void)argv; errno = ENOSYS; return -1; }
+    d->index = 0;
 pid_t waitpid(pid_t pid, int *status, int options) { (void)pid; (void)status; (void)options; errno = ECHILD; return -1; }
 
 void _exit(int code)
@@ -3563,6 +3621,7 @@ void _exit(int code)
 
 int _open(const char *path, int flags, int mode)
 {
+    free(d->documents);
     int r;
 
     enter();

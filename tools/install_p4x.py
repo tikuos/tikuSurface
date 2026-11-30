@@ -19,6 +19,7 @@ import esp32p4_ram as ram
 
 BOOT = 0x2000
 ASSETS = 0x50000
+PACKAGES = 0x280000
 CAPACITY = 16 * 1024**2
 
 
@@ -27,7 +28,7 @@ def image_pair(build):
     assets = (build / "assets.bin").read_bytes()
     image = ram.validate_image(boot, revision=302)
     ram.validate_elf((build / "worker.elf").read_bytes(), image)
-    if not 0 < len(assets) <= 4 * 1024**2 or len(assets) % 4 or BOOT + len(boot) > ASSETS:
+    if not 0 < len(assets) <= PACKAGES - ASSETS or len(assets) % 4 or BOOT + len(boot) > ASSETS:
         raise ValueError("image exceeds the P4X boot or desktop region")
     payloads = [part for _, part in image["segments"]]
     for marker in (b"TikuSurface flash frames=", hashlib.sha256(assets).digest()):
