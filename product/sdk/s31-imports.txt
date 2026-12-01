@@ -45,6 +45,7 @@ function tiku_alert_draw
 function tiku_alert_open
 function tiku_alert_reset
 function tiku_alert_size
+function tiku_app_text_focus
 function tiku_atomic_file
 function tiku_clip_reset
 function tiku_clip_set

@@ -118,11 +118,18 @@ test-native-session:
 	    -DTIKU_APP_EMBED=1 -DTIKU_TERM_EXTERNAL_STREAM=1 -DTIKU_REMOTE_PACKET_ONLY=1 -Idesktop \
 	    -I"$(DESKTOP_FOUNDATION)/packages/apps/apps/terminal" \
 	    -I"$(DESKTOP_ASSETS)/apps/shared" -I"$(DESKTOP_ASSETS)/kits/translation" tests/test_native_terminal.c \
-	    desktop/terminal.c desktop/local_session.c "$(DESKTOP_FOUNDATION)/kits/application/tiku_remote.c" \
+	    desktop/terminal.c desktop/touch_keyboard.c desktop/local_session.c "$(DESKTOP_FOUNDATION)/kits/application/tiku_remote.c" \
 	    "$(DESKTOP_FOUNDATION)/packages/apps/apps/terminal/tiku_term.c" \
 	    -Wl,--start-group "$(SESSION_HOST_BUILD)"/lib/*.a -Wl,--end-group -lm -pthread \
 	    -Wl,--wrap=tiku_remote_frame_copy -o "$(SESSION_HOST_BUILD)/tests/test_native_terminal"
 	"$(SESSION_HOST_BUILD)/tests/test_native_terminal"
+	$(CC) -std=gnu11 -g -fsanitize=address,undefined \
+	    $(addprefix -I$(DESKTOP_FOUNDATION)/kits/,support storage interface application) -Idesktop \
+	    '-DSURFACE_KEYBOARD_PREFERENCE="hidden"' '-DSURFACE_KEYBOARD_BOND="paired"' \
+	    tests/test_touch_keyboard.c desktop/touch_keyboard.c \
+	    -Wl,--start-group "$(SESSION_HOST_BUILD)"/lib/*.a -Wl,--end-group -lm -pthread \
+	    -o "$(SESSION_HOST_BUILD)/tests/test_touch_keyboard"
+	"$(SESSION_HOST_BUILD)/tests/test_touch_keyboard"
 	$(CC) -std=gnu11 -g -fsanitize=address,undefined -DSURFACE_EXTERNAL_TERMINAL=1 \
 	    -Idesktop -I"$(DESKTOP_FOUNDATION)/packages/apps/apps/terminal" \
 	    tests/test_terminal_stream.c desktop/terminal.c -o "$(SESSION_HOST_BUILD)/tests/test_terminal_stream"

@@ -9,7 +9,6 @@
 #include "../platform/tikuos/runtime.h"
 #include "tiku_app.h"
 #include "tiku_ui.h"
-#include "tiku_term_touch.h"
 #include "tiku_remote.h"
 #endif
 #include "../platform/tikuos/console_io.h"
@@ -35,7 +34,7 @@ static size_t queued;
 static int refused;
 static unsigned lost_output;
 #if !SURFACE_EXTERNAL_TERMINAL
-static int width, height, keyboard, shift, symbols;
+static int width, height;
 
 int tiku_term_stream_open(void)
 {
@@ -236,34 +235,6 @@ static uint32_t open_window(void *ctx, const char *title, int w, int h)
     return tiku_remote_receive(session, (unsigned char *)&packet, sizeof packet) == 1 ? 1 : 0;
 }
 
-static tiku_rect_t key_rect(int key)
-{
-    int row, col, columns;
-    term_key_cell(key, &row, &col, &columns);
-    int left = col * width / columns;
-    return (tiku_rect_t){left, height - (KEY_ROWS - row) * KEY_HEIGHT,
-                         (col + 1) * width / columns - left, KEY_HEIGHT};
-}
-
-static void paint_keyboard(tiku_surface_t *surface, tiku_rect_t content)
-{
-    static const char *const labels[] = {"Shift", "Symbols", "Space", "Erase", "Enter", "^C", "Hide"};
-    if (!keyboard) return;
-    for (int i = 0; i < CHARACTER_KEYS + EXTRA_KEYS; i++) {
-        char label[2] = {0};
-        const char *text;
-        if (i < CHARACTER_KEYS) {
-            label[0] = surface_touch_key(i, symbols, shift);
-            text = label;
-        } else text = labels[i - CHARACTER_KEYS];
-        tiku_rect_t key = key_rect(i);
-        key.x += content.x;
-        key.y += content.y;
-        tiku_ui_button(surface, key, text,
-                       ((i == 40 && shift) || (i == 41 && symbols)) ? TIKU_S_PRESSED : 0);
-    }
-}
-
 static void damage_rows(tiku_remote_window_t *window, int top, int end)
 {
     if (top < 0) top = 0;
@@ -284,7 +255,8 @@ static int frame(void *ctx, uint32_t id, const uint32_t *px, int w, int h)
         damage_rows(window, top, end);
         return 0;
     }
-    if (!tiku_remote_frame_borrow(session, id, w, h, px, paint_keyboard)) return -1;
+    if (!tiku_remote_frame_borrow(session, id, w, h, px, NULL)) return -1;
+    window->text_input = 1;
     width = w;
     height = h;
     window->damage = (tiku_rect_t){0, 0, w, h};
@@ -306,36 +278,7 @@ static int menus(void *ctx, uint32_t id, const tiku_menuset_t *set)
         tiku_menuset_t set;
     } packet = {TIKU_RMSG_MENUS, 4 + sizeof *set, id, *set};
     (void)ctx;
-    term_keys_menu(&packet.set);
     return tiku_remote_receive(session, (unsigned char *)&packet, sizeof packet) == 1;
-}
-
-static int touch_key(const tiku_event_t *event)
-{
-    if (!keyboard || event->type != TIKU_EVENT_POINTER_DOWN) return 0;
-    for (int i = 0; i < CHARACTER_KEYS + EXTRA_KEYS; i++) {
-        tiku_rect_t r = key_rect(i);
-        if (event->x < r.x || event->x >= r.x + r.w ||
-            event->y < r.y || event->y >= r.y + r.h) continue;
-        tiku_event_t key = {.type = TIKU_EVENT_KEY_DOWN};
-        switch (i) {
-        case 40: shift = !shift; break;
-        case 41: symbols = !symbols; break;
-        case 42: key.key = ' '; break;
-        case 43: key.key = TIKU_KEY_BACKSPACE; break;
-        case 44: key.key = TIKU_KEY_RETURN; break;
-        case 45: key.key = 'c'; key.modifiers = TIKU_MOD_CMD; break;
-        case 46: keyboard = 0; break;
-        default:
-            key.key = (unsigned char)surface_touch_key(i, symbols, shift);
-            key.text[0] = (char)key.key;
-            break;
-        }
-        if (key.key) tiku_term_app.event(app, &key);
-        if (!key.key) damage_rows(&session->win[0], height - KEY_ROWS * KEY_HEIGHT, height);
-        return 1;
-    }
-    return 0;
 }
 
 static int dispatch(void *ctx, uint32_t type, const void *bytes, uint32_t length)
@@ -349,14 +292,11 @@ static int dispatch(void *ctx, uint32_t type, const void *bytes, uint32_t length
     if (type == TIKU_RMSG_EVENT && length == 4 + sizeof(tiku_event_t)) {
         tiku_event_t e;
         memcpy(&e, payload, sizeof e);
-        if (!touch_key(&e)) closing = tiku_term_app.event(app, &e);
+        closing = tiku_term_app.event(app, &e);
     } else if (type == TIKU_RMSG_PICK && length == 8) {
         int32_t command;
         memcpy(&command, payload, 4);
-        if (command == KEYBOARD_COMMAND) {
-            keyboard = !keyboard;
-            damage_rows(&session->win[0], height - KEY_ROWS * KEY_HEIGHT, height);
-        } else closing = tiku_term_app.pick(app, id, command);
+        closing = tiku_term_app.pick(app, id, command);
     } else if (type == TIKU_RMSG_CLOSED && length == 4) {
         closing = 1;
     } else return 0;
@@ -395,7 +335,7 @@ void surface_terminal_stop(void)
     if (app) tiku_term_app.stop(app);
     app = NULL;
     session = NULL;
-    closing = keyboard = shift = symbols = 0;
+    closing = 0;
     width = height = 0;
     changed = 1;
 }

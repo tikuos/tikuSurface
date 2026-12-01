@@ -20,6 +20,9 @@
  *  16 px face, a count line and scroll bar that follow it, and a magnified
  *  view for presses on small controls. */
 #define TIKU_SHELL_TOUCH SURFACE_TOUCH_MODE
+#ifdef TIKU_SURFACE_TIKUOS
+#define TIKU_SHELL_TOUCH_KEYBOARD 1
+#endif
 /** @brief The Deskbar clock shows the kernel wall clock's standing: unset,
  *  or carried over a restart and not current. */
 #define TIKU_SHELL_CLOCK_STATE 1

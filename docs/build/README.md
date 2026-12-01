@@ -184,3 +184,12 @@ manifest requests 3,276,800 bytes for the VT100 grid, scrollback and an
 application canvas sized for the 1024 × 600 panel. Each resize reuses the
 canvas. The desktop retains the published frame in its own heap.
 The standard firmware profile keeps the built-in Terminal.
+
+Applications call `tiku_app_text_focus(services, window, 1)` when the focused
+control accepts text and pass `0` when focus leaves that control. The shell
+remembers the state per window. It shows the touch keyboard at the bottom
+while that window has focus and no Bluetooth keyboard is paired. Hide
+suppresses automatic display across applications and restarts. The keyboard
+icon in the bottom-right corner reopens the panel. Tracker supplies the same
+focus information for its own fields, including file renames and the name in
+the Save panel.

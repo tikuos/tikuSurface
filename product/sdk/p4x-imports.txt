@@ -48,6 +48,7 @@ function tiku_alert_reset
 function tiku_alert_size
 function tiku_app_basic_v1
 function tiku_app_cursor_set
+function tiku_app_text_focus
 function tiku_atomic_file
 function tiku_caret_blink_reset
 function tiku_caret_blink_tick

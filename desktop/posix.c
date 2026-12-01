@@ -1410,6 +1410,7 @@ static stored_t stored[] = {
     { "/home/.config/TrackerSettings", "/data/ts/settings", "GenerateImageThumbnails off\n", NULL },
     { "/home/.config/tracker/types", "/data/ts/types", NULL, NULL },
     { "/home/.local/share/tracker/devices/local.state", "/data/ts/session", NULL, NULL },
+    { "/home/.config/TouchKeyboard", "/data/ts/touch-keys", NULL, NULL },
 };
 #define STORED (sizeof stored / sizeof stored[0])
 static rnode_t kernel_file;  /* descriptor marker; TikuOS supplies its stat */
@@ -1926,7 +1927,8 @@ static int _open_locked(const char *path, int flags, int mode)
         if (fd >= 0) fds[fd].stored = -1;
         return fd;
     }
-    if (entropy_path(path)) return open_kernel_file(free_descriptor(), path, flags);
+    if (entropy_path(path) || (path && !strcmp(path, "/sys/keyboard-paired")))
+        return open_kernel_file(free_descriptor(), path, flags);
     {
         char key[PATH_MAX];
         int main = 0, i = stored_path(path, key, sizeof key, &main);

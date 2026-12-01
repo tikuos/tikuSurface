@@ -8,6 +8,7 @@
 #include "bridge_os.h"
 #include "tiku_remote.h"
 #include "tiku_event.h"
+#include "touch_keyboard.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -98,7 +99,7 @@ int main(void)
     tiku_remote_window_t *w = &listener.session[0].win[0];
     assert(w->opened && tiku_remote_pixels(w) && w->has_menus && !strcmp(w->title, "Terminal"));
     w->window = (void *)&tag;
-    assert(w->wants_size && !w->frame && w->overlay);
+    assert(w->wants_size && !w->frame && !w->overlay && w->text_input);
     int initial_w = w->fw, initial_h = w->fh;
     tiku_event_t resize = {.type = TIKU_EVENT_RESIZE, .width = 997, .height = 537};
     tiku_remote_event(&listener, w->window, &resize);
@@ -160,19 +161,19 @@ int main(void)
     assert(!surface_terminal_poll() && memcmp(snapshot, tiku_remote_pixels(w), bytes));
     output = "\x1b[?25h";
     assert(surface_terminal_poll() && !memcmp(snapshot, tiku_remote_pixels(w), bytes));
-    int k = w->menus.menu[0].nitem - 1;
-    assert(!strcmp(w->menus.menu[0].item[k].label, "Touch keyboard"));
-    tiku_remote_pick(&listener, w->window, w->menus.menu[0].item[k].command);
+    assert(surface_keyboard_focus(w->text_input, w->fw, w->fh, now_us).h > 0);
     tiku_surface_t *with_keys = tiku_surface_new(w->fw, w->fh, 0);
     assert(with_keys);
     memcpy(with_keys->px, tiku_remote_pixels(w), bytes);
-    w->overlay(with_keys, (tiku_rect_t){0, 0, w->fw, w->fh});
-    size_t above = (size_t)(w->fh - 140) * row;
+    surface_keyboard_paint(with_keys);
+    size_t above = (size_t)(w->fh - surface_keyboard_height()) * row;
     assert(!memcmp(with_keys->px, snapshot, above));
     assert(memcmp((char *)with_keys->px + above, (char *)snapshot + above, bytes - above));
     assert(!memcmp(tiku_remote_pixels(w), snapshot, bytes));
     tiku_surface_free(with_keys);
-    tiku_event_t tap = {.type = TIKU_EVENT_POINTER_DOWN, .x = 1, .y = w->fh - 139};
+    tiku_event_t tap = {.type = TIKU_EVENT_POINTER_DOWN, .x = 6 * w->fw / 58,
+                        .y = w->fh - surface_keyboard_height() + 4};
+    assert(!surface_keyboard_event(&tap, w->fw, w->fh) && tap.key == '1');
     tiku_remote_event(&listener, w->window, &tap);
     assert(count == 0);
     quota = 1;
