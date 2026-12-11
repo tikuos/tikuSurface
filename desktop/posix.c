@@ -1242,6 +1242,9 @@ static void seed(const char *path, const char *text, mode_t mode)
 
 extern char **environ;
 static char *desktop_environment[] = { "HOME=/home", "USER=tiku", "LANG=en_US.UTF-8", NULL };
+static const char tracker_settings_path[] = "/home/.config/TrackerSettings";
+static const char tracker_settings_defaults[] = "GenerateImageThumbnails off\n";
+static int tracker_settings_in_ram;
 
 /** @brief Build the file tree and the environment the desktop starts in. */
 static int mkdir_locked(const char *path, mode_t mode);
@@ -1279,9 +1282,14 @@ static int surface_desktop_files_locked(void)
     (void)make_dirs("/system/apps");
     (void)make_dirs("/tmp");
     seed("/proc/partitions", "major minor  #blocks  name\n", 0644);
-    /* /home/.config/TrackerSettings is in the store; its default, with
-     * thumbnails off (no image codec is measured on the panel), is seeded
-     * there at its first read (stored_copy()). */
+#if defined(TIKU_BOARD_EK_RA8P1)
+    struct stat store;
+
+    tracker_settings_in_ram = tiku_posix_stat("/data", &store) < 0 && errno == ENOENT;
+    if (tracker_settings_in_ram) {
+        seed(tracker_settings_path, tracker_settings_defaults, 0644);
+    }
+#endif
     if (surface_desktop_bridge.card_mounted) {
         /* Desktop and Documents are made on the card the first time. */
         if (card_ready(home) == 0) {
@@ -1352,7 +1360,7 @@ typedef struct {
     rnode_t *copy;    /* the published content; NULL until loaded */
 } stored_t;
 static stored_t stored[] = {
-    { "/home/.config/TrackerSettings", "/data/ts/settings", "GenerateImageThumbnails off\n", NULL },
+    { tracker_settings_path, "/data/ts/settings", tracker_settings_defaults, NULL },
     { "/home/.config/tracker/types", "/data/ts/types", NULL, NULL },
     { "/home/.local/share/tracker/devices/local.state", "/data/ts/session", NULL, NULL },
 };
@@ -1379,6 +1387,7 @@ static int stored_path(const char *path, char *key, size_t max, int *main)
 
     if (p == NULL) return -1;
     for (unsigned i = 0; i < STORED; i++) {
+        if (tracker_settings_in_ram && stored[i].path == tracker_settings_path) continue;
         size_t n = strlen(stored[i].path);
         const char *end = p + n;
 
@@ -1508,6 +1517,7 @@ static int stored_parent(const rnode_t *dir)
     char parent[PATH_MAX];
 
     for (unsigned i = 0; i < STORED; i++) {
+        if (tracker_settings_in_ram && stored[i].path == tracker_settings_path) continue;
         size_t n = (size_t)(strrchr(stored[i].path, '/') - stored[i].path);
         memcpy(parent, stored[i].path, n);
         parent[n] = '\0';

@@ -130,3 +130,39 @@ refusal above them; a size-only link does not establish successful startup.
 Runtime `peak_bytes` includes its own state, alignment and allocation gaps.
 `live_bytes` counts currently allocated payloads. Admission uses the peak extent
 against the complete PSRAM reservation.
+
+## EK-RA8P1 native desktop
+
+This profile runs the Stomme desktop used by TikuDesktop, including its Deskbar,
+Tracker, Terminal and built-in applications. Connect the development computer
+to J10 (DEBUG1) and the 1024 × 600 touch panel to J1. J10 supplies the on-board
+J-Link and the 115200 baud console.
+
+This profile selects a 1 GHz boot rate for the Cortex-M85 and caps the
+LCD pixel clock at 35 MHz. The system tick uses a fixed oscillator reference
+measured against the board crystal at boot.
+
+Use the TikuSurface and TikuOS checkouts with RA8P1 support. Initialize
+TikuSurface's `foundation` submodule at its pinned revision. Supply a
+TikuDesktop checkout with its `assets/` and `kits/translation/` directories.
+With Arm GNU Toolchain and J-Link installed, run from the TikuOS directory:
+
+```sh
+make MCU=ra8p1 TIKU_APPLICATION_MANIFEST=tikuSurface/product/ra8p1-native.mk \
+    DESKTOP_ASSETS=/path/to/TikuDesktop BUILD_DIR=build/ra8p1-native \
+    TARGET=build/ra8p1-native/native.elf
+```
+
+Add `flash` to the command to program the ELF. On a multi-probe setup, set
+`JLINK_SN` to the board's J-Link serial. The ELF puts the kernel in code MRAM
+and stores the desktop code and assets in the upper 4 MiB of external NOR at
+`0x93C00000`. At boot TikuOS copies them to SDRAM, which also holds the
+desktop's statics, heap, stacks and two RGB565 buffers. The profile expects
+its NOR region to be reserved for the desktop.
+
+Run `cat /surface/display`, `cat /surface/touch` and `cat /surface/timing` in
+the board console to observe it. Tracker exposes the local session and the
+board's VFS. Desktop settings and touch calibration use the board's `/data`
+store when it is mounted. When `/data` is unavailable at desktop startup,
+appearance preferences apply for the current session. The profile uses a
+touch panel and provides no SD media or camera binding.

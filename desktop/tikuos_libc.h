@@ -13,6 +13,12 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <time.h>
+#if defined(TIKU_BOARD_EK_RA8P1)
+#include <signal.h>
+#ifndef PATH_MAX
+#define PATH_MAX 1024
+#endif
+#endif
 
 struct stat;
 int lstat(const char *path, struct stat *st);

@@ -83,6 +83,9 @@ surface_desktop_bridge_t surface_desktop_bridge;
 
 /* Whether the PSRAM statics section has been cleared.  It lives in SRAM
  * small data, which the C start-up clears; the section itself is not. */
+#if defined(TIKU_BOARD_EK_RA8P1)
+__attribute__((section(".data.surface_statics")))
+#endif
 static uint8_t statics_cleared;
 
 /** @brief Clear the desktop's PSRAM statics once, before any of them is read. */

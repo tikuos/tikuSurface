@@ -65,6 +65,14 @@ test-flash:
 test-input: sdk-host
 	$(MAKE) -f mk/tikuos-test.mk input-test
 
+.PHONY: test-ra8p1-input
+test-ra8p1-input:
+	@mkdir -p build/ra8p1-test
+	$(CC) -std=c11 -Wall -Wextra -Werror -DTIKU_BOARD_EK_RA8P1=1 \
+	    -I"$(TIKUOS_ROOT)" tests/tikuos/test_ra8p1_input.c platform/tikuos/input.c \
+	    "$(TIKUOS_ROOT)/interfaces/input/tiku_touch_ft5316.c" -o build/ra8p1-test/input
+	build/ra8p1-test/input
+
 .PHONY: test-media
 test-media: sdk-host
 	$(MAKE) -f mk/tikuos-test.mk media-test

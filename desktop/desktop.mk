@@ -10,7 +10,7 @@ DESKTOP_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))..)
 DESKTOP_FOUNDATION ?= $(DESKTOP_ROOT)/foundation
 DESKTOP_ASSETS ?=
 DESKTOP_BOARD ?= $(if $(BOARD),$(BOARD),esp32s31_korvo1)
-DESKTOP_BUILD ?= build/desktop-$(if $(filter esp32_p4x_function_ev_board,$(DESKTOP_BOARD)),p4x,s31)
+DESKTOP_BUILD ?= build/desktop-$(if $(filter ek_ra8p1,$(DESKTOP_BOARD)),ra8p1,$(if $(filter esp32_p4x_function_ev_board,$(DESKTOP_BOARD)),p4x,s31))
 DESKTOP_CC ?= $(CROSS_COMPILE)gcc
 DESKTOP_AR ?= $(CROSS_COMPILE)ar
 ifeq ($(DESKTOP_ASSETS),)
@@ -37,6 +37,10 @@ DESKTOP_INCLUDES := $(addprefix -I$(F)/kits/,support device storage interface tr
 ifeq ($(DESKTOP_BOARD),esp32_p4x_function_ev_board)
 DESKTOP_BOARD_FLAGS := -DTIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD=1
 SURFACE_PPA_PAINT ?= $(if $(filter 0,$(SURFACE_PPA)),0,1)
+endif
+ifeq ($(DESKTOP_BOARD),ek_ra8p1)
+DESKTOP_BOARD_FLAGS := -DTIKU_BOARD_EK_RA8P1=1 -D_POSIX_MONOTONIC_CLOCK=200809L \
+    -D_POSIX_THREADS=200809L -D_UNIX98_THREAD_MUTEX_ATTRIBUTES=1 -I$(DESKTOP_ROOT)/desktop/compat/arm
 endif
 DESKTOP_ARCH ?= -march=rv32imafc_zicsr_zifencei -mabi=ilp32f
 # Bounds the shared shell sizes for a desktop computer, set for the panel's

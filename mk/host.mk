@@ -287,6 +287,7 @@ test: $(BUILD)/test-settings $(BUILD)/test-touch $(BUILD)/test-gesture $(BUILD)/
 	$(BUILD)/test-touch
 	$(BUILD)/test-gesture
 	$(BUILD)/test-posix-layer
+	$(BUILD)/test-posix-layer --store-held
 	$(BUILD)/test-board
 	$(BUILD)/test-sys
 	$(BUILD)/test-camera
@@ -326,7 +327,7 @@ POSIX_LAYER_BASE := $(MEDIA_INCLUDES) -std=gnu11 -Wall -Wextra -Werror -Wno-form
 POSIX_LAYER_FLAGS := $(POSIX_LAYER_BASE) -fsanitize=address,undefined
 $(BUILD)/test-posix-layer: tests/test_posix_layer.c desktop/posix.c $(MEDIA_CLIENT) $(MEDIA_HEADERS) desktop/bridge.h desktop/bridge_os.h \
     $(wildcard tests/posix_host/*.h) mk/host.mk | $(BUILD)
-	$(CC) $(POSIX_LAYER_FLAGS) tests/test_posix_layer.c desktop/posix.c $(MEDIA_CLIENT) -o $@
+	$(CC) $(POSIX_LAYER_FLAGS) -DTIKU_BOARD_EK_RA8P1=1 tests/test_posix_layer.c desktop/posix.c $(MEDIA_CLIENT) -o $@
 # The board's namespace as a Tracker device over a fake kernel namespace;
 # Stomme's model header comes from the pinned foundation.
 $(BUILD)/test-board: tests/test_board.c desktop/board.c desktop/board.h tests/posix_host/tiku_posix.h \

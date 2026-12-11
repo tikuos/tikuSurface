@@ -66,7 +66,7 @@ static int clock_state = SURFACE_CLOCK_SET;
 
 /* TikuOS's compat/posix: the store's files in fake_store.h; any other path
  * is not the library's.  Each call is counted. */
-static int library_calls, entropy_open;
+static int library_calls, entropy_open, store_held;
 #define ENTROPY_FD 110
 static int entropy_name(const char *path)
 {
@@ -81,7 +81,7 @@ int tiku_posix_open(const char *path, int flags)
         entropy_open = 1;
         return ENTROPY_FD;
     }
-    if (fake_path(path)) return fake_open(path, flags);
+    if (!store_held && fake_path(path)) return fake_open(path, flags);
     errno = ENOENT;
     return -1;
 }
@@ -125,7 +125,7 @@ int tiku_posix_stat(const char *path, struct stat *st)
 {
     library_calls++;
     if (entropy_name(path)) { memset(st, 0, sizeof *st); st->st_mode = S_IFCHR | 0444; return 0; }
-    if (fake_path(path)) return fake_stat(path, st);
+    if (!store_held && fake_path(path)) return fake_stat(path, st);
     errno = ENOENT;
     return -1;
 }
@@ -444,11 +444,30 @@ static void test_attributes(void)
     }
 }
 
-int main(void)
+static void test_session_settings(void)
+{
+    const char *path = "/home/.config/TrackerSettings";
+    const char *dir = "/home/.config";
+    char buf[64];
+
+    assert(guarded_save(path, dir, "DarkMode 1\n") == 0);
+    assert(slurp(path, buf, sizeof buf) == 11 && !memcmp(buf, "DarkMode 1\n", 11));
+    assert(guarded_save(path, dir, "DarkMode 0\n") == 0);
+    assert(slurp(path, buf, sizeof buf) == 11 && !memcmp(buf, "DarkMode 0\n", 11));
+    assert(fake_publishes == 0 && fake_renames == 0 && fake_dir_syncs == 0);
+    puts("posix layer: appearance changes use the session when the board store is held");
+}
+
+int main(int argc, char **argv)
 {
     DIR *d;
 
+    store_held = argc == 2 && strcmp(argv[1], "--store-held") == 0;
     assert(surface_desktop_files() == 0);
+    if (store_held) {
+        test_session_settings();
+        return 0;
+    }
     {
         const char *paths[] = { "/dev/random", "/dev/urandom" };
         struct stat st;

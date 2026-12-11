@@ -24,13 +24,25 @@ the resulting Deskbar gesture. The P4X trap entry checks the interrupted worker'
 before saving its registers in external RAM. The board-specific rows below
 identify the providers used on the S31.
 
+On EK-RA8P1, `platform/tikuos/ra8p1_display.c` hands two RGB565 buffers in
+SDRAM to the GLCDC and cleans the CPU cache before the display reads a dirty
+region. The native profile caps the panel clock at 35 MHz to keep scan-out
+within the SDRAM read bandwidth. The desktop converts its pixels in software.
+The FT5316 provider uses the panel's report interrupt and reads the status
+and coordinates together through the kernel I2C bus. The board uses
+open-drain GPIO for repeated-start transactions in this profile. The kernel's
+conditioned oscillator entropy supplies the VFS random devices, and the
+SysTick clock supplies monotonic microseconds. The RA8P1 settings binding
+stores calibration in `/data` under `surface-ra8p1-cal` when the store is
+mounted.
+
 ## From the kernel
 
 | Facility | Kernel provider | Binding | Context | Lifetime |
 | --- | --- | --- | --- | --- |
 | Panel scan-out | `tiku_display_init`, `_set_buffers`, `_submit`, `_poll`, `tiku_s31_psram_sync`; the S31 driver releases its startup buffer after pairing. The P4X DSI driver hands off the two RGB565 buffers at DMA completion and publishes CPU writes with `tiku_cpu_dcache_clean` | `platform/tikuos/display.c` | Owner turn | Frame |
 | Desktop drawing | The S31 PPA fills large solid rectangles and copies same-scale 32-bit pixels between surfaces. The S31 and P4X scalers convert desktop rectangles to RGB565. On the P4X the asynchronous scaler reads the desktop source into RGB565 scanout memory. The desktop can reuse its source when conversion finishes. The display driver holds its scanout buffer until the frame is handed off. | `platform/tikuos/display.c` | Desktop worker requests a paint operation. The kernel process retires it. | Source and destination through completion |
-| Touch reports | `tiku_touch_poll` on the I2C bus, inside a time budget | `platform/tikuos/input.c` | Owner turn | Report |
+| Touch reports | `tiku_touch_poll` on the I2C bus. The S31 uses a bus time budget. The EK-RA8P1 reads on a touch interrupt or when 15 ms has elapsed since the last read. | `platform/tikuos/input.c` | Owner turn | Report |
 | The camera | `tiku_s31_camera_open`, `_stream`, `_latest`, `_capture`, `_poll`, `_close`: the SC101IOT on the DVP port, its pictures or a whole frame into a buffer from the desktop's heap, its end of frame waking the owner turn; `tiku_s31_psram_invalidate` before the desktop reads a picture | `platform/tikuos/camera.c`, the kernel call and published picture number | Owner turn | Camera window |
 | JPEG encoding | `tiku_s31_jpeg_encode`, `_poll` on the S31's codec | `platform/tikuos/camera.c`, the kernel camera request | Owner turn | Photo |
 | Desktop memory | Two PSRAM tier arenas, `tiku_tier_arena_create_span`: the frames before the panel opens, the stacks, stages and heap after | `surface_os_reserve_frames()`, `surface_os_reserve()` in `platform/tikuos/bindings.c` | Start | Until restart |

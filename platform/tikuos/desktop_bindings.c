@@ -20,6 +20,8 @@
 #if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD)
 #include <arch/esp32p4/tiku_psram_arch.h>
 #include <kernel/vfs/tree/tiku_vfs_tree_data.h>
+#elif defined(TIKU_BOARD_EK_RA8P1)
+#include <arch/ra8p1/tiku_sdram_arch.h>
 #else
 #include <arch/esp32s31/tiku_psram_arch.h>
 #endif
@@ -172,6 +174,9 @@ int surface_os_psram_extent(size_t *size, size_t *below, size_t *tier, size_t *s
 #if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD)
     *size = tiku_p4_psram_size();
     *below = (size_t)((uintptr_t)base - TIKU_P4_PSRAM_BASE);
+#elif defined(TIKU_BOARD_EK_RA8P1)
+    *size = TIKU_RA8P1_SDRAM_BYTES;
+    *below = (size_t)((uintptr_t)base - TIKU_RA8P1_SDRAM_ADDR);
 #else
     *size = tiku_s31_psram_size();
     *below = (size_t)((uintptr_t)base - TIKU_S31_PSRAM_BASE);

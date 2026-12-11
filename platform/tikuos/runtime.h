@@ -66,7 +66,7 @@ int surface_runtime_touch_log(char *buffer, size_t capacity);
 #if SURFACE_NATIVE_DESKTOP
 #include "../../system/product/surface_panel.h"
 #define SURFACE_FRAMES_BYTES (2u * SURFACE_SCANOUT_BYTES)
-#if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD)
+#if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD) || defined(TIKU_BOARD_EK_RA8P1)
 /* Includes the app and session pixel buffers for windows on the 1024 x 600 panel. */
 #define SURFACE_RUNTIME_BYTES (16u * 1024u * 1024u)
 #else

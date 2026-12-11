@@ -19,6 +19,9 @@
 #include <kernel/threads/tiku_thread.h>
 #if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD)
 #include <arch/esp32p4/tiku_irq_arch.h>
+#elif defined(TIKU_BOARD_EK_RA8P1)
+#include <hal/tiku_mem_hal.h>
+int surface_ra8p1_desktop_memory(void);
 #else
 #include <arch/esp32s31/tiku_runtime_arch.h>
 #endif
@@ -66,6 +69,8 @@ int surface_os_in_owner(void)
 {
 #if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD)
     return tiku_thread_in_kernel() && !tiku_p4_in_isr();
+#elif defined(TIKU_BOARD_EK_RA8P1)
+    return tiku_thread_in_kernel() && !TIKU_MEM_ARCH_IN_EXCEPTION();
 #else
     return tiku_thread_in_kernel() && !tiku_s31_in_trap;
 #endif
@@ -109,17 +114,21 @@ TIKU_PROCESS_THREAD(surface_process, ev, data)
 }
 
 #if SURFACE_NATIVE_DESKTOP && !defined(TIKU_P4X_PSRAM_BOOT)
+#include "../../desktop/terminal.h"
+#if !defined(TIKU_BOARD_EK_RA8P1)
 #include "tiku_gui.h"
 #include "tiku_draw_program.h"
-#include "../../desktop/terminal.h"
 extern struct tiku_process gui_demo_process;
+#endif
 
 static void form_exited(const tiku_process_observation_t *r, void *unused)
 {
     (void)unused;
     if (r->transition != TIKU_PROCESS_EXITING) return;
+#if !defined(TIKU_BOARD_EK_RA8P1)
     if (r->process == &gui_demo_process) tiku_gui_remove_owner(r->process);
     tiku_draw_program_exited(r->process);
+#endif
     surface_terminal_exited(r->process);
 }
 #endif
@@ -127,6 +136,9 @@ static void form_exited(const tiku_process_observation_t *r, void *unused)
 int tiku_application_start(void)
 {
     if (!surface_os_in_owner()) return 0;
+#if defined(TIKU_BOARD_EK_RA8P1)
+    if (!surface_ra8p1_desktop_memory()) return 0;
+#endif
 #if TIKU_P4X_PSRAM_BOOT
     if (!surface_p4x_services_start()) return 0;
     if (tiku_process_register("TikuSurface", &surface_process) < 0) return 0;
@@ -145,10 +157,19 @@ int tiku_application_start(void)
     tiku_process_poll(&surface_process);
 #else
     if (state.running && !tiku_process_is_running(&surface_process)) {
+#if defined(TIKU_BOARD_EK_RA8P1)
+        if (tiku_process_register("TikuSurface", &surface_process) < 0)
+            tiku_process_start(&surface_process, NULL);
+#else
         tiku_process_start(&surface_process, NULL);
+#endif
 #if SURFACE_NATIVE_DESKTOP
+#if defined(TIKU_BOARD_EK_RA8P1)
+        (void)tiku_process_observer_add(form_exited, NULL);
+#else
         if (tiku_process_observer_add(form_exited, NULL))
             tiku_process_start(&gui_demo_process, NULL);
+#endif
 #endif
 #if SURFACE_LCD_ENABLE
         tiku_process_poll(&surface_process);
