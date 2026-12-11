@@ -19,12 +19,16 @@ diagnostics-test: $(BUILD)/test-diagnostics
 $(BUILD)/test-display-async: tests/tikuos/test_display_async.c $(TIKUOS_ROOT)/interfaces/display/tiku_display.c $(TIKUOS_ROOT)/interfaces/display/tiku_display_async.c $(TIKUOS_ROOT)/interfaces/display/tiku_display.h $(TIKUOS_ROOT)/interfaces/display/tiku_display_async.h | $(BUILD)
 	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -I$(TIKUOS_ROOT) $(filter %.c,$^) -o $@
 .PHONY: display-test
-display-test: $(BUILD)/test-display-async $(BUILD)/test-display-s31 $(BUILD)/test-display-binding $(BUILD)/test-owner-schedule $(BUILD)/test-owner-schedule-threads
+display-test: $(BUILD)/test-display-async $(BUILD)/test-display-s31 $(BUILD)/test-display-binding $(BUILD)/test-owner-schedule $(BUILD)/test-owner-schedule-threads $(BUILD)/test-display-ra8p1
 	$(BUILD)/test-display-async
 	$(BUILD)/test-display-s31
 	$(BUILD)/test-display-binding
 	$(BUILD)/test-owner-schedule
 	$(BUILD)/test-owner-schedule-threads
+	$(BUILD)/test-display-ra8p1
+
+$(BUILD)/test-display-ra8p1: tests/tikuos/test_ra8p1_display.c platform/tikuos/ra8p1_display.c $(TIKUOS_ROOT)/arch/ra8p1/tiku_drw_arch.c $(TIKUOS_ROOT)/arch/ra8p1/tiku_drw_arch.h $(TIKUOS_ROOT)/arch/ra8p1/tiku_ra8p1_regs.h mk/tikuos-test.mk | $(BUILD)
+	$(CC) $(KERNEL_FLAGS) -DPLATFORM_RA8P1=1 -DTIKU_BOARD_EK_RA8P1=1 -DTIKU_HAS_DRW=1 -DSURFACE_NATIVE_DESKTOP=1 -DSURFACE_LCD_ENABLE=1 tests/tikuos/test_ra8p1_display.c platform/tikuos/ra8p1_display.c -o $@
 
 $(BUILD)/test-owner-schedule $(BUILD)/test-owner-schedule-threads: tests/tikuos/test_owner_schedule.c platform/tikuos/bindings.c platform/tikuos/runtime.h platform/tikuos/boot.h $(TIKUOS_ROOT)/kernel/process/tiku_process.c $(TIKUOS_ROOT)/kernel/timers/tiku_timer.c mk/tikuos-test.mk | $(BUILD)
 	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -DSURFACE_LCD_ENABLE=1 -DTIKU_CLOCK_ARCH_SECOND=128 -DTIKU_THREADS_ENABLE=$(if $(filter %-threads,$@),1,0) -include $(BENCH)/include/tiku.h -Iplatform/tikuos -I$(TIKUOS_ROOT) -ffunction-sections -fdata-sections $(filter %.c,$^) -Wl,--gc-sections -o $@

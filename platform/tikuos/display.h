@@ -26,15 +26,15 @@ int surface_os_display_amend(unsigned buffer, unsigned x, unsigned y,
 /**
  * @brief Start converting the @p w x @p h rectangle at (@p x, @p y) of an
  *        XRGB8888 view with rows of @p stride bytes into the same
- *        rectangle of back buffer @p back, by the board's PPA.
+ *        rectangle of back buffer @p back using the drawing hardware.
  * @return SURFACE_SCANOUT_OK once running; SURFACE_SCANOUT_REFUSED leaves
  *         the buffer unchanged
  * @note The view and the back buffer stay unchanged until the poll ends it.
  */
 int surface_os_display_convert(unsigned back, const void *pixels, unsigned stride,
     unsigned x, unsigned y, unsigned w, unsigned h);
-/** @brief Start a 32-bit copy or solid fill (NULL source) on cache-line-aligned rows. A nonzero
- * result retains the pixels until paint_poll returns OK or ERROR. */
+/** @brief Start a 32-bit copy or, with a NULL source, a solid fill.
+ * @return Nonzero when the job retains its pixels until paint_poll finishes. */
 int surface_os_display_paint(uint32_t *pixels, unsigned stride, const uint32_t *source,
                              unsigned src_stride, unsigned width, unsigned height, uint32_t color);
 int surface_os_display_paint_poll(void);

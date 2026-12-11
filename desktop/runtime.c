@@ -300,20 +300,26 @@ static int poll_paint(void)
 static int paint_block(uint32_t *first, unsigned stride, const uint32_t *source,
                        unsigned src_stride, unsigned width, unsigned height, uint32_t color)
 {
-    /* The worker paints the two edge strips. Each DMA row then owns
-     * complete cache lines, including on a view into a wider surface. */
-    if (width < 32 || !height || (stride & 15u) || stride > 16383u ||
-        width > stride || (source && (width > src_stride || src_stride > 16383u)) ||
-        height > 16383u || width * height < 16384u ||
-        !surface_os_in_desktop()) return 0;
-    unsigned left = (unsigned)(-(uintptr_t)first & 63u) / sizeof *first;
-    unsigned aligned = (width - left) & ~15u;
+    if (!width || !height || width > stride || stride > 16383u ||
+        (source && (width > src_stride || src_stride > 16383u)) ||
+        height > 16383u || !surface_os_in_desktop()) return 0;
+#if defined(TIKU_BOARD_EK_RA8P1)
+    const unsigned line_pixels = 8, min_area = 4096;
+#else
+    const unsigned line_pixels = 16, min_area = 16384;
+#endif
+    /* Each DMA row owns whole cache lines. The worker paints both edges. */
+    unsigned mask = line_pixels - 1u;
+    if (width < 2u * line_pixels || (stride & mask) || width * height < min_area) return 0;
+    unsigned left = (unsigned)(-(uintptr_t)first & (line_pixels * sizeof *first - 1u)) /
+                    sizeof *first;
+    unsigned aligned = (width - left) & ~mask;
     paint_request_t r = {.first = first + left, .stride = stride, .width = aligned,
                         .height = height, .color = color, .source = source ? source + left : NULL,
                         .src_stride = src_stride};
     if (surface_os_desktop_call(start_paint, &r) != 1) return 0;
     wait_request(&r.done);
-    if (!r.result) return 0;
+    if (!r.result || aligned == width) return r.result;
     for (unsigned y = 0; y < height; ++y) {
         uint32_t *row = first + (size_t)y * stride;
         unsigned right = left + aligned;
@@ -1176,7 +1182,7 @@ static tiku_present_result_t scan_poll(void *context, uint64_t ticket)
            result == SURFACE_SCANOUT_BUSY ? TIKU_PRESENT_BUSY : TIKU_PRESENT_ERROR;
 }
 
-/** @brief Start the PPA on a part of the view: 0 running, -1 refused. */
+/** @brief Start hardware conversion of a view part. Returns 0 running or -1 refused. */
 static int scan_convert(void *context, unsigned back, const tiku_present_view_t *v, tiku_rect_t r)
 {
     (void)context;
@@ -1184,7 +1190,7 @@ static int scan_convert(void *context, unsigned back, const tiku_present_view_t 
         (unsigned)r.y, (unsigned)r.w, (unsigned)r.h) == SURFACE_SCANOUT_OK ? 0 : -1;
 }
 
-/** @brief The PPA's job: 1 running, 0 done, -1 failed. */
+/** @brief Return 1 while the conversion runs, 0 when done or -1 on failure. */
 static int scan_convert_poll(void *context)
 {
     (void)context;
@@ -1546,7 +1552,7 @@ int surface_runtime_poll(void)
          * draws with no frame waiting it is looked for once a turn. */
         if (polled == TIKU_PRESENT_BUSY && before == 3u && rt.wait_spent >= PRESENT_TURN_US &&
             !rt.presenting && !devices.frame) break;
-        /* A running PPA job queues the next turn from its interrupt. */
+        /* A running conversion queues the next turn from its interrupt. */
         if (polled == TIKU_PRESENT_BUSY && rt.presentation.hw && surface_os_display_convert_wakes())
             break;
         if (polled != TIKU_PRESENT_BUSY) {
@@ -1657,7 +1663,7 @@ int surface_runtime_continue(void)
     uint64_t now = surface_os_time();
     /* Conversion and submission continue at once; a frame waiting on the
      * panel's DMA, or a burst past its bound, waits for the timer turn, and
-     * one waiting on the PPA for its interrupt or the timer turn; the desktop
+     * one waiting on a drawing interrupt or the timer turn; the desktop
      * has the processor meanwhile. */
     int work = rt.running && (rt.capturing || rt.sample_dump != UINT32_MAX ||
         rt.stacks_dump != UINT32_MAX || (card_pending() && card_urgent()) ||

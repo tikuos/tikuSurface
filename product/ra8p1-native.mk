@@ -15,6 +15,7 @@ TOOLCHAIN_PREFIX ?= arm-none-eabi-
 
 TIKU_RA8P1_NOR_DATA ?= 1
 TIKU_DRV_GLCDC_ENABLE := 1
+TIKU_DRV_DRW_ENABLE ?= 1
 TIKU_SHELL_ENABLE := 1
 TIKU_THREADS_ENABLE := 1
 TIKU_POSIX_FILE_HOOKS := 0
@@ -50,7 +51,7 @@ ra8p1-desktop-archive:
 	    DESKTOP_BUILD=$(RA8P1_DESKTOP_DIR) DESKTOP_CC=$(CC) \
 	    DESKTOP_AR=$(patsubst %gcc,%ar,$(CC)) \
 	    DESKTOP_ARCH='-mcpu=cortex-m85 -mthumb -mfloat-abi=hard' \
-	    SURFACE_PPA_PAINT=0 desktop-archive
+	    SURFACE_PPA_PAINT=$(TIKU_DRV_DRW_ENABLE) desktop-archive
 
 $(RA8P1_DESKTOP_LIB): ra8p1-desktop-archive
 	@test -s $@

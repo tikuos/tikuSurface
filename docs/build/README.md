@@ -166,6 +166,11 @@ for recovery before the desktop image. The first 4 MiB of NOR are outside
 this allocation. Firmware and durable cells use MRAM. Use
 `TIKU_RA8P1_NOR_DATA=0` to build the desktop with the MRAM store.
 
+D/AVE 2D executes display lists for large fills, copies and RGB565
+conversion. The desktop checks each operation on the back buffer during
+startup and uses CPU rendering for operations that fail the check.
+The GLCDC scans out the completed buffers.
+
 Run `cat /surface/display`, `cat /surface/touch` and `cat /surface/timing` in
 the board console to observe it. Tracker exposes the local session and the
 board's VFS. Desktop settings and touch calibration use the board's `/data`
