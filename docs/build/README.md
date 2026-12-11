@@ -157,8 +157,14 @@ Add `flash` to the command to program the ELF. On a multi-probe setup, set
 `JLINK_SN` to the board's J-Link serial. The ELF puts the kernel in code MRAM
 and stores the desktop code and assets in the upper 4 MiB of external NOR at
 `0x93C00000`. At boot TikuOS copies them to SDRAM, which also holds the
-desktop's statics, heap, stacks and two RGB565 buffers. The profile expects
-its NOR region to be reserved for the desktop.
+desktop's statics, heap, stacks and two RGB565 buffers.
+
+The desktop profile maps the shared NVM tier and `/data` to external NOR
+starting at `0x90400000`. The default 32 KiB tier puts `/data` at
+`0x90408000`. Its extent ends at `0x93BFE000`, followed by two sectors
+for recovery before the desktop image. The first 4 MiB of NOR are outside
+this allocation. Firmware and durable cells use MRAM. Use
+`TIKU_RA8P1_NOR_DATA=0` to build the desktop with the MRAM store.
 
 Run `cat /surface/display`, `cat /surface/touch` and `cat /surface/timing` in
 the board console to observe it. Tracker exposes the local session and the
