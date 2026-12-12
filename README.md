@@ -1,64 +1,80 @@
 # TikuSurface
 
-TikuSurface is the embedded graphical environment for TikuOS. It is a separate
-product built on the Stomme UI foundation, with ESP32-S31 as its first target.
+TikuSurface is the local graphical desktop for [TikuOS](https://github.com/tikuos/tikuOS), built on the [Stomme](https://github.com/tikuos/Stomme) UI foundation. It runs directly on microcontrollers without a host computer, bringing a windowed desktop, Deskbar, File Manager, Terminal and built-in applications to touch and display panels. Hardware 2D acceleration drives full-screen rendering, and desktop settings, files and touch calibration persist to on-board storage.
 
-The default host build provides an 800 by 480 launcher, application switching, Home/Back navigation, a
-hexadecimal word calculator, read-only fixture browsing and device information.
-It uses Stomme's portable SDK for rendering, input, application ownership and
-asynchronous storage. S31 diagnostic profiles link the runtime with a PSRAM allocator, timer process
-and deferred test presentation. LCD builds add paired RGB565 presentation,
-GT1151 input, native-media browsing and persistent calibration. Protected
-board providers measure lifecycle, reset retention, dispatch and endurance;
-physical panel/input and combined-service qualification remain separate.
+## 🚀 Getting started
 
-Home and application switching retain open application state. The Applications
-menu restores an open task; Close ends it. Unsaved settings require a Keep
-editing or Discard decision. The default browser uses read-only fixture media. The
-[expanded desktop candidate](docs/build/full-desktop-candidate.md) adds writable
-Tracker, both calculators, Editor, Terminal/BASIC, Device Monitor, VFS Inspector,
-Reader, TikuHex, document routing and desktop preferences through an explicitly
-exported matching Stomme SDK. The published foundation pin remains the base
-profile; the candidate has separate dependency and physical qualification gates.
+**1️⃣ Clone into a TikuOS checkout**
 
-## Development checkout
+TikuOS ignores `tikuSurface/`. TikuSurface keeps its own Git history and pins Stomme in `foundation/`:
 
-Clone this repository into `tikuOS/tikuSurface/`. TikuOS ignores that directory;
-TikuSurface keeps its own Git history and remote:
-
-```sh
-git clone https://github.com/tikuos/tikuSurface.git tikuSurface
+```bash
+git clone --recurse-submodules https://github.com/tikuos/tikuSurface.git tikuSurface
 cd tikuSurface
-git submodule update --init
 sh hygiene/install_hooks.sh
-make test
-make preview
 ```
 
-Run TikuSurface Git commands from this directory. Commit shared UI changes in
-Stomme and kernel or hardware-service changes in their owning repositories.
-The TikuSurface launcher, application selection and platform adapters belong
-here. [Build instructions](docs/build/README.md) describe the host and S31 SDK
-checks. [Product capabilities](product/capabilities.json) declare the intended
-configurations and their implementation status.
+**2️⃣ Run the host suite and X11 preview**
 
-The Linux preview uses X11. Click a launcher icon to open an application.
-The calculator accepts hexadecimal keys, Backspace to erase and X to clear.
-Escape performs Back. The browser shows fixture folders/files with delayed
-completion; it does not read the host filesystem. Device information identifies
-the available host capabilities and selected build revision. The
-[appearance contract](docs/contracts/appearance.md) specifies shared BeOS
-components, artwork sources and touch adaptations.
-[Kernel use](docs/contracts/kernel-use.md) lists the operating-system
-facilities the native desktop takes from TikuOS and those it still carries.
-[Runtime ownership](docs/contracts/runtime.md)
-describes cancellation and application retirement. The [S31 operating guide](docs/operation/README.md)
-covers panel navigation, calibration, observation and recovery. The
-[first-use workflow](docs/operation/first-use.md) includes explicit media setup
-and UART recovery when the touch mapping prevents navigation.
+```bash
+make test          # host SDK export and runtime test suite
+make preview       # 800 x 480 X11 preview on Linux
+make capture       # headless PPM captures in build/host/
+```
 
-The repository's license is in [LICENSE](LICENSE).
+**3️⃣ Build for a board**
 
-The [Reader candidate](docs/build/reader-candidate.md) adds local HTML, Markdown,
-text and help through shared Stomme parsing and rendering. It requires its
-exported SDK and prerequisite application options.
+From the parent `tikuOS/` checkout, point `DESKTOP_ASSETS` at a [TikuDesktop](https://github.com/tikuos/TikuDesktop) checkout for strings, sounds and icons:
+
+```bash
+# Renesas EK-RA8P1 (1024 x 600 GLCDC, FT5316 touch, D/AVE 2D)
+make MCU=ra8p1 TIKU_APPLICATION_MANIFEST=tikuSurface/product/ra8p1-native.mk \
+    DESKTOP_ASSETS=/path/to/TikuDesktop BUILD_DIR=build/ra8p1-native \
+    TARGET=build/ra8p1-native/native.elf flash
+
+# Espressif ESP32-S31-Korvo-1 (800 x 480 LCD, GT1151 touch, PPA)
+make MCU=esp32s31 S31_PROFILE=s31-local S31_SURFACE_LCD=1 S31_CPU_MHZ=320 \
+    S31_APPLICATION_MANIFEST=tikuSurface/product/tikuos.mk \
+    SURFACE_NATIVE_DESKTOP=1 DESKTOP_ASSETS=/path/to/TikuDesktop
+```
+
+## 🔌 Supported boards
+
+| Family | Board · core | Display & input | Acceleration & storage |
+|--------|--------------|-----------------|------------------------|
+| **Renesas RA8**<br><sub>32-bit · Cortex-M85</sub> | EK-RA8P1 · 1 GHz | 1024 × 600 GLCDC · FT5316 touch | D/AVE 2D · SDRAM + OSPI NOR `/data` |
+| **Espressif**<br><sub>32-bit · RISC-V</sub> | ESP32-S31-Korvo-1 · 160/320 MHz | 800 × 480 RGB565 · GT1151 touch | PPA · PSRAM + SD card (`/home`, `/Card`) |
+| | ESP32-P4 Function EV Board · 400 MHz | 1024 × 600 MIPI-DSI · touch | PPA & DMA2D · PSRAM + microphone |
+| **Host**<br><sub>Linux</sub> | X11 preview & test harness | 800 × 480 X11 window | Software rendering · fixture media & ASan/UBSan |
+
+## 🖥️ Desktop and applications
+
+- **Workspace:** Windowed desktop, dockable Deskbar (left, right, top or bottom, expanded or mini, auto-hide and light, dark and monochrome themes), global top menu bar and File Manager browsing both local files and the TikuOS VFS.
+- **Built-in applications:** Terminal connected to the local TikuOS shell, Text Editor, Camera and Image Viewer (PNG, JPEG and BMP), Sound Recorder, BASIC Counter and Orbit demo, alongside the host preview's Word Calculator and fixture browser.
+- **Touch and preferences:** On-screen touch keyboard, touch magnifier for small controls, nine-point touch calibration saved to `/data`, and preferences windows for Desktop, Deskbar, File Manager, Fonts, Sounds, Mouse, Touch, Startup and File Associations.
+
+## 🐚 Observing from the TikuOS shell
+
+On a running board, the TikuOS serial shell exposes TikuSurface state under `/surface`:
+
+```
+tikuOS:/> cat /surface/display
+tikuOS:/> cat /surface/touch
+tikuOS:/> cat /surface/timing
+tikuOS:/> cat /surface/calibration
+```
+
+## 📚 Documentation
+
+- [Build instructions](docs/build/README.md) — host tests, SDK exports, S31, P4X and EK-RA8P1 builds
+- [Native desktop](docs/build/native-desktop.md) — memory layout, graphics acceleration, clock and storage
+- [Platform capabilities](product/capabilities.json) — profile targets and limits
+- [Appearance contract](docs/contracts/appearance.md) and [kernel use](docs/contracts/kernel-use.md)
+- [Operating guide](docs/operation/README.md) — navigation, calibration and recovery
+
+Shared UI changes belong in [Stomme](https://github.com/tikuos/Stomme); kernel and driver changes belong in [TikuOS](https://github.com/tikuos/tikuOS). See [AGENTS.md](AGENTS.md) for verification rules.
+
+## 📄 License
+
+Apache License 2.0; see [LICENSE](LICENSE).
+[tiku-os.org](http://tiku-os.org) · ambuj@tiku-os.org
