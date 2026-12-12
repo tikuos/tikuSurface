@@ -7,8 +7,10 @@
  */
 #include "basic_launcher.h"
 #include "camera.h"
+#include "notes.h"
 #include "recorder.h"
 #include "orbit.h"
+#include "widgets.h"
 #include "tiku_posix.h"
 #include <fcntl.h>
 #include "tiku_app_product.h"
@@ -103,6 +105,17 @@ static int basic_start(void)
 const tiku_trk_builtin_t *tiku_trk_builtins(int *count)
 {
     static const tiku_trk_builtin_t list[] = {
+        {.id = "notes", .name = "Sticky Notes", .icon = "app_notes",
+         .category = "widgets", .descriptor = &surface_notes_app},
+        {.id = "clock", .name = "Clock", .icon = "app_clock",
+         .category = "widgets", .open = surface_clock_widget_open,
+         .tick = surface_clock_widget_tick},
+        {.id = "calendar", .name = "Calendar", .icon = "doc_pages",
+         .category = "widgets", .open = surface_calendar_widget_open,
+         .tick = surface_calendar_widget_tick},
+        {.id = "sysmon", .name = "System Monitor", .icon = "tool_monitor",
+         .category = "widgets", .open = surface_sysmon_widget_open,
+         .tick = surface_sysmon_widget_tick},
         {.id = "basic-launcher", .name = "Basic Launcher", .icon = "app_basic",
          .category = "development", .open = surface_basic_launcher_open},
         {.id = "mouse-prefs", .name = "Mouse", .icon = "folder_prefs",

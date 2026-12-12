@@ -1,0 +1,528 @@
+/*
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ * test_notes_widgets.c - host tests for desktop/notes.c and desktop/widgets.c.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+#include "notes.h"
+#include "widgets.h"
+#include "tiku_font.h"
+#include "tiku_gfx.h"
+#include "tiku_msg.h"
+#include "tiku_posix.h"
+#include "tiku_remote.h"
+#include "tiku_sys.h"
+#include "tiku_trk_builtin.h"
+#include "tiku_ui.h"
+#include <assert.h>
+#include <fcntl.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+typedef struct {
+    tiku_workspace_t *ws;
+    tiku_window_t *win[16];
+    uint32_t id[16];
+    void (*draw[16])(void *app, uint32_t id, tiku_surface_t *s);
+    void *draw_app[16];
+    int placed_note[16];
+    int text_focus_count;
+    int menu_updates;
+    uint32_t next_id;
+    char clip[512];
+} host_stub_t;
+
+static host_stub_t host;
+static int fake_leds[3] = { 1, 0, 0 };
+static int fake_fd_kind[16];
+
+/** @brief Workspace draw bridge invoking the app's open_drawn() callback. */
+static void host_draw_bridge(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
+                             void *ctx)
+{
+    int slot = (int)(intptr_t)ctx;
+    tiku_surface_t view;
+
+    (void)w;
+    if (slot < 0 || slot >= 16 || !host.draw[slot]) return;
+    if (tiku_surface_view(&view, s, r) == 0) {
+        host.draw[slot](host.draw_app[slot], host.id[slot], &view);
+    }
+}
+
+/** @brief Look up stub slot by window id. */
+static int host_slot(uint32_t id)
+{
+    for (int i = 0; i < 16; i++) {
+        if (host.id[i] == id && host.win[i]) return i;
+    }
+    return -1;
+}
+
+static uint32_t svc_open_drawn(void *ctx, const char *title, int w, int h,
+                               void (*draw)(void *, uint32_t, tiku_surface_t *),
+                               void *app)
+{
+    (void)ctx;
+    for (int i = 0; i < 16; i++) {
+        if (!host.win[i]) {
+            tiku_rect_t frame = {
+                18 + (i % 2) * (w + 18),
+                18 + (i / 2) * (h + 26),
+                w + 2 * TIKU_WINDOW_BORDER,
+                h + tiku_window_tab_h() + 2 * TIKU_WINDOW_BORDER
+            };
+
+            host.id[i] = ++host.next_id;
+            host.draw[i] = draw;
+            host.draw_app[i] = app;
+            host.win[i] = tiku_workspace_open(host.ws, title, frame,
+                                              host_draw_bridge,
+                                              (void *)(intptr_t)i,
+                                              (void *)(intptr_t)i);
+            assert(host.win[i] != NULL);
+            return host.id[i];
+        }
+    }
+    return 0u;
+}
+
+static void svc_redraw(void *ctx, uint32_t id)
+{
+    int slot = host_slot(id);
+
+    (void)ctx;
+    if (slot >= 0) tiku_workspace_cache_forget(host.ws, host.win[slot]);
+}
+
+static void svc_close(void *ctx, uint32_t id)
+{
+    int slot = host_slot(id);
+
+    (void)ctx;
+    if (slot >= 0) {
+        tiku_workspace_close(host.ws, host.win[slot]);
+        host.win[slot] = NULL;
+        host.id[slot] = 0u;
+        host.draw[slot] = NULL;
+    }
+}
+
+static int svc_place(void *ctx, uint32_t id, int role)
+{
+    int slot = host_slot(id);
+
+    (void)ctx;
+    if (slot < 0) return -1;
+    if (role == TIKU_APP_PLACE_NOTE) {
+        host.placed_note[slot] = 1;
+        tiku_window_set_tab_auto_hide(host.win[slot], 1);
+    }
+    return 0;
+}
+
+static int svc_sizeable(void *ctx, uint32_t id)
+{
+    int slot = host_slot(id);
+
+    (void)ctx;
+    if (slot < 0) return -1;
+    tiku_window_set_size_controls(host.win[slot], 1, 1);
+    return 0;
+}
+
+static int svc_configure(void *ctx, uint32_t id, const char *title,
+                         int w, int h, int resizable, int zoomable)
+{
+    int slot = host_slot(id);
+
+    (void)ctx;
+    (void)w;
+    (void)h;
+    if (slot < 0) return -1;
+    if (title) snprintf(host.win[slot]->title, sizeof host.win[slot]->title, "%s", title);
+    tiku_window_set_size_controls(host.win[slot], resizable, zoomable);
+    return 0;
+}
+
+static int svc_menus(void *ctx, uint32_t id, const tiku_menuset_t *menus)
+{
+    (void)ctx;
+    (void)id;
+    (void)menus;
+    host.menu_updates++;
+    return 0;
+}
+
+static int svc_clip_set(void *ctx, const char *text)
+{
+    (void)ctx;
+    snprintf(host.clip, sizeof host.clip, "%s", text ? text : "");
+    return 1;
+}
+
+static const char *svc_clip_text(void *ctx, unsigned *stamp)
+{
+    (void)ctx;
+    if (stamp) *stamp = 1u;
+    return host.clip;
+}
+
+static int svc_send_message(void *ctx, const tiku_msg_t *m)
+{
+    (void)ctx;
+#ifdef TIKU_MSG_TEXT_FOCUS
+    int32_t active = 0;
+
+    if (tiku_msg_what(m) == TIKU_MSG_TEXT_FOCUS &&
+        tiku_msg_find_int32(m, "active", 0, &active) && active) {
+        host.text_focus_count++;
+        return 1;
+    }
+#else
+    (void)m;
+#endif
+    return 0;
+}
+
+void tiku_trk_builtin_damage(tiku_window_t *window, tiku_rect_t rect)
+{
+    (void)window;
+    (void)rect;
+}
+
+int tiku_sys_processor(char *name, size_t max, unsigned long *hz)
+{
+    snprintf(name, max, "R7KA8P1KF");
+    if (hz) *hz = 1000000000ul;
+    return 0;
+}
+
+void tiku_sys_memory(long *total_kb, long *avail_kb)
+{
+    if (total_kb) *total_kb = 16384l;
+    if (avail_kb) *avail_kb = 9216l;
+}
+
+int tiku_posix_open(const char *path, int flags)
+{
+    (void)flags;
+    if (!path) return -1;
+    if (strcmp(path, "/sys/uptime") == 0) { fake_fd_kind[1] = 1; return 1; }
+    if (strcmp(path, "/sys/boot/count") == 0) { fake_fd_kind[2] = 2; return 2; }
+    if (strcmp(path, "/sys/version") == 0) { fake_fd_kind[3] = 3; return 3; }
+    if (strncmp(path, "/dev/led", 8u) == 0 && path[8] >= '0' && path[8] <= '2' && !path[9]) {
+        int fd = 4 + (path[8] - '0');
+
+        fake_fd_kind[fd] = fd;
+        return fd;
+    }
+    return -1;
+}
+
+ssize_t tiku_posix_read(int fd, void *buf, size_t n)
+{
+    char tmp[32];
+
+    if (fd <= 0 || fd >= 16 || !fake_fd_kind[fd]) return 0;
+    if (fd == 1) snprintf(tmp, sizeof tmp, "9870\n");
+    else if (fd == 2) snprintf(tmp, sizeof tmp, "242\n");
+    else if (fd == 3) snprintf(tmp, sizeof tmp, "0.06\n");
+    else snprintf(tmp, sizeof tmp, "%d\n", fake_leds[fd - 4]);
+    fake_fd_kind[fd] = 0;
+    size_t len = strlen(tmp);
+    if (len > n) len = n;
+    memcpy(buf, tmp, len);
+    return (ssize_t)len;
+}
+
+ssize_t tiku_posix_write(int fd, const void *buf, size_t n)
+{
+    if (fd >= 4 && fd <= 6 && buf && n >= 1u) {
+        fake_leds[fd - 4] = (((const char *)buf)[0] != '0');
+        return (ssize_t)n;
+    }
+    return -1;
+}
+
+int tiku_posix_close(int fd)
+{
+    if (fd > 0 && fd < 16) fake_fd_kind[fd] = 0;
+    return 0;
+}
+
+/** @brief Write @p text to host file @p path for fixture setup. */
+static void write_file(const char *path, const char *text)
+{
+    FILE *f = fopen(path, "wb");
+
+    assert(f != NULL);
+    assert(fwrite(text, 1u, strlen(text), f) == strlen(text));
+    assert(fclose(f) == 0);
+}
+
+/** @brief Read entire file @p path into @p out. */
+static size_t read_file_text(const char *path, char *out, size_t cap)
+{
+    FILE *f = fopen(path, "rb");
+    size_t n;
+
+    if (!f) return 0u;
+    n = fread(out, 1u, cap - 1u, f);
+    fclose(f);
+    out[n] = '\0';
+    return n;
+}
+
+/** @brief Save surface pixels as P6 PPM for preview inspection. */
+static void save_ppm(const tiku_surface_t *s, const char *path)
+{
+    FILE *f = fopen(path, "wb");
+
+    assert(f != NULL);
+    fprintf(f, "P6\n%d %d\n255\n", s->w, s->h);
+    for (int i = 0; i < s->w * s->h; i++) {
+        uint32_t c = s->px[i];
+        unsigned char rgb[3] = {
+            (unsigned char)((c >> 16) & 0xffu),
+            (unsigned char)((c >> 8) & 0xffu),
+            (unsigned char)(c & 0xffu)
+        };
+        fwrite(rgb, 1u, 3u, f);
+    }
+    fclose(f);
+}
+
+/** @brief Send one left click to embedded app @p desc on window @p id. */
+static void embed_click(const tiku_app_descriptor_t *desc, void *state,
+                        uint32_t id, int x, int y, int64_t ts)
+{
+    tiku_event_t down = { .type = TIKU_EVENT_POINTER_DOWN, .button = 1u,
+                          .x = x, .y = y, .time_us = ts };
+    tiku_event_t up = { .type = TIKU_EVENT_POINTER_UP, .button = 1u,
+                        .x = x, .y = y, .time_us = ts + 10000 };
+
+    (void)desc->event_in(state, id, &down);
+    (void)desc->event_in(state, id, &up);
+}
+
+/** @brief Send one left click to a workspace widget window @p w. */
+static void win_click(tiku_window_t *w, int x, int y)
+{
+    tiku_event_t down = { .type = TIKU_EVENT_POINTER_DOWN, .button = 1u, .x = x, .y = y };
+    tiku_event_t up = { .type = TIKU_EVENT_POINTER_UP, .button = 1u, .x = x, .y = y };
+
+    (void)w->event(w, &down, NULL);
+    (void)w->event(w, &up, NULL);
+}
+
+/** @brief Drag workspace widget window @p w from (@p x0,@p y0) to (@p x1,@p y1). */
+static void win_drag(tiku_window_t *w, int x0, int y0, int x1, int y1)
+{
+    tiku_event_t down = { .type = TIKU_EVENT_POINTER_DOWN, .button = 1u, .x = x0, .y = y0 };
+    tiku_event_t move = { .type = TIKU_EVENT_POINTER_MOVE, .button = 1u, .x = x1, .y = y1 };
+    tiku_event_t up = { .type = TIKU_EVENT_POINTER_UP, .button = 1u, .x = x1, .y = y1 };
+
+    (void)w->event(w, &down, NULL);
+    (void)w->event(w, &move, NULL);
+    (void)w->event(w, &up, NULL);
+}
+
+/** @brief Send one key event to embedded app @p desc on window @p id. */
+static void embed_key(const tiku_app_descriptor_t *desc, void *state,
+                      uint32_t id, unsigned key, unsigned mods,
+                      const char *text, int64_t ts)
+{
+    tiku_event_t ev = { .type = TIKU_EVENT_KEY_DOWN, .key = key,
+                        .modifiers = mods, .time_us = ts };
+
+    if (text) snprintf(ev.text, sizeof ev.text, "%s", text);
+    (void)desc->event_in(state, id, &ev);
+}
+
+int main(int argc, char **argv)
+{
+    char dir[] = "/tmp/surface-notes-XXXXXX";
+    char n1[256], n2[256], n3[256], buf[512];
+    tiku_surface_t *surf;
+    tiku_workspace_t *ws;
+    tiku_app_services_t svc;
+    void *state = NULL;
+    void *state2 = NULL;
+    int dirty = 0;
+    tiku_window_t *clock_w, *cal_w, *sysmon_w;
+
+    assert(mkdtemp(dir) != NULL);
+    assert(setenv("TIKU_NOTES", dir, 1) == 0);
+    snprintf(n1, sizeof n1, "%s/note-001.txt", dir);
+    snprintf(n2, sizeof n2, "%s/note-002.txt", dir);
+    snprintf(n3, sizeof n3, "%s/note-003.txt", dir);
+    write_file(n1, "# tiku-note paper=Yellow important=0\n"
+                   "Lab checklist\nCalibrate ADC channel 0\nFlash RA8P1 build\n");
+    write_file(n2, "# tiku-note paper=Pink important=1\n"
+                   "Release note\nTest Sticky Notes + widgets\n");
+
+    surf = tiku_surface_new(800, 480, TIKU_C_BACKDROP);
+    ws = tiku_workspace_new(surf);
+    assert(surf && ws);
+    memset(&host, 0, sizeof host);
+    host.ws = ws;
+
+    memset(&svc, 0, sizeof svc);
+    svc.ctx = &host;
+    svc.open_drawn = svc_open_drawn;
+    svc.redraw = svc_redraw;
+    svc.close = svc_close;
+    svc.place = svc_place;
+    svc.sizeable = svc_sizeable;
+    svc.configure = svc_configure;
+    svc.menus = svc_menus;
+    svc.clip_set = svc_clip_set;
+    svc.clip_text = svc_clip_text;
+    svc.send_message = svc_send_message;
+
+    /* Start Sticky Notes: restores note-001 and note-002 with NOTE placement. */
+    assert(surface_notes_app.start(&state, &svc) == 0);
+    assert(host.win[0] && host.win[1]);
+    assert(host.placed_note[0] && host.placed_note[1]);
+    assert(strcmp(host.win[0]->title, "Lab checklist") == 0);
+    assert(strcmp(host.win[1]->title, "! Release note") == 0);
+#ifdef TIKU_MSG_TEXT_FOCUS
+    assert(host.text_focus_count >= 2);
+#endif
+
+    /* Open Clock, Calendar and System Monitor widgets beside the notes. */
+    clock_w = surface_clock_widget_open(ws, (tiku_rect_t){ 0, 0, 800, 480 }, &dirty, NULL);
+    cal_w = surface_calendar_widget_open(ws, (tiku_rect_t){ 0, 0, 800, 480 }, &dirty, NULL);
+    sysmon_w = surface_sysmon_widget_open(ws, (tiku_rect_t){ 0, 0, 800, 480 }, &dirty, NULL);
+    assert(clock_w && clock_w->auto_hide_tab);
+    assert(cal_w && cal_w->auto_hide_tab);
+    assert(sysmon_w && sysmon_w->auto_hide_tab);
+    /* Place Calendar cleanly below the Sticky Notes for non-overlapping previews. */
+    cal_w->frame.x = 18;
+    cal_w->frame.y = 248;
+    surface_clock_widget_tick(1000000);
+    surface_calendar_widget_tick(1000000);
+    surface_sysmon_widget_tick(1000000);
+
+    /* Deactivate widgets/notes so auto-hide tabs are verified visually on previews. */
+    tiku_workspace_deactivate(ws, sysmon_w);
+    tiku_workspace_draw(ws);
+
+    if (argc >= 3 && strcmp(argv[1], "--preview") == 0) {
+        char out[256];
+        const tiku_theme_t *themes[3] = { NULL, tiku_theme_dark(), tiku_theme_mono() };
+        const char *names[3] = { "light", "dark", "mono" };
+
+        for (int t = 0; t < 3; t++) {
+            tiku_theme_set(themes[t]);
+            tiku_workspace_cache_forget(ws, NULL);
+            tiku_workspace_draw(ws);
+            snprintf(out, sizeof out, "%s/notes-widgets-%s.ppm", argv[2], names[t]);
+            save_ppm(surf, out);
+        }
+        /* Also capture analog clock mode in light theme. */
+        tiku_theme_set(NULL);
+        tiku_rect_t cr = tiku_window_content(clock_w);
+        win_click(clock_w, cr.x + 24, cr.y + cr.h - 14);
+        tiku_workspace_cache_forget(ws, clock_w);
+        tiku_workspace_draw(ws);
+        snprintf(out, sizeof out, "%s/notes-widgets-analog.ppm", argv[2]);
+        save_ppm(surf, out);
+    }
+
+    /* Drag Clock, Calendar and System Monitor by their body (outside titlebar). */
+    {
+        tiku_rect_t c0 = clock_w->frame;
+        tiku_rect_t cc = tiku_window_content(clock_w);
+
+        win_drag(clock_w, cc.x + cc.w / 2, cc.y + cc.h / 2,
+                 cc.x + cc.w / 2 - 40, cc.y + cc.h / 2 + 25);
+        assert(clock_w->frame.x == c0.x - 40 && clock_w->frame.y == c0.y + 25);
+
+        tiku_rect_t k0 = cal_w->frame;
+        tiku_rect_t kc = tiku_window_content(cal_w);
+
+        win_drag(cal_w, kc.x + 80, kc.y + 90, kc.x + 115, kc.y + 70);
+        assert(cal_w->frame.x == k0.x + 35 && cal_w->frame.y == k0.y - 20);
+
+        tiku_rect_t s0 = sysmon_w->frame;
+        tiku_rect_t sc = tiku_window_content(sysmon_w);
+
+        /* Dragging starting on LED 0 repositions the widget without toggling LED 0. */
+        assert(fake_leds[0] == 1);
+        win_drag(sysmon_w, sc.x + 24, sc.y + sc.h - 18,
+                 sc.x + 24 - 50, sc.y + sc.h - 18 + 20);
+        assert(sysmon_w->frame.x == s0.x - 50 && sysmon_w->frame.y == s0.y + 20);
+        assert(fake_leds[0] == 1);
+    }
+
+    /* Navigate Calendar months (next, select day, Today jump). */
+    {
+        tiku_rect_t cr = tiku_window_content(cal_w);
+
+        win_click(cal_w, cr.x + cr.w - 16, cr.y + 16);
+        win_click(cal_w, cr.x + 80, cr.y + 90);
+        tiku_workspace_cache_forget(ws, cal_w);
+        tiku_workspace_draw(ws);
+        win_click(cal_w, cr.x + cr.w - 24, cr.y + cr.h - 14);
+        tiku_workspace_cache_forget(ws, cal_w);
+        tiku_workspace_draw(ws);
+    }
+
+    /* Toggle LED 0 and LED 1 on System Monitor widget via click. */
+    {
+        tiku_rect_t sr = tiku_window_content(sysmon_w);
+
+        assert(fake_leds[0] == 1 && fake_leds[1] == 0);
+        win_click(sysmon_w, sr.x + 24, sr.y + sr.h - 18);
+        win_click(sysmon_w, sr.x + sr.w / 2, sr.y + sr.h - 18);
+        assert(fake_leds[0] == 0 && fake_leds[1] == 1);
+    }
+
+    /* Type into note 1, undo/redo, change color to Blue via micro-bar, autosave. */
+    embed_click(&surface_notes_app, state, host.id[0], 30, 36, 100000);
+    embed_key(&surface_notes_app, state, host.id[0], 'a', TIKU_MOD_CMD, NULL, 110000);
+    embed_key(&surface_notes_app, state, host.id[0], 'c', TIKU_MOD_CMD, NULL, 120000);
+    assert(strstr(host.clip, "Lab checklist") != NULL);
+    embed_key(&surface_notes_app, state, host.id[0], TIKU_KEY_END, 0u, NULL, 130000);
+    embed_key(&surface_notes_app, state, host.id[0], '!', 0u, "!", 140000);
+    embed_key(&surface_notes_app, state, host.id[0], 'z', TIKU_MOD_CMD, NULL, 150000);
+    embed_key(&surface_notes_app, state, host.id[0], 'y', TIKU_MOD_CMD, NULL, 160000);
+    /* Click Blue swatch (index 2: x = 32 + 2*18 + 6 = 74, y = 10). */
+    embed_click(&surface_notes_app, state, host.id[0], 74, 10, 170000);
+    /* Click Important button (x = 240 - 52 = 188, y = 10). */
+    embed_click(&surface_notes_app, state, host.id[0], 188, 10, 180000);
+    surface_notes_app.tick(state, 180000 + 600000);
+    assert(read_file_text(n1, buf, sizeof buf) > 0u);
+    assert(strstr(buf, "paper=Blue important=1") != NULL);
+    assert(strstr(buf, "Flash RA8P1 build!") != NULL);
+
+    /* Second launch while first is open posts one fresh note (note-003.txt). */
+    assert(surface_notes_app.start(&state2, &svc) == 0);
+    assert(host.win[2] != NULL);
+    embed_key(&surface_notes_app, state2, host.id[2], 'H', 0u, "Hi", 200000);
+    surface_notes_app.tick(state2, 200000 + 600000);
+    assert(read_file_text(n3, buf, sizeof buf) > 0u);
+    assert(strstr(buf, "Hi") != NULL);
+
+    /* Delete note 3 via micro-bar x -> Delete confirmation removes file. */
+    embed_click(&surface_notes_app, state2, host.id[2], 240 - 28, 10, 900000);
+    embed_click(&surface_notes_app, state2, host.id[2], 240 - 90, 10, 920000);
+    assert(access(n3, F_OK) != 0);
+    surface_notes_app.stop(state2);
+
+    surface_notes_app.stop(state);
+    tiku_workspace_close(ws, clock_w);
+    tiku_workspace_close(ws, cal_w);
+    tiku_workspace_close(ws, sysmon_w);
+    tiku_workspace_free(ws);
+    tiku_surface_free(surf);
+    unlink(n1);
+    unlink(n2);
+    rmdir(dir);
+    printf("PASS notes_widgets: Sticky Notes, autosave, Clock, Calendar, and System Monitor\n");
+    return 0;
+}

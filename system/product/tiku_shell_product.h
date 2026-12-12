@@ -35,7 +35,7 @@ void surface_about_system_release(char *out, size_t size);
 /** @brief Enable remote text input, accessibility, links and printing. */
 #define TIKU_SHELL_REMOTE_SERVICES 0
 /** @brief Enable note placement with automatic title-tab hiding. */
-#define TIKU_SHELL_NOTE_TABS 0
+#define TIKU_SHELL_NOTE_TABS 1
 /** @brief Publish desktop state as resources for other processes; the
  *  panel runs none. */
 #define TIKU_SHELL_RESOURCE_PUBLICATION 0
