@@ -25,7 +25,7 @@ include compat/posix/posix.mk
 
 APPL_SRCS += $(filter-out compat/posix/tiku_posix_lock.c,$(POSIX_SRCS)) compat/posix/tiku_posix_media.c
 APPL_SRCS += $(addprefix $(SURFACE_ROOT)/platform/tikuos/,bindings.c diagnostics.c \
-    desktop_bindings.c desktop_hash.c console_io.c terminal_io.c input.c \
+    desktop_bindings.c desktop_hash.c basic_loader.c console_io.c terminal_io.c input.c \
     p4x_unavailable.c ra8p1_boot.c ra8p1_display.c ra8p1_settings.c)
 APPL_SRCS += arch/ra8p1/tiku_touch_ready_arch.c interfaces/input/tiku_touch_ft5316.c
 APPL_SRCS += tikukits/crypto/sha256/tiku_kits_crypto_sha256.c

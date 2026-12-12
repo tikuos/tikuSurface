@@ -20,6 +20,7 @@ static tiku_remote_listener_t *listener;
 static tiku_remote_session_t *session;
 static void *app;
 static int closing, changed;
+static int stream_handle = -1;
 static _Alignas(16) unsigned char capture[SURFACE_CONSOLE_BRIDGE_BYTES];
 static unsigned char input[2048];
 static size_t queued;
@@ -34,7 +35,8 @@ int tiku_term_stream_open(void)
     queued = 0;
     refused = 0;
     lost_output = 0;
-    return surface_terminal_claim(capture);
+    stream_handle = surface_terminal_claim(capture);
+    return stream_handle;
 }
 
 static void flush_input(int handle)
@@ -86,6 +88,7 @@ int tiku_term_stream_read(int handle, char *bytes, size_t size)
 
 void tiku_term_stream_close(int handle)
 {
+    if (handle == stream_handle) stream_handle = -1;
     queued = 0;
     surface_terminal_release(handle);
 }
@@ -241,12 +244,23 @@ int surface_terminal_start(void)
     return 1;
 }
 
+/** @brief Open or raise Terminal and submit @p command to its shell stream. */
+int surface_terminal_run(const char *command)
+{
+    if (!command || !command[0]) return 0;
+    if (!surface_terminal_start() || stream_handle < 0) return 0;
+    tiku_term_stream_write(stream_handle, command, strlen(command));
+    changed = 1;
+    return 1;
+}
+
 void surface_terminal_stop(void)
 {
     if (app) tiku_term_app.stop(app);
     if (session) tiku_remote_detach(session);
     app = NULL;
     session = NULL;
+    stream_handle = -1;
     closing = keyboard = shift = symbols = 0;
     terminal_pixels = NULL;
     changed = 1;

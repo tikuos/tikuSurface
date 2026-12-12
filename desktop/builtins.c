@@ -5,6 +5,7 @@
  * for the board's camera; Sound Recorder, for the board's microphones.
  * SPDX-License-Identifier: Apache-2.0
  */
+#include "basic_launcher.h"
 #include "camera.h"
 #include "recorder.h"
 #include "orbit.h"
@@ -102,6 +103,8 @@ static int basic_start(void)
 const tiku_trk_builtin_t *tiku_trk_builtins(int *count)
 {
     static const tiku_trk_builtin_t list[] = {
+        {.id = "basic-launcher", .name = "Basic Launcher", .icon = "app_basic",
+         .category = "development", .open = surface_basic_launcher_open},
         {.id = "mouse-prefs", .name = "Mouse", .icon = "folder_prefs",
          .category = "settings", .open = surface_mouse_preferences_open},
 #if SURFACE_TOUCH_MODE

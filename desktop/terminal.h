@@ -11,6 +11,7 @@ struct tiku_remote_listener;
 struct tiku_process;
 void surface_terminal_bind(struct tiku_remote_listener *listener);
 int surface_terminal_start(void);
+int surface_terminal_run(const char *command);
 int surface_terminal_poll(void);
 void surface_terminal_stop(void);
 int surface_terminal_claim(void *storage);
