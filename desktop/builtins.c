@@ -1,9 +1,8 @@
 /*
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  * builtins.c - the applications linked into the desktop, whose windows open
- * in its own workspace: Camera, for the board's camera and the pictures on
- * the card, which it shows in TikuImage's viewer; Sound Recorder, for the
- * board's microphones.
+ * in its own workspace: Image Viewer, for PNG, JPEG and BMP files; Camera,
+ * for the board's camera; Sound Recorder, for the board's microphones.
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "camera.h"
@@ -21,18 +20,36 @@ tiku_window_t *surface_mouse_preferences_open(tiku_workspace_t *, tiku_rect_t, i
 /* TikuImage's viewer, made at its first open and kept while its window
  * closes and opens again. */
 static tiku_image_window_t *viewer;
-/* Where Camera last opened, for the viewer it opens on a saved photo. */
+/* Last workspace geometry passed to Image Viewer or Camera, used when a
+ * file is chosen from the panel or a captured photo is opened for review. */
 static tiku_workspace_t *last_workspace;
 static tiku_rect_t last_area;
 static int *last_dirty;
+static tiku_window_t *image_open(tiku_workspace_t *workspace, tiku_rect_t area,
+                                 int *dirty, const char *path);
+/** @brief Load the image chosen from the desktop file panel. */
+static void image_picked(void *ctx, const char *path)
+{
+    (void)ctx;
+    if (last_workspace != NULL && path != NULL)
+        (void)image_open(last_workspace, last_area, last_dirty, path);
+}
+/** @brief Ask the desktop's file panel for an image file. */
+static void image_choose(void *ctx)
+{
+    tiku_trk_builtin_pick_file(NULL, image_picked, ctx);
+}
 /** @brief Open @p path, or the viewer alone, its window filling @p area
  *         whenever it opens anew. */
 static tiku_window_t *image_open(tiku_workspace_t *workspace, tiku_rect_t area,
                                  int *dirty, const char *path)
 {
     int fresh;
+    last_workspace = workspace;
+    last_area = area;
+    last_dirty = dirty;
     if (viewer == NULL) {
-        viewer = tiku_image_window_new(workspace, dirty, NULL, NULL);
+        viewer = tiku_image_window_new(workspace, dirty, image_choose, NULL);
         if (viewer == NULL) return NULL;
         /* The heap holds a picture the size of the view, not a camera's
          * whole frame beside it. */
@@ -45,27 +62,25 @@ static tiku_window_t *image_open(tiku_workspace_t *workspace, tiku_rect_t area,
     if (path != NULL) (void)tiku_image_window_file(viewer, path);
     return tiku_image_window_handle(viewer);
 }
-/** @brief Show the photo Camera saved at @p path in the viewer. */
+/** @brief Each desktop turn: Image Viewer's Watch refresh. */
+static void image_tick(int64_t now)
+{
+    tiku_image_window_tick(viewer, now);
+}
+/** @brief Show the photo Camera saved at @p path in Image Viewer. */
 static void review(const char *path)
 {
     if (last_workspace != NULL) (void)image_open(last_workspace, last_area, last_dirty, path);
 }
-/** @brief Open picture @p path in the viewer, or Camera when there is none. */
+/** @brief Open Camera; saved photos open in Image Viewer via review(). */
 static tiku_window_t *camera_entry(tiku_workspace_t *workspace, tiku_rect_t area,
                                    int *dirty, const char *path)
 {
+    (void)path;
     last_workspace = workspace;
     last_area = area;
     last_dirty = dirty;
-    if (path != NULL) return image_open(workspace, area, dirty, path);
     return surface_camera_open(workspace, area, dirty, tiku_trk_builtin_damage, review);
-}
-/** @brief Each desktop turn: the viewer's Watch refresh and the camera's
- *         requests. */
-static void camera_tick(int64_t now)
-{
-    tiku_image_window_tick(viewer, now);
-    surface_camera_tick(now);
 }
 /** @brief Open Sound Recorder; a recording opened from Tracker opens it too. */
 static tiku_window_t *recorder_entry(tiku_workspace_t *workspace, tiku_rect_t area,
@@ -93,10 +108,17 @@ const tiku_trk_builtin_t *tiku_trk_builtins(int *count)
         {.id = "touch-prefs", .name = "Touch", .icon = "folder_prefs",
          .category = "settings", .open = surface_touch_preferences_open},
 #endif
-        {"camera", "Camera", "image/png,image/jpeg,image/bmp,image/x-ms-bmp",
-         "camera", "graphics", camera_entry, camera_tick, NULL},
-        {"recorder", "Sound Recorder", "audio/wav,audio/x-wav", "sound_recorder", "audio",
-         recorder_entry, surface_recorder_tick, NULL},
+        {.id = "image", .name = "Image Viewer",
+         .types = "image/png,image/jpeg,image/bmp,image/x-ms-bmp",
+         .icon = "image_viewer", .category = "graphics",
+         .open = image_open, .tick = image_tick},
+        {.id = "camera", .name = "Camera", .icon = "camera",
+         .category = "graphics", .open = camera_entry,
+         .tick = surface_camera_tick},
+        {.id = "recorder", .name = "Sound Recorder",
+         .types = "audio/wav,audio/x-wav", .icon = "sound_recorder",
+         .category = "audio", .open = recorder_entry,
+         .tick = surface_recorder_tick},
         {.id = "terminal", .name = TIKU_PRODUCT_TERMINAL_NAME, .icon = "terminal",
          .category = "utilities", .start = surface_terminal_start},
         {.id = "orbit", .name = "Orbit", .icon = "application", .category = "demos",
