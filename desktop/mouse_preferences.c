@@ -1,10 +1,12 @@
 /*
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * mouse_preferences.c - durable pointer tracking choices in a desktop dialog.
+ * mouse_preferences.c - durable pointer tracking and cursor-size tiles.
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "mouse.h"
 #include "tiku_dialog.h"
+#include "tiku_font.h"
+#include "tiku_gfx.h"
 #include "tiku_posix.h"
 #include "tiku_slider_paint.h"
 #include "tiku_text_layout_paint.h"
@@ -15,6 +17,10 @@
 #include <string.h>
 
 #define KEY "/data/ts/mouse"
+#define MOUSE_WIN_W 380
+#define MOUSE_PAD 12
+#define MOUSE_GAP 6
+
 enum { SPEED, FIRST_SIZE };
 static unsigned active = SURFACE_MOUSE_NORMAL | (SURFACE_CURSOR_NORMAL << 16);
 static tiku_window_t *window;
@@ -23,17 +29,21 @@ static tiku_dialog_t dialog;
 static tiku_slider_t slider;
 static int save_failed;
 
+/** @brief Return the active mouse speed and cursor size atomically. */
 surface_mouse_settings_t surface_mouse_settings(void)
 {
     unsigned prefs = __atomic_load_n(&active, __ATOMIC_ACQUIRE);
-    return (surface_mouse_settings_t){prefs & 0xffffu, prefs >> 16};
+    return (surface_mouse_settings_t){ prefs & 0xffffu, prefs >> 16 };
 }
 
+/** @brief Publish @p prefs atomically to the pointer input path. */
 static void apply(surface_mouse_settings_t prefs)
 {
-    __atomic_store_n(&active, prefs.speed | ((unsigned)prefs.size << 16), __ATOMIC_RELEASE);
+    __atomic_store_n(&active, prefs.speed | ((unsigned)prefs.size << 16),
+                     __ATOMIC_RELEASE);
 }
 
+/** @brief Validate speed step bounds and cursor size table membership. */
 static int valid(surface_mouse_settings_t prefs)
 {
     if (prefs.speed < SURFACE_MOUSE_MIN || prefs.speed > SURFACE_MOUSE_MAX ||
@@ -43,6 +53,7 @@ static int valid(surface_mouse_settings_t prefs)
     return 0;
 }
 
+/** @brief Parse an unsigned fixed-width decimal field, or -1 on error. */
 static int decimal(const char *s, int n)
 {
     int value = 0;
@@ -53,6 +64,7 @@ static int decimal(const char *s, int n)
     return value;
 }
 
+/** @brief Load persisted mouse preferences from /data/ts/mouse. */
 void surface_mouse_load(void)
 {
     char record[11];
@@ -62,14 +74,20 @@ void surface_mouse_load(void)
     tiku_posix_close(fd);
     if (n == 4 && record[0] >= '0' && record[0] <= '4' && record[1] == ' ' &&
         (record[2] == '0' || record[2] == '1') && record[3] == '\n') {
-        static const uint8_t speeds[] = {50, 75, 100, 150, 200};
-        apply((surface_mouse_settings_t){speeds[record[0] - '0'], SURFACE_CURSOR_NORMAL});
-    } else if (n == 10 && !memcmp(record, "v2 ", 3) && record[6] == ' ' && record[9] == '\n') {
-        surface_mouse_settings_t prefs = {decimal(record + 3, 3), decimal(record + 7, 2)};
+        static const uint8_t speeds[] = { 50, 75, 100, 150, 200 };
+        apply((surface_mouse_settings_t){
+            speeds[record[0] - '0'], SURFACE_CURSOR_NORMAL
+        });
+    } else if (n == 10 && !memcmp(record, "v2 ", 3) &&
+               record[6] == ' ' && record[9] == '\n') {
+        surface_mouse_settings_t prefs = {
+            decimal(record + 3, 3), decimal(record + 7, 2)
+        };
         if (valid(prefs)) apply(prefs);
     }
 }
 
+/** @brief Persist validated mouse preferences to /data/ts/mouse. */
 int surface_mouse_save(surface_mouse_settings_t prefs)
 {
     char record[11];
@@ -86,54 +104,108 @@ int surface_mouse_save(surface_mouse_settings_t prefs)
     return 1;
 }
 
+/** @brief Lay out the speed slider and cursor-size tiles. */
 static void layout(tiku_rect_t r)
 {
-    int x = r.x + 16, width = r.w - 32;
+    int bold = tiku_font_bold()->height;
+    int plain = tiku_font_plain()->height;
+    int x = r.x + MOUSE_PAD;
+    int width = r.w - 2 * MOUSE_PAD;
+    int sy = r.y + MOUSE_PAD + bold + 4;
+    int cy = sy + 36 + MOUSE_PAD + bold + 4;
+    int ch = 40 + plain + 8;
+
     tiku_dialog_begin(&dialog, -1, -1);
-    tiku_dialog_add(&dialog, SPEED, (tiku_rect_t){x, r.y+34, width, 24}, TIKU_DIALOG_BUTTON, 1);
+    tiku_dialog_add(&dialog, SPEED, (tiku_rect_t){ x + 8, sy + 6, width - 16, 24 },
+                    TIKU_DIALOG_BUTTON, 1);
     for (int i = 0; i < SURFACE_CURSOR_SIZES; i++) {
-        int left = x + i * width / SURFACE_CURSOR_SIZES;
-        int right = x + (i + 1) * width / SURFACE_CURSOR_SIZES;
-        tiku_dialog_add(&dialog, FIRST_SIZE+i, (tiku_rect_t){left, r.y+100, right-left-4, 46},
+        int stride = width + MOUSE_GAP;
+        int left = x + stride * i / SURFACE_CURSOR_SIZES;
+        int right = x + stride * (i + 1) / SURFACE_CURSOR_SIZES - MOUSE_GAP;
+        tiku_dialog_add(&dialog, FIRST_SIZE + i,
+                        (tiku_rect_t){ left, cy, right - left, ch },
                         TIKU_DIALOG_BUTTON, 1);
     }
     tiku_dialog_end(&dialog);
 }
 
+/** @brief Draw the selection border and pressed face of a cursor tile. */
+static void draw_tile(tiku_surface_t *s, tiku_rect_t r, int selected,
+                      int focused, int held)
+{
+    tiku_fill(s, r, selected ? TIKU_C_SELECT : TIKU_C_PANEL);
+    tiku_frame(s, r, (selected || focused)
+                         ? TIKU_C_FOCUS
+                         : tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_2));
+    tiku_fill(s, tiku_inset(r, 3), held ? TIKU_C_PANEL : TIKU_C_DOC);
+}
+
+/** @brief Paint the speed bar, cursor-size tiles and any save error. */
 static void paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r, void *ctx)
 {
-    (void)w; (void)ctx;
-    char label[32];
+    const tiku_font_t *bold = tiku_font_bold();
+    const tiku_font_t *plain = tiku_font_plain();
     surface_mouse_settings_t prefs = surface_mouse_settings();
+    tiku_rect_t track, card;
+    char label[32];
+
+    (void)w;
+    (void)ctx;
     layout(r);
-    tiku_ui_panel(s, r);
-    tiku_rect_t track = dialog.control[0].rect;
-    snprintf(label, sizeof label, "Tracking speed   %d%%", slider.value * SURFACE_MOUSE_STEP);
-    tiku_text_line_draw(s, (tiku_rect_t){track.x,r.y+4,track.w,26}, 0, label, TIKU_C_TEXT);
+    tiku_fill(s, r, TIKU_C_PANEL);
+
+    track = dialog.control[0].rect;
+    card = (tiku_rect_t){ r.x + MOUSE_PAD, track.y - 6,
+                          r.w - 2 * MOUSE_PAD, 36 };
+    snprintf(label, sizeof label, "Speed (%d%%)",
+             slider.value * SURFACE_MOUSE_STEP);
+    tiku_text(s, bold, card.x, card.y - 4 - bold->height + bold->ascent,
+              label, TIKU_C_TEXT);
+    tiku_fill(s, card, TIKU_C_DOC);
+    tiku_frame(s, card, tiku_dialog_focused(&dialog, SPEED)
+                            ? TIKU_C_FOCUS
+                            : tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_2));
     tiku_slider_draw(&slider, s, track);
-    if (tiku_dialog_focused(&dialog, SPEED)) tiku_frame(s, track, TIKU_C_FOCUS);
-    snprintf(label, sizeof label, "Cursor size   %u px", (unsigned)prefs.size);
-    tiku_text_line_draw(s, (tiku_rect_t){track.x,r.y+68,track.w,26}, 0, label, TIKU_C_TEXT);
+
+    snprintf(label, sizeof label, "Cursor size (%u px)",
+             (unsigned)prefs.size);
+    tiku_text(s, bold, card.x,
+              dialog.control[1].rect.y - 4 - bold->height + bold->ascent,
+              label, TIKU_C_TEXT);
     for (int i = 0; i < SURFACE_CURSOR_SIZES; i++) {
-        int id = FIRST_SIZE+i, size = surface_cursor_size(i);
-        tiku_rect_t cell = dialog.control[i+1].rect;
-        unsigned flags = prefs.size == size ? TIKU_S_DEFAULT : 0;
-        if (tiku_dialog_pressed(&dialog, id)) flags |= TIKU_S_PRESSED;
-        if (tiku_dialog_focused(&dialog, id)) flags |= TIKU_S_FOCUS;
-        tiku_ui_button(s, cell, "", flags);
-        int left = cell.x + (cell.w-size)/2, top = cell.y + (cell.h-size)/2;
+        int id = FIRST_SIZE + i, size = surface_cursor_size(i);
+        tiku_rect_t cell = dialog.control[i + 1].rect;
+        tiku_rect_t in = tiku_inset(cell, 3);
+        tiku_rect_t art = { in.x, in.y + 1, in.w, 38 };
+        tiku_rect_t text = { in.x + 2, in.y + 40, in.w - 4, plain->height + 2 };
+        int left, top;
+
+        draw_tile(s, cell, prefs.size == size,
+                  tiku_dialog_focused(&dialog, id),
+                  tiku_dialog_pressed(&dialog, id));
+        left = art.x + (art.w - size) / 2;
+        top = art.y + (art.h - size) / 2;
         for (int y = 0; y < size; y++) {
             for (int x = 0; x < size; x++) {
                 int ink = surface_cursor_pixel(0, size, x, y);
-                if (ink >= 0) tiku_pixel(s, left+x, top+y, ink ? 0xffffffu : 0u);
+                if (ink >= 0) tiku_pixel(s, left + x, top + y,
+                                         ink ? 0xffffffu : 0u);
             }
         }
+        snprintf(label, sizeof label, "%d px", size);
+        (void)tiku_text_centered(s, plain, text, label, TIKU_C_TEXT);
     }
-    if (save_failed)
-        tiku_text_line_draw(s, (tiku_rect_t){track.x,r.y+151,track.w,24}, 0,
-                            "Could not save mouse settings.", TIKU_C_TEXT);
+    if (save_failed) {
+        tiku_rect_t last = dialog.control[1].rect;
+
+        tiku_text_line_draw(
+            s, (tiku_rect_t){ card.x, last.y + last.h + 6, card.w,
+                              plain->height + 4 },
+            0, "Could not save mouse settings.", TIKU_C_TEXT);
+    }
 }
 
+/** @brief Handle pointer dragging on the speed bar and cursor-tile picks. */
 static int event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
 {
     (void)ctx;
@@ -141,11 +213,13 @@ static int event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
     tiku_rect_t track = dialog.control[0].rect;
     tiku_dialog_result_t result = tiku_dialog_event(&dialog, ev);
     surface_mouse_settings_t previous = surface_mouse_settings(), prefs = previous;
-    if (ev->type == TIKU_EVENT_POINTER_DOWN && ev->button == 1 && dialog.capture == SPEED) {
+    if (ev->type == TIKU_EVENT_POINTER_DOWN && ev->button == 1 &&
+        dialog.capture == SPEED) {
         tiku_slider_press(&slider, track, ev->x);
     } else if (slider.tracking && ev->type == TIKU_EVENT_POINTER_MOVE) {
         tiku_slider_drag(&slider, track, ev->x);
-    } else if (slider.tracking && ev->type == TIKU_EVENT_POINTER_UP && ev->button == 1) {
+    } else if (slider.tracking && ev->type == TIKU_EVENT_POINTER_UP &&
+               ev->button == 1) {
         prefs.speed = tiku_slider_drag(&slider, track, ev->x) * SURFACE_MOUSE_STEP;
         tiku_slider_release(&slider);
     } else if (ev->type == TIKU_EVENT_DEACTIVATED) {
@@ -153,7 +227,8 @@ static int event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
         tiku_slider_set(&slider, prefs.speed / SURFACE_MOUSE_STEP);
     } else if (ev->type == TIKU_EVENT_KEY_DOWN && dialog.focus == SPEED &&
                (ev->key == TIKU_KEY_LEFT || ev->key == TIKU_KEY_RIGHT)) {
-        prefs.speed = tiku_slider_step(&slider, ev->key == TIKU_KEY_LEFT ? -1 : 1) * SURFACE_MOUSE_STEP;
+        prefs.speed = tiku_slider_step(&slider,
+            ev->key == TIKU_KEY_LEFT ? -1 : 1) * SURFACE_MOUSE_STEP;
         result.taken = 1;
     } else if (result.activated >= FIRST_SIZE) {
         prefs.size = surface_cursor_size(result.activated - FIRST_SIZE);
@@ -166,20 +241,33 @@ static int event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
     return result.taken;
 }
 
+/** @brief Clear the cached window handle when closed. */
 static void closed(tiku_window_t *w, void *ctx)
 {
-    (void)w; (void)ctx;
+    (void)w;
+    (void)ctx;
     window = NULL;
 }
 
-tiku_window_t *surface_mouse_preferences_open(tiku_workspace_t *workspace, tiku_rect_t area,
+/** @brief Open Mouse Preferences or activate its open window. */
+tiku_window_t *surface_mouse_preferences_open(tiku_workspace_t *workspace,
+                                              tiku_rect_t area,
                                               int *dirty, const char *path)
 {
     (void)path;
     redraw = dirty;
     if (!window) {
-        tiku_rect_t frame = {area.x+(area.w-352)/2, area.y+(area.h-216)/2, 352, 216};
-        window = tiku_workspace_open(workspace, "Mouse Preferences", frame, paint, NULL, NULL);
+        int bold = tiku_font_bold()->height;
+        int plain = tiku_font_plain()->height;
+        int content_h = MOUSE_PAD + bold + 4 + 36 + MOUSE_PAD + bold + 4 +
+                        (40 + plain + 8) + plain + 16;
+        int frame_h = content_h + tiku_window_tab_h() + TIKU_WINDOW_BORDER;
+        tiku_rect_t frame = { area.x + (area.w - MOUSE_WIN_W) / 2,
+                              area.y + (area.h - frame_h) / 2,
+                              MOUSE_WIN_W, frame_h };
+
+        window = tiku_workspace_open(workspace, "Mouse Preferences", frame,
+                                     paint, NULL, NULL);
         if (!window) return NULL;
         tiku_dialog_init(&dialog);
         tiku_slider_init(&slider, SURFACE_MOUSE_MIN / SURFACE_MOUSE_STEP,
@@ -189,7 +277,7 @@ tiku_window_t *surface_mouse_preferences_open(tiku_workspace_t *workspace, tiku_
         tiku_window_set_size_controls(window, 0, 0);
         save_failed = 0;
     }
-    tiku_workspace_activate(workspace,window);
+    tiku_workspace_activate(workspace, window);
     if (dirty) *dirty = 1;
     return window;
 }

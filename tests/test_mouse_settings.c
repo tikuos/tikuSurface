@@ -5,6 +5,7 @@
  */
 #include "mouse.h"
 #include "touch_preferences.h"
+#include "tiku_font.h"
 #include "tiku_window.h"
 #include <assert.h>
 #include <fcntl.h>
@@ -70,18 +71,21 @@ static void check_window(void)
     tiku_window_t *w = surface_mouse_preferences_open(ws, (tiku_rect_t){0,0,800,480}, &dirty, NULL);
     assert(w && dirty);
     tiku_rect_t r = tiku_window_content(w);
+    int bold = tiku_font_bold()->height;
+    int sy = r.y + 12 + bold + 4 + 18;
+    int cy = r.y + 12 + bold + 4 + 36 + 12 + bold + 4 + 24;
     int old_writes = writes;
-    pointer(w, TIKU_EVENT_POINTER_DOWN, r.x+18, r.y+45);
-    pointer(w, TIKU_EVENT_POINTER_MOVE, r.x+r.w, r.y+45);
+    pointer(w, TIKU_EVENT_POINTER_DOWN, r.x+24, sy);
+    pointer(w, TIKU_EVENT_POINTER_MOVE, r.x+r.w, sy);
     assert(writes == old_writes);
-    pointer(w, TIKU_EVENT_POINTER_UP, r.x+r.w+10, r.y+45);
+    pointer(w, TIKU_EVENT_POINTER_UP, r.x+r.w+10, sy);
     assert(surface_mouse_settings().speed == 400 && writes == old_writes+1);
     tiku_event_t left = {.type = TIKU_EVENT_KEY_DOWN, .key = TIKU_KEY_LEFT};
     assert(tiku_window_send(w, &left) && surface_mouse_settings().speed == 375);
     for (int i = 0; i < SURFACE_CURSOR_SIZES; i++) {
-        int x = r.x+16+(2*i+1)*(r.w-32)/(2*SURFACE_CURSOR_SIZES);
-        pointer(w, TIKU_EVENT_POINTER_DOWN, x, r.y+120);
-        pointer(w, TIKU_EVENT_POINTER_UP, x, r.y+120);
+        int x = r.x+12+(2*i+1)*(r.w-24)/(2*SURFACE_CURSOR_SIZES);
+        pointer(w, TIKU_EVENT_POINTER_DOWN, x, cy);
+        pointer(w, TIKU_EVENT_POINTER_UP, x, cy);
         assert(surface_mouse_settings().size == surface_cursor_size(i));
     }
     tiku_workspace_deinit(ws);
@@ -102,15 +106,18 @@ static void check_touch_window(void)
     tiku_window_t *w = surface_touch_preferences_open(ws, area, &dirty, NULL);
     assert(w && dirty && surface_touch_preferences_open(ws, area, &dirty, NULL) == w);
     tiku_rect_t r = tiku_window_content(w);
+    int ty = r.y + 12 + tiku_font_bold()->height + 4 + 28;
+    int lx = r.x + 12 + (r.w - 32) / 4;
+    int rx = r.x + r.w - 12 - (r.w - 32) / 4;
     int count = writes;
-    pointer(w, TIKU_EVENT_POINTER_DOWN, r.x+30, r.y+26);
+    pointer(w, TIKU_EVENT_POINTER_DOWN, lx, ty);
     assert(surface_touch_magnifier() && writes == count);
-    pointer(w, TIKU_EVENT_POINTER_UP, r.x+30, r.y+26);
+    pointer(w, TIKU_EVENT_POINTER_UP, lx, ty);
     assert(!surface_touch_magnifier() && writes == count+1);
     assert(saved_size == 1 && saved[0] == '0');
     refuse_close = 1;
-    pointer(w, TIKU_EVENT_POINTER_DOWN, r.x+30, r.y+26);
-    pointer(w, TIKU_EVENT_POINTER_UP, r.x+30, r.y+26);
+    pointer(w, TIKU_EVENT_POINTER_DOWN, lx, ty);
+    pointer(w, TIKU_EVENT_POINTER_UP, lx, ty);
     assert(!surface_touch_magnifier() && saved[0] == '0');
     refuse_close = 0;
     saved[0] = '1';
@@ -124,9 +131,9 @@ static void check_touch_window(void)
     surface_touch_preferences_load();
     assert(surface_touch_magnifier());
     count = writes;
-    pointer(w, TIKU_EVENT_POINTER_DOWN, r.x+40, r.y+80);
+    pointer(w, TIKU_EVENT_POINTER_DOWN, rx, ty);
     assert(calibrations == 0);
-    pointer(w, TIKU_EVENT_POINTER_UP, r.x+40, r.y+80);
+    pointer(w, TIKU_EVENT_POINTER_UP, rx, ty);
     assert(calibrations == 1 && writes == count);
     tiku_workspace_deinit(ws);
     free(storage);
