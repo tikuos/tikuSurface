@@ -7,6 +7,9 @@
 #include "bridge.h"
 #include "bridge_os.h"
 #include "tiku_posix.h"
+#if defined(TIKU_BOARD_EK_RA8P1)
+#include <arch/ra8p1/tiku_xflash_arch.h>
+#endif
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -91,19 +94,87 @@ static size_t node_text(const char *path, char *out, size_t max)
     return at;
 }
 
-/** @brief Append @p text to @p out at @p *at, each line after @p tag and a
- *  tab; a line that does not fit is left out. */
+/** @brief Append one complete tagged line when it fits. */
+static void tagged_line(char *out, size_t max, size_t *at, const char *tag,
+                        const char *text, size_t len)
+{
+    if (len == 0u) return;
+    int n = snprintf(out + *at, max - *at, "%s\t%.*s\n", tag, (int)len, text);
+
+    if (n > 0 && (size_t)n < max - *at) *at += (size_t)n;
+    else out[*at] = '\0';
+}
+
+/** @brief Append each line of @p text after @p tag and a tab. */
 static void tagged(char *out, size_t max, size_t *at, const char *tag, const char *text)
 {
     while (*text != '\0') {
         size_t len = strcspn(text, "\n");
-        int n = snprintf(out + *at, max - *at, "%s\t%.*s\n", tag, (int)len, text);
 
-        if (len > 0u && n > 0 && (size_t)n < max - *at) *at += (size_t)n;
-        else out[*at] = '\0';
+        tagged_line(out, max, at, tag, text, len);
         text += len + (text[len] == '\n');
     }
 }
+
+#if defined(TIKU_BOARD_EK_RA8P1)
+/** @brief Split the kernel's combined MRAM and NOR map by backing memory. */
+static void tagged_ra8p1_nor(char *out, size_t max, size_t *at, const char *text)
+{
+    unsigned long freeb = 0, unmounted = 0;
+    unsigned long mram_total = 0, mram_assigned = 0;
+    char nor[80], mram_free[40];
+
+    tagged(out, max, at, "nvm", "kind\tMRAM\n");
+    while (*text != '\0') {
+        size_t len = strcspn(text, "\n");
+        int data = strncmp(text, "tier\t", 5) == 0 ||
+                   strncmp(text, "store\t", 6) == 0;
+
+        if (data) {
+            char *end;
+            unsigned long size = strtoul(strchr(text, '\t') + 1, &end, 10);
+
+            if (*end == '\t') {
+                unsigned long used = strtoul(end + 1, &end, 10);
+                unsigned long available = size > used ? size - used : 0UL;
+
+                if (end == text + len && available <= TIKU_RA8P1_XFLASH_BYTES - freeb)
+                    freeb += available;
+            } else if (strncmp(text, "store\t", 6) == 0 && end == text + len &&
+                       size <= TIKU_RA8P1_XFLASH_BYTES - unmounted) {
+                unmounted += size;
+            }
+        } else if (strncmp(text, "kind\t", 5) != 0) {
+            const char *tab = strchr(text, '\t');
+
+            if (tab != NULL && (size_t)(tab - text) < len) {
+                unsigned long val = strtoul(tab + 1, NULL, 10);
+
+                if (strncmp(text, "total\t", 6) == 0) {
+                    mram_total = val;
+                } else if (val <= mram_total - mram_assigned) {
+                    mram_assigned += val;
+                }
+            }
+            tagged_line(out, max, at, "nvm", text, len);
+        }
+        text += len + (text[len] == '\n');
+    }
+    if (mram_total > mram_assigned) {
+        snprintf(mram_free, sizeof mram_free, "free\t%lu\n",
+                 mram_total - mram_assigned);
+        tagged(out, max, at, "nvm", mram_free);
+    }
+    if (unmounted > 0UL) {
+        snprintf(nor, sizeof nor, "NOR\t%lu\t%lu\t%lu",
+                 freeb, TIKU_RA8P1_XFLASH_BYTES, unmounted);
+    } else {
+        snprintf(nor, sizeof nor, "NOR\t%lu\t%lu",
+                 freeb, TIKU_RA8P1_XFLASH_BYTES);
+    }
+    tagged(out, max, at, "mem", nor);
+}
+#endif
 
 /* The kernel SRAM and flash maps, with the PSRAM reservations in address order. */
 int tiku_sys_memory_map(char *out, size_t max)
@@ -134,12 +205,23 @@ int tiku_sys_memory_map(char *out, size_t max)
                  (unsigned long)m.stages, (unsigned long)m.heap, (unsigned long)live,
                  (unsigned long)m.frames,
                  store ? "Image space" : "static", (unsigned long)(above - store));
+#if defined(TIKU_BOARD_EK_RA8P1)
+        tagged(out, max, &at, "psram", "kind\tSDRAM\n");
+#endif
         tagged(out, max, &at, "psram", psram);
         if (store) {
             snprintf(psram, sizeof psram, "store\t%lu\n", (unsigned long)store);
             tagged(out, max, &at, "psram", psram);
         }
     }
-    if (node_text("/sys/mem/nvm_map", text, sizeof text) > 0) tagged(out, max, &at, "nvm", text);
+    if (node_text("/sys/mem/nvm_map", text, sizeof text) > 0) {
+#if defined(TIKU_BOARD_EK_RA8P1)
+        if (strncmp(text, "kind\tNOR\n", 9) == 0) {
+            tagged_ra8p1_nor(out, max, &at, text);
+            return (int)at;
+        }
+#endif
+        tagged(out, max, &at, "nvm", text);
+    }
     return (int)at;
 }

@@ -103,7 +103,8 @@ int main(void)
     n = tiku_sys_memory_map(map, sizeof map);
     assert(n == (int)strlen(map) && open_fd == -1);
     assert(strstr(map, "sram\tbank\t393216\nsram\tstatic\t196224\nsram\ttier\t180608\t0\t1\n"));
-    assert(strstr(map, "sram\tstack\t16384\t11812\npsram\ttotal\t16777216\n"));
+    assert(strstr(map, "sram\tstack\t16384\t11812\n"));
+    assert(strstr(map, "psram\ttotal\t16777216\n"));
     /* PSRAM in address order: shadow, the tier's free bytes, the drivers'
      * buffers (the tier less its free bytes and the runtime's), the stacks
      * with their headroom, the stages, the heap in use, the frames at the
@@ -127,6 +128,25 @@ int main(void)
     assert(total == 8507392L / 1024 && avail == (8507392L - 3600000L) / 1024);
     n = tiku_sys_memory_map(map, sizeof map);
     assert(n > 0 && !strstr(map, "psram") && strstr(map, "nvm\ttotal\t16777216\n"));
+#if defined(TIKU_BOARD_EK_RA8P1)
+    memory = original;
+    nodes[4].text = "kind\tNOR\ntotal\t1048576\ncode\t393216\t253952\n"
+                    "tier\t32768\t4096\nstore\t58720256\t49152\npersist\t16384\n";
+    n = tiku_sys_memory_map(map, sizeof map);
+    assert(n == (int)strlen(map));
+    assert(strstr(map, "psram\tkind\tSDRAM\npsram\ttotal\t16777216\n"));
+    assert(strstr(map, "nvm\tkind\tMRAM\nnvm\ttotal\t1048576\n"
+                       "nvm\tcode\t393216\t253952\nnvm\tpersist\t16384\n"
+                       "nvm\tfree\t638976\n"));
+    assert(strstr(map, "mem\tNOR\t58699776\t67108864\n"));
+    assert(!strstr(map, "nvm\ttier\t") && !strstr(map, "nvm\tstore\t"));
+
+    /* An unmounted store reports its capacity separately so it is not counted as used. */
+    nodes[4].text = "kind\tNOR\ntotal\t1048576\ntier\t32768\t4096\n"
+                    "store\t58720256\npersist\t16384\n";
+    tiku_sys_memory_map(map, sizeof map);
+    assert(strstr(map, "mem\tNOR\t28672\t67108864\t58720256\n"));
+#endif
     puts("PASS sys: processor identity, clock, available PSRAM and memory maps");
     return 0;
 }
