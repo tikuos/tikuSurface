@@ -7,6 +7,7 @@
 #include "runtime.h"
 #if SURFACE_NATIVE_DESKTOP
 #include "../../desktop/local_programs.h"
+#include "../../desktop/ui_vfs.h"
 #include <kernel/process/tiku_process.h>
 extern struct tiku_process terminal_process;
 extern struct tiku_process draw_program_process;
@@ -144,9 +145,17 @@ static int control_write(const char *text, size_t length)
         tiku_application_stop();
         return TIKU_VFS_OK;
     }
-    if (length > 7 && !memcmp(text, "launch=", 7) &&
-        number(text + 7, length - 7, 3, &value))
-        return surface_runtime_launch(value) ? TIKU_VFS_OK : TIKU_VFS_EIO;
+    if (length > 7 && !memcmp(text, "launch=", 7)) {
+        if (number(text + 7, length - 7, 3, &value))
+            return surface_runtime_launch(value) ? TIKU_VFS_OK : TIKU_VFS_EIO;
+#if SURFACE_NATIVE_DESKTOP
+        return surface_ui_write_launch(text + 7, length - 7) == SURFACE_UI_OK
+                   ? TIKU_VFS_OK
+                   : TIKU_VFS_EINVAL;
+#else
+        return TIKU_VFS_EINVAL;
+#endif
+    }
 #if SURFACE_NATIVE_DESKTOP
     if (length > 5 && !memcmp(text, "exit=", 5)) {
         struct tiku_process *process = NULL;
@@ -244,20 +253,297 @@ static int control_write(const char *text, size_t length)
     return TIKU_VFS_EINVAL;
 }
 
+static const tiku_vfs_desc_t desc_str =
+    TIKU_VFS_DESC(TIKU_VFS_T_STR, TIKU_VFS_U_NONE, TIKU_VFS_FRESH_CACHED,
+                  TIKU_VFS_E_FREE);
+static const tiku_vfs_desc_t desc_bytes =
+    TIKU_VFS_DESC(TIKU_VFS_T_U32, TIKU_VFS_U_BYTES, TIKU_VFS_FRESH_CACHED,
+                  TIKU_VFS_E_FREE);
+
+#if SURFACE_NATIVE_DESKTOP
+static const tiku_vfs_desc_t desc_count =
+    TIKU_VFS_DESC(TIKU_VFS_T_U32, TIKU_VFS_U_COUNT, TIKU_VFS_FRESH_CACHED,
+                  TIKU_VFS_E_FREE);
+static const tiku_vfs_desc_t desc_id =
+    TIKU_VFS_DESC(TIKU_VFS_T_U32, TIKU_VFS_U_NONE, TIKU_VFS_FRESH_CACHED,
+                  TIKU_VFS_E_FREE);
+static const tiku_vfs_desc_t desc_bool =
+    TIKU_VFS_DESC(TIKU_VFS_T_BOOL, TIKU_VFS_U_BOOL, TIKU_VFS_FRESH_CACHED,
+                  TIKU_VFS_E_FREE);
+
+/** @brief Map a desktop UI VFS status code onto its kernel VFS status. */
+static int map_ui_rc(int rc)
+{
+    if (rc >= 0) return rc;
+    switch (rc) {
+    case SURFACE_UI_ENOENT: return TIKU_VFS_ENOENT;
+    case SURFACE_UI_EACCES: return TIKU_VFS_EACCES;
+    case SURFACE_UI_EINVAL: return TIKU_VFS_EINVAL;
+    case SURFACE_UI_EBUSY:  return TIKU_VFS_EBUSY;
+    default:                return TIKU_VFS_EIO;
+    }
+}
+
+/** @brief Owner-checked wrapper for desktop UI VFS read handlers. */
+static int ui_read(int (*fn)(char *, size_t), char *buf, size_t cap)
+{
+    if (!surface_os_in_owner()) return TIKU_VFS_EACCES;
+    return map_ui_rc(fn(buf, cap));
+}
+
+/** @brief Owner-checked wrapper for desktop UI VFS write handlers. */
+static int ui_write(int (*fn)(const char *, size_t), const char *buf, size_t len)
+{
+    if (!surface_os_in_owner()) return TIKU_VFS_EACCES;
+    return map_ui_rc(fn(buf, len));
+}
+
+static int theme_read(char *b, size_t c) { return ui_read(surface_ui_read_theme, b, c); }
+static int theme_write(const char *b, size_t l) { return ui_write(surface_ui_write_theme, b, l); }
+static int wallpaper_read(char *b, size_t c) { return ui_read(surface_ui_read_wallpaper, b, c); }
+static int wallpaper_write(const char *b, size_t l) { return ui_write(surface_ui_write_wallpaper, b, l); }
+static int wallpapers_read(char *b, size_t c) { return ui_read(surface_ui_read_wallpapers, b, c); }
+static int screen_read(char *b, size_t c) { return ui_read(surface_ui_read_screen, b, c); }
+static int memory_read(char *b, size_t c) { return ui_read(surface_ui_read_memory, b, c); }
+static int touch_mag_read(char *b, size_t c) { return ui_read(surface_ui_read_touch_magnifier, b, c); }
+static int touch_mag_write(const char *b, size_t l) { return ui_write(surface_ui_write_touch_magnifier, b, l); }
+static int keyboard_read(char *b, size_t c) { return ui_read(surface_ui_read_keyboard, b, c); }
+static int clipboard_read(char *b, size_t c) { return ui_read(surface_ui_read_clipboard, b, c); }
+static int clipboard_write(const char *b, size_t l) { return ui_write(surface_ui_write_clipboard, b, l); }
+static int notify_write(const char *b, size_t l) { return ui_write(surface_ui_write_notify, b, l); }
+static int launch_read(char *b, size_t c) { return ui_read(surface_ui_read_launch, b, c); }
+static int launch_write(const char *b, size_t l) { return ui_write(surface_ui_write_launch, b, l); }
+static int open_write(const char *b, size_t l) { return ui_write(surface_ui_write_open, b, l); }
+static int screenshot_write(const char *b, size_t l) { return ui_write(surface_ui_write_screenshot, b, l); }
+static int deskbar_edge_read(char *b, size_t c) { return ui_read(surface_ui_read_deskbar_edge, b, c); }
+static int deskbar_edge_write(const char *b, size_t l) { return ui_write(surface_ui_write_deskbar_edge, b, l); }
+static int deskbar_frame_read(char *b, size_t c) { return ui_read(surface_ui_read_deskbar_frame, b, c); }
+static int deskbar_clock_read(char *b, size_t c) { return ui_read(surface_ui_read_deskbar_clock, b, c); }
+static int deskbar_clock_write(const char *b, size_t l) { return ui_write(surface_ui_write_deskbar_clock, b, l); }
+static int deskbar_tray_read(char *b, size_t c) { return ui_read(surface_ui_read_deskbar_tray, b, c); }
+static int deskbar_tray_write(const char *b, size_t l) { return ui_write(surface_ui_write_deskbar_tray, b, l); }
+static int font_size_read(char *b, size_t c) { return ui_read(surface_ui_read_font_size, b, c); }
+static int font_size_write(const char *b, size_t l) { return ui_write(surface_ui_write_font_size, b, l); }
+static int font_family_read(char *b, size_t c) { return ui_read(surface_ui_read_font_family, b, c); }
+static int font_family_write(const char *b, size_t l) { return ui_write(surface_ui_write_font_family, b, l); }
+static int mouse_speed_read(char *b, size_t c) { return ui_read(surface_ui_read_mouse_speed, b, c); }
+static int mouse_speed_write(const char *b, size_t l) { return ui_write(surface_ui_write_mouse_speed, b, l); }
+static int mouse_cursor_read(char *b, size_t c) { return ui_read(surface_ui_read_mouse_cursor_size, b, c); }
+static int mouse_cursor_write(const char *b, size_t l) { return ui_write(surface_ui_write_mouse_cursor_size, b, l); }
+static int pref_menubar_read(char *b, size_t c) { return ui_read(surface_ui_read_pref_menubar, b, c); }
+static int pref_menubar_write(const char *b, size_t l) { return ui_write(surface_ui_write_pref_menubar, b, l); }
+static int pref_motion_read(char *b, size_t c) { return ui_read(surface_ui_read_pref_motion, b, c); }
+static int pref_motion_write(const char *b, size_t l) { return ui_write(surface_ui_write_pref_motion, b, l); }
+static int pref_icon_read(char *b, size_t c) { return ui_read(surface_ui_read_pref_icon_size, b, c); }
+static int pref_icon_write(const char *b, size_t l) { return ui_write(surface_ui_write_pref_icon_size, b, l); }
+static int win_count_read(char *b, size_t c) { return ui_read(surface_ui_read_windows_count, b, c); }
+static int win_focused_read(char *b, size_t c) { return ui_read(surface_ui_read_windows_focused, b, c); }
+static int win_focused_write(const char *b, size_t l) { return ui_write(surface_ui_write_windows_focused, b, l); }
+static int win_list_read(char *b, size_t c) { return ui_read(surface_ui_read_windows_list, b, c); }
+static int clock_open_read(char *b, size_t c) { return ui_read(surface_ui_read_clock_open, b, c); }
+static int clock_open_write(const char *b, size_t l) { return ui_write(surface_ui_write_clock_open, b, l); }
+static int clock_mode_read(char *b, size_t c) { return ui_read(surface_ui_read_clock_mode, b, c); }
+static int clock_mode_write(const char *b, size_t l) { return ui_write(surface_ui_write_clock_mode, b, l); }
+static int clock_sec_read(char *b, size_t c) { return ui_read(surface_ui_read_clock_seconds, b, c); }
+static int clock_sec_write(const char *b, size_t l) { return ui_write(surface_ui_write_clock_seconds, b, l); }
+static int cal_open_read(char *b, size_t c) { return ui_read(surface_ui_read_cal_open, b, c); }
+static int cal_open_write(const char *b, size_t l) { return ui_write(surface_ui_write_cal_open, b, l); }
+static int cal_date_read(char *b, size_t c) { return ui_read(surface_ui_read_cal_date, b, c); }
+static int cal_date_write(const char *b, size_t l) { return ui_write(surface_ui_write_cal_date, b, l); }
+static int notes_open_read(char *b, size_t c) { return ui_read(surface_ui_read_notes_open, b, c); }
+static int notes_open_write(const char *b, size_t l) { return ui_write(surface_ui_write_notes_open, b, l); }
+static int notes_count_read(char *b, size_t c) { return ui_read(surface_ui_read_notes_count, b, c); }
+static int notes_new_write(const char *b, size_t l) { return ui_write(surface_ui_write_notes_new, b, l); }
+static int slide_open_read(char *b, size_t c) { return ui_read(surface_ui_read_slide_open, b, c); }
+static int slide_open_write(const char *b, size_t l) { return ui_write(surface_ui_write_slide_open, b, l); }
+static int slide_playing_read(char *b, size_t c) { return ui_read(surface_ui_read_slide_playing, b, c); }
+static int slide_playing_write(const char *b, size_t l) { return ui_write(surface_ui_write_slide_playing, b, l); }
+static int slide_count_read(char *b, size_t c) { return ui_read(surface_ui_read_slide_count, b, c); }
+static int slide_cur_read(char *b, size_t c) { return ui_read(surface_ui_read_slide_current, b, c); }
+static int slide_cur_write(const char *b, size_t l) { return ui_write(surface_ui_write_slide_current, b, l); }
+
+static void win_dyn_list_dir(const char *prefix, tiku_vfs_dyn_list_cb cb, void *ctx)
+{
+    if (!surface_os_in_owner()) return;
+    surface_ui_windows_list_dir(prefix, cb, ctx);
+}
+
+static int win_dyn_is_dir(const char *name)
+{
+    if (!surface_os_in_owner()) return TIKU_VFS_EACCES;
+    return map_ui_rc(surface_ui_windows_is_dir(name));
+}
+
+static int win_dyn_read(const char *name, char *buf, size_t max)
+{
+    if (!surface_os_in_owner()) return TIKU_VFS_EACCES;
+    return map_ui_rc(surface_ui_windows_read(name, buf, max));
+}
+
+static int win_dyn_write(const char *name, const char *buf, size_t len)
+{
+    if (!surface_os_in_owner()) return TIKU_VFS_EACCES;
+    return map_ui_rc(surface_ui_windows_write(name, buf, len));
+}
+
+static const tiku_vfs_dynops_t windows_dyn = {
+    .read = win_dyn_read,
+    .write = win_dyn_write,
+    .list_dir = win_dyn_list_dir,
+    .is_dir = win_dyn_is_dir
+};
+
+static const tiku_vfs_node_t deskbar_children[] = {
+    {.name = "edge", .type = TIKU_VFS_FILE, .read = deskbar_edge_read,
+     .write = deskbar_edge_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "frame", .type = TIKU_VFS_FILE, .read = deskbar_frame_read,
+     .desc = &desc_str},
+    {.name = "clock", .type = TIKU_VFS_FILE, .read = deskbar_clock_read,
+     .write = deskbar_clock_write, .desc = &desc_bool, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "tray", .type = TIKU_VFS_FILE, .read = deskbar_tray_read,
+     .write = deskbar_tray_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS}
+};
+
+static const tiku_vfs_node_t font_children[] = {
+    {.name = "size", .type = TIKU_VFS_FILE, .read = font_size_read,
+     .write = font_size_write, .desc = &desc_id, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "family", .type = TIKU_VFS_FILE, .read = font_family_read,
+     .write = font_family_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS}
+};
+
+static const tiku_vfs_node_t mouse_children[] = {
+    {.name = "speed", .type = TIKU_VFS_FILE, .read = mouse_speed_read,
+     .write = mouse_speed_write, .desc = &desc_id, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "cursor_size", .type = TIKU_VFS_FILE, .read = mouse_cursor_read,
+     .write = mouse_cursor_write, .desc = &desc_id, .req_cap = TIKU_VFS_CAP_SYS}
+};
+
+static const tiku_vfs_node_t prefs_children[] = {
+    {.name = "global_menubar", .type = TIKU_VFS_FILE, .read = pref_menubar_read,
+     .write = pref_menubar_write, .desc = &desc_bool, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "reduce_motion", .type = TIKU_VFS_FILE, .read = pref_motion_read,
+     .write = pref_motion_write, .desc = &desc_bool, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "icon_size", .type = TIKU_VFS_FILE, .read = pref_icon_read,
+     .write = pref_icon_write, .desc = &desc_id, .req_cap = TIKU_VFS_CAP_SYS}
+};
+
+static const tiku_vfs_node_t windows_children[] = {
+    {.name = "count", .type = TIKU_VFS_FILE, .read = win_count_read,
+     .desc = &desc_count},
+    {.name = "focused", .type = TIKU_VFS_FILE, .read = win_focused_read,
+     .write = win_focused_write, .desc = &desc_id, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "list", .type = TIKU_VFS_FILE, .read = win_list_read,
+     .desc = &desc_str}
+};
+
+static const tiku_vfs_node_t clock_children[] = {
+    {.name = "open", .type = TIKU_VFS_FILE, .read = clock_open_read,
+     .write = clock_open_write, .desc = &desc_bool, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "mode", .type = TIKU_VFS_FILE, .read = clock_mode_read,
+     .write = clock_mode_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "seconds", .type = TIKU_VFS_FILE, .read = clock_sec_read,
+     .write = clock_sec_write, .desc = &desc_bool, .req_cap = TIKU_VFS_CAP_SYS}
+};
+
+static const tiku_vfs_node_t cal_children[] = {
+    {.name = "open", .type = TIKU_VFS_FILE, .read = cal_open_read,
+     .write = cal_open_write, .desc = &desc_bool, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "date", .type = TIKU_VFS_FILE, .read = cal_date_read,
+     .write = cal_date_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS}
+};
+
+static const tiku_vfs_node_t notes_children[] = {
+    {.name = "open", .type = TIKU_VFS_FILE, .read = notes_open_read,
+     .write = notes_open_write, .desc = &desc_bool, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "count", .type = TIKU_VFS_FILE, .read = notes_count_read,
+     .desc = &desc_count},
+    {.name = "new", .type = TIKU_VFS_FILE, .write = notes_new_write,
+     .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS}
+};
+
+static const tiku_vfs_node_t slideshow_children[] = {
+    {.name = "open", .type = TIKU_VFS_FILE, .read = slide_open_read,
+     .write = slide_open_write, .desc = &desc_bool, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "playing", .type = TIKU_VFS_FILE, .read = slide_playing_read,
+     .write = slide_playing_write, .desc = &desc_bool, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "count", .type = TIKU_VFS_FILE, .read = slide_count_read,
+     .desc = &desc_count},
+    {.name = "slide", .type = TIKU_VFS_FILE, .read = slide_cur_read,
+     .write = slide_cur_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS}
+};
+
+static const tiku_vfs_node_t widgets_children[] = {
+    {.name = "clock", .type = TIKU_VFS_DIR,
+     .children = clock_children,
+     .child_count = sizeof clock_children / sizeof clock_children[0]},
+    {.name = "calendar", .type = TIKU_VFS_DIR,
+     .children = cal_children,
+     .child_count = sizeof cal_children / sizeof cal_children[0]},
+    {.name = "notes", .type = TIKU_VFS_DIR,
+     .children = notes_children,
+     .child_count = sizeof notes_children / sizeof notes_children[0]},
+    {.name = "slideshow", .type = TIKU_VFS_DIR,
+     .children = slideshow_children,
+     .child_count = sizeof slideshow_children / sizeof slideshow_children[0]}
+};
+#endif
+
 static const tiku_vfs_node_t children[] = {
-    {.name = "status", .type = TIKU_VFS_FILE, .read = status_read},
-    {.name = "psram_free", .type = TIKU_VFS_FILE, .read = free_read},
-    {.name = "touch", .type = TIKU_VFS_FILE, .read = input_read},
-    {.name = "touchlog", .type = TIKU_VFS_FILE, .read = touchlog_read},
-    {.name = "calibration", .type = TIKU_VFS_FILE, .read = calibration_read, .write = calibration_write, .req_cap = TIKU_VFS_CAP_SYS},
-    {.name = "display", .type = TIKU_VFS_FILE, .read = display_read},
-    {.name = "timing", .type = TIKU_VFS_FILE, .read = timing_read},
-#if SURFACE_NATIVE_DESKTOP && !defined(TIKU_BOARD_EK_RA8P1)
-    {.name = "queues", .type = TIKU_VFS_FILE, .read = surface_program_queue_status},
-    {.name = "program", .type = TIKU_VFS_FILE, .read = surface_basic_window_status},
+    {.name = "status", .type = TIKU_VFS_FILE, .read = status_read, .desc = &desc_str},
+    {.name = "psram_free", .type = TIKU_VFS_FILE, .read = free_read, .desc = &desc_bytes},
+    {.name = "touch", .type = TIKU_VFS_FILE, .read = input_read, .desc = &desc_str},
+    {.name = "touchlog", .type = TIKU_VFS_FILE, .read = touchlog_read, .desc = &desc_str},
+    {.name = "calibration", .type = TIKU_VFS_FILE, .read = calibration_read,
+     .write = calibration_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "display", .type = TIKU_VFS_FILE, .read = display_read, .desc = &desc_str},
+    {.name = "timing", .type = TIKU_VFS_FILE, .read = timing_read, .desc = &desc_str},
+#if SURFACE_NATIVE_DESKTOP
+    {.name = "screen", .type = TIKU_VFS_FILE, .read = screen_read, .desc = &desc_str},
+    {.name = "memory", .type = TIKU_VFS_FILE, .read = memory_read, .desc = &desc_str},
+    {.name = "touch_magnifier", .type = TIKU_VFS_FILE, .read = touch_mag_read,
+     .write = touch_mag_write, .desc = &desc_bool, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "keyboard", .type = TIKU_VFS_FILE, .read = keyboard_read, .desc = &desc_bool},
+    {.name = "theme", .type = TIKU_VFS_FILE, .read = theme_read,
+     .write = theme_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "wallpaper", .type = TIKU_VFS_FILE, .read = wallpaper_read,
+     .write = wallpaper_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "wallpapers", .type = TIKU_VFS_FILE, .read = wallpapers_read, .desc = &desc_str},
+    {.name = "clipboard", .type = TIKU_VFS_FILE, .read = clipboard_read,
+     .write = clipboard_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "notify", .type = TIKU_VFS_FILE, .write = notify_write,
+     .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "launch", .type = TIKU_VFS_FILE, .read = launch_read,
+     .write = launch_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "open", .type = TIKU_VFS_FILE, .write = open_write,
+     .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "screenshot", .type = TIKU_VFS_FILE, .write = screenshot_write,
+     .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "deskbar", .type = TIKU_VFS_DIR,
+     .children = deskbar_children,
+     .child_count = sizeof deskbar_children / sizeof deskbar_children[0]},
+    {.name = "font", .type = TIKU_VFS_DIR,
+     .children = font_children,
+     .child_count = sizeof font_children / sizeof font_children[0]},
+    {.name = "mouse", .type = TIKU_VFS_DIR,
+     .children = mouse_children,
+     .child_count = sizeof mouse_children / sizeof mouse_children[0]},
+    {.name = "prefs", .type = TIKU_VFS_DIR,
+     .children = prefs_children,
+     .child_count = sizeof prefs_children / sizeof prefs_children[0]},
+    {.name = "windows", .type = TIKU_VFS_DIR,
+     .children = windows_children,
+     .child_count = sizeof windows_children / sizeof windows_children[0],
+     .dyn = &windows_dyn},
+    {.name = "widgets", .type = TIKU_VFS_DIR,
+     .children = widgets_children,
+     .child_count = sizeof widgets_children / sizeof widgets_children[0]},
+#if !defined(TIKU_BOARD_EK_RA8P1)
+    {.name = "queues", .type = TIKU_VFS_FILE, .read = surface_program_queue_status, .desc = &desc_str},
+    {.name = "program", .type = TIKU_VFS_FILE, .read = surface_basic_window_status, .desc = &desc_str},
+#endif
 #endif
     {.name = "control", .type = TIKU_VFS_FILE, .write = control_write,
-     .req_cap = TIKU_VFS_CAP_SYS}
+     .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS}
 };
 static const tiku_vfs_node_t root = {
     .name = "surface", .type = TIKU_VFS_DIR,

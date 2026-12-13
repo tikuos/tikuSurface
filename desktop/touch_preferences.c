@@ -53,6 +53,11 @@ static int save_magnifier(int enabled)
     return 1;
 }
 
+int surface_touch_set_magnifier(int enabled)
+{
+    return save_magnifier(enabled != 0);
+}
+
 enum { MAGNIFY, CALIBRATE };
 
 /** @brief Centre a rectangle of (@p w, @p h) inside @p box. */

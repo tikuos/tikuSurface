@@ -384,6 +384,41 @@ void surface_clock_widget_tick(int64_t now)
     }
 }
 
+void surface_clock_widget_status(int *open, int *analog, int *seconds)
+{
+    if (open) *open = (clock_win != NULL && clock_win->open);
+    if (analog) *analog = clock_analog;
+    if (seconds) *seconds = clock_seconds;
+}
+
+void surface_clock_widget_set_mode(int analog)
+{
+    clock_analog = analog != 0;
+    clock_shown = (time_t)-1;
+    if (clock_win && clock_win->open) {
+        tiku_trk_builtin_damage(clock_win, clock_win->frame);
+    }
+    if (clock_dirty) *clock_dirty = 1;
+}
+
+void surface_clock_widget_set_seconds(int seconds)
+{
+    clock_seconds = seconds != 0;
+    clock_shown = (time_t)-1;
+    if (clock_win && clock_win->open) {
+        tiku_trk_builtin_damage(clock_win, clock_win->frame);
+    }
+    if (clock_dirty) *clock_dirty = 1;
+}
+
+void surface_clock_widget_close(void)
+{
+    if (clock_win && clock_win->open && widget_ws) {
+        tiku_workspace_close(widget_ws, clock_win);
+        if (clock_dirty) *clock_dirty = 1;
+    }
+}
+
 /** @brief Number of days in Gregorian month @p month (1..12) of @p year. */
 static int cal_days_in_month(int year, int month)
 {
@@ -696,6 +731,45 @@ void surface_calendar_widget_tick(int64_t now)
                  cal_day == cal_today_day);
     if (cal_sync_today(was_today)) {
         tiku_trk_builtin_damage(cal_win, tiku_window_content(cal_win));
+        if (cal_dirty) *cal_dirty = 1;
+    }
+}
+
+void surface_calendar_widget_status(int *open, int *year, int *month, int *day)
+{
+    int is_open = (cal_win != NULL && cal_win->open);
+
+    if (open) *open = is_open;
+    if (cal_year == 0) (void)cal_sync_today(1);
+    if (year) *year = cal_year;
+    if (month) *month = cal_month;
+    if (day) *day = cal_day;
+}
+
+int surface_calendar_widget_set_date(int year, int month, int day)
+{
+    if (year == 0) {
+        (void)cal_sync_today(1);
+    } else {
+        if (year < 1970 || year > 2199 || month < 1 || month > 12 ||
+            day < 1 || day > cal_days_in_month(year, month)) {
+            return 0;
+        }
+        cal_year = year;
+        cal_month = month;
+        cal_day = day;
+    }
+    if (cal_win && cal_win->open) {
+        tiku_trk_builtin_damage(cal_win, tiku_window_content(cal_win));
+    }
+    if (cal_dirty) *cal_dirty = 1;
+    return 1;
+}
+
+void surface_calendar_widget_close(void)
+{
+    if (cal_win && cal_win->open && widget_ws) {
+        tiku_workspace_close(widget_ws, cal_win);
         if (cal_dirty) *cal_dirty = 1;
     }
 }
@@ -1236,5 +1310,83 @@ void surface_slideshow_widget_tick(int64_t now)
     if (now - slide_last_step >= SLIDE_STEP_US) {
         slide_step(1);
         slide_last_step = now;
+    }
+}
+
+void surface_slideshow_widget_status(int *open, int *playing, int *index,
+                                     int *count, char *path, size_t cap)
+{
+    int is_open = (slide_win != NULL && slide_win->open);
+
+    if (open) *open = is_open;
+    if (playing) *playing = slide_playing;
+    if (index) *index = is_open ? slide_index : 0;
+    if (count) *count = is_open ? slide_count : 0;
+    if (path && cap > 0u) {
+        if (is_open && slide_paths && slide_count > 0 &&
+            slide_index >= 0 && slide_index < slide_count) {
+            snprintf(path, cap, "%s", slide_paths[slide_index]);
+        } else {
+            path[0] = '\0';
+        }
+    }
+}
+
+void surface_slideshow_widget_set_playing(int playing)
+{
+    slide_playing = playing != 0;
+    slide_last_step = -1;
+    if (slide_win && slide_win->open) {
+        tiku_trk_builtin_damage(slide_win, slide_win->frame);
+    }
+    if (slide_dirty) *slide_dirty = 1;
+}
+
+void surface_slideshow_widget_step(int delta)
+{
+    if (!slide_win || !slide_win->open || slide_count <= 0) return;
+    slide_step(delta);
+}
+
+void surface_slideshow_widget_goto(int index)
+{
+    if (!slide_win || !slide_win->open || index < 0 || index >= slide_count) {
+        return;
+    }
+    slide_index = index;
+    slide_load_current();
+    slide_last_step = -1;
+    tiku_trk_builtin_damage(slide_win, tiku_window_content(slide_win));
+    if (slide_dirty) *slide_dirty = 1;
+}
+
+void surface_slideshow_widget_set_path(const char *path)
+{
+    struct stat st;
+
+    if (!slide_win || !slide_win->open || !path || !path[0]) return;
+    if (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) {
+        if (!slide_paths) {
+            slide_paths = calloc(SLIDE_MAX, sizeof *slide_paths);
+            if (!slide_paths) return;
+        }
+        slide_count = 0;
+        slide_index = 0;
+        slide_scan_dir(path);
+        slide_sort_paths();
+        slide_load_current();
+        slide_last_step = -1;
+    } else {
+        slide_load_from_file(path);
+    }
+    tiku_trk_builtin_damage(slide_win, slide_win->frame);
+    if (slide_dirty) *slide_dirty = 1;
+}
+
+void surface_slideshow_widget_close(void)
+{
+    if (slide_win && slide_win->open && widget_ws) {
+        tiku_workspace_close(widget_ws, slide_win);
+        if (slide_dirty) *slide_dirty = 1;
     }
 }

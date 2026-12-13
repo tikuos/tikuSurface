@@ -39,6 +39,7 @@ void surface_os_desktop_wait(int (*ready)(void *), void *arg, uint64_t timeout)
 
 void surface_os_desktop_kick(void) {}
 void surface_os_desktop_wake(void) {}
+int surface_ui_vfs_pending(void) { return 0; }
 int surface_os_in_owner(void) { return 0; }
 int surface_os_in_desktop(void) { return 1; }
 uint64_t surface_os_time(void) { return 8; }

@@ -16,6 +16,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "bridge.h"
+#include "ui_vfs.h"
 #include "../platform/tikuos/runtime.h"
 #include "../platform/tikuos/presentation.h"
 #include "../platform/tikuos/display.h"
@@ -885,7 +886,13 @@ int surface_desktop_input_ready(void *unused)
 {
     (void)unused;
     return __atomic_load_n(&devices.head, __ATOMIC_ACQUIRE) !=
-           __atomic_load_n(&devices.tail, __ATOMIC_ACQUIRE);
+               __atomic_load_n(&devices.tail, __ATOMIC_ACQUIRE) ||
+           surface_ui_vfs_pending();
+}
+
+void surface_ui_vfs_wake(void)
+{
+    if (rt.running) surface_os_desktop_wake();
 }
 
 static int take_input(void *arg)

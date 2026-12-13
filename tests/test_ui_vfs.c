@@ -1,0 +1,551 @@
+/*
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ * test_ui_vfs.c - host tests for /surface desktop UI VFS nodes, dynamic
+ * window directories, descriptors, capabilities and command dispatch.
+ * SPDX-License-Identifier: Apache-2.0
+ */
+#include "boot.h"
+#include "bridge.h"
+#include "mouse.h"
+#include "notes.h"
+#include "runtime.h"
+#include "tiku_trk_builtin.h"
+#include "touch_preferences.h"
+#include "ui_vfs.h"
+#include "widgets.h"
+#include <kernel/vfs/tiku_vfs.h>
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+
+struct tiku_process { int unused; };
+
+/** @brief Simulated live desktop shell state controlled through VFS writes. */
+typedef struct {
+    int theme;
+    int dock;
+    int deskbar_clock;
+    tiku_rect_t bar_frame;
+    int font_size;
+    char font_family[40];
+    int global_menubar;
+    int reduce_motion;
+    int icon_size;
+    int touch_mag;
+    int keyboard_h;
+    surface_mouse_settings_t mouse;
+    char wallpaper[128];
+    char clipboard[256];
+    char last_notify[160];
+    char last_launch[64];
+    char last_open[160];
+    char last_shot[160];
+    char tray_text[256];
+    int tray_next_id;
+    int win_count;
+    uint32_t focused_id;
+    tiku_trk_builtin_win_t wins[4];
+    int clock_open;
+    int clock_analog;
+    int clock_seconds;
+    int cal_open;
+    int cal_year, cal_month, cal_day;
+    int notes_open;
+    int notes_count;
+    char last_note[160];
+    int slide_open;
+    int slide_playing;
+    int slide_index;
+    int slide_count;
+    char slide_path[128];
+    int wakes;
+} mock_desktop_t;
+
+static mock_desktop_t mock;
+static int owner = 1;
+
+struct tiku_process terminal_process;
+struct tiku_process draw_program_process;
+struct tiku_process gui_demo_process;
+
+int tiku_process_is_running(const struct tiku_process *p) { (void)p; return 0; }
+void tiku_process_exit(struct tiku_process *p) { (void)p; }
+int surface_os_in_owner(void) { return owner; }
+int surface_os_free_bytes(uint32_t *b) { *b = 12345678u; return 1; }
+int tiku_application_start(void) { return 1; }
+void tiku_application_stop(void) {}
+void surface_runtime_stats(surface_runtime_stats_t *s) { memset(s, 0, sizeof *s); s->running = 1u; }
+int surface_runtime_frame_stats(surface_frame_stats_t *s) { memset(s, 0, sizeof *s); return 1; }
+int surface_runtime_input_stats(surface_input_stats_t *s) { memset(s, 0, sizeof *s); return 1; }
+int surface_runtime_touch_log(char *b, size_t c) { return snprintf(b, c, "empty\n"); }
+int surface_runtime_calibration(surface_touch_map_t *m, unsigned *st) { memset(m, 0, sizeof *m); *st = 0u; return 1; }
+int surface_runtime_calibrate(const surface_touch_map_t *m) { (void)m; return 1; }
+int surface_runtime_launch(unsigned id) { (void)id; return 0; }
+void surface_runtime_fail_at(unsigned n) { (void)n; }
+int surface_runtime_keys(const char *t, size_t l) { (void)t; (void)l; return 1; }
+void surface_program_reconnect(void) {}
+int surface_basic_window_start(void) { return 0; }
+void surface_basic_window_stop(void) {}
+int surface_program_queue_status(char *b, size_t c) { return snprintf(b, c, "ok\n"); }
+int surface_basic_window_status(char *b, size_t c) { return snprintf(b, c, "ok\n"); }
+int surface_runtime_capture(void) { return 1; }
+int surface_runtime_hash(const char *p, size_t l) { (void)p; (void)l; return 1; }
+int surface_runtime_report(void) { return 1; }
+int surface_runtime_stacks(void) { return 1; }
+int surface_runtime_samples(void) { return 1; }
+int surface_runtime_heap_report(void) { return 1; }
+int surface_runtime_inject(char k, unsigned x, unsigned y) { (void)k; (void)x; (void)y; return 1; }
+int surface_runtime_drag(unsigned x0, unsigned y0, unsigned x1, unsigned y1) { (void)x0; (void)y0; (void)x1; (void)y1; return 1; }
+
+void surface_desktop_memory(surface_desktop_memory_t *m)
+{
+    memset(m, 0, sizeof *m);
+    m->psram = 67108864u;
+    m->tier = 16777216u;
+    m->heap = 13451264u;
+    m->frames = 2457600u;
+    m->stack = 2883584u;
+    m->stack_used = 1048576u;
+}
+
+int surface_touch_magnifier(void) { return mock.touch_mag; }
+int surface_touch_set_magnifier(int enabled) { mock.touch_mag = enabled != 0; return 1; }
+int surface_keyboard_height(void) { return mock.keyboard_h; }
+surface_mouse_settings_t surface_mouse_settings(void) { return mock.mouse; }
+int surface_mouse_save(surface_mouse_settings_t s)
+{
+    for (unsigned i = 0u; i < SURFACE_CURSOR_SIZES; i++) {
+        if (s.size == surface_cursor_size(i)) {
+            mock.mouse = s;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+void surface_ui_vfs_wake(void) { mock.wakes++; }
+
+const tiku_trk_builtin_t *tiku_trk_builtins(int *count)
+{
+    static const tiku_trk_builtin_t list[] = {
+        {.id = "notes", .name = "Sticky Notes", .category = "widgets"},
+        {.id = "clock", .name = "Clock", .category = "widgets"},
+        {.id = "calendar", .name = "Calendar", .category = "widgets"},
+        {.id = "slideshow", .name = "Slideshow", .category = "widgets"},
+        {.id = "terminal", .name = "Terminal", .category = "utilities"}
+    };
+
+    *count = (int)(sizeof list / sizeof list[0]);
+    return list;
+}
+
+int tiku_trk_builtin_shell_snapshot(tiku_trk_builtin_shell_snapshot_t *out)
+{
+    memset(out, 0, sizeof *out);
+    out->theme = mock.theme;
+    out->deskbar_dock = mock.dock;
+    out->deskbar_clock = mock.deskbar_clock;
+    out->deskbar_frame = mock.bar_frame;
+    out->screen_w = 1024;
+    out->screen_h = 600;
+    out->font_size = mock.font_size;
+    out->global_menubar = mock.global_menubar;
+    out->reduce_motion = mock.reduce_motion;
+    out->icon_size = mock.icon_size;
+    snprintf(out->font_family, sizeof out->font_family, "%s", mock.font_family);
+    snprintf(out->font_offers, sizeof out->font_offers, "Sans,Mono");
+    snprintf(out->wallpaper, sizeof out->wallpaper, "%s", mock.wallpaper);
+    snprintf(out->wallpapers, sizeof out->wallpapers,
+             "/system/wallpapers/dune.jpg\n/system/wallpapers/grove.jpg\n");
+    snprintf(out->tray_text, sizeof out->tray_text, "%s", mock.tray_text);
+    snprintf(out->clipboard, sizeof out->clipboard, "%s", mock.clipboard);
+    out->focused_id = mock.focused_id;
+    out->win_count = mock.win_count;
+    for (int i = 0; i < mock.win_count; i++) {
+        out->wins[i] = mock.wins[i];
+    }
+    return 1;
+}
+
+int tiku_trk_builtin_shell_set_theme(int mode) { mock.theme = mode; return 1; }
+
+int tiku_trk_builtin_shell_set_wallpaper(const char *path)
+{
+    if (!path || !path[0] || strcmp(path, "none") == 0 || strcmp(path, "solid") == 0) {
+        mock.wallpaper[0] = '\0';
+    } else {
+        snprintf(mock.wallpaper, sizeof mock.wallpaper, "%s", path);
+    }
+    return 1;
+}
+
+int tiku_trk_builtin_shell_set_deskbar_dock(int dock) { mock.dock = dock; return 1; }
+int tiku_trk_builtin_shell_set_deskbar_clock(int vis) { mock.deskbar_clock = vis != 0; return 1; }
+
+int tiku_trk_builtin_shell_tray_add(const char *label, const char *path)
+{
+    int id = ++mock.tray_next_id;
+
+    snprintf(mock.tray_text, sizeof mock.tray_text, "%d\t%s\t%s\t42\n",
+             id, label, path);
+    return 1;
+}
+
+int tiku_trk_builtin_shell_tray_drop(int id)
+{
+    (void)id;
+    mock.tray_text[0] = '\0';
+    return 1;
+}
+
+int tiku_trk_builtin_shell_launch(const char *id)
+{
+    snprintf(mock.last_launch, sizeof mock.last_launch, "%s", id);
+    if (strcmp(id, "clock") == 0) mock.clock_open = 1;
+    if (strcmp(id, "calendar") == 0) mock.cal_open = 1;
+    if (strcmp(id, "notes") == 0) {
+        mock.notes_open = 1;
+        if (mock.notes_count == 0) mock.notes_count = 1;
+    }
+    if (strcmp(id, "slideshow") == 0) {
+        mock.slide_open = 1;
+        if (mock.slide_count == 0) {
+            mock.slide_count = 3;
+            mock.slide_index = 0;
+            snprintf(mock.slide_path, sizeof mock.slide_path,
+                     "/system/wallpapers/dune.jpg");
+        }
+    }
+    return 1;
+}
+
+int tiku_trk_builtin_shell_open_path(const char *path)
+{
+    snprintf(mock.last_open, sizeof mock.last_open, "%s", path);
+    return 1;
+}
+
+int tiku_trk_builtin_shell_screenshot(const char *path)
+{
+    snprintf(mock.last_shot, sizeof mock.last_shot, "%s", path);
+    return 1;
+}
+
+int tiku_trk_builtin_shell_set_font_size(int sz) { mock.font_size = sz; return 1; }
+
+int tiku_trk_builtin_shell_set_font_family(const char *name)
+{
+    snprintf(mock.font_family, sizeof mock.font_family, "%s", name);
+    return 1;
+}
+
+int tiku_trk_builtin_shell_set_pref(const char *key, int val)
+{
+    if (strcmp(key, "GlobalMenuBar") == 0) mock.global_menubar = val != 0;
+    else if (strcmp(key, "ReduceMotion") == 0) mock.reduce_motion = val != 0;
+    return 1;
+}
+
+int tiku_trk_builtin_shell_set_icon_size(int sz) { mock.icon_size = sz; return 1; }
+
+int tiku_trk_builtin_shell_set_clipboard(const char *text, size_t len)
+{
+    if (len >= sizeof mock.clipboard) len = sizeof mock.clipboard - 1u;
+    memcpy(mock.clipboard, text, len);
+    mock.clipboard[len] = '\0';
+    return 1;
+}
+
+int tiku_trk_builtin_shell_notify(const char *text)
+{
+    snprintf(mock.last_notify, sizeof mock.last_notify, "%s", text);
+    return 1;
+}
+
+int tiku_trk_builtin_shell_window_frame(uint32_t id, tiku_rect_t frame)
+{
+    for (int i = 0; i < mock.win_count; i++) {
+        if (mock.wins[i].id == id) {
+            mock.wins[i].frame = frame;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int tiku_trk_builtin_shell_window_focus(uint32_t id)
+{
+    mock.focused_id = id;
+    for (int i = 0; i < mock.win_count; i++) {
+        mock.wins[i].focused = (uint8_t)(mock.wins[i].id == id);
+    }
+    return 1;
+}
+
+int tiku_trk_builtin_shell_window_minimize(uint32_t id, int minimized)
+{
+    for (int i = 0; i < mock.win_count; i++) {
+        if (mock.wins[i].id == id) {
+            mock.wins[i].minimized = (uint8_t)(minimized != 0);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int tiku_trk_builtin_shell_window_zoom(uint32_t id, int zoomed)
+{
+    for (int i = 0; i < mock.win_count; i++) {
+        if (mock.wins[i].id == id) {
+            mock.wins[i].zoomed = (uint8_t)(zoomed != 0);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int tiku_trk_builtin_shell_window_close(uint32_t id)
+{
+    for (int i = 0; i < mock.win_count; i++) {
+        if (mock.wins[i].id == id) {
+            for (int j = i + 1; j < mock.win_count; j++) {
+                mock.wins[j - 1] = mock.wins[j];
+            }
+            mock.win_count--;
+            if (mock.focused_id == id) mock.focused_id = 0u;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+void surface_clock_widget_status(int *open, int *analog, int *seconds)
+{
+    if (open) *open = mock.clock_open;
+    if (analog) *analog = mock.clock_analog;
+    if (seconds) *seconds = mock.clock_seconds;
+}
+void surface_clock_widget_set_mode(int analog) { mock.clock_analog = analog != 0; }
+void surface_clock_widget_set_seconds(int sec) { mock.clock_seconds = sec != 0; }
+void surface_clock_widget_close(void) { mock.clock_open = 0; }
+
+void surface_calendar_widget_status(int *open, int *y, int *m, int *d)
+{
+    if (open) *open = mock.cal_open;
+    if (y) *y = mock.cal_year;
+    if (m) *m = mock.cal_month;
+    if (d) *d = mock.cal_day;
+}
+int surface_calendar_widget_set_date(int y, int m, int d)
+{
+    if (y == 0) { mock.cal_year = 2026; mock.cal_month = 12; mock.cal_day = 13; }
+    else { mock.cal_year = y; mock.cal_month = m; mock.cal_day = d; }
+    return 1;
+}
+void surface_calendar_widget_close(void) { mock.cal_open = 0; }
+
+void surface_notes_status(int *open, int *count)
+{
+    if (open) *open = mock.notes_open;
+    if (count) *count = mock.notes_count;
+}
+int surface_notes_post(const char *text)
+{
+    snprintf(mock.last_note, sizeof mock.last_note, "%s", text);
+    mock.notes_open = 1;
+    mock.notes_count++;
+    return 1;
+}
+void surface_notes_close_all(void) { mock.notes_open = 0; mock.notes_count = 0; }
+
+void surface_slideshow_widget_status(int *open, int *playing, int *index,
+                                     int *count, char *path, size_t cap)
+{
+    if (open) *open = mock.slide_open;
+    if (playing) *playing = mock.slide_playing;
+    if (index) *index = mock.slide_index;
+    if (count) *count = mock.slide_count;
+    if (path && cap > 0u) snprintf(path, cap, "%s", mock.slide_path);
+}
+void surface_slideshow_widget_set_playing(int playing) { mock.slide_playing = playing != 0; }
+void surface_slideshow_widget_step(int delta)
+{
+    if (!mock.slide_open || mock.slide_count <= 0) return;
+    mock.slide_index = (mock.slide_index + delta) % mock.slide_count;
+    if (mock.slide_index < 0) mock.slide_index += mock.slide_count;
+}
+void surface_slideshow_widget_goto(int index)
+{
+    if (mock.slide_open && index >= 0 && index < mock.slide_count) {
+        mock.slide_index = index;
+    }
+}
+void surface_slideshow_widget_set_path(const char *path)
+{
+    snprintf(mock.slide_path, sizeof mock.slide_path, "%s", path);
+}
+void surface_slideshow_widget_close(void) { mock.slide_open = 0; }
+
+/** @brief Collect listed node names into a newline-separated buffer. */
+static void collect_list(const tiku_vfs_node_t *node, void *ctx)
+{
+    char *out = ctx;
+
+    strcat(out, node->name);
+    if (node->type == TIKU_VFS_DIR) strcat(out, "/");
+    strcat(out, "\n");
+}
+
+int main(void)
+{
+    static const tiku_vfs_node_t root = {.name = "", .type = TIKU_VFS_DIR};
+    char buf[512];
+    char list[512];
+    char manifest[8192];
+
+    memset(&mock, 0, sizeof mock);
+    mock.deskbar_clock = 1;
+    mock.bar_frame = (tiku_rect_t){ 890, 21, 134, 163 };
+    mock.font_size = 12;
+    snprintf(mock.font_family, sizeof mock.font_family, "Sans");
+    mock.icon_size = 32;
+    mock.touch_mag = 1;
+    mock.mouse = (surface_mouse_settings_t){ .speed = 100u, .size = 16u };
+    snprintf(mock.wallpaper, sizeof mock.wallpaper, "/system/wallpapers/dune.jpg");
+    snprintf(mock.clipboard, sizeof mock.clipboard, "init");
+    mock.win_count = 2;
+    mock.focused_id = 7u;
+    mock.wins[0] = (tiku_trk_builtin_win_t){
+        .id = 4u, .frame = { 564, 20, 212, 136 }, .focused = 0u,
+        .minimized = 0u, .resizable = 0u, .zoomed = 0u, .title = "Clock"
+    };
+    mock.wins[1] = (tiku_trk_builtin_win_t){
+        .id = 7u, .frame = { 520, 172, 256, 196 }, .focused = 1u,
+        .minimized = 0u, .resizable = 1u, .zoomed = 0u, .title = "Slideshow"
+    };
+    mock.clock_open = 1;
+    mock.clock_seconds = 1;
+    mock.cal_year = 2026;
+    mock.cal_month = 12;
+    mock.cal_day = 13;
+    mock.slide_open = 1;
+    mock.slide_playing = 1;
+    mock.slide_index = 0;
+    mock.slide_count = 3;
+    snprintf(mock.slide_path, sizeof mock.slide_path, "/system/wallpapers/dune.jpg");
+
+    surface_ui_vfs_reset();
+    tiku_vfs_init(&root);
+    assert(tiku_vfs_mount("/", tiku_application_vfs_get()) == TIKU_VFS_OK);
+
+    assert(tiku_vfs_read("/surface/theme", buf, sizeof buf) == TIKU_VFS_EIO);
+    tiku_trk_builtin_turn_hook();
+
+    /* Manifest includes all new /surface descriptors. */
+    assert(tiku_vfs_manifest(manifest, sizeof manifest) > 0);
+    assert(strstr(manifest, "/surface/screen") != NULL);
+    assert(strstr(manifest, "/surface/memory") != NULL);
+    assert(strstr(manifest, "/surface/deskbar/tray") != NULL);
+    assert(strstr(manifest, "/surface/font/size") != NULL);
+    assert(strstr(manifest, "/surface/mouse/speed") != NULL);
+    assert(strstr(manifest, "/surface/prefs/global_menubar") != NULL);
+    assert(strstr(manifest, "/surface/widgets/notes/new") != NULL);
+
+    /* Capability and owner gating. */
+    tiku_vfs_caller_cap_set(TIKU_VFS_CAP_NONE);
+    assert(tiku_vfs_write("/surface/theme", "dark", 4u) == TIKU_VFS_EPERM);
+    assert(tiku_vfs_write("/surface/font/size", "14", 2u) == TIKU_VFS_EPERM);
+    assert(tiku_vfs_write("/surface/windows/7/zoom", "1", 1u) == TIKU_VFS_EPERM);
+    tiku_vfs_caller_cap_set(TIKU_VFS_CAP_ALL);
+    owner = 0;
+    assert(tiku_vfs_read("/surface/screen", buf, sizeof buf) == TIKU_VFS_EACCES);
+    assert(tiku_vfs_write("/surface/open", "/home", 5u) == TIKU_VFS_EACCES);
+    owner = 1;
+
+    /* Screen, memory, touch_magnifier, keyboard, wallpapers, open, screenshot. */
+    assert(tiku_vfs_read("/surface/screen", buf, sizeof buf) > 0 && strstr(buf, "width=1024 height=600"));
+    assert(tiku_vfs_read("/surface/memory", buf, sizeof buf) > 0 && strstr(buf, "psram=67108864"));
+    assert(tiku_vfs_read("/surface/wallpapers", buf, sizeof buf) > 0 && strstr(buf, "dune.jpg"));
+    assert(tiku_vfs_read("/surface/keyboard", buf, sizeof buf) > 0 && strcmp(buf, "0\n") == 0);
+    assert(tiku_vfs_write("/surface/touch_magnifier", "t", 1u) == TIKU_VFS_OK);
+    assert(tiku_vfs_write("/surface/open", "/home/Pictures", 14u) == TIKU_VFS_OK);
+    assert(tiku_vfs_write("/surface/open", "relative", 8u) == TIKU_VFS_EINVAL);
+    assert(tiku_vfs_write("/surface/screenshot", "/home/Pictures/shot.png", 23u) == TIKU_VFS_OK);
+    assert(tiku_vfs_write("/surface/screenshot", "nope.png", 8u) == TIKU_VFS_EINVAL);
+    tiku_trk_builtin_turn_hook();
+    assert(tiku_vfs_read("/surface/touch_magnifier", buf, sizeof buf) > 0 && strcmp(buf, "0\n") == 0);
+    assert(strcmp(mock.last_open, "/home/Pictures") == 0);
+    assert(strcmp(mock.last_shot, "/home/Pictures/shot.png") == 0);
+
+    /* Deskbar clock and tray replicants (space and colon forms). */
+    assert(tiku_vfs_write("/surface/deskbar/clock", "t", 1u) == TIKU_VFS_OK);
+    assert(tiku_vfs_write("/surface/deskbar/tray", "badcmd", 6u) == TIKU_VFS_EINVAL);
+    assert(tiku_vfs_write("/surface/deskbar/tray", "add:Up:nopath", 13u) == TIKU_VFS_EINVAL);
+    assert(tiku_vfs_write("/surface/deskbar/tray", "add Up /sys/uptime", 18u) == TIKU_VFS_OK);
+    tiku_trk_builtin_turn_hook();
+    assert(tiku_vfs_read("/surface/deskbar/clock", buf, sizeof buf) > 0 && strcmp(buf, "0\n") == 0);
+    assert(tiku_vfs_read("/surface/deskbar/tray", buf, sizeof buf) > 0 && strstr(buf, "Up\t/sys/uptime"));
+    assert(tiku_vfs_write("/surface/deskbar/tray", "drop 1", 6u) == TIKU_VFS_OK);
+    tiku_trk_builtin_turn_hook();
+    assert(tiku_vfs_read("/surface/deskbar/tray", buf, sizeof buf) == 0);
+    assert(tiku_vfs_write("/surface/deskbar/tray", "add:Up:/sys/uptime", 18u) == TIKU_VFS_OK);
+    tiku_trk_builtin_turn_hook();
+    assert(tiku_vfs_read("/surface/deskbar/tray", buf, sizeof buf) > 0 && strstr(buf, "Up\t/sys/uptime"));
+    assert(tiku_vfs_write("/surface/deskbar/tray", "drop:1", 6u) == TIKU_VFS_OK);
+    tiku_trk_builtin_turn_hook();
+    assert(tiku_vfs_read("/surface/deskbar/tray", buf, sizeof buf) == 0);
+
+    /* Font, mouse, and desktop prefs. */
+    assert(tiku_vfs_write("/surface/font/size", "13", 2u) == TIKU_VFS_EINVAL);
+    assert(tiku_vfs_write("/surface/font/size", "14", 2u) == TIKU_VFS_OK);
+    assert(tiku_vfs_write("/surface/font/family", "Mono", 4u) == TIKU_VFS_OK);
+    assert(tiku_vfs_write("/surface/mouse/speed", "10", 2u) == TIKU_VFS_EINVAL);
+    assert(tiku_vfs_write("/surface/mouse/speed", "200", 3u) == TIKU_VFS_OK);
+    assert(tiku_vfs_write("/surface/mouse/cursor_size", "18", 2u) == TIKU_VFS_EINVAL);
+    assert(tiku_vfs_write("/surface/mouse/cursor_size", "24", 2u) == TIKU_VFS_OK);
+    assert(tiku_vfs_write("/surface/prefs/global_menubar", "1", 1u) == TIKU_VFS_OK);
+    assert(tiku_vfs_write("/surface/prefs/reduce_motion", "t", 1u) == TIKU_VFS_OK);
+    assert(tiku_vfs_write("/surface/prefs/icon_size", "50", 2u) == TIKU_VFS_EINVAL);
+    assert(tiku_vfs_write("/surface/prefs/icon_size", "48", 2u) == TIKU_VFS_OK);
+    tiku_trk_builtin_turn_hook();
+    assert(tiku_vfs_read("/surface/font/size", buf, sizeof buf) > 0 && strcmp(buf, "14\n") == 0);
+    assert(tiku_vfs_read("/surface/font/family", buf, sizeof buf) > 0 && strncmp(buf, "Mono ", 5u) == 0);
+    assert(tiku_vfs_read("/surface/mouse/speed", buf, sizeof buf) > 0 && strcmp(buf, "200\n") == 0);
+    assert(tiku_vfs_read("/surface/mouse/cursor_size", buf, sizeof buf) > 0 && strcmp(buf, "24\n") == 0);
+    assert(tiku_vfs_read("/surface/prefs/global_menubar", buf, sizeof buf) > 0 && strcmp(buf, "1\n") == 0);
+    assert(tiku_vfs_read("/surface/prefs/reduce_motion", buf, sizeof buf) > 0 && strcmp(buf, "1\n") == 0);
+    assert(tiku_vfs_read("/surface/prefs/icon_size", buf, sizeof buf) > 0 && strcmp(buf, "48\n") == 0);
+
+    /* Dynamic window zoom & frame. */
+    list[0] = '\0';
+    assert(tiku_vfs_list("/surface/windows/7", collect_list, list) == 0);
+    assert(strstr(list, "zoom\n") != NULL);
+    assert(tiku_vfs_write("/surface/windows/7/zoom", "t", 1u) == TIKU_VFS_OK);
+    assert(tiku_vfs_write("/surface/windows/7/frame", "100,80,400,280", 14u) == TIKU_VFS_OK);
+    tiku_trk_builtin_turn_hook();
+    assert(tiku_vfs_read("/surface/windows/7/zoom", buf, sizeof buf) > 0 && strcmp(buf, "1\n") == 0);
+    assert(tiku_vfs_read("/surface/windows/7/frame", buf, sizeof buf) > 0 && strcmp(buf, "100,80,400,280\n") == 0);
+
+    /* Clock, Calendar, Sticky Notes, and Slideshow widget VFS nodes. */
+    assert(tiku_vfs_write("/surface/widgets/clock/mode", "analog", 6u) == TIKU_VFS_OK);
+    assert(tiku_vfs_write("/surface/widgets/clock/mode", "sundial", 7u) == TIKU_VFS_EINVAL);
+    assert(tiku_vfs_write("/surface/widgets/clock/seconds", "t", 1u) == TIKU_VFS_OK);
+    assert(tiku_vfs_write("/surface/widgets/calendar/open", "1", 1u) == TIKU_VFS_OK);
+    assert(tiku_vfs_write("/surface/widgets/calendar/date", "2027-01-15", 10u) == TIKU_VFS_OK);
+    assert(tiku_vfs_write("/surface/widgets/calendar/date", "bad-date", 8u) == TIKU_VFS_EINVAL);
+    assert(tiku_vfs_write("/surface/widgets/notes/new", "Check temp sensor", 17u) == TIKU_VFS_OK);
+    assert(tiku_vfs_write("/surface/widgets/slideshow/playing", "t", 1u) == TIKU_VFS_OK);
+    tiku_trk_builtin_turn_hook();
+    assert(tiku_vfs_read("/surface/widgets/clock/mode", buf, sizeof buf) > 0 && strcmp(buf, "analog\n") == 0);
+    assert(tiku_vfs_read("/surface/widgets/clock/seconds", buf, sizeof buf) > 0 && strcmp(buf, "0\n") == 0);
+    assert(tiku_vfs_read("/surface/widgets/calendar/open", buf, sizeof buf) > 0 && strcmp(buf, "1\n") == 0);
+    assert(tiku_vfs_read("/surface/widgets/calendar/date", buf, sizeof buf) > 0 && strcmp(buf, "2027-01-15\n") == 0);
+    assert(tiku_vfs_read("/surface/widgets/notes/open", buf, sizeof buf) > 0 && strcmp(buf, "1\n") == 0);
+    assert(tiku_vfs_read("/surface/widgets/notes/count", buf, sizeof buf) > 0 && strcmp(buf, "2\n") == 0);
+    assert(strcmp(mock.last_note, "Check temp sensor") == 0);
+    assert(tiku_vfs_read("/surface/widgets/slideshow/playing", buf, sizeof buf) > 0 && strcmp(buf, "0\n") == 0);
+
+    assert(mock.wakes > 0);
+    printf("PASS ui_vfs: full /surface UI tree, widgets, tray, font, mouse, prefs, and manifest\n");
+    return 0;
+}

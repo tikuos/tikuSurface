@@ -1537,6 +1537,65 @@ static void notes_stop(void *state)
     free(st);
 }
 
+void surface_notes_status(int *open, int *count)
+{
+    int total = 0;
+
+    for (int i = 0; i < INSTANCES_MAX; i++) {
+        notes_app_t *st = live_instances[i];
+
+        if (!st) continue;
+        for (int j = 0; j < NOTES_MAX; j++) {
+            if (st->note[j].used && st->note[j].id) total++;
+        }
+    }
+    if (open) *open = total > 0;
+    if (count) *count = total;
+}
+
+int surface_notes_post(const char *text)
+{
+    notes_app_t *st = NULL;
+    note_t *n;
+    size_t len;
+
+    for (int i = 0; i < INSTANCES_MAX; i++) {
+        if (live_instances[i]) {
+            st = live_instances[i];
+            break;
+        }
+    }
+    if (!st || !text) return 0;
+    n = note_create_new(st, 0);
+    if (!n) return 0;
+    len = strlen(text);
+    if (len >= NOTE_TEXT_MAX) len = NOTE_TEXT_MAX - 1u;
+    memcpy(n->text, text, len);
+    n->text[len] = '\0';
+    n->len = len;
+    n->caret = len;
+    n->anchor = len;
+    n->dirty = 1;
+    undo_push(n);
+    (void)note_save(n);
+    note_refresh(st, n);
+    return 1;
+}
+
+void surface_notes_close_all(void)
+{
+    for (int i = 0; i < INSTANCES_MAX; i++) {
+        notes_app_t *st = live_instances[i];
+
+        if (!st) continue;
+        for (int j = 0; j < NOTES_MAX; j++) {
+            if (st->note[j].used) {
+                note_release(st, &st->note[j], 0);
+            }
+        }
+    }
+}
+
 const tiku_app_descriptor_t surface_notes_app = {
     .id = "notes",
     .name = "Sticky Notes",

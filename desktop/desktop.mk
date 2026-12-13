@@ -130,6 +130,7 @@ $(DESKTOP_BUILD)/assets/tiku_icons_tiku.o: $(DESKTOP_ASSETS)/kits/translation/ti
 	@mkdir -p $(@D)
 	$(DESKTOP_CC) $(DESKTOP_CFLAGS) -MMD -MP -c -o $@ $<
 $(DESKTOP_BUILD)/platform/builtins.o: private DESKTOP_CFLAGS += $(DESKTOP_APP_INCLUDES)
+$(DESKTOP_BUILD)/platform/ui_vfs.o: private DESKTOP_CFLAGS += -DSURFACE_PPA_PAINT=$(if $(filter 0,$(SURFACE_PPA_PAINT)),0,1)
 $(DESKTOP_BUILD)/platform/%.o: $(DESKTOP_ROOT)/desktop/%.c $(DESKTOP_HEADERS)
 	@mkdir -p $(@D)
 	$(DESKTOP_CC) $(DESKTOP_CFLAGS) -MMD -MP -c -o $@ $<
