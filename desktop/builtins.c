@@ -18,6 +18,7 @@
 #include "touch_preferences.h"
 #include "tiku_image_window.h"
 #include "tiku_trk_builtin.h"
+#include <string.h>
 tiku_window_t *surface_mouse_preferences_open(tiku_workspace_t *, tiku_rect_t, int *, const char *);
 
 /* TikuImage's viewer, made at its first open and kept while its window
@@ -102,9 +103,135 @@ static int basic_start(void)
     return ok;
 }
 
+extern const tiku_app_descriptor_t tiku_edit_app;
+
+/** @brief Nonzero when @p shell holds an open window titled @p title. */
+static int snapshot_has_title(const tiku_trk_builtin_shell_snapshot_t *shell,
+                              const char *title)
+{
+    if (shell == NULL || title == NULL) return 0;
+    for (int i = 0; i < shell->win_count; i++) {
+        if (strcmp(shell->wins[i].title, title) == 0) return 1;
+    }
+    return 0;
+}
+
+/** @brief Keep shell tray icon @p id visible while @p active is nonzero. */
+static void sync_tray_utility(const char *id, const char *icon,
+                              const char *tip, int active)
+{
+    if (active) {
+        (void)tiku_trk_builtin_shell_trayicon_set(id, icon, "", tip);
+    } else {
+        (void)tiku_trk_builtin_shell_trayicon_remove(id);
+    }
+}
+
+/**
+ * @brief Synchronize Deskbar tray utility icons with core system tools and
+ *        currently running desktop widgets and utilities.
+ */
+void surface_builtins_tray_sync(const tiku_trk_builtin_shell_snapshot_t *shell)
+{
+    int notes_open = 0, clock_open = 0, cal_open = 0, slide_open = 0;
+    int image_open_now;
+
+    /* Core system utilities: always present beside the switch and clock. */
+#if SURFACE_TOUCH_MODE
+    (void)tiku_trk_builtin_shell_trayicon_set("touch-prefs", "folder_prefs",
+                                              "", "Touch Preferences");
+#else
+    (void)tiku_trk_builtin_shell_trayicon_set("mouse-prefs", "folder_prefs",
+                                              "", "Mouse Preferences");
+#endif
+    (void)tiku_trk_builtin_shell_trayicon_set("recorder", "sound_recorder",
+                                              "", "Sound Recorder");
+    (void)tiku_trk_builtin_shell_trayicon_set("terminal", "terminal",
+                                              "", TIKU_PRODUCT_TERMINAL_NAME);
+
+    /* Running desktop widgets and built-in utilities. */
+    surface_notes_status(&notes_open, NULL);
+    surface_clock_widget_status(&clock_open, NULL, NULL);
+    surface_calendar_widget_status(&cal_open, NULL, NULL, NULL);
+    surface_slideshow_widget_status(&slide_open, NULL, NULL, NULL, NULL, 0u);
+    image_open_now = viewer != NULL && tiku_image_window_handle(viewer) != NULL;
+
+    sync_tray_utility("notes", "app_notes", "Sticky Notes", notes_open);
+    sync_tray_utility("clock", "app_clock", "Clock", clock_open);
+    sync_tray_utility("calendar", "doc_pages", "Calendar", cal_open);
+    sync_tray_utility("slideshow", "image_viewer", "Slideshow", slide_open);
+    sync_tray_utility("basic-launcher", "app_basic", "Basic Launcher",
+                      snapshot_has_title(shell, "Basic Launcher"));
+    sync_tray_utility("camera", "camera", "Camera",
+                      snapshot_has_title(shell, "Camera"));
+    sync_tray_utility("image", "image_viewer", "Image Viewer", image_open_now);
+    sync_tray_utility("editor", "editor", "Editor",
+                      tiku_trk_builtin_shell_embed_running(tiku_edit_app.id));
+    sync_tray_utility("orbit", "application", "Orbit",
+                      snapshot_has_title(shell, "Orbit"));
+    sync_tray_utility("basic-counter", "calculator", "BASIC Counter",
+                      snapshot_has_title(shell, "BASIC Counter"));
+#if SURFACE_TOUCH_MODE
+    sync_tray_utility("mouse-prefs", "folder_prefs", "Mouse Preferences",
+                      snapshot_has_title(shell, "Mouse Preferences"));
+#endif
+}
+
+/** @brief Raise or launch the utility behind Deskbar tray icon @p id. */
+int tiku_trk_builtin_tray_hit(const char *id)
+{
+    static const struct {
+        const char *id;
+        const char *title;
+        int         prefix;
+    } windowed[] = {
+        { "touch-prefs",    "Touch Preferences", 0 },
+        { "mouse-prefs",    "Mouse Preferences", 0 },
+        { "recorder",       "Sound Recorder",    0 },
+        { "terminal",       "Terminal",          1 },
+        { "clock",          "Clock",             0 },
+        { "calendar",       "Calendar",          0 },
+        { "slideshow",      "Slideshow",         0 },
+        { "basic-launcher", "Basic Launcher",    0 },
+        { "camera",         "Camera",            0 },
+        { "orbit",          "Orbit",             0 },
+        { "basic-counter",  "BASIC Counter",     0 },
+    };
+
+    if (id == NULL || id[0] == '\0') return 0;
+    if (strcmp(id, "notes") == 0) {
+        return tiku_trk_builtin_shell_embed_raise(surface_notes_app.id) ||
+               tiku_trk_builtin_shell_launch("notes");
+    }
+    if (strcmp(id, "editor") == 0) {
+        return tiku_trk_builtin_shell_embed_raise(tiku_edit_app.id) ||
+               tiku_trk_builtin_shell_launch("editor");
+    }
+    if (strcmp(id, "image") == 0) {
+        tiku_window_t *w = viewer != NULL ? tiku_image_window_handle(viewer) : NULL;
+
+        if (w != NULL) {
+            return tiku_trk_builtin_shell_window_focus((uint32_t)w->generation);
+        }
+        return tiku_trk_builtin_shell_launch("image");
+    }
+    for (size_t i = 0; i < sizeof windowed / sizeof windowed[0]; i++) {
+        if (strcmp(id, windowed[i].id) == 0) {
+            if (tiku_trk_builtin_shell_focus_title(windowed[i].title,
+                                                   windowed[i].prefix)) {
+                return 1;
+            }
+            return tiku_trk_builtin_shell_launch(id);
+        }
+    }
+    return 0;
+}
+
 const tiku_trk_builtin_t *tiku_trk_builtins(int *count)
 {
     static const tiku_trk_builtin_t list[] = {
+        {.id = "editor", .name = "Editor", .types = "text/", .icon = "editor",
+         .category = "documents", .descriptor = &tiku_edit_app},
         {.id = "notes", .name = "Sticky Notes", .icon = "app_notes",
          .category = "widgets", .descriptor = &surface_notes_app},
         {.id = "clock", .name = "Clock", .icon = "app_clock",

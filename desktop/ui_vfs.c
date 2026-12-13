@@ -16,6 +16,9 @@
 
 /* Provided when the touch keyboard module is linked into the desktop. */
 extern int surface_keyboard_height(void) __attribute__((weak));
+/* Provided when built-in desktop applications are linked into the desktop. */
+extern void surface_builtins_tray_sync(
+    const tiku_trk_builtin_shell_snapshot_t *shell) __attribute__((weak));
 
 #define UI_CMD_SLOTS    16u
 #define UI_CMD_TEXT_MAX 160u
@@ -436,6 +439,9 @@ void surface_ui_vfs_poll(void)
     }
     if (!tiku_trk_builtin_shell_snapshot(&snap[next].shell)) {
         return;
+    }
+    if ((uintptr_t)surface_builtins_tray_sync != 0u) {
+        surface_builtins_tray_sync(&snap[next].shell);
     }
     snap[next].touch_magnifier = surface_touch_magnifier() != 0;
     snap[next].keyboard_visible =
