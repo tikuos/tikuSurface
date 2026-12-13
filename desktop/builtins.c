@@ -16,6 +16,7 @@
 #include "tiku_app_product.h"
 #include "terminal.h"
 #include "touch_preferences.h"
+#include "vfs_explorer.h"
 #include "tiku_image_window.h"
 #include "tiku_trk_builtin.h"
 #include <string.h>
@@ -167,6 +168,9 @@ void surface_builtins_tray_sync(const tiku_trk_builtin_shell_snapshot_t *shell)
     sync_tray_utility("image", "image_viewer", "Image Viewer", image_open_now);
     sync_tray_utility("editor", "editor", "Editor",
                       tiku_trk_builtin_shell_embed_running(tiku_edit_app.id));
+    sync_tray_utility("vfs-explorer", "tool_inspector", "VFS Explorer",
+                      tiku_trk_builtin_shell_embed_running(
+                          surface_vfs_explorer_app.id));
     sync_tray_utility("orbit", "application", "Orbit",
                       snapshot_has_title(shell, "Orbit"));
     sync_tray_utility("basic-counter", "calculator", "BASIC Counter",
@@ -206,6 +210,11 @@ int tiku_trk_builtin_tray_hit(const char *id)
     if (strcmp(id, "editor") == 0) {
         return tiku_trk_builtin_shell_embed_raise(tiku_edit_app.id) ||
                tiku_trk_builtin_shell_launch("editor");
+    }
+    if (strcmp(id, "vfs-explorer") == 0) {
+        return tiku_trk_builtin_shell_embed_raise(
+                   surface_vfs_explorer_app.id) ||
+               tiku_trk_builtin_shell_launch("vfs-explorer");
     }
     if (strcmp(id, "image") == 0) {
         tiku_window_t *w = viewer != NULL ? tiku_image_window_handle(viewer) : NULL;
@@ -264,6 +273,8 @@ const tiku_trk_builtin_t *tiku_trk_builtins(int *count)
          .tick = surface_recorder_tick},
         {.id = "terminal", .name = TIKU_PRODUCT_TERMINAL_NAME, .icon = "terminal",
          .category = "utilities", .start = surface_terminal_start},
+        {.id = "vfs-explorer", .name = "VFS Explorer", .icon = "tool_inspector",
+         .category = "utilities", .descriptor = &surface_vfs_explorer_app},
         {.id = "orbit", .name = "Orbit", .icon = "application", .category = "demos",
          .open = surface_orbit_open, .tick = surface_orbit_tick},
         {.id = "basic-counter", .name = "BASIC Counter", .icon = "calculator",

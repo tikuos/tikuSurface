@@ -138,8 +138,8 @@ int surface_os_desktop_authority(void)
 #if TIKU_S31_WIFI_ENABLE
     cap |= TIKU_VFS_CAP_NET;
 #endif
-#if TIKU_MIC_ENABLE
-    /* Sound Recorder switches the microphones and sets their gain. */
+#if TIKU_MIC_ENABLE || defined(TIKU_BOARD_EK_RA8P1)
+    /* Sound Recorder and VFS Explorer actuate hardware nodes (LEDs, GPIO, mic). */
     cap |= TIKU_VFS_CAP_HW;
 #endif
     (void)tiku_posix_authority_set(cap);
