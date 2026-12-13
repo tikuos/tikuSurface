@@ -8,13 +8,10 @@
 #include "tiku_font.h"
 #include "tiku_gfx.h"
 #include "tiku_msg.h"
-#include "tiku_posix.h"
 #include "tiku_remote.h"
-#include "tiku_sys.h"
 #include "tiku_trk_builtin.h"
 #include "tiku_ui.h"
 #include <assert.h>
-#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -30,13 +27,14 @@ typedef struct {
     int placed_note[16];
     int text_focus_count;
     int menu_updates;
+    int pick_calls;
+    void (*pick_cb)(void *ctx, const char *path);
+    void *pick_ctx;
     uint32_t next_id;
     char clip[512];
 } host_stub_t;
 
 static host_stub_t host;
-static int fake_leds[3] = { 1, 0, 0 };
-static int fake_fd_kind[16];
 
 /** @brief Workspace draw bridge invoking the app's open_drawn() callback. */
 static void host_draw_bridge(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
@@ -193,64 +191,34 @@ void tiku_trk_builtin_damage(tiku_window_t *window, tiku_rect_t rect)
     (void)rect;
 }
 
-int tiku_sys_processor(char *name, size_t max, unsigned long *hz)
+void tiku_trk_builtin_pick_file(const char *start,
+                                void (*picked)(void *ctx, const char *path),
+                                void *ctx)
 {
-    snprintf(name, max, "R7KA8P1KF");
-    if (hz) *hz = 1000000000ul;
-    return 0;
+    (void)start;
+    host.pick_calls++;
+    host.pick_cb = picked;
+    host.pick_ctx = ctx;
 }
 
-void tiku_sys_memory(long *total_kb, long *avail_kb)
+/** @brief Write a solid-colour 8x8 24-bit BMP at @p path for slideshow tests. */
+static void write_bmp_8x8(const char *path, unsigned r, unsigned g, unsigned b)
 {
-    if (total_kb) *total_kb = 16384l;
-    if (avail_kb) *avail_kb = 9216l;
-}
+    unsigned char hdr[54] = {
+        'B', 'M', 246, 0, 0, 0, 0, 0, 0, 0, 54, 0, 0, 0,
+        40, 0, 0, 0, 8, 0, 0, 0, 8, 0, 0, 0, 1, 0, 24, 0,
+        0, 0, 0, 0, 192, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0
+    };
+    unsigned char px[3] = { (unsigned char)b, (unsigned char)g, (unsigned char)r };
+    FILE *f = fopen(path, "wb");
 
-int tiku_posix_open(const char *path, int flags)
-{
-    (void)flags;
-    if (!path) return -1;
-    if (strcmp(path, "/sys/uptime") == 0) { fake_fd_kind[1] = 1; return 1; }
-    if (strcmp(path, "/sys/boot/count") == 0) { fake_fd_kind[2] = 2; return 2; }
-    if (strcmp(path, "/sys/version") == 0) { fake_fd_kind[3] = 3; return 3; }
-    if (strncmp(path, "/dev/led", 8u) == 0 && path[8] >= '0' && path[8] <= '2' && !path[9]) {
-        int fd = 4 + (path[8] - '0');
-
-        fake_fd_kind[fd] = fd;
-        return fd;
+    assert(f != NULL);
+    assert(fwrite(hdr, 1u, sizeof hdr, f) == sizeof hdr);
+    for (int i = 0; i < 64; i++) {
+        assert(fwrite(px, 1u, 3u, f) == 3u);
     }
-    return -1;
-}
-
-ssize_t tiku_posix_read(int fd, void *buf, size_t n)
-{
-    char tmp[32];
-
-    if (fd <= 0 || fd >= 16 || !fake_fd_kind[fd]) return 0;
-    if (fd == 1) snprintf(tmp, sizeof tmp, "9870\n");
-    else if (fd == 2) snprintf(tmp, sizeof tmp, "242\n");
-    else if (fd == 3) snprintf(tmp, sizeof tmp, "0.06\n");
-    else snprintf(tmp, sizeof tmp, "%d\n", fake_leds[fd - 4]);
-    fake_fd_kind[fd] = 0;
-    size_t len = strlen(tmp);
-    if (len > n) len = n;
-    memcpy(buf, tmp, len);
-    return (ssize_t)len;
-}
-
-ssize_t tiku_posix_write(int fd, const void *buf, size_t n)
-{
-    if (fd >= 4 && fd <= 6 && buf && n >= 1u) {
-        fake_leds[fd - 4] = (((const char *)buf)[0] != '0');
-        return (ssize_t)n;
-    }
-    return -1;
-}
-
-int tiku_posix_close(int fd)
-{
-    if (fd > 0 && fd < 16) fake_fd_kind[fd] = 0;
-    return 0;
+    assert(fclose(f) == 0);
 }
 
 /** @brief Write @p text to host file @p path for fixture setup. */
@@ -345,17 +313,31 @@ static void embed_key(const tiku_app_descriptor_t *desc, void *state,
 int main(int argc, char **argv)
 {
     char dir[] = "/tmp/surface-notes-XXXXXX";
+    char sdir[] = "/tmp/surface-slides-XXXXXX";
     char n1[256], n2[256], n3[256], buf[512];
+    char img_a[256], img_b[256];
+    const char *wp = "/home/ambuj/tikuOS/temp/tikusurface/p4x-publication/desktop/assets/system/wallpapers";
     tiku_surface_t *surf;
     tiku_workspace_t *ws;
     tiku_app_services_t svc;
     void *state = NULL;
     void *state2 = NULL;
     int dirty = 0;
-    tiku_window_t *clock_w, *cal_w, *sysmon_w;
+    tiku_window_t *clock_w, *cal_w, *slide_w;
 
     assert(mkdtemp(dir) != NULL);
+    assert(mkdtemp(sdir) != NULL);
     assert(setenv("TIKU_NOTES", dir, 1) == 0);
+    snprintf(img_a, sizeof img_a, "%s/alpha.bmp", sdir);
+    snprintf(img_b, sizeof img_b, "%s/beta.bmp", sdir);
+    write_bmp_8x8(img_a, 0xd0u, 0x30u, 0x30u);
+    write_bmp_8x8(img_b, 0x28u, 0x60u, 0xd8u);
+    if (access("/home/ambuj/tikuOS/temp/tikusurface/p4x-publication/desktop/assets/system/wallpapers/dune.jpg",
+               R_OK) == 0) {
+        assert(setenv("TIKU_SLIDESHOW_DIR", wp, 1) == 0);
+    } else {
+        assert(setenv("TIKU_SLIDESHOW_DIR", sdir, 1) == 0);
+    }
     snprintf(n1, sizeof n1, "%s/note-001.txt", dir);
     snprintf(n2, sizeof n2, "%s/note-002.txt", dir);
     snprintf(n3, sizeof n3, "%s/note-003.txt", dir);
@@ -393,22 +375,24 @@ int main(int argc, char **argv)
     assert(host.text_focus_count >= 2);
 #endif
 
-    /* Open Clock, Calendar and System Monitor widgets beside the notes. */
+    /* Open Clock, Calendar and Slideshow widgets beside the notes. */
     clock_w = surface_clock_widget_open(ws, (tiku_rect_t){ 0, 0, 800, 480 }, &dirty, NULL);
     cal_w = surface_calendar_widget_open(ws, (tiku_rect_t){ 0, 0, 800, 480 }, &dirty, NULL);
-    sysmon_w = surface_sysmon_widget_open(ws, (tiku_rect_t){ 0, 0, 800, 480 }, &dirty, NULL);
+    slide_w = surface_slideshow_widget_open(ws, (tiku_rect_t){ 0, 0, 800, 480 }, &dirty, NULL);
     assert(clock_w && clock_w->auto_hide_tab);
     assert(cal_w && cal_w->auto_hide_tab);
-    assert(sysmon_w && sysmon_w->auto_hide_tab);
-    /* Place Calendar cleanly below the Sticky Notes for non-overlapping previews. */
+    assert(slide_w && slide_w->auto_hide_tab && slide_w->resizable);
+    /* Place Calendar and Slideshow cleanly below the notes for previews. */
     cal_w->frame.x = 18;
     cal_w->frame.y = 248;
+    slide_w->frame.x = 524;
+    slide_w->frame.y = 248;
     surface_clock_widget_tick(1000000);
     surface_calendar_widget_tick(1000000);
-    surface_sysmon_widget_tick(1000000);
+    surface_slideshow_widget_tick(1000000);
 
     /* Deactivate widgets/notes so auto-hide tabs are verified visually on previews. */
-    tiku_workspace_deactivate(ws, sysmon_w);
+    tiku_workspace_deactivate(ws, slide_w);
     tiku_workspace_draw(ws);
 
     if (argc >= 3 && strcmp(argv[1], "--preview") == 0) {
@@ -433,7 +417,7 @@ int main(int argc, char **argv)
         save_ppm(surf, out);
     }
 
-    /* Drag Clock, Calendar and System Monitor by their body (outside titlebar). */
+    /* Drag Clock and Calendar by their body (outside titlebar). */
     {
         tiku_rect_t c0 = clock_w->frame;
         tiku_rect_t cc = tiku_window_content(clock_w);
@@ -448,15 +432,97 @@ int main(int argc, char **argv)
         win_drag(cal_w, kc.x + 80, kc.y + 90, kc.x + 115, kc.y + 70);
         assert(cal_w->frame.x == k0.x + 35 && cal_w->frame.y == k0.y - 20);
 
-        tiku_rect_t s0 = sysmon_w->frame;
-        tiku_rect_t sc = tiku_window_content(sysmon_w);
+        tiku_rect_t s0 = slide_w->frame;
+        tiku_rect_t sc = tiku_window_content(slide_w);
 
-        /* Dragging starting on LED 0 repositions the widget without toggling LED 0. */
-        assert(fake_leds[0] == 1);
-        win_drag(sysmon_w, sc.x + 24, sc.y + sc.h - 18,
-                 sc.x + 24 - 50, sc.y + sc.h - 18 + 20);
-        assert(sysmon_w->frame.x == s0.x - 50 && sysmon_w->frame.y == s0.y + 20);
-        assert(fake_leds[0] == 1);
+        win_drag(slide_w, sc.x + sc.w / 2, sc.y + 48,
+                 sc.x + sc.w / 2 - 20, sc.y + 38);
+        assert(slide_w->frame.x == s0.x - 20 && slide_w->frame.y == s0.y - 10);
+    }
+
+    /* Drive Slideshow resize, folder picker, stepping, pause and auto-advance. */
+    {
+        tiku_window_t *hit_w = NULL;
+        tiku_rect_t f0;
+        int rx, ry;
+
+        slide_w->frame.x = 420;
+        slide_w->frame.y = 210;
+        f0 = slide_w->frame;
+        rx = f0.x + f0.w - 4;
+        ry = f0.y + f0.h - 4;
+
+        /* Bottom-right corner hits resize handle, grows live, then re-decodes. */
+        assert(tiku_workspace_hit(ws, rx, ry, &hit_w) == TIKU_HIT_RESIZE);
+        assert(hit_w == slide_w);
+        tiku_workspace_begin_track(ws, slide_w, TIKU_HIT_RESIZE, rx, ry);
+        assert(tiku_workspace_track(ws, rx + 90, ry + 54) == 1);
+        assert(slide_w->frame.w == f0.w + 90 && slide_w->frame.h == f0.h + 54);
+        tiku_workspace_cache_forget(ws, slide_w);
+        tiku_workspace_draw(ws);
+        tiku_workspace_end_track(ws);
+        surface_slideshow_widget_tick(2000000);
+        tiku_workspace_cache_forget(ws, slide_w);
+        tiku_workspace_draw(ws);
+        if (argc >= 3 && strcmp(argv[1], "--preview") == 0) {
+            char out[256];
+
+            snprintf(out, sizeof out, "%s/notes-widgets-resized.ppm", argv[2]);
+            save_ppm(surf, out);
+        }
+        /* Shrink past minimum size clamps cleanly to workspace minimum. */
+        rx = slide_w->frame.x + slide_w->frame.w - 4;
+        ry = slide_w->frame.y + slide_w->frame.h - 4;
+        tiku_workspace_begin_track(ws, slide_w, TIKU_HIT_RESIZE, rx, ry);
+        (void)tiku_workspace_track(ws, rx - 500, ry - 500);
+        assert(slide_w->frame.w == 180);
+        assert(slide_w->frame.h == 90);
+        tiku_workspace_end_track(ws);
+        surface_slideshow_widget_tick(3000000);
+        tiku_workspace_cache_forget(ws, slide_w);
+        tiku_workspace_draw(ws);
+
+        tiku_rect_t sc = tiku_window_content(slide_w);
+        int by = sc.y + sc.h - 8;
+        int px = sc.x + sc.w / 2;
+        int py = sc.y + (sc.h - 18) / 2;
+        tiku_rgb_t c_alpha, c_beta;
+
+        /* Click folder picker button (left of resize grip) and feed BMPs. */
+        win_click(slide_w, sc.x + sc.w - 14 - 11, by);
+        assert(host.pick_calls == 1 && host.pick_cb != NULL);
+        host.pick_cb(host.pick_ctx, img_a);
+        tiku_workspace_cache_forget(ws, slide_w);
+        tiku_workspace_draw(ws);
+        c_alpha = tiku_peek(surf, px, py);
+        assert(c_alpha == 0xd03030u);
+
+        /* Step forward via Next button to beta.bmp. */
+        win_click(slide_w, sc.x + 46 + 10, by);
+        tiku_workspace_cache_forget(ws, slide_w);
+        tiku_workspace_draw(ws);
+        c_beta = tiku_peek(surf, px, py);
+        assert(c_beta == 0x2860d8u);
+
+        /* Step back via Prev button to alpha.bmp. */
+        win_click(slide_w, sc.x + 10, by);
+        tiku_workspace_cache_forget(ws, slide_w);
+        tiku_workspace_draw(ws);
+        assert(tiku_peek(surf, px, py) == 0xd03030u);
+
+        /* Auto-advance after 5 seconds when playing. */
+        surface_slideshow_widget_tick(10000000);
+        surface_slideshow_widget_tick(15000000);
+        tiku_workspace_cache_forget(ws, slide_w);
+        tiku_workspace_draw(ws);
+        assert(tiku_peek(surf, px, py) == 0x2860d8u);
+
+        /* Pause playback and verify tick does not advance. */
+        win_click(slide_w, sc.x + 22 + 11, by);
+        surface_slideshow_widget_tick(25000000);
+        tiku_workspace_cache_forget(ws, slide_w);
+        tiku_workspace_draw(ws);
+        assert(tiku_peek(surf, px, py) == 0x2860d8u);
     }
 
     /* Navigate Calendar months (next, select day, Today jump). */
@@ -470,16 +536,6 @@ int main(int argc, char **argv)
         win_click(cal_w, cr.x + cr.w - 24, cr.y + cr.h - 14);
         tiku_workspace_cache_forget(ws, cal_w);
         tiku_workspace_draw(ws);
-    }
-
-    /* Toggle LED 0 and LED 1 on System Monitor widget via click. */
-    {
-        tiku_rect_t sr = tiku_window_content(sysmon_w);
-
-        assert(fake_leds[0] == 1 && fake_leds[1] == 0);
-        win_click(sysmon_w, sr.x + 24, sr.y + sr.h - 18);
-        win_click(sysmon_w, sr.x + sr.w / 2, sr.y + sr.h - 18);
-        assert(fake_leds[0] == 0 && fake_leds[1] == 1);
     }
 
     /* Type into note 1, undo/redo, change color to Blue via micro-bar, autosave. */
@@ -517,12 +573,17 @@ int main(int argc, char **argv)
     surface_notes_app.stop(state);
     tiku_workspace_close(ws, clock_w);
     tiku_workspace_close(ws, cal_w);
-    tiku_workspace_close(ws, sysmon_w);
+    tiku_workspace_close(ws, slide_w);
+    /* Picker callback firing after close must be a safe no-op. */
+    if (host.pick_cb) host.pick_cb(host.pick_ctx, img_a);
     tiku_workspace_free(ws);
     tiku_surface_free(surf);
     unlink(n1);
     unlink(n2);
     rmdir(dir);
-    printf("PASS notes_widgets: Sticky Notes, autosave, Clock, Calendar, and System Monitor\n");
+    unlink(img_a);
+    unlink(img_b);
+    rmdir(sdir);
+    printf("PASS notes_widgets: Sticky Notes, autosave, Clock, Calendar, and Slideshow\n");
     return 0;
 }

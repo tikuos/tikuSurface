@@ -1,31 +1,36 @@
 /*
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * widgets.c - floating Clock, Calendar and System Monitor desktop widgets.
+ * widgets.c - floating Clock, Calendar and Slideshow desktop widgets.
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "widgets.h"
 #include "tiku_font.h"
 #include "tiku_gfx.h"
-#include "tiku_posix.h"
-#include "tiku_sys.h"
+#include "tiku_image.h"
+#include "tiku_text_layout.h"
 #include "tiku_trk_builtin.h"
 #include "tiku_ui.h"
-#include <fcntl.h>
+#include <ctype.h>
+#include <dirent.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <time.h>
 
 #define CLOCK_W          212
 #define CLOCK_H          136
 #define CAL_W            228
 #define CAL_H            228
-#define SYSMON_W         240
-#define SYSMON_H         172
+#define SLIDE_W          256
+#define SLIDE_H          196
+#define SLIDE_MIN_W      180
+#define SLIDE_MIN_H      132
+#define SLIDE_MAX        64
+#define SLIDE_PATH_MAX   256
+#define SLIDE_STEP_US    5000000
 #define WIDGET_PI        3.14159265f
-#define LED_MAX          3
-#define SYSMON_POLL_US   1000000
 #define DRAG_SLOP        5
 
 typedef struct {
@@ -55,19 +60,19 @@ static int cal_today_month;
 static int cal_today_day;
 static int cal_today_yday = -1;
 
-static tiku_window_t *sysmon_win;
-static int *sysmon_dirty;
-static widget_drag_t sysmon_drag;
-static int64_t sysmon_last_poll = -1;
-static char sysmon_mcu[32];
-static unsigned long sysmon_hz;
-static long sysmon_total_kb;
-static long sysmon_used_kb;
-static unsigned long sysmon_uptime;
-static unsigned long sysmon_boots;
-static char sysmon_version[40];
-static int sysmon_led_count;
-static int sysmon_led_state[LED_MAX];
+static tiku_window_t *slide_win;
+static int *slide_dirty;
+static widget_drag_t slide_drag;
+static char (*slide_paths)[SLIDE_PATH_MAX];
+static int slide_count;
+static int slide_index;
+static int slide_playing = 1;
+static int64_t slide_last_step = -1;
+static tiku_image_t slide_img;
+static int slide_fit_w;
+static int slide_fit_h;
+static int slide_fit_hit;
+static char slide_caption[64];
 
 /** @brief Smaller plain face one rung below the current UI size. */
 static const tiku_font_t *small_font(void)
@@ -695,297 +700,541 @@ void surface_calendar_widget_tick(int64_t now)
     }
 }
 
-/** @brief Read the first line of kernel VFS node @p path into @p out. */
-static int vfs_read_line(const char *path, char *out, size_t cap)
+/** @brief Case-insensitive suffix comparison for image filenames. */
+static int has_ext_ci(const char *name, const char *ext)
 {
-    int fd = tiku_posix_open(path, O_RDONLY);
-    ssize_t n;
+    size_t nlen = strlen(name);
+    size_t elen = strlen(ext);
 
-    if (fd < 0 || !out || cap < 2u) return -1;
-    n = tiku_posix_read(fd, out, cap - 1u);
-    (void)tiku_posix_close(fd);
-    if (n <= 0) return -1;
-    out[n] = '\0';
-    out[strcspn(out, "\r\n")] = '\0';
-    return (int)strlen(out);
+    if (nlen <= elen) return 0;
+    name += nlen - elen;
+    for (size_t i = 0u; i < elen; i++) {
+        if (tolower((unsigned char)name[i]) != tolower((unsigned char)ext[i])) {
+            return 0;
+        }
+    }
+    return 1;
 }
 
-/** @brief Write @p val ("0" or "1") to kernel VFS node @p path. */
-static int vfs_write_str(const char *path, const char *val)
+/** @brief Whether @p name carries a supported PNG, JPEG or BMP extension. */
+static int is_image_name(const char *name)
 {
-    int fd = tiku_posix_open(path, O_WRONLY);
+    if (!name || name[0] == '.') return 0;
+    return has_ext_ci(name, ".jpg") || has_ext_ci(name, ".jpeg") ||
+           has_ext_ci(name, ".png") || has_ext_ci(name, ".bmp");
+}
+
+/** @brief Append all regular image files in @p dir_path into slide_paths. */
+static void slide_scan_dir(const char *dir_path)
+{
+    DIR *dir;
+    struct dirent *de;
+
+    if (!dir_path || !dir_path[0] || !slide_paths || slide_count >= SLIDE_MAX) {
+        return;
+    }
+    dir = opendir(dir_path);
+    if (!dir) return;
+    while ((de = readdir(dir)) != NULL && slide_count < SLIDE_MAX) {
+        char full[SLIDE_PATH_MAX];
+        struct stat st;
+        int n;
+        int dup = 0;
+
+        if (!is_image_name(de->d_name)) continue;
+        n = snprintf(full, sizeof full, "%s/%s", dir_path, de->d_name);
+        if (n < 0 || (size_t)n >= sizeof full) continue;
+        if (stat(full, &st) != 0 || !S_ISREG(st.st_mode)) continue;
+        for (int i = 0; i < slide_count; i++) {
+            if (strcmp(slide_paths[i], full) == 0) {
+                dup = 1;
+                break;
+            }
+        }
+        if (dup) continue;
+        snprintf(slide_paths[slide_count], SLIDE_PATH_MAX, "%s", full);
+        slide_count++;
+    }
+    closedir(dir);
+}
+
+/** @brief Sort collected slideshow paths lexicographically. */
+static void slide_sort_paths(void)
+{
+    for (int i = 0; i < slide_count; i++) {
+        for (int j = i + 1; j < slide_count; j++) {
+            if (strcmp(slide_paths[i], slide_paths[j]) > 0) {
+                char tmp[SLIDE_PATH_MAX];
+
+                memcpy(tmp, slide_paths[i], sizeof tmp);
+                memcpy(slide_paths[i], slide_paths[j], sizeof tmp);
+                memcpy(slide_paths[j], tmp, sizeof tmp);
+            }
+        }
+    }
+}
+
+/** @brief Extract a clean stem name from @p path into @p out. */
+static void slide_stem(const char *path, char *out, size_t cap)
+{
+    const char *leaf = strrchr(path, '/');
+    const char *dot;
     size_t len;
-    ssize_t n;
 
-    if (fd < 0 || !val) return -1;
-    len = strlen(val);
-    n = tiku_posix_write(fd, val, len);
-    (void)tiku_posix_close(fd);
-    return n == (ssize_t)len ? 0 : -1;
+    leaf = leaf ? leaf + 1 : path;
+    dot = strrchr(leaf, '.');
+    len = (dot && dot > leaf) ? (size_t)(dot - leaf) : strlen(leaf);
+    if (len >= cap) len = cap - 1u;
+    memcpy(out, leaf, len);
+    out[len] = '\0';
 }
 
-/** @brief Sample live processor, memory, uptime, boot count and LED states. */
-static void sysmon_sample(void)
+/** @brief Slideshow canvas and bottom control rectangles inside @p r. */
+typedef struct {
+    tiku_rect_t canvas;
+    tiku_rect_t prev_btn;
+    tiku_rect_t play_btn;
+    tiku_rect_t next_btn;
+    tiku_rect_t label;
+    tiku_rect_t pick_btn;
+} slide_layout_t;
+
+/** @brief Compute photo canvas and control strip geometry for content @p r. */
+static slide_layout_t slide_layout(tiku_rect_t r)
 {
-    char buf[48];
-    long total_kb = 0, avail_kb = 0;
+    slide_layout_t l;
+    int bh = 16;
+    int by = r.y + r.h - bh;
+    int x = r.x;
+    int grip_w = 14;
 
-    if (tiku_sys_processor(sysmon_mcu, sizeof sysmon_mcu, &sysmon_hz) != 0 ||
-        !sysmon_mcu[0]) {
-        snprintf(sysmon_mcu, sizeof sysmon_mcu, "TikuOS");
-    }
-    tiku_sys_memory(&total_kb, &avail_kb);
-    sysmon_total_kb = total_kb;
-    sysmon_used_kb = total_kb > avail_kb ? total_kb - avail_kb : 0;
+    l.canvas = (tiku_rect_t){ r.x, r.y, r.w, by - 2 - r.y };
+    if (l.canvas.w < 16) l.canvas.w = 16;
+    if (l.canvas.h < 24) l.canvas.h = 24;
+    l.prev_btn = (tiku_rect_t){ x, by, 20, bh };
+    x += 22;
+    l.play_btn = (tiku_rect_t){ x, by, 22, bh };
+    x += 24;
+    l.next_btn = (tiku_rect_t){ x, by, 20, bh };
+    x += 23;
+    l.pick_btn = (tiku_rect_t){ r.x + r.w - grip_w - 22, by, 22, bh };
+    l.label = (tiku_rect_t){ x, by, l.pick_btn.x - 3 - x, bh };
+    return l;
+}
 
-    if (vfs_read_line("/sys/uptime", buf, sizeof buf) > 0) {
-        sysmon_uptime = strtoul(buf, NULL, 10);
-    }
-    if (vfs_read_line("/sys/boot/count", buf, sizeof buf) > 0 ||
-        vfs_read_line("/sys/boot_count", buf, sizeof buf) > 0) {
-        sysmon_boots = strtoul(buf, NULL, 10);
-    }
-    if (vfs_read_line("/sys/version", sysmon_version, sizeof sysmon_version) <= 0) {
-        snprintf(sysmon_version, sizeof sysmon_version, "TikuOS");
-    }
-    sysmon_led_count = 0;
-    for (int i = 0; i < LED_MAX; i++) {
-        char path[24];
+/** @brief Convert decoded ARGB pixels to opaque 0x00RRGGBB over matte @p bg. */
+static void slide_flatten_alpha(tiku_image_t *im, tiku_rgb_t bg)
+{
+    unsigned br = (bg >> 16) & 0xffu;
+    unsigned bgc = (bg >> 8) & 0xffu;
+    unsigned bb = bg & 0xffu;
+    size_t n = (size_t)im->w * (size_t)im->h;
 
-        snprintf(path, sizeof path, "/dev/led%d", i);
-        if (vfs_read_line(path, buf, sizeof buf) >= 0) {
-            sysmon_led_state[sysmon_led_count] = (buf[0] != '0' && buf[0] != '\0');
-            sysmon_led_count++;
+    for (size_t i = 0u; i < n; i++) {
+        uint32_t p = im->px[i];
+        unsigned a = (p >> 24) & 0xffu;
+
+        if (a == 0xffu) {
+            im->px[i] = p & 0x00ffffffu;
+            continue;
+        }
+        unsigned r = ((((p >> 16) & 0xffu) * a) + (br * (255u - a))) / 255u;
+        unsigned g = ((((p >> 8) & 0xffu) * a) + (bgc * (255u - a))) / 255u;
+        unsigned b = (((p & 0xffu) * a) + (bb * (255u - a))) / 255u;
+        im->px[i] = (r << 16) | (g << 8) | b;
+    }
+}
+
+/** @brief Intersect two rectangles, returning an empty rectangle if disjoint. */
+static tiku_rect_t clip_intersect(tiku_rect_t a, tiku_rect_t b)
+{
+    int x0 = a.x > b.x ? a.x : b.x;
+    int y0 = a.y > b.y ? a.y : b.y;
+    int x1 = (a.x + a.w) < (b.x + b.w) ? (a.x + a.w) : (b.x + b.w);
+    int y1 = (a.y + a.h) < (b.y + b.h) ? (a.y + a.h) : (b.y + b.h);
+
+    if (x1 <= x0 || y1 <= y0) return (tiku_rect_t){ 0, 0, 0, 0 };
+    return (tiku_rect_t){ x0, y0, x1 - x0, y1 - y0 };
+}
+
+/** @brief Draw one Slideshow transport or folder pill button with a glyph. */
+static void paint_slide_btn(tiku_surface_t *s, tiku_rect_t b, int kind,
+                            int active)
+{
+    tiku_rgb_t bg = active ? TIKU_C_SELECT
+                           : tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_1);
+    tiku_rgb_t border = active ? TIKU_C_SELECT
+                               : tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_2);
+    tiku_rgb_t fg = active ? TIKU_C_SELTEXT : TIKU_C_TEXT;
+    int cx = b.x + b.w / 2;
+    int cy = b.y + b.h / 2;
+
+    tiku_fill_round(s, b, 3, TIKU_CORNER_ALL, bg);
+    tiku_frame_round(s, b, 3, TIKU_CORNER_ALL, border);
+    if (kind == 0) {
+        tiku_vline(s, cx - 3, cy - 3, 7, fg);
+        for (int i = 0; i < 4; i++) {
+            tiku_vline(s, cx - 1 + i, cy - i, 2 * i + 1, fg);
+        }
+    } else if (kind == 1) {
+        if (active) {
+            tiku_fill(s, (tiku_rect_t){ cx - 3, cy - 4, 2, 8 }, fg);
+            tiku_fill(s, (tiku_rect_t){ cx + 1, cy - 4, 2, 8 }, fg);
         } else {
+            for (int i = 0; i < 4; i++) {
+                tiku_vline(s, cx + 2 - i, cy - i, 2 * i + 1, fg);
+            }
+        }
+    } else if (kind == 2) {
+        for (int i = 0; i < 4; i++) {
+            tiku_vline(s, cx + 1 - i, cy - i, 2 * i + 1, fg);
+        }
+        tiku_vline(s, cx + 3, cy - 3, 7, fg);
+    } else {
+        tiku_fill(s, (tiku_rect_t){ cx - 5, cy - 4, 4, 2 }, fg);
+        tiku_frame(s, (tiku_rect_t){ cx - 5, cy - 2, 10, 6 }, fg);
+        tiku_hline(s, cx - 4, cy - 1, 8, fg);
+    }
+}
+
+/** @brief Decode the active slide bounded to the photo canvas dimensions. */
+static void slide_load_current(void)
+{
+    tiku_image_t next = { 0 };
+    int max_w = SLIDE_W - 12;
+    int max_h = SLIDE_H - 52;
+
+    if (slide_win && slide_win->open) {
+        slide_layout_t l = slide_layout(tiku_window_content(slide_win));
+
+        if (l.canvas.w > 4) max_w = l.canvas.w - 2;
+        if (l.canvas.h > 4) max_h = l.canvas.h - 2;
+    }
+    tiku_image_free(&slide_img);
+    slide_fit_w = max_w;
+    slide_fit_h = max_h;
+    slide_fit_hit = 0;
+    slide_caption[0] = '\0';
+    if (slide_count <= 0 || !slide_paths) return;
+    if (slide_index < 0 || slide_index >= slide_count) slide_index = 0;
+
+    for (int attempt = 0; attempt < slide_count; attempt++) {
+        int idx = (slide_index + attempt) % slide_count;
+
+        if (tiku_image_load_fit(slide_paths[idx], max_w, max_h, &next) ==
+            TIKU_IMG_OK) {
+            char stem[40];
+
+            slide_flatten_alpha(&next, 0x16191e);
+            slide_img = next;
+            slide_fit_hit = (next.w >= max_w - 2 || next.h >= max_h - 2);
+            slide_index = idx;
+            slide_stem(slide_paths[idx], stem, sizeof stem);
+            snprintf(slide_caption, sizeof slide_caption, "%s (%d/%d)",
+                     stem, slide_index + 1, slide_count);
+            return;
+        }
+    }
+    snprintf(slide_caption, sizeof slide_caption, "Unreadable image");
+}
+
+/** @brief Populate slide_paths from user image folders or bundled wallpapers. */
+static void slide_discover_default(void)
+{
+    const char *env_dir = getenv("TIKU_SLIDESHOW_DIR");
+    const char *home = getenv("HOME");
+    char dir[SLIDE_PATH_MAX];
+
+    if (!slide_paths) {
+        slide_paths = calloc(SLIDE_MAX, sizeof *slide_paths);
+        if (!slide_paths) return;
+    }
+    slide_count = 0;
+    slide_index = 0;
+    if (env_dir && env_dir[0]) {
+        slide_scan_dir(env_dir);
+    } else {
+        if (home && home[0]) {
+            snprintf(dir, sizeof dir, "%s/Pictures", home);
+            slide_scan_dir(dir);
+            snprintf(dir, sizeof dir, "%s/Documents", home);
+            slide_scan_dir(dir);
+        }
+        slide_scan_dir("/Card");
+        if (slide_count == 0) slide_scan_dir("/system/wallpapers");
+    }
+    slide_sort_paths();
+}
+
+/** @brief Load all images from @p path's folder and start on @p path. */
+static void slide_load_from_file(const char *path)
+{
+    char dir[SLIDE_PATH_MAX];
+    const char *slash;
+
+    if (!path || !path[0]) return;
+    if (!slide_paths) {
+        slide_paths = calloc(SLIDE_MAX, sizeof *slide_paths);
+        if (!slide_paths) return;
+    }
+    slide_count = 0;
+    slide_index = 0;
+    slash = strrchr(path, '/');
+    if (slash && slash > path) {
+        size_t len = (size_t)(slash - path);
+
+        if (len >= sizeof dir) len = sizeof dir - 1u;
+        memcpy(dir, path, len);
+        dir[len] = '\0';
+        slide_scan_dir(dir);
+    }
+    slide_sort_paths();
+    if (slide_count == 0) {
+        snprintf(slide_paths[0], SLIDE_PATH_MAX, "%s", path);
+        slide_count = 1;
+    }
+    for (int i = 0; i < slide_count; i++) {
+        if (strcmp(slide_paths[i], path) == 0) {
+            slide_index = i;
             break;
         }
     }
+    slide_load_current();
+    slide_last_step = -1;
 }
 
-/** @brief Format uptime @p secs into compact human text in @p out. */
-static void format_uptime(unsigned long secs, char *out, size_t cap)
+/** @brief Step the active slide by @p delta and repaint the widget. */
+static void slide_step(int delta)
 {
-    unsigned long h = secs / 3600ul;
-    unsigned long m = (secs % 3600ul) / 60ul;
-    unsigned long s = secs % 60ul;
-
-    if (h > 0ul) snprintf(out, cap, "%luh %02lum", h, m);
-    else if (m > 0ul) snprintf(out, cap, "%lum %02lus", m, s);
-    else snprintf(out, cap, "%lus", s);
-}
-
-/** @brief Format KiB quantity @p kb as MB or KB into @p out. */
-static void format_kb(long kb, char *out, size_t cap)
-{
-    if (kb >= 1024l) {
-        long tenths = (kb * 10l + 512l) / 1024l;
-
-        snprintf(out, cap, "%ld.%ld MB", tenths / 10l, tenths % 10l);
-    } else {
-        snprintf(out, cap, "%ld KB", kb);
+    if (slide_count <= 0) return;
+    slide_index = (slide_index + delta) % slide_count;
+    if (slide_index < 0) slide_index += slide_count;
+    slide_load_current();
+    slide_last_step = -1;
+    if (slide_win && slide_win->open) {
+        tiku_trk_builtin_damage(slide_win, tiku_window_content(slide_win));
     }
+    if (slide_dirty) *slide_dirty = 1;
 }
 
-/** @brief Compute interactive LED pill rectangle for LED index @p idx. */
-static tiku_rect_t sysmon_led_rect(tiku_rect_t r, int idx, int count)
+/** @brief File-picker callback switching the Slideshow to @p path's folder. */
+static void slide_picked(void *ctx, const char *path)
 {
-    int gap = 6;
-    int inner_w = r.w - 20;
-    int pw = (inner_w - (count - 1) * gap) / count;
-
-    return (tiku_rect_t){ r.x + 10 + idx * (pw + gap), r.y + r.h - 30, pw, 22 };
+    (void)ctx;
+    if (!slide_win || !slide_win->open || !path || !path[0]) return;
+    slide_load_from_file(path);
+    tiku_trk_builtin_damage(slide_win, slide_win->frame);
+    if (slide_dirty) *slide_dirty = 1;
 }
 
-/** @brief Paint the System Monitor desktop widget. */
-static void sysmon_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
-                         void *ctx)
+/** @brief Paint the floating Slideshow desktop widget. */
+static void slide_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
+                        void *ctx)
 {
-    const tiku_font_t *bold = tiku_font_bold();
     const tiku_font_t *sf = small_font();
+    int sf_px = tiku_font_size() - 2;
     tiku_rgb_t quiet = tiku_dim(TIKU_C_TEXT, TIKU_C_PANEL);
     tiku_rgb_t border = tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_2);
-    tiku_rgb_t track = tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_1);
-    char freq_s[24], used_s[20], total_s[20], mem_s[44], up_s[24], boot_s[24];
-    int y = r.y + 10;
+    slide_layout_t l = slide_layout(r);
+    tiku_rect_t saved;
+    char elided[64];
 
     (void)w;
     (void)ctx;
+    if (sf_px < 10) sf_px = 10;
     tiku_ui_panel(s, r);
 
-    /* Header: MCU name + clock frequency. */
-    tiku_text(s, bold, r.x + 10, y + bold->ascent, sysmon_mcu, TIKU_C_TEXT);
-    if (sysmon_hz >= 1000000ul) {
-        snprintf(freq_s, sizeof freq_s, "%lu MHz",
-                 (sysmon_hz + 500000ul) / 1000000ul);
-    } else if (sysmon_hz > 0ul) {
-        snprintf(freq_s, sizeof freq_s, "%lu kHz", sysmon_hz / 1000ul);
-    } else {
-        freq_s[0] = '\0';
-    }
-    if (freq_s[0]) {
-        tiku_text(s, sf, r.x + r.w - 10 - tiku_text_width(sf, freq_s),
-                  y + bold->ascent, freq_s, quiet);
-    }
-    y += bold->height + 8;
-
-    /* RAM usage card with gauge bar. */
-    format_kb(sysmon_used_kb, used_s, sizeof used_s);
-    format_kb(sysmon_total_kb, total_s, sizeof total_s);
-    snprintf(mem_s, sizeof mem_s, "%s / %s", used_s, total_s);
-    tiku_text(s, sf, r.x + 10, y + sf->ascent, "Memory", quiet);
-    tiku_text(s, sf, r.x + r.w - 10 - tiku_text_width(sf, mem_s),
-              y + sf->ascent, mem_s, TIKU_C_TEXT);
-    y += sf->height + 4;
-    {
-        tiku_rect_t bar = { r.x + 10, y, r.w - 20, 10 };
-        int fill_w = 0;
-
-        tiku_fill_round(s, bar, 4, TIKU_CORNER_ALL, track);
-        if (sysmon_total_kb > 0) {
-            fill_w = (int)((long long)(bar.w - 2) * sysmon_used_kb / sysmon_total_kb);
-            if (fill_w > bar.w - 2) fill_w = bar.w - 2;
-            if (fill_w > 0 && fill_w < 6) fill_w = 6;
-        }
-        if (fill_w > 0) {
-            tiku_fill_round(s, (tiku_rect_t){ bar.x + 1, bar.y + 1,
-                                              fill_w, bar.h - 2 },
-                            3, TIKU_CORNER_ALL, TIKU_C_SELECT);
-        }
-        tiku_frame_round(s, bar, 4, TIKU_CORNER_ALL, border);
-    }
-    y += 18;
-
-    /* Uptime and Boots tiles. */
-    {
-        int tile_w = (r.w - 26) / 2;
-        int tile_h = sf->height + bold->height + 10;
-        tiku_rect_t left = { r.x + 10, y, tile_w, tile_h };
-        tiku_rect_t right = { r.x + 16 + tile_w, y, tile_w, tile_h };
-
-        format_uptime(sysmon_uptime, up_s, sizeof up_s);
-        snprintf(boot_s, sizeof boot_s, "#%lu", sysmon_boots);
-
-        tiku_fill_round(s, left, 4, TIKU_CORNER_ALL, TIKU_C_DOC);
-        tiku_frame_round(s, left, 4, TIKU_CORNER_ALL, border);
-        tiku_text(s, sf, left.x + 7, left.y + 4 + sf->ascent, "Uptime",
-                  tiku_dim(TIKU_C_TEXT, TIKU_C_DOC));
-        tiku_text(s, bold, left.x + 7, left.y + 6 + sf->height + bold->ascent,
-                  up_s, TIKU_C_TEXT);
-
-        tiku_fill_round(s, right, 4, TIKU_CORNER_ALL, TIKU_C_DOC);
-        tiku_frame_round(s, right, 4, TIKU_CORNER_ALL, border);
-        tiku_text(s, sf, right.x + 7, right.y + 4 + sf->ascent, "Boots",
-                  tiku_dim(TIKU_C_TEXT, TIKU_C_DOC));
-        tiku_text(s, bold, right.x + 7, right.y + 6 + sf->height + bold->ascent,
-                  boot_s, TIKU_C_TEXT);
-    }
-
-    /* Interactive board LED strip (or kernel version when absent). */
-    if (sysmon_led_count > 0) {
-        static const tiku_rgb_t led_colors[LED_MAX] = {
-            0x2ea043, 0x2f81f7, 0xd44638
+    tiku_fill(s, l.canvas, 0x16191e);
+    saved = s->clip;
+    tiku_clip_set(s, clip_intersect(saved, (tiku_rect_t){ l.canvas.x + 1,
+                                                          l.canvas.y + 1,
+                                                          l.canvas.w - 2,
+                                                          l.canvas.h - 2 }));
+    if (slide_img.px && slide_img.w > 0 && slide_img.h > 0) {
+        int avail_w = l.canvas.w - 2;
+        int avail_h = l.canvas.h - 2;
+        tiku_surface_t src = {
+            .px = slide_img.px,
+            .w = slide_img.w,
+            .h = slide_img.h,
+            .scale = 1,
+            .stride = slide_img.w
         };
-        int nleds = sysmon_led_count < LED_MAX ? sysmon_led_count : LED_MAX;
+        int need_scale = (avail_w > 0 && avail_h > 0) &&
+                         (slide_img.w > avail_w || slide_img.h > avail_h ||
+                          (slide_fit_hit &&
+                           (avail_w != slide_fit_w || avail_h != slide_fit_h)));
 
-        for (int i = 0; i < nleds; i++) {
-            tiku_rect_t pr = sysmon_led_rect(r, i, nleds);
-            int on = sysmon_led_state[i];
-            char lbl[16];
-            tiku_rgb_t dot = on ? led_colors[i % LED_MAX] : border;
+        if (need_scale) {
+            int dw = avail_w;
+            int dh = (int)((int64_t)slide_img.h * avail_w / slide_img.w);
+            tiku_rect_t dst;
 
-            tiku_fill_round(s, pr, 4, TIKU_CORNER_ALL,
-                            on ? tiku_tint(TIKU_C_DOC, TIKU_DARKEN_1) : track);
-            tiku_frame_round(s, pr, 4, TIKU_CORNER_ALL, on ? dot : border);
-            tiku_fill_round(s, (tiku_rect_t){ pr.x + 6, pr.y + (pr.h - 8) / 2,
-                                              8, 8 }, 4, TIKU_CORNER_ALL, dot);
-            snprintf(lbl, sizeof lbl, "LED %d", i);
-            tiku_text(s, sf, pr.x + 18, pr.y + (pr.h - sf->height) / 2 + sf->ascent,
-                      lbl, TIKU_C_TEXT);
+            if (dh > avail_h) {
+                dh = avail_h;
+                dw = (int)((int64_t)slide_img.w * avail_h / slide_img.h);
+            }
+            if (dw < 1) dw = 1;
+            if (dh < 1) dh = 1;
+            dst = (tiku_rect_t){
+                l.canvas.x + 1 + (avail_w - dw) / 2,
+                l.canvas.y + 1 + (avail_h - dh) / 2,
+                dw, dh
+            };
+            tiku_blend_scaled(s, dst, &src, 1.0f);
+        } else {
+            int px = l.canvas.x + (l.canvas.w - slide_img.w) / 2;
+            int py = l.canvas.y + (l.canvas.h - slide_img.h) / 2;
+
+            tiku_blit(s, px, py, &src);
         }
     } else {
-        tiku_text(s, sf, r.x + 10, r.y + r.h - 10, sysmon_version, quiet);
+        tiku_text_centered(s, sf, l.canvas, "No images found", 0x9aa2b1);
+    }
+    tiku_clip_set(s, saved);
+    tiku_frame(s, l.canvas, border);
+
+    paint_slide_btn(s, l.prev_btn, 0, 0);
+    paint_slide_btn(s, l.play_btn, 1, slide_playing);
+    paint_slide_btn(s, l.next_btn, 2, 0);
+    paint_slide_btn(s, l.pick_btn, 3, 0);
+
+    if (l.label.w > 12) {
+        tiku_text_elide(sf_px, slide_caption[0] ? slide_caption : "Slideshow",
+                        l.label.w, elided, sizeof elided);
+        tiku_text_centered(s, sf, l.label, elided, quiet);
     }
 }
 
-/** @brief Handle System Monitor body dragging and /dev/led<N> pill taps. */
-static int sysmon_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
+/** @brief Handle Slideshow body dragging, playback controls and folder pick. */
+static int slide_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
 {
     tiku_rect_t r = tiku_window_content(w);
+    slide_layout_t l = slide_layout(r);
 
     (void)ctx;
-    if (ev->type == TIKU_EVENT_KEY_DOWN && ev->key == TIKU_KEY_ESCAPE) return 1;
-    if (!widget_drag_step(&sysmon_drag, w, ev, sysmon_dirty)) return 0;
-    for (int i = 0; i < sysmon_led_count; i++) {
-        tiku_rect_t pr = sysmon_led_rect(r, i, sysmon_led_count);
-
-        if (pt_in(pr, sysmon_drag.start_x, sysmon_drag.start_y) &&
-            pt_in(pr, ev->x, ev->y)) {
-            char path[24];
-            int next = !sysmon_led_state[i];
-
-            snprintf(path, sizeof path, "/dev/led%d", i);
-            if (vfs_write_str(path, next ? "1" : "0") == 0) {
-                sysmon_led_state[i] = next;
-                tiku_trk_builtin_damage(w, tiku_window_content(w));
-                if (sysmon_dirty) *sysmon_dirty = 1;
-            }
-            return 0;
+    if (ev->type == TIKU_EVENT_KEY_DOWN) {
+        if (ev->key == TIKU_KEY_ESCAPE) return 1;
+        if (ev->key == TIKU_KEY_LEFT) slide_step(-1);
+        else if (ev->key == TIKU_KEY_RIGHT) slide_step(1);
+        else if (ev->key == ' ') {
+            slide_playing = !slide_playing;
+            slide_last_step = -1;
+            tiku_trk_builtin_damage(w, w->frame);
+            if (slide_dirty) *slide_dirty = 1;
         }
+        return 0;
+    }
+    if (!widget_drag_step(&slide_drag, w, ev, slide_dirty)) return 0;
+    if (pt_in(l.prev_btn, slide_drag.start_x, slide_drag.start_y) &&
+        pt_in(l.prev_btn, ev->x, ev->y)) {
+        slide_step(-1);
+        return 0;
+    }
+    if (pt_in(l.next_btn, slide_drag.start_x, slide_drag.start_y) &&
+        pt_in(l.next_btn, ev->x, ev->y)) {
+        slide_step(1);
+        return 0;
+    }
+    if (pt_in(l.play_btn, slide_drag.start_x, slide_drag.start_y) &&
+        pt_in(l.play_btn, ev->x, ev->y)) {
+        slide_playing = !slide_playing;
+        slide_last_step = -1;
+        tiku_trk_builtin_damage(w, w->frame);
+        if (slide_dirty) *slide_dirty = 1;
+        return 0;
+    }
+    if (pt_in(l.pick_btn, slide_drag.start_x, slide_drag.start_y) &&
+        pt_in(l.pick_btn, ev->x, ev->y)) {
+        tiku_trk_builtin_pick_file(NULL, slide_picked, NULL);
+        return 0;
     }
     return 0;
 }
 
-/** @brief Clear the cached System Monitor handle on destroy. */
-static void sysmon_destroy(tiku_window_t *w, void *ctx)
+/** @brief Release decoded slide pixels and path table when Slideshow closes. */
+static void slide_destroy(tiku_window_t *w, void *ctx)
 {
     (void)ctx;
-    widget_drag_cancel(&sysmon_drag, w);
-    sysmon_win = NULL;
-    sysmon_last_poll = -1;
+    widget_drag_cancel(&slide_drag, w);
+    tiku_image_free(&slide_img);
+    free(slide_paths);
+    slide_paths = NULL;
+    slide_count = 0;
+    slide_fit_w = 0;
+    slide_fit_h = 0;
+    slide_fit_hit = 0;
+    slide_win = NULL;
+    slide_last_step = -1;
 }
 
-tiku_window_t *surface_sysmon_widget_open(tiku_workspace_t *workspace,
-                                          tiku_rect_t area, int *dirty,
-                                          const char *path)
+tiku_window_t *surface_slideshow_widget_open(tiku_workspace_t *workspace,
+                                             tiku_rect_t area, int *dirty,
+                                             const char *path)
 {
-    (void)path;
     widget_ws = workspace;
-    sysmon_dirty = dirty;
-    if (!sysmon_win || !sysmon_win->open) {
-        int x = area.x + area.w - SYSMON_W - 24;
+    slide_dirty = dirty;
+    if (!slide_win || !slide_win->open) {
+        int x = area.x + area.w - SLIDE_W - 24;
         int y = area.y + CLOCK_H + 36;
         tiku_rect_t frame;
 
         if (x < area.x + 8) x = area.x + 8;
-        if (y + SYSMON_H > area.y + area.h - 8) y = area.y + 20;
-        frame = (tiku_rect_t){ x, y, SYSMON_W, SYSMON_H };
-        sysmon_last_poll = -1;
-        sysmon_sample();
-        sysmon_win = tiku_workspace_open(workspace, "System Monitor", frame,
-                                         sysmon_paint, NULL, NULL);
-        if (!sysmon_win) return NULL;
-        tiku_window_set_opaque(sysmon_win, 1);
-        tiku_window_set_size_controls(sysmon_win, 0, 0);
-        tiku_window_set_tab_auto_hide(sysmon_win, 1);
-        tiku_window_set_handlers(sysmon_win, sysmon_event, NULL, sysmon_destroy);
+        if (y + SLIDE_H > area.y + area.h - 8) y = area.y + 20;
+        frame = (tiku_rect_t){ x, y, SLIDE_W, SLIDE_H };
+        slide_win = tiku_workspace_open(workspace, "Slideshow", frame,
+                                        slide_paint, NULL, NULL);
+        if (!slide_win) return NULL;
+        tiku_window_set_opaque(slide_win, 1);
+        tiku_window_set_size_controls(slide_win, 1, 0);
+        tiku_window_set_tab_auto_hide(slide_win, 1);
+        tiku_window_set_handlers(slide_win, slide_event, NULL, slide_destroy);
+        if (path && path[0]) {
+            slide_load_from_file(path);
+        } else {
+            slide_discover_default();
+            slide_load_current();
+        }
+        slide_last_step = -1;
+    } else if (path && path[0]) {
+        slide_load_from_file(path);
     }
-    tiku_workspace_activate(workspace, sysmon_win);
+    tiku_workspace_activate(workspace, slide_win);
     if (dirty) *dirty = 1;
-    return sysmon_win;
+    return slide_win;
 }
 
-void surface_sysmon_widget_tick(int64_t now)
+void surface_slideshow_widget_tick(int64_t now)
 {
-    if (!sysmon_win || !sysmon_win->open || sysmon_win->minimized ||
-        sysmon_win->hidden) {
+    if (!slide_win || !slide_win->open || slide_win->minimized ||
+        slide_win->hidden) {
         return;
     }
-    if (sysmon_last_poll >= 0 && now >= sysmon_last_poll &&
-        now - sysmon_last_poll < SYSMON_POLL_US) {
+    if (slide_count > 0 && !tiku_workspace_tracking(widget_ws)) {
+        slide_layout_t l = slide_layout(tiku_window_content(slide_win));
+        int avail_w = l.canvas.w > 4 ? l.canvas.w - 2 : 2;
+        int avail_h = l.canvas.h > 4 ? l.canvas.h - 2 : 2;
+
+        if (avail_w != slide_fit_w || avail_h != slide_fit_h) {
+            if (slide_fit_hit || !slide_img.px ||
+                slide_img.w > avail_w || slide_img.h > avail_h) {
+                slide_load_current();
+                tiku_trk_builtin_damage(slide_win,
+                                        tiku_window_content(slide_win));
+                if (slide_dirty) *slide_dirty = 1;
+            } else {
+                slide_fit_w = avail_w;
+                slide_fit_h = avail_h;
+            }
+        }
+    }
+    if (!slide_playing || slide_count <= 1) return;
+    if (slide_last_step < 0 || now < slide_last_step) {
+        slide_last_step = now;
         return;
     }
-    sysmon_last_poll = now;
-    sysmon_sample();
-    tiku_trk_builtin_damage(sysmon_win, tiku_window_content(sysmon_win));
-    if (sysmon_dirty) *sysmon_dirty = 1;
+    if (now - slide_last_step >= SLIDE_STEP_US) {
+        slide_step(1);
+        slide_last_step = now;
+    }
 }
