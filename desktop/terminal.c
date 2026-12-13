@@ -146,6 +146,32 @@ static int frame(void *ctx, uint32_t id, const uint32_t *px, int w, int h)
     return published;
 }
 
+static int sizeable(void *ctx, uint32_t id)
+{
+    uint32_t packet[] = {TIKU_RMSG_SIZEABLE, 4, id};
+    (void)ctx;
+    int r = tiku_remote_receive(session, (unsigned char *)packet, sizeof packet) == 1;
+    changed |= r;
+    return r;
+}
+
+static int send_message(void *ctx, const tiku_msg_t *message)
+{
+    unsigned char packet[256];
+    size_t n = message ? tiku_msg_flat_size(message) : 0;
+    uint32_t header[2];
+
+    (void)ctx;
+    if (!session || !n || n > sizeof packet - sizeof header) return 0;
+    header[0] = TIKU_RMSG_SAY;
+    header[1] = (uint32_t)n;
+    memcpy(packet, header, sizeof header);
+    if (!tiku_msg_flatten(message, packet + sizeof header, n, NULL)) return 0;
+    int r = tiku_remote_receive(session, packet, sizeof header + n) == 1;
+    changed |= r;
+    return r;
+}
+
 static int menus(void *ctx, uint32_t id, const tiku_menuset_t *set)
 {
     struct {
@@ -222,7 +248,8 @@ void surface_terminal_bind(tiku_remote_listener_t *owner) { listener = owner; }
 int surface_terminal_start(void)
 {
     static const tiku_app_services_t services = {
-        .open = open_window, .frame = frame, .menus = menus
+        .open = open_window, .frame = frame, .menus = menus,
+        .sizeable = sizeable, .send_message = send_message
     };
     if (!listener) return 0;
     if (app && !closing) {
@@ -235,9 +262,8 @@ int surface_terminal_start(void)
     if (!session) return 0;
     snprintf(session->name, sizeof session->name, "Terminal");
     session->features = TIKU_FEAT_TEXT_V2;
-    if (tiku_term_app.start(&app, &services) != 0) {
-        tiku_remote_detach(session);
-        session = NULL;
+    if (tiku_term_app.start(&app, &services) != 0 || !session->win[0].frame) {
+        surface_terminal_stop();
         return 0;
     }
     changed = 1;

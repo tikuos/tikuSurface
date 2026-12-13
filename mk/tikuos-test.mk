@@ -226,9 +226,12 @@ console-test: $(BUILD)/test-console
 
 $(BUILD)/test-console-shell: tests/tikuos/test_console_shell.c tests/tikuos/console_uart_fixture.h platform/tikuos/console_io.c $(TIKUOS_ROOT)/shell/tiku_shell_parser.c $(TIKUOS_ROOT)/shell/tiku_shell_io.c $(TIKUOS_ROOT)/shell/commands/tiku_shell_cmd_echo.c | $(BUILD)
 	$(CC) $(KERNEL_FLAGS) -DTIKU_SHELL_ALIASES_ENABLE=0 -include tests/tikuos/console_uart_fixture.h -Iplatform/tikuos $(filter %.c,$^) -o $@
-console-test: $(BUILD)/test-console-shell
+$(BUILD)/test-terminal-io: tests/tikuos/test_terminal_io.c platform/tikuos/terminal_io.c platform/tikuos/console_io.h desktop/terminal.h | $(BUILD)
+	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -DTIKU_SHELL_ENABLE=1 -include $(BENCH)/include/tiku.h -Idesktop -Iplatform/tikuos -I$(TIKUOS_ROOT) tests/tikuos/test_terminal_io.c platform/tikuos/terminal_io.c -o $@
+console-test: $(BUILD)/test-console-shell $(BUILD)/test-terminal-io
 	$(BUILD)/test-console
 	$(BUILD)/test-console-shell
+	$(BUILD)/test-terminal-io
 
 ifeq ($(SURFACE_FILE_INFO),1)
 $(BUILD)/test-file-information: tests/tikuos/test_file_information.c tests/tikuos/test_media.c platform/tikuos/media.c platform/tikuos/media_io.c $(MEDIA_CORE) $(HOST) $(PRODUCT) $(HEADERS) mk/tikuos-test.mk | $(BUILD)

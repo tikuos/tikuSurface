@@ -63,7 +63,11 @@ int main(void)
     assert(surface_terminal_start());
     tiku_remote_window_t *w = &listener.session[0].win[0];
     assert(w->opened && w->frame && w->has_menus && !strcmp(w->title, "Terminal"));
+    assert(w->text_input && w->wants_size);
     w->window = (void *)&tag;
+    tiku_event_t shrink = {.type = TIKU_EVENT_RESIZE, .width = w->fw, .height = 240};
+    tiku_remote_event(&listener, w->window, &shrink);
+    assert(w->fh == 240 && w->frame);
     size_t bytes = (size_t)w->fw * w->fh * 4;
     void *snapshot = malloc(bytes);
     assert(snapshot);
