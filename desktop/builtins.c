@@ -12,8 +12,6 @@
 #include "recorder.h"
 #include "orbit.h"
 #include "widgets.h"
-#include "tiku_posix.h"
-#include <fcntl.h>
 #include "tiku_app_product.h"
 #include "terminal.h"
 #include "touch_preferences.h"
@@ -96,15 +94,6 @@ static tiku_window_t *recorder_entry(tiku_workspace_t *workspace, tiku_rect_t ar
     return surface_recorder_open(workspace, area, dirty, tiku_trk_builtin_damage);
 }
 
-static int basic_start(void)
-{
-    int fd = tiku_posix_open("/surface/control", O_WRONLY);
-    if (fd < 0) return 0;
-    int ok = tiku_posix_write(fd, "basic-window", 12) == 12;
-    tiku_posix_close(fd);
-    return ok;
-}
-
 extern const tiku_app_descriptor_t tiku_edit_app;
 
 /** @brief Nonzero when @p shell holds an open window titled @p title. */
@@ -177,8 +166,6 @@ void surface_builtins_tray_sync(const tiku_trk_builtin_shell_snapshot_t *shell)
                           surface_calculator_app.id));
     sync_tray_utility("orbit", "application", "Orbit",
                       snapshot_has_title(shell, "Orbit"));
-    sync_tray_utility("basic-counter", "calculator", "BASIC Counter",
-                      snapshot_has_title(shell, "BASIC Counter"));
 #if SURFACE_TOUCH_MODE
     sync_tray_utility("mouse-prefs", "folder_prefs", "Mouse Preferences",
                       snapshot_has_title(shell, "Mouse Preferences"));
@@ -203,7 +190,6 @@ int tiku_trk_builtin_tray_hit(const char *id)
         { "basic-launcher", "Basic Launcher",    0 },
         { "camera",         "Camera",            0 },
         { "orbit",          "Orbit",             0 },
-        { "basic-counter",  "BASIC Counter",     0 },
     };
 
     if (id == NULL || id[0] == '\0') return 0;
@@ -288,8 +274,6 @@ const tiku_trk_builtin_t *tiku_trk_builtins(int *count)
          .category = "utilities", .descriptor = &surface_vfs_explorer_app},
         {.id = "orbit", .name = "Orbit", .icon = "application", .category = "demos",
          .open = surface_orbit_open, .tick = surface_orbit_tick},
-        {.id = "basic-counter", .name = "BASIC Counter", .icon = "calculator",
-         .category = "utilities", .start = basic_start},
     };
     *count = (int)(sizeof list / sizeof list[0]);
     return list;
