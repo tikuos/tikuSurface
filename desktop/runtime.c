@@ -59,12 +59,16 @@ _Static_assert(sizeof(tiku_trk_nav_t) <= 24576, "packed navigation required for 
 #define STACK_BYTES DESKTOP_STACK_BYTES
 #endif
 #define STACK_PAINT 0xa5a5a5a5u
-/* The stack of the desktop's job thread (TIKU_WORK_WORKERS in
- * desktop/desktop.mk), from compat/posix.  The deepest frame a job reaches
- * is emptying the Trash, fop_fs_empty_trash()'s 280,640 bytes, which leaves
- * 112,576 bytes of this stack for the rest of its chain.  The job stack uses desktop heap memory. The status
- * line reports its peak use from its stack paint. */
-#define JOBS_BYTES (384u * 1024u)
+/* The stacks of the desktop's job threads (TIKU_WORK_WORKERS in
+ * desktop/desktop.mk), carved into equal slices by compat/posix.  The deepest
+ * frame a job reaches is emptying the Trash, fop_fs_empty_trash()'s 280,640
+ * bytes, leaving 112,576 bytes of headroom per thread.  Each stack is painted
+ * and scanned for its peak use. */
+#ifndef TIKU_WORK_WORKERS
+#define TIKU_WORK_WORKERS 1
+#endif
+#define JOB_STACK_BYTES (384u * 1024u)
+#define JOBS_BYTES ((size_t)TIKU_WORK_WORKERS * JOB_STACK_BYTES)
 /* Stages for the settings files the store group writes: three, so a save's
  * temporary, the session file's and a direct writer each have one. */
 #define STAGES_BYTES (3u * 16384u)
@@ -146,9 +150,10 @@ static struct {
     uint32_t *stack;          /* lowest word of the desktop thread's stack */
     uint32_t stack_scan;      /* next word the high-water scan examines */
     uint32_t stack_used;      /* deepest use found, in bytes */
-    uint32_t *jobs;           /* lowest word of the job thread's stack */
-    uint32_t jobs_scan;       /* next word its high-water scan examines */
-    uint32_t jobs_used;       /* its deepest use found, in bytes */
+    uint32_t *jobs;           /* lowest word of the job threads' stacks */
+    uint32_t jobs_scan[TIKU_WORK_WORKERS];  /* next word examined in each slice */
+    uint32_t jobs_used[TIKU_WORK_WORKERS];  /* deepest use found in each slice */
+    unsigned jobs_slot;       /* slice scanned on this turn */
     size_t psram, psram_below, psram_tier;  /* PSRAM, below the tier, the tier */
     size_t psram_top_store;    /* mounted file store at the end of PSRAM */
     size_t psram_spare;       /* the tier's bytes not reserved */
@@ -1443,6 +1448,14 @@ static void desktop_thread(void *arg)
     surface_os_desktop_kick();
 }
 
+static uint32_t jobs_used_total(void)
+{
+    uint32_t total = 0;
+
+    for (unsigned i = 0; i < (unsigned)TIKU_WORK_WORKERS; i++) total += rt.jobs_used[i];
+    return total;
+}
+
 void surface_desktop_memory(surface_desktop_memory_t *m)
 {
     m->psram = rt.psram;
@@ -1455,7 +1468,7 @@ void surface_desktop_memory(surface_desktop_memory_t *m)
     m->stack = STACK_BYTES;
     m->stack_used = rt.stack_used;
     m->jobs = JOBS_BYTES;
-    m->jobs_used = rt.jobs_used;
+    m->jobs_used = jobs_used_total();
     m->stages = STAGES_BYTES;
     m->heap = SURFACE_RUNTIME_BYTES - STACK_BYTES - JOBS_BYTES - STAGES_BYTES;
 }
@@ -1669,7 +1682,12 @@ int surface_runtime_poll(void)
         drain_log();
     }
     if (rt.stack != NULL) paint_scan(rt.stack, STACK_BYTES, &rt.stack_scan, &rt.stack_used);
-    if (rt.jobs != NULL) paint_scan(rt.jobs, JOBS_BYTES, &rt.jobs_scan, &rt.jobs_used);
+    if (rt.jobs != NULL) {
+        unsigned slot = rt.jobs_slot;
+        paint_scan(rt.jobs + (size_t)slot * (JOB_STACK_BYTES / 4u), JOB_STACK_BYTES,
+                   &rt.jobs_scan[slot], &rt.jobs_used[slot]);
+        rt.jobs_slot = (slot + 1u) % (unsigned)TIKU_WORK_WORKERS;
+    }
     if (!rt.capturing && rt.sample_dump == UINT32_MAX && rt.stacks_dump == UINT32_MAX &&
         begin - rt.last_status >= STATUS_US) {
         char line[560];
@@ -1706,7 +1724,7 @@ int surface_runtime_poll(void)
                      (unsigned long)rt.max_turn_us, (unsigned long)used, (unsigned long)total,
                      (unsigned long)refused, (unsigned long)largest,
                      (unsigned long)rt.stack_used, (unsigned long)STACK_BYTES,
-                     (unsigned long)rt.jobs_used, (unsigned long)JOBS_BYTES,
+                     (unsigned long)jobs_used_total(), (unsigned long)JOBS_BYTES,
                      surface_os_desktop_canary_faults(),
                      lock_mutexes, lock_conds, lock_refused,
                      (unsigned long)console, (unsigned long)files, (unsigned long)calls, last,

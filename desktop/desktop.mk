@@ -72,11 +72,14 @@ DESKTOP_LIMITS := -DTIKU_TRK_POSES_MAX=256 -DTIKU_STATE_UPDATE_BYTES=262144 \
 # 1: a mark under the finger, a slop before the pointer moves and double taps
 # landing on the first tap (desktop/gesture.h); 0: raw touch contacts.
 SURFACE_TOUCH_MODE ?= 1
+# Stomme background job threads (desktop/runtime.c carves one 384 KiB stack per
+# worker in PSRAM, matched by TIKU_POSIX_THREADS in desktop/firmware.mk).
+SURFACE_WORK_WORKERS ?= 1
 # TIKU_STATE_XATTR: Stomme's state kit keeps folder views and icon places as
 # extended attributes, which desktop/posix.c answers.
 DESKTOP_CFLAGS := $(DESKTOP_BOARD_FLAGS) $(DESKTOP_ARCH) -Os -g -std=gnu11 -D_DEFAULT_SOURCE -D_GNU_SOURCE \
     -ffunction-sections -fdata-sections -fstack-usage -Wall -Wno-unused-parameter \
-    -DTIKU_SURFACE_TIKUOS=1 -DSURFACE_NATIVE_DESKTOP=1 -DSURFACE_LCD_ENABLE=1 -DTIKU_WORK_WORKERS=1 \
+    -DTIKU_SURFACE_TIKUOS=1 -DSURFACE_NATIVE_DESKTOP=1 -DSURFACE_LCD_ENABLE=1 -DTIKU_WORK_WORKERS=$(SURFACE_WORK_WORKERS) \
     -DSURFACE_TOUCH_MODE=$(SURFACE_TOUCH_MODE) -DSURFACE_TASK_MANAGER=$(SURFACE_TASK_MANAGER) \
     -DTIKU_STATE_XATTR=1 \
     -include $(DESKTOP_ROOT)/desktop/tikuos_libc.h \

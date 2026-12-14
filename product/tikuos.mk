@@ -3,8 +3,9 @@
 # Compose the diagnostic local runtime through the S31 application slot.
 .DEFAULT_GOAL := all
 SURFACE_ROOT := $(patsubst %/product/,%,$(dir $(lastword $(MAKEFILE_LIST))))
-ifeq ($(filter s31-local s31-connected,$(S31_PROFILE)),)
-$(error TikuSurface requires S31_PROFILE=s31-local or s31-connected)
+S31_STANDARD_BUILD := $(if $(and $(filter esp32s31,$(TIKU_PLATFORM)),$(if $(S31_PROFILE),,1)),1,)
+ifeq ($(or $(S31_STANDARD_BUILD),$(filter s31-local s31-connected,$(S31_PROFILE))),)
+$(error TikuSurface requires MCU=esp32s31 or S31_PROFILE=s31-local or s31-connected)
 endif
 SURFACE_NATIVE_DESKTOP ?= 0
 ifeq ($(TIKU_APPL_GUI),1)
