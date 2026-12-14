@@ -237,6 +237,14 @@ int surface_ui_write_weather_updated(const char *buf, size_t len);
 int surface_ui_read_weather_forecast(char *buf, size_t cap);
 /** @brief Set Weather 3-day forecast string ("Day:cond:hi/lo ..."). */
 int surface_ui_write_weather_forecast(const char *buf, size_t len);
+/** @brief Read whether the Weather hour-by-hour forecast is expanded ("0" or "1"). */
+int surface_ui_read_weather_hourly_open(char *buf, size_t cap);
+/** @brief Expand ("1"), collapse ("0") or toggle ("t") the hourly forecast. */
+int surface_ui_write_weather_hourly_open(const char *buf, size_t len);
+/** @brief Read Weather hour-by-hour forecast string ("HH:MM:cond:temp ..."). */
+int surface_ui_read_weather_hourly(char *buf, size_t cap);
+/** @brief Set Weather hour-by-hour forecast string ("HH:MM:cond:temp ..."). */
+int surface_ui_write_weather_hourly(const char *buf, size_t len);
 /** @brief Read single-line Weather summary across all current fields. */
 int surface_ui_read_weather_summary(char *buf, size_t cap);
 

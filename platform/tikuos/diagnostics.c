@@ -394,6 +394,10 @@ static int weather_upd_read(char *b, size_t c) { return ui_read(surface_ui_read_
 static int weather_upd_write(const char *b, size_t l) { return ui_write(surface_ui_write_weather_updated, b, l); }
 static int weather_fc_read(char *b, size_t c) { return ui_read(surface_ui_read_weather_forecast, b, c); }
 static int weather_fc_write(const char *b, size_t l) { return ui_write(surface_ui_write_weather_forecast, b, l); }
+static int weather_hopen_read(char *b, size_t c) { return ui_read(surface_ui_read_weather_hourly_open, b, c); }
+static int weather_hopen_write(const char *b, size_t l) { return ui_write(surface_ui_write_weather_hourly_open, b, l); }
+static int weather_hr_read(char *b, size_t c) { return ui_read(surface_ui_read_weather_hourly, b, c); }
+static int weather_hr_write(const char *b, size_t l) { return ui_write(surface_ui_write_weather_hourly, b, l); }
 static int weather_sum_read(char *b, size_t c) { return ui_read(surface_ui_read_weather_summary, b, c); }
 
 static void win_dyn_list_dir(const char *prefix, tiku_vfs_dyn_list_cb cb, void *ctx)
@@ -531,6 +535,10 @@ static const tiku_vfs_node_t weather_children[] = {
      .write = weather_upd_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
     {.name = "forecast", .type = TIKU_VFS_FILE, .read = weather_fc_read,
      .write = weather_fc_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "hourly_open", .type = TIKU_VFS_FILE, .read = weather_hopen_read,
+     .write = weather_hopen_write, .desc = &desc_bool, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "hourly", .type = TIKU_VFS_FILE, .read = weather_hr_read,
+     .write = weather_hr_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
     {.name = "summary", .type = TIKU_VFS_FILE, .read = weather_sum_read,
      .desc = &desc_str}
 };

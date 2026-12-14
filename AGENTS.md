@@ -67,6 +67,7 @@ Follow `foundation/comment-style.md`, `foundation/prose-style.md` and
 `foundation/hygiene/commit-style.md`. Keep plans and evidence outside this repo.
 
 Present subject, configured author and body for approval before committing.
-Use plain `git commit` without author overrides or assistant trailers. Push
-when requested. Preserve unrelated work. Board access and flashing require an
-explicit request; host and target-link checks require no board.
+Use plain `git commit` without author overrides or assistant trailers. An
+approval commits and pushes together unless asked not to push. Preserve
+unrelated work. Board access and flashing require an explicit request; host
+and target-link checks require no board.

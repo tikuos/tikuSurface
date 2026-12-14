@@ -76,6 +76,7 @@ void surface_slideshow_widget_close(void);
 /** @brief Snapshot of the floating Weather widget state for VFS inspection. */
 typedef struct {
     int  open;
+    int  hourly_open;
     int  temp_c;
     int  feels_c;
     int  high_c;
@@ -87,6 +88,7 @@ typedef struct {
     char condition[20];
     char updated[24];
     char forecast[96];
+    char hourly[128];
 } surface_weather_status_t;
 
 /** @brief Open or raise the floating Weather desktop widget. */
@@ -108,6 +110,10 @@ int surface_weather_normalize_condition(const char *raw, size_t len,
 /** @brief Validate a 3-slot forecast string "Day:cond:hi/lo ...".
  *  @return 1 if valid, 0 otherwise. */
 int surface_weather_validate_forecast(const char *raw, size_t len);
+
+/** @brief Validate an up-to-4-slot hourly string "HH:MM:cond:temp ...".
+ *  @return 1 if valid, 0 otherwise. */
+int surface_weather_validate_hourly(const char *raw, size_t len);
 
 /** @brief Update Weather city name on the desktop thread. */
 void surface_weather_widget_set_city(const char *city);
@@ -131,6 +137,10 @@ void surface_weather_widget_set_fahrenheit(int fahrenheit);
 void surface_weather_widget_set_updated(const char *updated);
 /** @brief Update 3-day forecast string ("Day:cond:hi/lo ..."). */
 int surface_weather_widget_set_forecast(const char *forecast);
+/** @brief Expand (1) or collapse (0) the hour-by-hour forecast section. */
+void surface_weather_widget_set_hourly_open(int open);
+/** @brief Update hour-by-hour forecast string ("HH:MM:cond:temp ..."). */
+int surface_weather_widget_set_hourly(const char *hourly);
 /** @brief Close the Weather widget if open. */
 void surface_weather_widget_close(void);
 

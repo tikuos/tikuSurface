@@ -191,6 +191,13 @@ void tiku_trk_builtin_damage(tiku_window_t *window, tiku_rect_t rect)
     (void)rect;
 }
 
+int tiku_trk_builtin_shell_window_frame(uint32_t id, tiku_rect_t frame)
+{
+    (void)id;
+    (void)frame;
+    return 1;
+}
+
 void tiku_trk_builtin_pick_file(const char *start,
                                 void (*picked)(void *ctx, const char *path),
                                 void *ctx)
@@ -412,7 +419,7 @@ int main(int argc, char **argv)
             snprintf(out, sizeof out, "%s/notes-widgets-%s.ppm", argv[2], names[t]);
             save_ppm(surf, out);
         }
-        /* Also capture analog clock mode in light theme. */
+        /* Also capture analog clock and expanded hourly weather in light/dark themes. */
         tiku_theme_set(NULL);
         tiku_rect_t cr = tiku_window_content(clock_w);
         win_click(clock_w, cr.x + 24, cr.y + cr.h - 14);
@@ -420,6 +427,24 @@ int main(int argc, char **argv)
         tiku_workspace_draw(ws);
         snprintf(out, sizeof out, "%s/notes-widgets-analog.ppm", argv[2]);
         save_ppm(surf, out);
+
+        surface_weather_widget_set_hourly_open(1);
+        weather_w->frame.y = 140;
+        tiku_workspace_deactivate(ws, weather_w);
+        tiku_workspace_cache_forget(ws, NULL);
+        tiku_workspace_draw(ws);
+        snprintf(out, sizeof out, "%s/weather-hourly-light.ppm", argv[2]);
+        save_ppm(surf, out);
+        tiku_theme_set(tiku_theme_dark());
+        tiku_workspace_cache_forget(ws, NULL);
+        tiku_workspace_draw(ws);
+        snprintf(out, sizeof out, "%s/weather-hourly-dark.ppm", argv[2]);
+        save_ppm(surf, out);
+        tiku_theme_set(NULL);
+        surface_weather_widget_set_hourly_open(0);
+        weather_w->frame.y = 232;
+        tiku_workspace_cache_forget(ws, NULL);
+        tiku_workspace_draw(ws);
     }
 
     /* Drag Clock and Calendar by their body (outside titlebar). */
@@ -473,11 +498,28 @@ int main(int argc, char **argv)
         assert(strcmp(st.condition, "partly_cloudy") == 0);
         assert(st.humidity == 74 && st.wind_kmh == 12);
         assert(st.fahrenheit == 0);
+        assert(st.hourly_open == 0);
         assert(strcmp(st.updated, "VFS") == 0);
         assert(strstr(st.forecast, "Tue:rain:31/25") != NULL);
+        assert(strstr(st.hourly, "12:00:partly_cloudy:30") != NULL);
+
+        /* Tap Hourly toggle pill to expand, paint, then collapse back. */
+        int compact_h = weather_w->frame.h;
+        win_click(weather_w, wc.x + wc.w - 76, wc.y + 20);
+        surface_weather_widget_status(&st);
+        assert(st.hourly_open == 1);
+        assert(weather_w->frame.h > compact_h);
+        tiku_workspace_cache_forget(ws, weather_w);
+        tiku_workspace_draw(ws);
+        wc = tiku_window_content(weather_w);
+        win_click(weather_w, wc.x + wc.w - 76, wc.y + 20);
+        surface_weather_widget_status(&st);
+        assert(st.hourly_open == 0);
+        assert(weather_w->frame.h == compact_h);
 
         /* Tap °C/°F pill twice and verify live toggle + repaint. */
-        win_click(weather_w, wc.x + wc.w - 30, wc.y + 22);
+        wc = tiku_window_content(weather_w);
+        win_click(weather_w, wc.x + wc.w - 30, wc.y + 20);
         surface_weather_widget_status(&st);
         assert(st.fahrenheit == 1);
         tiku_workspace_cache_forget(ws, weather_w);
@@ -515,6 +557,12 @@ int main(int argc, char **argv)
         assert(surface_weather_widget_set_forecast("Mon:tornado:10/5") == 0);
         assert(surface_weather_widget_set_forecast("Mon:rain:99/5") == 0);
         assert(surface_weather_widget_set_forecast("A:clear:1/0 B:clear:1/0 C:clear:1/0 D:clear:1/0") == 0);
+        assert(surface_weather_widget_set_hourly("09:00:clear:20 12:00:cloudy:24 15:00:rain:22 18:00:night:18") == 1);
+        assert(surface_weather_widget_set_hourly("bad") == 0);
+        assert(surface_weather_widget_set_hourly("09:00:tornado:20") == 0);
+        assert(surface_weather_widget_set_hourly("09:00:clear:99") == 0);
+        assert(surface_weather_widget_set_hourly("1h:clear:1 2h:clear:2 3h:clear:3 4h:clear:4 5h:clear:5") == 0);
+        surface_weather_widget_set_hourly_open(1);
         surface_weather_widget_status(&st);
         assert(strcmp(st.city, "Tokyo") == 0);
         assert(st.temp_c == -15 && st.feels_c == -18);
@@ -523,6 +571,8 @@ int main(int argc, char **argv)
         assert(strcmp(st.updated, "14:30") == 0);
         assert(strcmp(st.condition, "night") == 0);
         assert(strcmp(st.forecast, "Fri:snow:-2/-10 Sat:clear:4/-4 Sun:night:1/-6") == 0);
+        assert(st.hourly_open == 1);
+        assert(strcmp(st.hourly, "09:00:clear:20 12:00:cloudy:24 15:00:rain:22 18:00:night:18") == 0);
         surface_weather_widget_set_temp(999);
         surface_weather_widget_status(&st);
         assert(st.temp_c == 60);

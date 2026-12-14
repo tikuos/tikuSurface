@@ -80,7 +80,9 @@ typedef enum {
     UI_CMD_WEATHER_WIND,
     UI_CMD_WEATHER_UNIT,
     UI_CMD_WEATHER_UPDATED,
-    UI_CMD_WEATHER_FORECAST
+    UI_CMD_WEATHER_FORECAST,
+    UI_CMD_WEATHER_HOURLY_OPEN,
+    UI_CMD_WEATHER_HOURLY
 } ui_cmd_kind_t;
 
 /** @brief One bounded command slot in the kernel-to-desktop SPSC ring. */
@@ -476,6 +478,12 @@ static void exec_cmd(const ui_cmd_t *cmd)
     case UI_CMD_WEATHER_FORECAST:
         (void)surface_weather_widget_set_forecast(cmd->text);
         break;
+    case UI_CMD_WEATHER_HOURLY_OPEN:
+        surface_weather_widget_set_hourly_open(cmd->arg0);
+        break;
+    case UI_CMD_WEATHER_HOURLY:
+        (void)surface_weather_widget_set_hourly(cmd->text);
+        break;
     default:
         break;
     }
@@ -594,6 +602,7 @@ static int cur_notes_open(const ui_snapshot_t *s) { return s->notes_open; }
 static int cur_slide_open(const ui_snapshot_t *s) { return s->slide_open; }
 static int cur_slide_playing(const ui_snapshot_t *s) { return s->slide_playing; }
 static int cur_weather_open(const ui_snapshot_t *s) { return s->weather.open; }
+static int cur_weather_hourly_open(const ui_snapshot_t *s) { return s->weather.hourly_open; }
 
 int surface_ui_read_theme(char *buf, size_t cap)
 {
@@ -2053,6 +2062,54 @@ int surface_ui_write_weather_forecast(const char *buf, size_t len)
     return cmd_push(&cmd);
 }
 
+int surface_ui_read_weather_hourly_open(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s);
+    int v;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    v = s->weather.hourly_open;
+    snap_release(slot);
+    return snprintf(buf, cap, "%d\n", v ? 1 : 0);
+}
+
+int surface_ui_write_weather_hourly_open(const char *buf, size_t len)
+{
+    return push_toggle_cmd(UI_CMD_WEATHER_HOURLY_OPEN, buf, len,
+                           cur_weather_hourly_open);
+}
+
+int surface_ui_read_weather_hourly(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s);
+    int n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap, "%s\n", s->weather.hourly);
+    snap_release(slot);
+    return n;
+}
+
+int surface_ui_write_weather_hourly(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    ui_cmd_t cmd;
+
+    if (!trim_text(buf, len, &n) || n == 0u ||
+        n >= sizeof snap[0].weather.hourly ||
+        !surface_weather_validate_hourly(buf, n)) {
+        return SURFACE_UI_EINVAL;
+    }
+    memset(&cmd, 0, sizeof cmd);
+    cmd.kind = UI_CMD_WEATHER_HOURLY;
+    memcpy(cmd.text, buf, n);
+    cmd.text[n] = '\0';
+    cmd.len = n;
+    return cmd_push(&cmd);
+}
+
 int surface_ui_read_weather_summary(char *buf, size_t cap)
 {
     const ui_snapshot_t *s;
@@ -2062,11 +2119,12 @@ int surface_ui_read_weather_summary(char *buf, size_t cap)
     if (slot < 0) return SURFACE_UI_EIO;
     n = snprintf(buf, cap,
                  "city=%s temp=%dC feels=%dC high=%dC low=%dC condition=%s "
-                 "humidity=%d%% wind=%dkm/h unit=%s updated=%s\n",
+                 "humidity=%d%% wind=%dkm/h unit=%s hourly=%d updated=%s\n",
                  s->weather.city, s->weather.temp_c, s->weather.feels_c,
                  s->weather.high_c, s->weather.low_c, s->weather.condition,
                  s->weather.humidity, s->weather.wind_kmh,
-                 s->weather.fahrenheit ? "F" : "C", s->weather.updated);
+                 s->weather.fahrenheit ? "F" : "C",
+                 s->weather.hourly_open ? 1 : 0, s->weather.updated);
     snap_release(slot);
     return n;
 }
