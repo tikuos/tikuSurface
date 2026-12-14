@@ -198,9 +198,9 @@ $(DESKTOP_GEN)/surface_wallpapers.h: $(DESKTOP_WALLPAPERS) $(DESKTOP_ROOT)/deskt
 	@mkdir -p $(@D)
 	python3 $(DESKTOP_ROOT)/desktop/wallpapers.py $(DESKTOP_WALLPAPERS) > $@.tmp && mv $@.tmp $@
 $(DESKTOP_BUILD)/platform/posix.o: $(DESKTOP_GEN)/surface_wallpapers.h
-$(DESKTOP_GEN)/tiku_strings_default.h: $(DESKTOP_ASSETS)/assets/strings/en.xml
+$(DESKTOP_GEN)/tiku_strings_default.h: $(F)/resources/strings/en.xml $(DESKTOP_ASSETS)/assets/strings/en.xml
 	@mkdir -p $(@D)
-	python3 $(F)/kits/support/tools/genstrings.py $< > $@.tmp && mv $@.tmp $@
+	python3 $(F)/kits/support/tools/genstrings.py $(F)/resources/strings/en.xml $(DESKTOP_ASSETS)/assets/strings/en.xml > $@.tmp && mv $@.tmp $@
 $(DESKTOP_GEN)/tiku_scores_default.h:
 	@mkdir -p $(@D)
 	python3 $(F)/kits/media/tools/genscores.py $(DESKTOP_ASSETS)/assets/sounds > $@.tmp && mv $@.tmp $@
