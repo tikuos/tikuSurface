@@ -309,6 +309,8 @@ static int ui_write(int (*fn)(const char *, size_t), const char *buf, size_t len
 
 static int theme_read(char *b, size_t c) { return ui_read(surface_ui_read_theme, b, c); }
 static int theme_write(const char *b, size_t l) { return ui_write(surface_ui_write_theme, b, l); }
+static int widget_mode_read(char *b, size_t c) { return ui_read(surface_ui_read_widget_mode, b, c); }
+static int widget_mode_write(const char *b, size_t l) { return ui_write(surface_ui_write_widget_mode, b, l); }
 static int wallpaper_read(char *b, size_t c) { return ui_read(surface_ui_read_wallpaper, b, c); }
 static int wallpaper_write(const char *b, size_t l) { return ui_write(surface_ui_write_wallpaper, b, l); }
 static int wallpapers_read(char *b, size_t c) { return ui_read(surface_ui_read_wallpapers, b, c); }
@@ -619,6 +621,8 @@ static const tiku_vfs_node_t children[] = {
     {.name = "keyboard", .type = TIKU_VFS_FILE, .read = keyboard_read, .desc = &desc_bool},
     {.name = "theme", .type = TIKU_VFS_FILE, .read = theme_read,
      .write = theme_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "widget_mode", .type = TIKU_VFS_FILE, .read = widget_mode_read,
+     .write = widget_mode_write, .desc = &desc_bool, .req_cap = TIKU_VFS_CAP_SYS},
     {.name = "wallpaper", .type = TIKU_VFS_FILE, .read = wallpaper_read,
      .write = wallpaper_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
     {.name = "wallpapers", .type = TIKU_VFS_FILE, .read = wallpapers_read, .desc = &desc_str},

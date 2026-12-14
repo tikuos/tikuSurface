@@ -39,6 +39,10 @@ void surface_ui_vfs_reset(void);
 int surface_ui_read_theme(char *buf, size_t cap);
 /** @brief Queue a theme switch ("light", "dark" or "mono"). */
 int surface_ui_write_theme(const char *buf, size_t len);
+/** @brief Read whether Widgets-only mode is active ("0" or "1"). */
+int surface_ui_read_widget_mode(char *buf, size_t cap);
+/** @brief Enter ("1"), exit ("0") or toggle ("t") Widgets-only mode. */
+int surface_ui_write_widget_mode(const char *buf, size_t len);
 
 /** @brief Read active wallpaper path or "none". */
 int surface_ui_read_wallpaper(char *buf, size_t cap);

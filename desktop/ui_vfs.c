@@ -34,6 +34,7 @@ extern void surface_builtins_tray_sync(
 /** @brief Queued desktop-thread mutations submitted from kernel VFS writes. */
 typedef enum {
     UI_CMD_THEME = 1,
+    UI_CMD_WIDGET_MODE,
     UI_CMD_WALLPAPER,
     UI_CMD_CLIPBOARD,
     UI_CMD_NOTIFY,
@@ -318,6 +319,9 @@ static void exec_cmd(const ui_cmd_t *cmd)
     switch (cmd->kind) {
     case UI_CMD_THEME:
         (void)tiku_trk_builtin_shell_set_theme(cmd->arg0);
+        break;
+    case UI_CMD_WIDGET_MODE:
+        (void)tiku_trk_builtin_shell_set_widget_mode(cmd->arg0);
         break;
     case UI_CMD_WALLPAPER:
         (void)tiku_trk_builtin_shell_set_wallpaper(cmd->text);
@@ -626,6 +630,7 @@ void surface_ui_vfs_reset(void)
     cmd_tail = 0u;
 }
 
+static int cur_widget_mode(const ui_snapshot_t *s) { return s->shell.widget_mode; }
 static int cur_touch_mag(const ui_snapshot_t *s) { return s->touch_magnifier; }
 static int cur_deskbar_clock(const ui_snapshot_t *s) { return s->shell.deskbar_clock; }
 static int cur_menubar(const ui_snapshot_t *s) { return s->shell.global_menubar; }
@@ -669,6 +674,23 @@ int surface_ui_write_theme(const char *buf, size_t len)
         }
     }
     return SURFACE_UI_EINVAL;
+}
+
+int surface_ui_read_widget_mode(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s);
+    int v;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    v = s->shell.widget_mode != 0;
+    snap_release(slot);
+    return snprintf(buf, cap, "%d\n", v);
+}
+
+int surface_ui_write_widget_mode(const char *buf, size_t len)
+{
+    return push_toggle_cmd(UI_CMD_WIDGET_MODE, buf, len, cur_widget_mode);
 }
 
 int surface_ui_read_wallpaper(char *buf, size_t cap)

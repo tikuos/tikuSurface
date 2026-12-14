@@ -23,6 +23,7 @@ struct tiku_process { int unused; };
 /** @brief Simulated live desktop shell state controlled through VFS writes. */
 typedef struct {
     int theme;
+    int widget_mode;
     int dock;
     int deskbar_clock;
     tiku_rect_t bar_frame;
@@ -147,6 +148,7 @@ int tiku_trk_builtin_shell_snapshot(tiku_trk_builtin_shell_snapshot_t *out)
 {
     memset(out, 0, sizeof *out);
     out->theme = mock.theme;
+    out->widget_mode = mock.widget_mode;
     out->deskbar_dock = mock.dock;
     out->deskbar_clock = mock.deskbar_clock;
     out->deskbar_frame = mock.bar_frame;
@@ -172,6 +174,12 @@ int tiku_trk_builtin_shell_snapshot(tiku_trk_builtin_shell_snapshot_t *out)
 }
 
 int tiku_trk_builtin_shell_set_theme(int mode) { mock.theme = mode; return 1; }
+int tiku_trk_builtin_shell_set_widget_mode(int enabled)
+{
+    mock.widget_mode = enabled != 0;
+    mock.theme = mock.widget_mode ? 1 : 0;
+    return 1;
+}
 
 int tiku_trk_builtin_shell_set_wallpaper(const char *path)
 {
@@ -682,6 +690,7 @@ int main(void)
     /* Manifest includes all new /surface descriptors. */
     assert(tiku_vfs_manifest(manifest, sizeof manifest) > 0);
     assert(strstr(manifest, "/surface/screen") != NULL);
+    assert(strstr(manifest, "/surface/widget_mode") != NULL);
     assert(strstr(manifest, "/surface/memory") != NULL);
     assert(strstr(manifest, "/surface/deskbar/tray") != NULL);
     assert(strstr(manifest, "/surface/font/size") != NULL);
@@ -701,6 +710,7 @@ int main(void)
     /* Capability and owner gating. */
     tiku_vfs_caller_cap_set(TIKU_VFS_CAP_NONE);
     assert(tiku_vfs_write("/surface/theme", "dark", 4u) == TIKU_VFS_EPERM);
+    assert(tiku_vfs_write("/surface/widget_mode", "1", 1u) == TIKU_VFS_EPERM);
     assert(tiku_vfs_write("/surface/font/size", "14", 2u) == TIKU_VFS_EPERM);
     assert(tiku_vfs_write("/surface/windows/7/zoom", "1", 1u) == TIKU_VFS_EPERM);
     tiku_vfs_caller_cap_set(TIKU_VFS_CAP_ALL);
@@ -718,6 +728,18 @@ int main(void)
     assert(tiku_vfs_write("/surface/open", "/home/Pictures", 14u) == TIKU_VFS_OK);
     assert(tiku_vfs_write("/surface/open", "relative", 8u) == TIKU_VFS_EINVAL);
     assert(tiku_vfs_write("/surface/screenshot", "/home/Pictures/shot.png", 23u) == TIKU_VFS_OK);
+
+    /* Widgets-only mode VFS toggle, readback, and theme side effect. */
+    assert(tiku_vfs_read("/surface/widget_mode", buf, sizeof buf) > 0 && strcmp(buf, "0\n") == 0);
+    assert(tiku_vfs_write("/surface/widget_mode", "maybe", 5u) == TIKU_VFS_EINVAL);
+    assert(tiku_vfs_write("/surface/widget_mode", "1", 1u) == TIKU_VFS_OK);
+    tiku_trk_builtin_turn_hook();
+    assert(tiku_vfs_read("/surface/widget_mode", buf, sizeof buf) > 0 && strcmp(buf, "1\n") == 0);
+    assert(tiku_vfs_read("/surface/theme", buf, sizeof buf) > 0 && strcmp(buf, "dark\n") == 0);
+    assert(tiku_vfs_write("/surface/widget_mode", "t", 1u) == TIKU_VFS_OK);
+    tiku_trk_builtin_turn_hook();
+    assert(tiku_vfs_read("/surface/widget_mode", buf, sizeof buf) > 0 && strcmp(buf, "0\n") == 0);
+    assert(tiku_vfs_read("/surface/theme", buf, sizeof buf) > 0 && strcmp(buf, "light\n") == 0);
     assert(tiku_vfs_write("/surface/screenshot", "nope.png", 8u) == TIKU_VFS_EINVAL);
     tiku_trk_builtin_turn_hook();
     assert(tiku_vfs_read("/surface/touch_magnifier", buf, sizeof buf) > 0 && strcmp(buf, "0\n") == 0);
