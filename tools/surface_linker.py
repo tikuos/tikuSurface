@@ -50,6 +50,7 @@ def generate(base, transfer=False):
     selection += '        *services/console/tiku_console.o(.text.tiku_console_inject .text.tiku_console_inject_clear)\n'
     selection += '        *libc.a:libc_a-strrchr.o(.text .text.*)\n'
     selection += '        *libgcc.a:_floatdisf.o(.text .text.*)\n'
+    selection += '        *kernel/module/tiku_elf32.o(.text .text.*)\n'
     selection += '        *kernel/vfs/tiku_vfs.o(.text.tiku_vfs_read_passive .text.tiku_vfs_child_at)\n'
     selection += '        *libc.a:libc_a-strcspn.o(.text .text.*)\n'
     selection += '        *kernel/memory/tiku_tier.o(' + ' '.join(TIER_FLASH_SECTIONS) + ')\n'

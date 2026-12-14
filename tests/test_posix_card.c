@@ -21,6 +21,7 @@
 #include <unistd.h>
 #include "bridge.h"
 #include "tiku_posix.h"
+#include "tiku_posix_media.h"
 #include "tikuos/card_fixture.h"
 
 int _open(const char *path, int flags, int mode);
@@ -67,6 +68,12 @@ void surface_desktop_card(surface_media_io_t *io)
         card_fixture_put("notes/z-last", "after", 5);
     }
 }
+static void package_request(void *ctx, tiku_posix_media_io_t *io)
+{
+    (void)ctx;
+    surface_desktop_card(io);
+}
+
 unsigned surface_desktop_card_foreign(void) { return card_fixture_foreign(); }
 void surface_desktop_log(const void *bytes, size_t length) { (void)bytes; (void)length; }
 uint64_t surface_desktop_now_us(void) { return 1000000u; }
@@ -171,6 +178,47 @@ static const char *names(const char *path)
     return out;
 }
 
+static unsigned current_app;
+unsigned surface_app_worker_id(void) { return current_app; }
+void surface_desktop_retire_handles(void);
+
+static void retire_files(void)
+{
+    char b;
+    current_app = 1;
+    int a = _open("/Card/samples/a.bin", O_RDONLY, 0);
+    assert(a >= 3 && _lseek(a, 1200, SEEK_SET) == 1200 && _read(a, &b, 1) == 1);
+    DIR *abandoned = opendir("/Card/notes");
+    assert(abandoned && readdir(abandoned));
+    current_app = 2;
+    int peer = _open("/Card/samples/a.bin", O_RDONLY, 0);
+    assert(peer != a && _lseek(peer, 1024, SEEK_SET) == 1024 && _read(peer, &b, 1) == 1);
+    DIR *dir = opendir("/Card/notes");
+    assert(dir && _read(a, &b, 1) < 0 && errno == EBADF);
+    assert(!readdir(abandoned) && errno == EBADF);
+    assert(closedir(abandoned) == -1 && errno == EBADF);
+    errno = 0;
+    rewinddir(abandoned);
+    assert(errno == EBADF);
+    unsigned closed = card_fixture_requests(TIKU_POSIX_MEDIA_CLOSE);
+    current_app = 1;
+    surface_desktop_retire_handles();
+    assert(card_fixture_requests(TIKU_POSIX_MEDIA_CLOSE) == closed + 1);
+    assert(!readdir(abandoned) && errno == EBADF);
+    assert(_read(a, &b, 1) < 0 && errno == EBADF);
+    current_app = 2;
+    assert(_read(peer, &b, 1) == 1 && (unsigned char)b == big[1025]);
+    assert(readdir(dir) && closedir(dir) == 0);
+    int next = _open("/Card/samples/a.bin", O_RDONLY, 0);
+    assert(next == a);
+    current_app = 1;
+    surface_desktop_retire_handles();
+    assert(_close(next) < 0 && errno == EBADF);
+    current_app = 2;
+    assert(_close(next) == 0 && _close(peer) == 0);
+    current_app = 0;
+}
+
 int main(void)
 {
     struct stat st;
@@ -199,6 +247,25 @@ int main(void)
     card_fixture_put("home/.Trash/.origins", "old.txt\t/home/Documents/old.txt\n", 32);
     surface_desktop_bridge.card_mounted = 1;
     assert(surface_desktop_files() == 0);
+
+    retire_files();
+
+    /* A package installer publishes through the desktop's existing media client. */
+    {
+        const tiku_posix_media_t volume = {package_request, NULL};
+        assert(!strstr(names("/Card"), "apps "));
+        uint64_t id = tiku_posix_media_replace(&volume, "apps/editor", 0, "first", 5);
+        assert(id);
+        surface_desktop_card_published();
+        assert(card_read_is("/Card/apps/editor", "first"));
+        uint64_t next = tiku_posix_media_replace(&volume, "apps/editor", id, "second", 6);
+        assert(next);
+        surface_desktop_card_published();
+        assert(card_read_is("/Card/apps/editor", "second"));
+        assert(!tiku_posix_media_unlink(&volume, "apps/editor", next));
+        surface_desktop_card_published();
+        assert(!strstr(names("/Card"), "apps "));
+    }
 
     /* The card mounted read-write, its own size, its folders listed. */
     assert(slurp("/proc/self/mounts", buf, sizeof buf) > 0 && strstr((char *)buf, "/Card mfs rw") != NULL);

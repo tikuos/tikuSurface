@@ -13,6 +13,9 @@
 #include "recorder.h"
 #include "orbit.h"
 #include "widgets.h"
+#include "task_manager.h"
+#include "tiku_posix.h"
+#include <fcntl.h>
 #include "tiku_app_product.h"
 #include "terminal.h"
 #include "touch_preferences.h"
@@ -95,7 +98,9 @@ static tiku_window_t *recorder_entry(tiku_workspace_t *workspace, tiku_rect_t ar
     return surface_recorder_open(workspace, area, dirty, tiku_trk_builtin_damage);
 }
 
+#if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD) && !SURFACE_EXTERNAL_EDITOR
 extern const tiku_app_descriptor_t tiku_edit_app;
+#endif
 
 /** @brief Nonzero when @p shell holds an open window titled @p title. */
 static int snapshot_has_title(const tiku_trk_builtin_shell_snapshot_t *shell,
@@ -157,8 +162,14 @@ void surface_builtins_tray_sync(const tiku_trk_builtin_shell_snapshot_t *shell)
     sync_tray_utility("camera", "camera", "Camera",
                       snapshot_has_title(shell, "Camera"));
     sync_tray_utility("image", "image_viewer", "Image Viewer", image_open_now);
+#if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD) && !SURFACE_EXTERNAL_EDITOR
     sync_tray_utility("editor", "editor", "Editor",
                       tiku_trk_builtin_shell_embed_running(tiku_edit_app.id));
+#endif
+#if SURFACE_TASK_MANAGER
+    sync_tray_utility("task-manager", "tool_monitor", "Task Manager",
+                      snapshot_has_title(shell, "Task Manager"));
+#endif
     sync_tray_utility("vfs-explorer", "tool_inspector", "VFS Explorer",
                       tiku_trk_builtin_shell_embed_running(
                           surface_vfs_explorer_app.id));
@@ -194,6 +205,7 @@ int tiku_trk_builtin_tray_hit(const char *id)
         { "basic-launcher", "Basic Launcher",    0 },
         { "camera",         "Camera",            0 },
         { "orbit",          "Orbit",             0 },
+        { "task-manager",   "Task Manager",      0 },
     };
 
     if (id == NULL || id[0] == '\0') return 0;
@@ -201,10 +213,12 @@ int tiku_trk_builtin_tray_hit(const char *id)
         return tiku_trk_builtin_shell_embed_raise(surface_notes_app.id) ||
                tiku_trk_builtin_shell_launch("notes");
     }
+#if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD) && !SURFACE_EXTERNAL_EDITOR
     if (strcmp(id, "editor") == 0) {
         return tiku_trk_builtin_shell_embed_raise(tiku_edit_app.id) ||
                tiku_trk_builtin_shell_launch("editor");
     }
+#endif
     if (strcmp(id, "vfs-explorer") == 0) {
         return tiku_trk_builtin_shell_embed_raise(
                    surface_vfs_explorer_app.id) ||
@@ -240,11 +254,18 @@ int tiku_trk_builtin_tray_hit(const char *id)
     return 0;
 }
 
+#if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD)
+tiku_window_t *surface_bluetooth_open(tiku_workspace_t *, tiku_rect_t, int *, const char *);
+void surface_bluetooth_tick(int64_t now);
+#endif
+
 const tiku_trk_builtin_t *tiku_trk_builtins(int *count)
 {
     static const tiku_trk_builtin_t list[] = {
+#if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD) && !SURFACE_EXTERNAL_EDITOR
         {.id = "editor", .name = "Editor", .types = "text/", .icon = "editor",
          .category = "documents", .descriptor = &tiku_edit_app},
+#endif
         {.id = "notes", .name = "Sticky Notes", .icon = "app_notes",
          .category = "widgets", .descriptor = &surface_notes_app},
         {.id = "clock", .name = "Clock", .icon = "app_clock",
@@ -258,6 +279,14 @@ const tiku_trk_builtin_t *tiku_trk_builtins(int *count)
          .tick = surface_slideshow_widget_tick},
         {.id = "basic-launcher", .name = "Basic Launcher", .icon = "app_basic",
          .category = "development", .open = surface_basic_launcher_open},
+#if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD)
+        {.id = "bluetooth-prefs",
+         .name = "Bluetooth",
+         .icon = "section_radio",
+         .category = "settings",
+         .open = surface_bluetooth_open,
+         .tick = surface_bluetooth_tick},
+#endif
         {.id = "mouse-prefs", .name = "Mouse", .icon = "folder_prefs",
          .category = "settings", .open = surface_mouse_preferences_open},
 #if SURFACE_TOUCH_MODE
@@ -275,8 +304,15 @@ const tiku_trk_builtin_t *tiku_trk_builtins(int *count)
          .types = "audio/wav,audio/x-wav", .icon = "sound_recorder",
          .category = "audio", .open = recorder_entry,
          .tick = surface_recorder_tick},
+#if SURFACE_TASK_MANAGER
+        {.id = "task-manager", .name = "Task Manager", .icon = "tool_monitor",
+         .category = "utilities", .open = surface_task_manager_open,
+         .tick = surface_task_manager_tick},
+#endif
+#if !SURFACE_EXTERNAL_TERMINAL
         {.id = "terminal", .name = TIKU_PRODUCT_TERMINAL_NAME, .icon = "terminal",
          .category = "utilities", .start = surface_terminal_start},
+#endif
         {.id = "calculator", .name = "Calculator", .icon = "calculator",
          .category = "utilities", .descriptor = &surface_calculator_app},
         {.id = "vfs-explorer", .name = "VFS Explorer", .icon = "tool_inspector",

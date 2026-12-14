@@ -4,6 +4,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "local_programs.h"
+#if TIKU_SHELL_PACKAGE_PROCESSES
+#include "app_session.h"
+#endif
 #include "terminal.h"
 #include "bridge_os.h"
 #include "tiku_remote.h"
@@ -51,6 +54,9 @@ int tiku_remote_listen(tiku_remote_listener_t *listener)
 {
     memset(listener, 0, sizeof *listener);
     listener->fd = -1;
+#if TIKU_SHELL_PACKAGE_PROCESSES
+    surface_app_sessions_bind(listener);
+#endif
     surface_terminal_bind(listener);
     attach_program(listener);
     return 0;
@@ -59,6 +65,9 @@ int tiku_remote_listen(tiku_remote_listener_t *listener)
 void tiku_remote_shutdown(tiku_remote_listener_t *listener)
 {
     (void)listener;
+#if TIKU_SHELL_PACKAGE_PROCESSES
+    surface_app_sessions_bind(NULL);
+#endif
     surface_terminal_bind(NULL);
     surface_terminal_stop();
     detach_program();
@@ -79,6 +88,9 @@ int tiku_remote_poll(tiku_remote_listener_t *listener)
     unsigned char packet[SURFACE_PROGRAM_MTU];
     tiku_remote_session_t *s = program;
     int changed = surface_terminal_poll();
+#if TIKU_SHELL_PACKAGE_PROCESSES
+    changed |= surface_app_sessions_poll();
+#endif
     if (resetting) {
         detach_program();
         resetting = 0;

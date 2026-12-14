@@ -10,6 +10,11 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "bridge.h"
+#include "documents.h"
+#if SURFACE_APP_PROCESSES
+#include "app_files.h"
+#include "../platform/tikuos/app_worker.h"
+#endif
 #include "tiku_posix.h"
 #include "tiku_posix_media.h"
 #include <dirent.h>
@@ -173,6 +178,9 @@ typedef struct {
     int wrote;          /* 0 unwritten, 1 its first write counted, 2 written since */
     int stored;         /* a settings file's index + 1 when on the store, else 0 */
     int stored_main;    /* the settings file itself, opened to write */
+#if SURFACE_APP_PROCESSES
+    unsigned owner;
+#endif
 } fd_t;
 static fd_t fds[FDS];
 
@@ -393,12 +401,23 @@ typedef struct card_node {
  * each new count starts a generation, and a file is found on the card again
  * by name before its first use in a new generation. */
 static unsigned card_foreign_seen, card_generation, card_local_generation;
+#if TIKU_SHELL_PACKAGE_HOST
+static unsigned package_publications;
+
+void surface_desktop_card_published(void)
+{
+    __atomic_add_fetch(&package_publications, 1u, __ATOMIC_RELEASE);
+}
+#endif
 
 /** @brief Count a media change from another client and notify both mount views. */
 static unsigned card_observe(void)
 {
     if (root != NULL && surface_desktop_bridge.card_mounted) {
         unsigned foreign = surface_desktop_card_foreign();
+#if TIKU_SHELL_PACKAGE_HOST
+        foreign += __atomic_load_n(&package_publications, __ATOMIC_ACQUIRE);
+#endif
 
         if (foreign != card_foreign_seen) {
             card_foreign_seen = foreign;
@@ -1241,13 +1260,35 @@ static void seed(const char *path, const char *text, mode_t mode)
  * heap hook and no allocator lock. */
 
 extern char **environ;
-static char *desktop_environment[] = { "HOME=/home", "USER=tiku", "LANG=en_US.UTF-8", NULL };
+static char *desktop_environment[] = { "HOME=/home", "XDG_DOCUMENTS_DIR=/home/Documents", "USER=tiku", "LANG=en_US.UTF-8", NULL };
 static const char tracker_settings_path[] = "/home/.config/TrackerSettings";
+static const char touch_keyboard_path[] = "/home/.config/TouchKeyboard";
 static const char tracker_settings_defaults[] = "GenerateImageThumbnails off\n";
 static int tracker_settings_in_ram;
 
 /** @brief Build the file tree and the environment the desktop starts in. */
 static int mkdir_locked(const char *path, mode_t mode);
+
+static rnode_t *document_dir;
+
+/** Translate a regular file directly beneath the onboard Documents directory. */
+static int document_key(const char *path, char key[PATH_MAX])
+{
+    if (!document_dir || !path || !*path) return 0;
+    const char *slash = strrchr(path, '/');
+    const char *name = slash ? slash + 1 : path;
+    if (!*name || !strcmp(name, ".") || !strcmp(name, "..")) return 0;
+    size_t len = slash ? (size_t)(slash - path) : 0;
+    if (len >= PATH_MAX) return 0;
+    char parent[PATH_MAX];
+    if (slash) {
+        memcpy(parent, path, len);
+        parent[len] = 0;
+    }
+    if (lookup(slash ? (len ? parent : "/") : cwd) != document_dir) return 0;
+    snprintf(key, PATH_MAX, "/data/doc/%s", name);
+    return 1;
+}
 
 static int surface_desktop_files_locked(void)
 {
@@ -1301,9 +1342,13 @@ static int surface_desktop_files_locked(void)
         /* No card: Desktop and Documents say so and take nothing new. */
         rnode_t *n;
 
-        seed("/home/Documents/Welcome.txt", "TikuSurface runs TikuDesktop's shell on TikuOS.\n", 0644);
+        if (surface_os_documents_ready()) {
+            if (make_dirs("/home/Documents") != 0) return -1;
+            document_dir = lookup("/home/Documents");
+        }
+        else seed("/home/Documents/Welcome.txt", "TikuSurface runs TikuDesktop's shell on TikuOS.\n", 0644);
         seed("/home/Desktop/" SURFACE_HOME_NOTE, SURFACE_HOME_NOTE_TEXT, 0444);
-        seed("/home/Documents/" SURFACE_HOME_NOTE, SURFACE_HOME_NOTE_TEXT, 0444);
+        if (!document_dir) seed("/home/Documents/" SURFACE_HOME_NOTE, SURFACE_HOME_NOTE_TEXT, 0444);
         if ((n = lookup("/home/Desktop")) != NULL) n->frozen = 1;
         if ((n = lookup("/home/Documents")) != NULL) n->frozen = 1;
     }
@@ -1320,6 +1365,12 @@ static fd_t *fd_of(int fd)
         errno = EBADF;
         return NULL;
     }
+#if SURFACE_APP_PROCESSES
+    if (fds[fd].owner != surface_app_worker_id()) {
+        errno = EBADF;
+        return NULL;
+    }
+#endif
     return &fds[fd];
 }
 
@@ -1328,7 +1379,12 @@ static void fd_fill(int fd, rnode_t *n, int flags, uint64_t reader)
 {
     unsigned gen = fds[fd].gen + 1u;
 
+#if SURFACE_APP_PROCESSES
+    fds[fd] = (fd_t){ .node = n, .flags = flags, .reader = reader, .gen = gen,
+                      .owner = surface_app_worker_id() };
+#else
     fds[fd] = (fd_t){ n, 0, flags, reader, gen, 0, 0, 0, 0 };
+#endif
 }
 
 /** @brief Wait until no card request is outstanding on @p f, which @p gen
@@ -1363,9 +1419,18 @@ static stored_t stored[] = {
     { tracker_settings_path, "/data/ts/settings", tracker_settings_defaults, NULL },
     { "/home/.config/tracker/types", "/data/ts/types", NULL, NULL },
     { "/home/.local/share/tracker/devices/local.state", "/data/ts/session", NULL, NULL },
+    { touch_keyboard_path, "/data/ts/touch-keys", NULL, NULL },
 };
 #define STORED (sizeof stored / sizeof stored[0])
 static rnode_t kernel_file;  /* descriptor marker; TikuOS supplies its stat */
+
+/** @brief Whether stored entry @p i falls back to the RAM tree for this session. */
+static int stored_in_ram(unsigned i)
+{
+    return tracker_settings_in_ram &&
+           (stored[i].path == tracker_settings_path ||
+            stored[i].path == touch_keyboard_path);
+}
 
 /** @brief Whether the @p n bytes at @p s are lowercase letters and digits,
  *  as fill_template() writes them. */
@@ -1387,7 +1452,7 @@ static int stored_path(const char *path, char *key, size_t max, int *main)
 
     if (p == NULL) return -1;
     for (unsigned i = 0; i < STORED; i++) {
-        if (tracker_settings_in_ram && stored[i].path == tracker_settings_path) continue;
+        if (stored_in_ram(i)) continue;
         size_t n = strlen(stored[i].path);
         const char *end = p + n;
 
@@ -1517,7 +1582,7 @@ static int stored_parent(const rnode_t *dir)
     char parent[PATH_MAX];
 
     for (unsigned i = 0; i < STORED; i++) {
-        if (tracker_settings_in_ram && stored[i].path == tracker_settings_path) continue;
+        if (stored_in_ram(i)) continue;
         size_t n = (size_t)(strrchr(stored[i].path, '/') - stored[i].path);
         memcpy(parent, stored[i].path, n);
         parent[n] = '\0';
@@ -1875,7 +1940,14 @@ static int _open_locked(const char *path, int flags, int mode)
     size_t len;
     int fd, retried = 0;
 
-    if (entropy_path(path)) return open_kernel_file(free_descriptor(), path, flags);
+    char document[PATH_MAX];
+    if (document_key(path, document)) {
+        fd = open_kernel_file(free_descriptor(), document, flags);
+        if (fd >= 0) fds[fd].stored = -1;
+        return fd;
+    }
+    if (entropy_path(path) || (path && !strcmp(path, "/sys/keyboard-paired")))
+        return open_kernel_file(free_descriptor(), path, flags);
     {
         char key[PATH_MAX];
         int main = 0, i = stored_path(path, key, sizeof key, &main);
@@ -2342,6 +2414,7 @@ static int _stat_locked(const char *path, struct stat *st)
     char kernel[PATH_MAX];
     rnode_t *n;
 
+    if (document_key(path, kernel)) return stored_stat(tiku_posix_stat(kernel, st), st);
     if (entropy_path(path)) return tiku_posix_stat(path, st);
     {
         int main = 0, i = stored_path(path, kernel, sizeof kernel, &main);
@@ -2875,6 +2948,10 @@ static int _unlink_locked(const char *path)
     char key[PATH_MAX];
     int main = 0, i = stored_path(path, key, sizeof key, &main), r;
 
+    if (document_key(path, key)) {
+        WITHOUT_LAYER(r, tiku_posix_unlink(key));
+        return r;
+    }
     if (i >= 0) {
         WITHOUT_LAYER(r, tiku_posix_unlink(key));
         if (main) stored_changed((unsigned)i);
@@ -2920,6 +2997,12 @@ static int _rename_locked(const char *old, const char *new)
     int ma = 0, mb = 0, r;
     int ia = stored_path(old, ka, sizeof ka, &ma), ib = stored_path(new, kb, sizeof kb, &mb);
 
+    int da = document_key(old, ka), db = document_key(new, kb);
+    if (da || db) {
+        if (!da || !db) { errno = EXDEV; return -1; }
+        WITHOUT_LAYER(r, tiku_posix_rename(ka, kb));
+        return r;
+    }
     if (ia >= 0 || ib >= 0) {
         if (ia < 0 || ib < 0) {
             errno = EXDEV;          /* the store and the tree are two file systems */
@@ -3056,7 +3139,7 @@ static int access_locked(const char *path, int mode)
     struct stat st;
     rnode_t *n;
 
-    if (stored_path(path, kernel, sizeof kernel, NULL) >= 0) {
+    if (document_key(path, kernel) || stored_path(path, kernel, sizeof kernel, NULL) >= 0) {
         if (_stat_locked(path, &st) != 0) return -1;
         if (mode & X_OK) {
             errno = EACCES;
@@ -3104,8 +3187,9 @@ static char *realpath_locked(const char *path, char *resolved)
     char key[PATH_MAX], full[PATH_MAX];
     struct stat st;
 
-    if (stored_path(path, key, sizeof key, NULL) >= 0) {
-        const char *at = under(path, "/home", full);
+    int document = document_key(path, key);
+    if (document || stored_path(path, key, sizeof key, NULL) >= 0) {
+        const char *at = document ? key + sizeof "/data/doc/" - 1u : under(path, "/home", full);
         char *out = resolved;
 
         if (_stat_locked(path, &st) != 0) return NULL;
@@ -3113,7 +3197,7 @@ static char *realpath_locked(const char *path, char *resolved)
             errno = ENOMEM;
             return NULL;
         }
-        snprintf(out, PATH_MAX, "%s", at);
+        snprintf(out, PATH_MAX, "%s%s", document ? "/home/Documents/" : "", at);
         return out;
     }
     rnode_t *n = lookup(path), *chain[64];
@@ -3171,7 +3255,7 @@ static int chmod_locked(const char *path, mode_t mode)
     char key[PATH_MAX];
     struct stat st;
 
-    if (stored_path(path, key, sizeof key, NULL) >= 0)
+    if (document_key(path, key) || stored_path(path, key, sizeof key, NULL) >= 0)
         return _stat_locked(path, &st) != 0 ? -1 : stored_mode(mode);
     rnode_t *n = lookup(path);
 
@@ -3420,8 +3504,13 @@ int mkstemp(char *tmpl) { return mkstemps(tmpl, 0); }
 
 typedef struct rdir {
     DIR base;
+#if SURFACE_APP_PROCESSES
+    unsigned owner;
+#endif
     rnode_t *dir, *at;
     int dots;
+    surface_document_name_t *documents;
+    size_t count, index;
     struct dirent entry;
     struct rdir *next;          /* the next open stream */
 } rdir_t;
@@ -3456,6 +3545,21 @@ static DIR *opendir_locked(const char *path)
         errno = ENOMEM;
         return NULL;
     }
+    if (n == document_dir) {
+        size_t cap = 0;
+        for (;;) {
+            int count = surface_os_documents_list(d->documents, cap);
+            if (count < 0) { free(d->documents); free(d); errno = EIO; return NULL; }
+            if ((size_t)count <= cap) { d->count = (size_t)count; break; }
+            cap = (size_t)count;
+            void *names = realloc(d->documents, cap * sizeof *d->documents);
+            if (!names) { free(d->documents); free(d); errno = ENOMEM; return NULL; }
+            d->documents = names;
+        }
+    }
+#if SURFACE_APP_PROCESSES
+    d->owner = surface_app_worker_id();
+#endif
     d->dir = n;
     d->at = n->child;
     d->next = streams;
@@ -3464,9 +3568,22 @@ static DIR *opendir_locked(const char *path)
     return &d->base;
 }
 
+static rdir_t *dir_of(DIR *dp)
+{
+#if SURFACE_APP_PROCESSES
+    for (rdir_t *d = streams; d; d = d->next) {
+        if (&d->base == dp && d->owner == surface_app_worker_id()) return d;
+    }
+    errno = EBADF;
+    return NULL;
+#else
+    return (rdir_t *)dp;
+#endif
+}
+
 static struct dirent *readdir_locked(DIR *dp)
 {
-    rdir_t *d = (rdir_t *)dp;
+    rdir_t *d = dir_of(dp);
 
     if (d == NULL) {
         errno = EBADF;
@@ -3479,6 +3596,17 @@ static struct dirent *readdir_locked(DIR *dp)
         d->dots++;
         return &d->entry;
     }
+    if (d->dir == document_dir) {
+        if (d->index == d->count) return NULL;
+        const char *name = d->documents[d->index++];
+        char key[sizeof *d->documents + 10];
+        snprintf(key, sizeof key, "/data/doc/%s", name);
+        struct stat st;
+        d->entry.d_ino = tiku_posix_stat(key, &st) == 0 ? st.st_ino : 0;
+        d->entry.d_type = DT_REG;
+        snprintf(d->entry.d_name, sizeof d->entry.d_name, "%s", name);
+        return &d->entry;
+    }
     if (d->at == NULL) return NULL;
     d->entry.d_ino = d->at->ino;
     d->entry.d_type = S_ISDIR(d->at->mode) ? DT_DIR : DT_REG;
@@ -3489,16 +3617,17 @@ static struct dirent *readdir_locked(DIR *dp)
 
 static void rewinddir_locked(DIR *dp)
 {
-    rdir_t *d = (rdir_t *)dp;
+    rdir_t *d = dir_of(dp);
 
     if (d == NULL) return;
     d->at = d->dir->child;
     d->dots = 0;
+    d->index = 0;
 }
 
 static int closedir_locked(DIR *dp)
 {
-    rdir_t *d = (rdir_t *)dp, **p;
+    rdir_t *d = dir_of(dp), **p;
 
     if (d == NULL) {
         errno = EBADF;
@@ -3513,6 +3642,7 @@ static int closedir_locked(DIR *dp)
     /* A directory removed while this stream held it is freed with the last
      * stream. */
     if (--d->dir->opened == 0 && d->dir->unlinked) node_free(d->dir);
+    free(d->documents);
     free(d);
     return 0;
 }
@@ -3520,6 +3650,38 @@ static int closedir_locked(DIR *dp)
 /*---------------------------------------------------------------------------*/
 /* TIME, PROCESSES AND THREADS                                               */
 /*---------------------------------------------------------------------------*/
+
+#if SURFACE_APP_PROCESSES
+int surface_desktop_owns_fd(int fd)
+{
+    if (fd >= 0 && fd < FIRST_FD) return 1;
+    enter();
+    int valid = fd_of(fd) != NULL;
+    leave();
+    return valid;
+}
+
+void surface_desktop_retire_handles(void)
+{
+    unsigned id = surface_app_worker_id();
+    if (!id) return;
+    enter();
+    for (int fd = FIRST_FD; fd < FDS; ++fd) {
+        while (fds[fd].node && fds[fd].owner == id) {
+            if (_close_locked(fd) == 0 || errno != EAGAIN) break;
+            leave();
+            (void)nanosleep(&(struct timespec){.tv_nsec = 1000000}, NULL);
+            enter();
+        }
+    }
+    rdir_t *next;
+    for (rdir_t *dir = streams; dir; dir = next) {
+        next = dir->next;
+        if (dir->owner == id) (void)closedir_locked(&dir->base);
+    }
+    leave();
+}
+#endif
 
 static int never(void *context) { (void)context; return 0; }
 

@@ -30,6 +30,11 @@ when it runs. Kept libnosys calls other than `_execve`, `_fork`, `_kill` and
 strings, sounds and icons. `DESKTOP_FOUNDATION` names the Stomme checkout and
 defaults to the pinned `foundation/`.
 
+On the Korvo, `SURFACE_S31_COMPACT_TRACKER=1` sizes folder-navigation text
+to the entries in each open menu and returns 608 KiB of the desktop stack
+reservation to the kernel PSRAM tier. The desktop heap keeps its configured
+capacity. Tracker releases the entry text when the menu closes.
+
 ## Graphics acceleration
 
 Stomme passes clipped rectangle fills and same-scale image copies to the native
@@ -104,9 +109,9 @@ such as the shell's `media` command or a computer transfer, a file is found
 again by name before it is next opened, renamed or deleted: one that is gone
 returns `ENOENT` and leaves its folder, and one replaced refuses its first
 rename or delete with `ESTALE`. A folder shows a file another client added
-after the next start. Without a card, `Desktop` and
-`Documents` are in the tree, take no new file and hold a read-only
-`No SD card - nothing is saved here.txt`. `/Board` is the kernel's namespace, `/sys`, `/dev`, `/data`
+after the next start. On the S31 without a card, `Desktop` and
+`Documents` hold a read-only notice. The P4X uses its onboard TikuOS
+file store for `Documents`. `/Board` is the kernel's namespace, `/sys`, `/dev`, `/data`
 and the rest, read through TikuOS's `compat/posix` (`desktop/firmware.mk`
 selects it and leaves the library's own file hooks out); a change under it
 returns `EROFS`. Tracker lists it as a volume in the root window.
@@ -234,6 +239,14 @@ calibration record, and revert reads it back.
 The P4X board selection builds the shared desktop, Deskbar, Tracker,
 mouse motion and presentation code for a 1024 by 600 surface. The host
 test covers the final row and column, source stride and calibration data.
+Open **TikuOS → Documents → Editor** for a blank document, or double-click
+a text file in Tracker. The P4X links TikuDesktop's Editor with Stomme's
+editor kit. Its Save panel opens in `/home/Documents`. This folder holds
+individual files of up to 16 KiB and takes names of up to 59 bytes.
+For a numbered BASIC program, save with a `.bas` extension and choose
+**View → Run** or press Ctrl+R. The TikuOS interpreter accepts up to
+8192 bytes of source and sends output to the Editor's lower pane.
+
 Build the archive from the matching TikuOS root. The build reads
 `applications/board/gui/tiku_draw_program.h` from the Tracker checkout
 under TikuOS. Set `DESKTOP_ASSETS` to the separate TikuDesktop checkout.
@@ -274,7 +287,7 @@ configuration. The pixel clock is 40 MHz in both configurations. Tracker opens `
 `ticks` device node. The loader places the desktop in PSRAM and verifies its
 SHA-256 digest before starting it. The kernel file store uses a separate 3 MiB
 PSRAM region that the test formats on each run. Settings last for the session.
-The RAM profile leaves the SD card, camera, terminal and BASIC adapters offline.
+The RAM profile leaves the SD card, camera and BASIC adapters offline.
 The wall clock starts unset.
 
 From the TikuOS checkout, build the RAM image with the matching kernel, drivers,
@@ -311,15 +324,26 @@ The board reports the GT911 touch history before
 reset. `--corrupt-segment` changes one byte in the transfer to check that the
 loader rejects the payload.
 
+The P4X reserves 16 MiB of PSRAM for the desktop runtime. Its heap holds the
+application pixels and the window session’s copy alongside the other open
+windows. On the P4X, **Utilities → Terminal** opens the TikuOS shell. Use `help`
+to list its commands, `ps` to inspect processes and `read /sys/device/mcu`
+to read the processor name. The RAM runner's `--test-terminal` opens
+Bluetooth, Touch and Sound Recorder before launching Terminal from the Deskbar.
+With `--capture` it checks the initial prompt and the calculation on the display.
+It closes and reopens Terminal and reads the CPU clock from the board.
+
 ## Standalone P4X flash boot
 
 On the ESP32-P4X-Function-EV-Board with silicon revision 3.2 and 16 MiB
 flash, the ROM loads TikuOS from offset `0x2000`. TikuOS initializes
 PSRAM, copies the desktop from offset `0x50000` and checks its SHA-256
 before starting TikuSurface. Power or reset starts the desktop without a
-host computer. The kernel starts the shell, registers TikuSurface and runs
-the scheduler. USB and the graphical Terminal accept the same shell commands.
-The file store, settings and recordings use RAM.
+host computer. The kernel registers TikuSurface and runs its event process
+and desktop worker through the scheduler. USB and the graphical Terminal
+share the TikuOS shell. Run `ps` to find TikuSurface's PID and
+`read /proc/<pid>/resources` to inspect the desktop worker and its PSRAM
+reservations.
 
 From the matching TikuOS checkout, with the Espressif RISC-V toolchain on
 the path and esptool 5.6 installed in the selected Python interpreter, run
@@ -334,3 +358,95 @@ The installer checks the board identity and the paired images, programs
 the desktop followed by its matching kernel, verifies both flash ranges
 and resets the board. It waits for the desktop to report a presented frame
 and completed startup. Run the same command after changing the sources.
+
+
+The desktop's onboard TFS occupies flash offsets `0x380000` through
+`0x3fffff`. Each logical page uses two erase sectors. TikuOS publishes
+a new copy after writing its payload and checks the CRC when mounting.
+A blank extent is provisioned on first boot. An unrecognized extent
+leaves its contents in place and the kernel shell available over USB. The normal installer bounds its
+payload below this extent and preserves both documents and Bluetooth bonds.
+The installer's explicit `--erase-all` option erases the entire chip.
+
+## Bluetooth input on the ESP32-P4X
+
+Open **TikuOS → Settings → Bluetooth** to see saved and connected devices.
+To add a mouse or keyboard, put it in Bluetooth LE pairing mode and choose
+**Scan**. Nearby devices appear in the same list. Scroll with the wheel,
+drag the list or use the scrollbar. Select the device and choose **Pair**.
+If a keyboard asks for a passkey, type the six digits shown and press
+Enter. If both devices display a number, confirm that the numbers match.
+
+**Disconnect** releases the link. **Connect** reopens it and **Forget**
+removes the bond. Pointer speed and cursor size are in **Settings → Mouse**.
+The C6 runs its ESP-Hosted firmware. Pairing information resides in the
+P4 flash mirrors. The desktop supports two input links and a US keyboard
+layout. The board runner’s `--test-bluetooth-window` option opens the window
+through the Deskbar and taps its Scan button.
+
+## P4X application SDK
+
+Build the production desktop with `SURFACE_APP_EXPORTS=1` to include the kernel ELF32 loader and the desktop's export table. The build writes `p4x-app-sdk.zip` beside `native.elf` and checks each exported address and symbol kind against that ELF. The option also enables the public BASIC job service. The default desktop opens its built-in Editor. The P4X profile `SURFACE_EXTERNAL_EDITOR=1` enables the loader and omits the built-in Editor, its runner and its Documents menu entry. The placement check rejects an Editor implementation linked into that profile. The shared Editor kit stays in the base and supplies imports for the external application.
+
+An application developer needs the archive, the matching Espressif RV32 compiler and newlib, Python 3 and pyelftools. Extract the archive into an empty directory. The application supplies the Stomme `tiku_app_v1` export and includes its own source and private headers. Use the compiler prefix and paths for the selected toolchain and application.
+
+```sh
+unzip p4x-app-sdk.zip -d sdk
+python3 sdk/app_sdk.py build --cross "$CROSS_COMPILE" -I app -o Edit.so app/*.c
+python3 sdk/app_sdk.py check --firmware native.elf Edit.so
+```
+
+The SDK fixes the target, floating-point ABI and position-independent code flags. It fingerprints the preprocessed public declarations, compiler macros, target flags, export list and ABI layout. A declaration or toolchain change can require rebuilding an application. The kernel loads trusted modules from a stable reader. On the kernel thread, `surface_app_module_load_file()` takes a TFS read lease, loads the named ELF and releases the file on return. Its optional file status distinguishes an open writer from a missing file. A window or queued callback acquires a module lease before receiving its descriptor and releases the lease after its last call returns. An unload request closes admission. The last borrower releases the executable arena. The external profile requires a host for the loaded descriptor. Persistent package installation and Deskbar discovery remain open.
+
+## P4X installed applications
+
+`SURFACE_PACKAGES=1` builds the desktop with a package catalog, the SDK's
+asset reader and the console installer. Deskbar reads each installed
+manifest's name, category and icon. Tracker uses its file types to find a
+document handler. Editor is supplied as a separate package. Swapping an
+application requires its windows to close first. One instance of each ID
+can run on the desktop worker.
+
+Build from the P4X TikuOS checkout with the tool paths from the standalone
+desktop build. The second target builds Editor from the TikuDesktop sources,
+Stomme and the exported SDK.
+
+```sh
+make -j8 -f tikuSurface/desktop/p4x-flash.mk SURFACE_PACKAGES=1 \
+    DESKTOP_ASSETS="$DESKTOP_ASSETS" TOOLCHAIN_PREFIX="$CROSS_COMPILE" \
+    PYTHON="$PYTHON" BUILD_DIR="$out" surface-p4x-ram surface-p4x-editor-package
+```
+
+With this firmware running and exclusive access to its USB console, the
+host can manage packages without rebooting.
+
+```sh
+"$PYTHON" tikuSurface/tools/surface_packages.py --port "$port" install "$out/packages/editor.tsp"
+"$PYTHON" tikuSurface/tools/surface_packages.py --port "$port" list
+"$PYTHON" tikuSurface/tools/surface_packages.py --port "$port" remove org.tikuos.edit
+```
+
+An interrupted host transfer can be discarded with the installer's `abort`
+command. A reset discards an unpublished staging file when the volume mounts.
+A package occupies one file containing the UTF-8 Stomme manifest, the
+RV32 ELF, and its named resources. The manifest ID matches the application's
+descriptor ID. The package SDK includes the Swatches example and the USB
+installer. From a separate directory, use the ESP toolchain, pyelftools and
+pyserial to build and install the example.
+
+```sh
+unzip "$out/p4x-app-sdk.zip" -d sdk
+sdk="$PWD/sdk"
+example="$sdk/examples/swatches"
+"$PYTHON" "$sdk/app_sdk.py" build --cross "$CROSS_COMPILE" "$example/swatches.c" -o swatches.so
+"$PYTHON" "$sdk/app_sdk.py" package swatches.so "$example/app.manifest" \
+    --resource "$example/palette.rgb" -o swatches.tsp
+"$PYTHON" "$sdk/surface_packages.py" --port "$port" install swatches.tsp
+```
+
+On a 16 MiB P4X, desktop assets end at or before 0x280000. Packages use
+0x280000–0x37ffff and documents and settings use 0x380000–0x3fffff.
+The package TFS has 521,216 bytes of mirrored page payload before its
+directory and slot overhead. Replacement uses space for both generations.
+An unrecognized occupied volume reports an error to the installer. A missing
+package store leaves the resident desktop available.

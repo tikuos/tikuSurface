@@ -1,0 +1,7 @@
+version=1
+id=org.tikuos.swatches
+name=Swatches
+module=swatches.so
+heap_bytes=524288
+category=demos
+icon=application

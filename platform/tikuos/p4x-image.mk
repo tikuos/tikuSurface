@@ -21,11 +21,32 @@ fixture := $(surface)/tests/p4x
 DESKTOP_FOUNDATION ?= $(abspath $(surface)/foundation)
 desktop_build := $(abspath $(BUILD_DIR)/desktop)
 desktop_archive := $(desktop_build)/libsurface_desktop.a
+ifeq ($(SURFACE_APP_PROCESSES),1)
+override SURFACE_PACKAGES := 1
+override TIKU_THREAD_RECLAIM_ON_EXIT := 1
+export SURFACE_APP_PROCESSES
+endif
+ifeq ($(SURFACE_EXTERNAL_TERMINAL),1)
+override SURFACE_PACKAGES := 1
+endif
+ifeq ($(SURFACE_PACKAGES),1)
+override SURFACE_EXTERNAL_EDITOR := 1
+endif
+ifeq ($(SURFACE_EXTERNAL_EDITOR),1)
+override SURFACE_APP_EXPORTS := 1
+endif
+ifeq ($(SURFACE_APP_EXPORTS),1)
+ifeq ($(P4X_FLASH_BOOT),)
+$(error SURFACE_APP_EXPORTS requires the P4X production desktop)
+endif
+override SURFACE_APP_JOBS := 1
+export SURFACE_APP_JOBS
+endif
 include Makefile
 
-P4_FLAGS += -DSURFACE_PPA=$(SURFACE_PPA) -D_DEFAULT_SOURCE -DTIKU_MEM_NVM_ENABLE=0 -DTIKU_POSIX_THREADS=1 \
+P4_FLAGS += -DTIKU_BT_CONN_MAX=2 -DTIKU_P4X_DURABLE=1 -DTIKU_BT_SW_CRYPTO=1 -DSURFACE_PPA=$(SURFACE_PPA) -D_DEFAULT_SOURCE -DTIKU_MEM_NVM_ENABLE=0 -DTIKU_POSIX_THREADS=1 \
     -DTIKU_POSIX_MUTEXES=32 -DTIKU_POSIX_CONDS=16 -DTIKU_POSIX_STORE=1 \
-    -DTIKU_POSIX_STAGE_MAX=16384u -DTIKU_TFS_ASYNC_ENABLE=1 \
+    -DTIKU_TFS_MIN_SLOTS=16 -DTIKU_TFS_NAME_MAX=64 -DTIKU_POSIX_STAGE_MAX=16384u -DTIKU_TFS_ASYNC_ENABLE=1 \
     -DTIKU_PROCESS_OBSERVERS_ENABLE=1 -DTIKU_BASIC_JOB_OWNER_ENABLE=1 \
     -DSURFACE_NATIVE_DESKTOP=1 -DSURFACE_LCD_ENABLE=1 -Wno-unused-parameter \
     -DTIKU_VFS_TRNG_HEADER='"arch/esp32p4/tiku_trng_arch.h"' \
@@ -35,42 +56,72 @@ P4_FLAGS += -DSURFACE_PPA=$(SURFACE_PPA) -D_DEFAULT_SOURCE -DTIKU_MEM_NVM_ENABLE
     $(addprefix -I,$(wildcard $(DESKTOP_FOUNDATION)/kits/*/)) \
     -I$(DESKTOP_FOUNDATION)/packages/shell/system/shared/shell -Iapplications/board/gui
 
-ifdef P4X_FLASH_BOOT
-P4_FLAGS += -DTIKU_PROCESS_IMAGE_ENABLE=1
+ifeq ($(SURFACE_APP_JOBS),1)
+P4_FLAGS += -DSURFACE_APP_JOBS=1 -I$(surface)/product/include
+endif
+
 shell_commands := ps timer queue echo calc clear ls cd read tree
 shell_flags := $(shell awk '$$1 == sprintf("%cifndef",35) && $$2 ~ /^TIKU_SHELL_CMD_/ {print $$2}' shell/tiku_shell_config.h)
 shell_enabled := HELP $(shell echo $(shell_commands) | tr a-z A-Z)
 P4_FLAGS += -DTIKU_SHELL_ENABLE=1 -DTIKU_SHELL_ALIASES_ENABLE=0 -DTIKU_CONSOLE_JTAG=1 \
+    -DSURFACE_TERMINAL_PRIVATE_SHELL=$(if $(P4X_FLASH_BOOT),0,1) \
     $(foreach v,$(sort $(shell_flags)),-D$(v)=$(if $(filter $(patsubst TIKU_SHELL_CMD_%,%,$(v)),$(shell_enabled)),1,0))
-session_sources := $(surface)/platform/tikuos/p4x_services.c \
-    $(surface)/platform/tikuos/terminal_io.c $(surface)/platform/tikuos/console_io.c \
-    shell/tiku_shell.c shell/tiku_shell_parser.c shell/tiku_shell_io.c shell/tiku_shell_cwd.c \
-    $(addprefix shell/commands/tiku_shell_cmd_,$(addsuffix .c,$(shell_commands))) \
-    services/console/tiku_console.c services/console/tiku_serial_jtag_io.c \
-    kernel/cpu/tiku_hang.c kernel/cpu/tiku_common.c kernel/cpu/tiku_watchdog.c
+
+ifdef P4X_FLASH_BOOT
+P4_FLAGS += -DTIKU_P4X_BLUETOOTH_HID=1 -DTIKU_PROCESS_IMAGE_ENABLE=1
+session_sources := $(surface)/platform/tikuos/process_io.c $(surface)/platform/tikuos/p4x_services.c kernel/memory/tiku_nvm_sync.c
 else
 session_sources := $(fixture)/ram_session.c $(fixture)/recorder_check.c
 session_wrap := -Wl,--wrap=tiku_p4x_panel_pattern,--wrap=tiku_trk_splash_done \
-    -Wl,--wrap=surface_recorder_tick,--wrap=tiku_trk_deskbar_draw,--wrap=surface_desktop_main
+        -Wl,--wrap=surface_recorder_tick,--wrap=tiku_trk_deskbar_draw,--wrap=surface_os_desktop_print,--wrap=surface_desktop_main
 endif
 
-surface_src := $(session_sources) $(surface)/platform/tikuos/p4x_unavailable.c \
+$(BUILD_DIR)/basic/tiku_basic.o: P4_FLAGS += \
+    -DTIKU_BASIC_GPIO_ENABLE=0 -DTIKU_BASIC_ADC_ENABLE=0 -DTIKU_BASIC_I2C_ENABLE=0 \
+    -DTIKU_BASIC_VFS_ENABLE=1 -DTIKU_BASIC_REBOOT_ENABLE=0 \
+    -DTIKU_BASIC_PEEK_POKE_ENABLE=0 -DTIKU_BASIC_PERSIST_RUN_ENABLE=0
+surface_src := $(surface)/platform/tikuos/p4x_store.c $(surface)/platform/tikuos/editor_basic.c interfaces/led/tiku_led.c basic/tiku_basic.c $(session_sources) $(surface)/platform/tikuos/p4x_unavailable.c \
+    shell/tiku_shell.c shell/tiku_shell_parser.c shell/tiku_shell_io.c shell/tiku_shell_cwd.c \
+    $(addprefix shell/commands/tiku_shell_cmd_,$(addsuffix .c,$(shell_commands))) \
+    services/console/tiku_console.c services/console/tiku_serial_jtag_io.c \
+    kernel/cpu/tiku_hang.c kernel/cpu/tiku_common.c kernel/cpu/tiku_watchdog.c arch/esp32p4/tiku_nvm_arch.c \
+    arch/esp32p4/tiku_hosted_ble_arch.c arch/esp32p4/tiku_sdmmc_arch.c \
+    interfaces/bluetooth/tiku_hog.c interfaces/bluetooth/tiku_hog_names.c interfaces/input/tiku_hid_report.c tikukits/net/bluetooth/tiku_bt.c tikukits/crypto/aes128/tiku_kits_crypto_aes128.c \
+    tikukits/crypto/p256/tiku_kits_crypto_p256.c kernel/memory/tiku_mpu.c arch/esp32p4/tiku_mpu_arch.c \
     kernel/memory/tiku_tier.c kernel/memory/tiku_region.c kernel/memory/tiku_mem.c kernel/memory/tiku_pool.c \
     kernel/vfs/tree/tiku_vfs_tree_watch.c kernel/vfs/tree/tiku_vfs_tree_random.c \
     kernel/vfs/tiku_vfs_cache.c kernel/fs/tiku_tfs.c \
     arch/esp32p4/tiku_mem_arch.c arch/esp32p4/tiku_trng_arch.c \
     arch/esp32p4/tiku_ppa_arch.c arch/esp32p4/tiku_dma2d_arch.c \
     services/link/tiku_link_local.c tikukits/crypto/sha256/tiku_kits_crypto_sha256.c \
-    $(addprefix $(surface)/platform/tikuos/,bindings.c desktop_bindings.c desktop_hash.c input.c display.c) \
+    $(addprefix $(surface)/platform/tikuos/,bindings.c desktop_bindings.c desktop_hash.c input.c display.c terminal_io.c console_io.c) \
     $(addprefix compat/posix/tiku_posix_,thread.c pthread.c lock.c store.c media.c heap.c sbrk.c time.c)
 surface_objs := $(patsubst %.c,$(BUILD_DIR)/%.o,$(surface_src))
+P4_OBJS := $(filter-out $(surface_objs),$(P4_OBJS))
+ifeq ($(SURFACE_APP_EXPORTS),1)
+# The loadable profile enables TFS read leases and places file operations in PSRAM.
+ifeq ($(SURFACE_PACKAGES),1)
+P4_FLAGS += -DSURFACE_PACKAGES=1 -I$(DESKTOP_FOUNDATION)/packages/shell/system/desktop
+endif
+app_store_obj := $(BUILD_DIR)/$(if $(filter 1,$(SURFACE_PACKAGES)),package-store,app-store)/kernel/fs/tiku_tfs.o
+surface_objs := $(patsubst $(BUILD_DIR)/kernel/fs/tiku_tfs.o,$(app_store_obj),$(surface_objs))
+$(app_store_obj): kernel/fs/tiku_tfs.c $(BUILD_DIR)/.flags
+	@mkdir -p $(@D)
+	$(P4_CC) $(P4_FLAGS) -DTIKU_TFS_HOLD_ENABLE=1 -MMD -MP -c $< -o $@
+endif
 -include $(surface_objs:.o=.d)
-$(P4_OBJS) $(surface_objs): $(surface)/platform/tikuos/p4x-image.mk arch/esp32p4/port.mk
+
+image_stamp := $(BUILD_DIR)/.surface-$(P4_PROFILE)-$(P4X_CPU_MHZ)-$(SURFACE_PPA)$(if $(filter 1,$(SURFACE_APP_JOBS)),-app-jobs)$(if $(filter 1,$(SURFACE_APP_EXPORTS)),-app-exports)$(if $(filter 1,$(SURFACE_EXTERNAL_EDITOR)),-external-editor)$(if $(filter 1,$(SURFACE_EXTERNAL_TERMINAL)),-external-terminal)$(if $(filter 1,$(SURFACE_PACKAGES)),-packages)$(if $(filter 1,$(SURFACE_APP_PROCESSES)),-processes)
+$(image_stamp):
+	@mkdir -p $(BUILD_DIR)
+	@rm -f $(BUILD_DIR)/.surface-*
+	@touch $@
+$(P4_OBJS) $(surface_objs): $(image_stamp) $(surface)/platform/tikuos/p4x-image.mk arch/esp32p4/port.mk
 
 .PHONY: surface-p4x-ram desktop-ram-archive
 desktop-ram-archive:
-	$(MAKE) -f $(surface)/desktop/desktop.mk DESKTOP_BOARD=$(BOARD) \
-	    DESKTOP_BUILD=$(desktop_build) CROSS_COMPILE=$(P4_TOOL) desktop-archive
+	$(MAKE) -f $(surface)/desktop/desktop.mk DESKTOP_BOARD=$(BOARD) SURFACE_TASK_MANAGER=$(if $(P4X_FLASH_BOOT),1,0) \
+	    $(if $(filter 1,$(SURFACE_APP_EXPORTS)),SURFACE_APP_JOBS=1) $(if $(filter 1,$(SURFACE_EXTERNAL_EDITOR)),SURFACE_EXTERNAL_EDITOR=1) SURFACE_PACKAGES=$(SURFACE_PACKAGES) SURFACE_EXTERNAL_TERMINAL=$(SURFACE_EXTERNAL_TERMINAL) DESKTOP_BUILD=$(desktop_build) CROSS_COMPILE=$(P4_TOOL) desktop-archive
 $(desktop_archive): desktop-ram-archive
 	@test -s "$@"
 
@@ -83,6 +134,66 @@ else
 p4x_linked := $(BUILD_DIR)/native.elf
 endif
 
+ifeq ($(SURFACE_APP_EXPORTS),1)
+APP_SDK_PYTHON ?= python3
+app_sdk_archive := $(BUILD_DIR)/p4x-app-sdk.zip
+app_table := $(BUILD_DIR)/surface_app_exports.o
+app_sdk_inputs := $(shell sed -e 's|^surface/foundation/|$(DESKTOP_FOUNDATION)/|' -e 's|^surface/|$(surface)/|' -e 's|^desktop/|$(DESKTOP_ASSETS)/|' $(surface)/product/sdk/p4x-headers.txt)
+ifeq ($(SURFACE_EXTERNAL_TERMINAL),1)
+P4_FLAGS += -DSURFACE_EXTERNAL_TERMINAL=1
+app_sdk_inputs += $(DESKTOP_FOUNDATION)/kits/application/tiku_remote.h $(DESKTOP_FOUNDATION)/packages/apps/apps/terminal/tiku_term_stream.h
+endif
+$(app_table) $(app_sdk_archive) &: $(image_stamp) $(surface)/product/include/tiku_app_asset.h $(app_sdk_inputs) $(wildcard $(surface)/product/sdk/*.*) $(surface)/tools/build_app_sdk.py $(if $(filter 1,$(SURFACE_PACKAGES)),$(wildcard $(surface)/product/sdk/examples/swatches/*) $(surface)/tools/surface_packages.py) | $(desktop_archive)
+	$(PYTHON) $(surface)/tools/build_app_sdk.py --desktop "$(DESKTOP_ASSETS)" --foundation "$(DESKTOP_FOUNDATION)" --cross "$(P4_TOOL)" \
+	    $(if $(filter 1,$(SURFACE_PACKAGES)),--packages) $(if $(filter 1,$(SURFACE_EXTERNAL_TERMINAL)),--terminal) --archive "$(app_sdk_archive)" --table "$(app_table)"
+app_loader := $(BUILD_DIR)/kernel/module/tiku_elf32.o
+app_adapter := $(addprefix $(BUILD_DIR)/$(surface)/platform/tikuos/,app_module.o app_descriptor.o app_file.o)
+$(app_adapter): P4_FLAGS += -I$(surface)/product/sdk
+package_volume := $(BUILD_DIR)/p4x_package_volume.o
+$(package_volume): $(surface)/platform/tikuos/p4x_store.c $(surface)/platform/tikuos/p4x_store.h $(BUILD_DIR)/.flags
+	@mkdir -p $(@D)
+	$(P4_CC) $(P4_FLAGS) -DSURFACE_P4X_PACKAGE_STORE=1 -MMD -MP -c $< -o $@
+-include $(package_volume:.o=.d)
+ifeq ($(SURFACE_PACKAGES),1)
+app_adapter += $(addprefix $(BUILD_DIR)/$(surface)/platform/tikuos/,app_package.o app_catalog.o p4x_packages.o)
+ifeq ($(SURFACE_APP_PROCESSES),1)
+TIKU_APP_TLSF_DIR ?= $(IDF_PATH)/components/heap/tlsf
+app_tlsf := $(BUILD_DIR)/app_tlsf.o
+app_heap := $(BUILD_DIR)/compat/posix/tiku_posix_app_heap.o
+$(app_tlsf): $(TIKU_APP_TLSF_DIR)/tlsf.c $(wildcard $(TIKU_APP_TLSF_DIR)/include/*.h)
+	@mkdir -p $(@D)
+	$(P4_CC) $(P4_FLAGS) -DNDEBUG -I$(TIKU_APP_TLSF_DIR)/include -c $< -o $@
+$(app_heap): private P4_FLAGS += -I$(TIKU_APP_TLSF_DIR)/include
+app_adapter += $(app_heap) $(app_tlsf)
+$(p4x_linked): private P4_ARCH += -Wl,--wrap=_free_r,--wrap=_realloc_r,--wrap=_malloc_usable_size_r
+P4_FLAGS += -DSURFACE_APP_PROCESSES=1 -DTIKU_PROCESS_MODULE_STATS=1
+app_adapter += $(BUILD_DIR)/$(surface)/platform/tikuos/app_worker.o $(BUILD_DIR)/services/link/tiku_link.o
+endif
+P4_OBJS += $(package_volume)
+editor_package_inputs := $(wildcard $(DESKTOP_ASSETS)/apps/editor/*.[ch] $(DESKTOP_FOUNDATION)/packages/apps/apps/editor/*.[ch])
+.PHONY: surface-p4x-editor-package
+surface-p4x-editor-package: $(BUILD_DIR)/packages/editor.tsp
+$(BUILD_DIR)/packages/editor.tsp: $(app_sdk_archive) $(surface)/tools/package_editor.py $(surface)/desktop/editor_runner.c \
+        $(DESKTOP_ASSETS)/apps/editor/editor.app $(editor_package_inputs)
+	$(APP_SDK_PYTHON) $(surface)/tools/package_editor.py --sdk "$<" --desktop "$(DESKTOP_ASSETS)" \
+	    --foundation "$(DESKTOP_FOUNDATION)" --cross "$(P4_TOOL)" --output "$@"
+
+ifeq ($(SURFACE_EXTERNAL_TERMINAL),1)
+.PHONY: surface-p4x-terminal-package
+surface-p4x-terminal-package: $(BUILD_DIR)/packages/terminal.tsp
+$(BUILD_DIR)/packages/terminal.tsp: $(app_sdk_archive) $(surface)/tools/package_terminal.py $(DESKTOP_FOUNDATION)/packages/apps/apps/terminal/tiku_term.c $(surface)/desktop/tiku_term_touch.h $(surface)/shell/touch_key.h $(DESKTOP_ASSETS)/apps/terminal/terminal.app
+	$(APP_SDK_PYTHON) $(surface)/tools/package_terminal.py --sdk "$<" --desktop "$(DESKTOP_ASSETS)" \
+	    --foundation "$(DESKTOP_FOUNDATION)" --cross "$(P4_TOOL)" --output "$@"
+endif
+
+endif
+P4_OBJS += $(app_table) $(app_loader) $(app_adapter)
+-include $(app_loader:.o=.d) $(app_adapter:.o=.d)
+$(app_adapter) $(app_loader): $(image_stamp) $(surface)/platform/tikuos/p4x-image.mk
+$(p4x_linked): private P4_ARCH += -Wl,-u,surface_app_module_load,-u,surface_app_module_unload \
+    -Wl,-u,surface_app_module_acquire,-u,surface_app_module_release,-u,surface_app_module_load_file
+endif
+
 $(p4x_linked): $(P4_OBJS) $(surface_objs) $(desktop_archive) $(surface)/platform/tikuos/p4x.ld $(surface)/platform/tikuos/p4x-image.mk
 	$(P4_CC) $(P4_ARCH) -nostdlib -Wl,--gc-sections,-Map=$(BUILD_DIR)/native.map \
 	    -T$(surface)/platform/tikuos/p4x.ld -Wl,-u,tiku_trk_builtins,-u,_open $(session_wrap) \
@@ -91,7 +202,10 @@ $(p4x_linked): $(P4_OBJS) $(surface_objs) $(desktop_archive) $(surface)/platform
 
 surface-p4x-ram: $(BUILD_DIR)/native.elf
 ifdef P4X_FLASH_BOOT
-	$(PYTHON) $(surface)/tools/check_p4x_desktop.py $(P4_TOOL)nm $<
+	$(PYTHON) $(surface)/tools/check_p4x_desktop.py $(P4_TOOL)nm $< $(if $(filter 1,$(SURFACE_APP_JOBS)),--app-jobs) $(if $(filter 1,$(SURFACE_EXTERNAL_EDITOR)),--external-editor) $(if $(filter 1,$(SURFACE_EXTERNAL_TERMINAL)),--external-terminal)
+ifeq ($(SURFACE_APP_EXPORTS),1)
+	$(APP_SDK_PYTHON) $(surface)/tools/check_app_exports.py "$<" "$(app_sdk_archive)"
+endif
 endif
 	$(P4_OBJCOPY) --dump-section .surface_assets=$(BUILD_DIR)/assets.bin \
 	    --remove-section=.surface_assets --remove-section=.surface_zero $< $(BUILD_DIR)/sram.elf
@@ -100,3 +214,5 @@ endif
 	$(PYTHON) -m esptool --chip esp32p4 elf2image --flash-mode dio --flash-freq 40m --flash-size 16MB \
 	    --min-rev-full 302 --max-rev-full 302 -o $(BUILD_DIR)/worker.bin $(BUILD_DIR)/worker.elf
 .DEFAULT_GOAL := surface-p4x-ram
+
+$(BUILD_DIR)/tikukits/net/bluetooth/tiku_bt.o: P4_FLAGS += -include $(surface)/platform/tikuos/p4x_bt_log.h

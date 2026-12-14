@@ -19,6 +19,12 @@
 #define PATH_MAX 1024
 #endif
 #endif
+#if SURFACE_APP_PROCESSES
+#include "app_files.h"
+#define fopen surface_app_fopen
+#define fdopen surface_app_fdopen
+#define fclose surface_app_fclose
+#endif
 
 struct stat;
 int lstat(const char *path, struct stat *st);

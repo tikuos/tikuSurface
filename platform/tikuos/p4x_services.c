@@ -4,7 +4,7 @@
  */
 #include "p4x_services.h"
 #include <tiku.h>
-
+#include "p4x_store.h"
 #include "terminal.h"
 #include "settings_io.h"
 #include "display.h"
@@ -13,10 +13,8 @@
 #include <kernel/fs/tiku_tfs.h>
 #include <kernel/process/tiku_process.h>
 #include <kernel/process/tiku_process_resources.h>
-
 #include <kernel/vfs/tree/tiku_vfs_tree_data.h>
 #include <stdio.h>
-#include <string.h>
 
 /* The image builder fills this section from the final ELF and link map. */
 _Static_assert(sizeof(tiku_process_image_owner_t) == 16 &&
@@ -25,17 +23,7 @@ _Static_assert(sizeof(tiku_process_image_owner_t) == 16 &&
 static const uint8_t image_storage[sizeof(tiku_process_image_t)]
     __attribute__((used, section(".process_image"))) = {0};
 
-/* The file store is a separate span of volatile PSRAM after the desktop image. */
 static tiku_tfs_t files;
-static int ram_write(tiku_nvm_backend_t *be, size_t offset, const void *data, size_t n)
-{
-    if (offset > be->size || n > be->size - offset) return -1;
-    memmove(be->base + offset, data, n);
-    return 0;
-}
-static tiku_nvm_backend_t ram_files = {
-    .base = (uint8_t *)0x49d00000u, .size = 3u * 1024u * 1024u, .write = ram_write
-};
 tiku_tfs_t *tiku_vfs_tree_data_store(void) { return &files; }
 int surface_os_settings_read(unsigned char *out, size_t cap, size_t *n)
 {
@@ -73,8 +61,11 @@ int surface_p4x_services_start(void)
     static int started;
     if (started) return 1;
     if (tiku_vfs_mount("/sys", &desktop_node)) return 0;
-    if (tiku_tfs_init(&files, &ram_files)) return 0;
+    if (surface_p4x_store_mount(&files, (void *)0x49d00000u, 3u * 1024u * 1024u)) return 0;
     if (!tiku_process_observer_add(owner_exit, NULL)) return 0;
+#if SURFACE_PACKAGES
+    surface_p4x_packages_start();
+#endif
     started = 1;
     return 1;
 }

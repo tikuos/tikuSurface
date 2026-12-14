@@ -5,30 +5,37 @@
  */
 #include "terminal.h"
 #include "bridge_os.h"
-#include "../platform/tikuos/console_io.h"
+#if !SURFACE_EXTERNAL_TERMINAL
+#include "../platform/tikuos/runtime.h"
 #include "tiku_app.h"
 #include "tiku_ui.h"
-#include "../shell/touch_key.h"
 #include "tiku_remote.h"
+#endif
+#include "../platform/tikuos/console_io.h"
+#include "tiku_term_stream.h"
+#if SURFACE_EXTERNAL_TERMINAL && SURFACE_APP_PROCESSES
+#include "../platform/tikuos/app_worker.h"
+#endif
 #include <errno.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
+#if !SURFACE_EXTERNAL_TERMINAL
 extern const tiku_app_descriptor_t tiku_term_app;
 static tiku_remote_listener_t *listener;
 static tiku_remote_session_t *session;
 static void *app;
 static int closing, changed;
 static int stream_handle = -1;
+#endif
 static _Alignas(16) unsigned char capture[SURFACE_CONSOLE_BRIDGE_BYTES];
 static unsigned char input[2048];
 static size_t queued;
 static int refused;
 static unsigned lost_output;
-static const uint32_t *terminal_pixels;
-static int width, height, keyboard, shift, symbols;
-enum { KEYBOARD_COMMAND = 0x7070, CHARACTER_KEYS = 40, EXTRA_KEYS = 7 };
+#if !SURFACE_EXTERNAL_TERMINAL
+static int width, height;
 
 int tiku_term_stream_open(void)
 {
@@ -38,6 +45,7 @@ int tiku_term_stream_open(void)
     stream_handle = surface_terminal_claim(capture);
     return stream_handle;
 }
+#endif
 
 static void flush_input(int handle)
 {
@@ -50,7 +58,11 @@ static void flush_input(int handle)
     }
 }
 
+#if SURFACE_EXTERNAL_TERMINAL
+static void write_input(int handle, const char *bytes, size_t length)
+#else
 void tiku_term_stream_write(int handle, const char *bytes, size_t length)
+#endif
 {
     if (length == 1 && bytes[0] == 3) {
         queued = 0;
@@ -66,7 +78,11 @@ void tiku_term_stream_write(int handle, const char *bytes, size_t length)
     flush_input(handle);
 }
 
+#if SURFACE_EXTERNAL_TERMINAL
+static int read_output(int handle, char *bytes, size_t size)
+#else
 int tiku_term_stream_read(int handle, char *bytes, size_t size)
+#endif
 {
     flush_input(handle);
     if (size >= 96 && (refused || lost_output)) {
@@ -78,14 +94,131 @@ int tiku_term_stream_read(int handle, char *bytes, size_t size)
     }
     int n = surface_terminal_read(handle, bytes, size < 256 ? size : 256, &lost_output);
     if (n < 0) {
+#if !SURFACE_EXTERNAL_TERMINAL
         closing = 1;
+#endif
         return 0;
     }
     if (n) return n;
+#if SURFACE_EXTERNAL_TERMINAL
+    return -EAGAIN;
+#else
     errno = EAGAIN;
+    return -1;
+#endif
+}
+
+#if SURFACE_EXTERNAL_TERMINAL
+struct stream_transfer {
+#if SURFACE_APP_PROCESSES
+    unsigned worker;
+#endif
+    int handle;
+    const char *input;
+    char *output;
+    size_t size;
+};
+static int active_handle;
+#if SURFACE_APP_PROCESSES
+static unsigned active_worker;
+#endif
+
+static int dispatch_stream(int (*operation)(void *), struct stream_transfer *request)
+{
+#if SURFACE_APP_PROCESSES
+    request->worker = surface_app_worker_id();
+#endif
+    return surface_os_desktop_call(operation, request);
+}
+
+static int owns_stream(const struct stream_transfer *request)
+{
+#if SURFACE_APP_PROCESSES
+    if (active_worker != request->worker) return 0;
+#endif
+    return active_handle && request->handle == active_handle;
+}
+
+static int open_stream(void *arg)
+{
+    (void)arg;
+    int handle = surface_terminal_claim(capture);
+    if (handle > 0) {
+        active_handle = handle;
+#if SURFACE_APP_PROCESSES
+        active_worker = ((const struct stream_transfer *)arg)->worker;
+#endif
+        queued = 0;
+        refused = 0;
+        lost_output = 0;
+    }
+    return handle;
+}
+
+static void release_stream(void)
+{
+    surface_terminal_release(active_handle);
+    active_handle = 0;
+    queued = 0;
+}
+
+#if SURFACE_APP_PROCESSES
+void surface_app_terminal_retire(unsigned worker)
+{
+    if (worker && active_handle && worker == active_worker)
+        release_stream();
+}
+#endif
+
+static int close_stream(void *arg)
+{
+    if (owns_stream(arg)) release_stream();
+    return 0;
+}
+
+static int read_stream(void *arg)
+{
+    struct stream_transfer *t = arg;
+    if (!owns_stream(t)) return -EBADF;
+    return read_output(t->handle, t->output, t->size);
+}
+
+static int write_stream(void *arg)
+{
+    struct stream_transfer *t = arg;
+    if (owns_stream(t))
+        write_input(t->handle, t->input, t->size);
+    return 0;
+}
+
+int tiku_term_stream_open(void)
+{
+    struct stream_transfer request = {0};
+    return dispatch_stream(open_stream, &request);
+}
+
+void tiku_term_stream_close(int handle)
+{
+    struct stream_transfer request = {.handle = handle};
+    (void)dispatch_stream(close_stream, &request);
+}
+
+void tiku_term_stream_write(int handle, const char *bytes, size_t length)
+{
+    struct stream_transfer transfer = {.handle = handle, .input = bytes, .size = length};
+    (void)dispatch_stream(write_stream, &transfer);
+}
+
+int tiku_term_stream_read(int handle, char *bytes, size_t size)
+{
+    struct stream_transfer transfer = {.handle = handle, .output = bytes, .size = size};
+    int n = dispatch_stream(read_stream, &transfer);
+    if (n >= 0) return n;
+    errno = -n;
     return -1;
 }
 
+#else
 void tiku_term_stream_close(int handle)
 {
     if (handle == stream_handle) stream_handle = -1;
@@ -105,54 +238,42 @@ static uint32_t open_window(void *ctx, const char *title, int w, int h)
     return tiku_remote_receive(session, (unsigned char *)&packet, sizeof packet) == 1 ? 1 : 0;
 }
 
-static tiku_rect_t key_rect(int key)
+static void damage_rows(tiku_remote_window_t *window, int top, int end)
 {
-    int row = key < CHARACTER_KEYS ? key / 10 : 4;
-    int columns = row == 4 ? EXTRA_KEYS : 10;
-    int col = row == 4 ? key - CHARACTER_KEYS : key % 10;
-    int left = col * width / columns;
-    return (tiku_rect_t){left, height - (5 - row) * 28,
-                         (col + 1) * width / columns - left, 28};
-}
-
-static void paint_keyboard(tiku_remote_window_t *window)
-{
-    static const char *const labels[] = {"Shift", "Symbols", "Space", "Erase", "Enter", "^C", "Hide"};
-    tiku_surface_t surface = {.px = window->frame, .w = width, .h = height,
-        .scale = 1, .clip = {0, 0, width, height}};
-    for (int i = 0; i < CHARACTER_KEYS + EXTRA_KEYS; i++) {
-        char label[2] = {0};
-        const char *text;
-        if (i < CHARACTER_KEYS) {
-            label[0] = surface_touch_key(i, symbols, shift);
-            text = label;
-        } else text = labels[i - CHARACTER_KEYS];
-        tiku_ui_button(&surface, key_rect(i), text,
-                       ((i == 40 && shift) || (i == 41 && symbols)) ? TIKU_S_PRESSED : 0);
-    }
+    if (top < 0) top = 0;
+    if (end > height) end = height;
+    if (end <= top) return;
+    tiku_rect_t band = {0, top, width, end - top};
+    window->damage = window->damage.w ? tiku_rect_union(window->damage, band) : band;
+    changed |= TIKU_REMOTE_REGION;
 }
 
 static int frame(void *ctx, uint32_t id, const uint32_t *px, int w, int h)
 {
+    tiku_remote_window_t *window = &session->win[0];
     (void)ctx;
-    int published = tiku_remote_frame_copy(session, id, w, h, px);
-    if (published) {
-        terminal_pixels = px;
-        width = w;
-        height = h;
-        if (keyboard) paint_keyboard(&session->win[0]);
+    if (app && window->local_pixels == px && w == width && h == height) {
+        int top, end;
+        tiku_term_frame_band(app, &top, &end);
+        damage_rows(window, top, end);
+        return 0;
     }
-    changed |= published;
-    return published;
+    if (!tiku_remote_frame_borrow(session, id, w, h, px, NULL)) return -1;
+    window->text_input = 1;
+    width = w;
+    height = h;
+    window->damage = (tiku_rect_t){0, 0, w, h};
+    changed = 1;
+    return 0;
 }
 
 static int sizeable(void *ctx, uint32_t id)
 {
     uint32_t packet[] = {TIKU_RMSG_SIZEABLE, 4, id};
     (void)ctx;
-    int r = tiku_remote_receive(session, (unsigned char *)packet, sizeof packet) == 1;
-    changed |= r;
-    return r;
+    int ok = tiku_remote_receive(session, (unsigned char *)packet, sizeof packet) == 1;
+    changed |= ok;
+    return ok ? 0 : -1;
 }
 
 static int send_message(void *ctx, const tiku_msg_t *message)
@@ -179,43 +300,7 @@ static int menus(void *ctx, uint32_t id, const tiku_menuset_t *set)
         tiku_menuset_t set;
     } packet = {TIKU_RMSG_MENUS, 4 + sizeof *set, id, *set};
     (void)ctx;
-    int i = packet.set.menu[0].nitem;
-    if (i < (int)(sizeof packet.set.menu[0].item / sizeof packet.set.menu[0].item[0])) {
-        snprintf(packet.set.menu[0].item[i].label, sizeof packet.set.menu[0].item[i].label,
-                 "Touch keyboard");
-        packet.set.menu[0].item[i].command = KEYBOARD_COMMAND;
-        packet.set.menu[0].item[i].enabled = 1;
-        packet.set.menu[0].nitem++;
-    }
     return tiku_remote_receive(session, (unsigned char *)&packet, sizeof packet) == 1;
-}
-
-static int touch_key(const tiku_event_t *event)
-{
-    if (!keyboard || event->type != TIKU_EVENT_POINTER_DOWN) return 0;
-    for (int i = 0; i < CHARACTER_KEYS + EXTRA_KEYS; i++) {
-        tiku_rect_t r = key_rect(i);
-        if (event->x < r.x || event->x >= r.x + r.w ||
-            event->y < r.y || event->y >= r.y + r.h) continue;
-        tiku_event_t key = {.type = TIKU_EVENT_KEY_DOWN};
-        switch (i) {
-        case 40: shift = !shift; break;
-        case 41: symbols = !symbols; break;
-        case 42: key.key = ' '; break;
-        case 43: key.key = TIKU_KEY_BACKSPACE; break;
-        case 44: key.key = TIKU_KEY_RETURN; break;
-        case 45: key.key = 'c'; key.modifiers = TIKU_MOD_CMD; break;
-        case 46: keyboard = 0; break;
-        default:
-            key.key = (unsigned char)surface_touch_key(i, symbols, shift);
-            key.text[0] = (char)key.key;
-            break;
-        }
-        if (key.key) tiku_term_app.event(app, &key);
-        if (!key.key && terminal_pixels) frame(NULL, 1, terminal_pixels, width, height);
-        return 1;
-    }
-    return 0;
 }
 
 static int dispatch(void *ctx, uint32_t type, const void *bytes, uint32_t length)
@@ -229,14 +314,11 @@ static int dispatch(void *ctx, uint32_t type, const void *bytes, uint32_t length
     if (type == TIKU_RMSG_EVENT && length == 4 + sizeof(tiku_event_t)) {
         tiku_event_t e;
         memcpy(&e, payload, sizeof e);
-        if (!touch_key(&e)) closing = tiku_term_app.event(app, &e);
+        closing = tiku_term_app.event(app, &e);
     } else if (type == TIKU_RMSG_PICK && length == 8) {
         int32_t command;
         memcpy(&command, payload, 4);
-        if (command == KEYBOARD_COMMAND) {
-            keyboard = !keyboard;
-            if (terminal_pixels) frame(NULL, id, terminal_pixels, width, height);
-        } else closing = tiku_term_app.pick(app, id, command);
+        closing = tiku_term_app.pick(app, id, command);
     } else if (type == TIKU_RMSG_CLOSED && length == 4) {
         closing = 1;
     } else return 0;
@@ -262,7 +344,7 @@ int surface_terminal_start(void)
     if (!session) return 0;
     snprintf(session->name, sizeof session->name, "Terminal");
     session->features = TIKU_FEAT_TEXT_V2;
-    if (tiku_term_app.start(&app, &services) != 0 || !session->win[0].frame) {
+    if (tiku_term_app.start(&app, &services) != 0 || !session->win[0].local_pixels) {
         surface_terminal_stop();
         return 0;
     }
@@ -282,21 +364,22 @@ int surface_terminal_run(const char *command)
 
 void surface_terminal_stop(void)
 {
-    if (app) tiku_term_app.stop(app);
     if (session) tiku_remote_detach(session);
+    if (app) tiku_term_app.stop(app);
     app = NULL;
     session = NULL;
     stream_handle = -1;
-    closing = keyboard = shift = symbols = 0;
-    terminal_pixels = NULL;
+    closing = 0;
+    width = height = 0;
     changed = 1;
 }
 
 int surface_terminal_poll(void)
 {
     if (closing) surface_terminal_stop();
-    else if (app) tiku_term_app.tick(app, 0);
+    else if (app) tiku_term_app.tick(app, surface_os_time());
     int result = changed;
     changed = 0;
     return result;
 }
+#endif

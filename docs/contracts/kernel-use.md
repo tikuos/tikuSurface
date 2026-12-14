@@ -36,6 +36,12 @@ SysTick clock supplies monotonic microseconds. The RA8P1 settings binding
 stores calibration in `/data` under `surface-ra8p1-cal` when the store is
 mounted.
 
+On the P4X, Settings → Bluetooth uses TikuOS discovery, secure LE links,
+bond storage and HID over GATT. The native adapter supplies device names
+and connection state to the window. Mouse reports enter the desktop’s
+pointer path. Keyboard reports become Stomme key events with a US layout.
+The two input devices can occupy separate encrypted links.
+
 ## From the kernel
 
 | Facility | Kernel provider | Binding | Context | Lifetime |
@@ -45,6 +51,7 @@ mounted.
 | Touch reports | `tiku_touch_poll` on the I2C bus. The S31 uses a bus time budget. The EK-RA8P1 reads on a touch interrupt or when 15 ms has elapsed since the last read. | `platform/tikuos/input.c` | Owner turn | Report |
 | The camera | `tiku_s31_camera_open`, `_stream`, `_latest`, `_capture`, `_poll`, `_close`: the SC101IOT on the DVP port, its pictures or a whole frame into a buffer from the desktop's heap, its end of frame waking the owner turn; `tiku_s31_psram_invalidate` before the desktop reads a picture | `platform/tikuos/camera.c`, the kernel call and published picture number | Owner turn | Camera window |
 | JPEG encoding | `tiku_s31_jpeg_encode`, `_poll` on the S31's codec | `platform/tikuos/camera.c`, the kernel camera request | Owner turn | Photo |
+| P4X runtime-loaded applications | The TikuOS ELF32 loader reads a stable byte snapshot, checks its ABI identity, places its segments and applies RV32 relocations. The memory tier supplies an arena and the CPU HAL publishes the instructions. | `platform/tikuos/app_module.c` supplies the desktop export table and checks the Stomme descriptor. | The kernel thread holds a TFS read lease during loading. Each window or callback using the image acquires its own module lease. | The file lease ends when load returns. Unload closes admission, and the last module lease releases the executable arena. |
 | Desktop memory | Two PSRAM tier arenas, `tiku_tier_arena_create_span`: the frames before the panel opens, the stacks, stages and heap after | `surface_os_reserve_frames()`, `surface_os_reserve()` in `platform/tikuos/bindings.c` | Start | Until restart |
 | The desktop thread | `tiku_thread_start`, `_wait`, `_wake_all`, `_exit` | `platform/tikuos/desktop_bindings.c` | Desktop thread | Until restart |
 | Native device requests | The worker calls `tiku_thread_call` to submit frames, card and camera operations, change the touch map, dequeue input, and claim or finish a diagnostic hash. The surface process advances the hardware on its scheduler turns. | `surface_os_desktop_call()`, `desktop/runtime.c` | Kernel receives the request. The desktop or job worker waits for frames, media and calibration on the kernel wait queue. | The worker retains pixels and media buffers until completion. Camera buffers remain in the desktop heap while the sensor or codec uses them. |
@@ -59,6 +66,7 @@ mounted.
 | The C library's heap | TikuOS's `compat/posix` heap group (`TIKU_POSIX_HEAP`): `_sbrk_r` over the part of the runtime's PSRAM arena the desktop gives, and the allocator's lock, a short interrupt-masked section; newlib's allocator runs inside it. The kernel keeps no heap. | `surface_os_desktop_heap_memory()`, `surface_os_desktop_heap_use()`; the post-link check refuses a heap hook from anywhere else | Desktop, job and kernel threads | Until restart |
 | Mutexes, condition variables, the C library's locks | TikuOS's `compat/posix` threads group: `pthread_mutex_*`, `pthread_cond_*` and newlib's stream, environment and time-zone locks on kernel wait queues | Linked with the library; `desktop/posix.c` defines none; the status line's `locks=` shows their use | Desktop and job threads | Call |
 | The kernel's namespace | A Tracker device at `/devices/<name>` (`/sys/device/name`): the manifest `/sys/vfs/manifest` for nodes, descriptors, capabilities and ids, `compat/posix`'s reads, its node writes under the authority `TIKU_VFS_CAP_SYS` and `TIKU_VFS_CAP_FS`, and the file store for `/data`'s files; changes from the backend's own reader of the VFS change ring, a descriptor on `/sys/vfs/events`, beside the console's | `desktop/board.c`, mounted through Stomme's `TIKU_SHELL_LOCAL_BOARD`; `surface_os_desktop_authority()`. Writes reach `/data`'s files, editable local form rows and five reviewed settings (device name, CPU frequency target, crypto mode, radio power, time); a secret is not read | Desktop and job threads | Call |
+| Touch keyboard | The P4X exposes saved Bluetooth HID keyboard membership at `/sys/keyboard-paired`. The desktop reads this node when a text field takes focus and saves Hide in `/data/ts/touch-keys`. | `desktop/touch_keyboard.c` | Desktop thread | Preference and Bluetooth bonds survive restart |
 | Touch magnifier | The desktop saves the magnifier choice in `/data/ts/touch` through TikuOS POSIX file operations. | `desktop/touch_preferences.c` | Desktop thread | Durable |
 | Touch calibration | File store record `tikusurface-cal-v1` in `/data` | `platform/tikuos/settings_io.c` | Owner turn | Durable |
 | Desktop settings and session state | TikuOS's `compat/posix` store group over the file store: `TrackerSettings`, `tracker/types` and `devices/local.state` are `/data/ts/settings`, `ts/types` and `ts/session`, their temporaries the key with the same ending; written through 16 KiB stages from the runtime's arena and published by `fsync`, `close` and `rename`.  The start-up folders' extended attributes are `/data/ts/views`, written an hour after its last write and when the desktop quits | `desktop/posix.c` routes the paths and reads each file from a copy of its published content; `surface_os_desktop_store_memory()` | Desktop and job threads | Durable |
@@ -85,26 +93,24 @@ mounted.
 The native desktop opens registered program windows through Stomme's packet
 session. The numbered BASIC counter owns its window. The C form publishes
 its controls under `/gui/demo`. Terminal runs Stomme's grid, VT100 parser
-and menus in the desktop worker. Its second local window session carries
-keyboard and menu events. A kernel process owns the shell capture and
+and menus in the desktop worker. Its own window session carries keyboard
+and menu events even when the board has no program-window service. A kernel process owns the shell capture and
 restores the previous console on close or process exit. The capture takes
-the intersection of the desktop and UART capabilities.
+the intersection of the desktop and UART capabilities. On the installed P4X desktop, USB and Terminal share the
+shell started at boot. Terminal displays the current prompt on opening and
+wakes the shell when keyboard input arrives. Closing the window returns the
+console to USB. The RAM qualification image starts a shell for each capture.
 
-The connected profile selects DNS, SNTP and the kernel's `ntp` command.
-Tracker reads the board manifest and exposes the Wi-Fi controls it lists.
-Scan, disconnect and staged profile SSID, authentication and connect go
-through the compatibility library and the kernel capability check.
-Credential values remain hidden. The local profile omits the radio nodes.
+The optional Terminal SDK exports stream open, read, write and close. A
+separately built Stomme Terminal uses those operations to reach the same shell
+capture. A package contains its parser, scrollback, menus and window code.
+[Package build](../build/README.md#detached-terminal)
 
-Child processes and dynamically installed desktop applications need a
-process loader. The current image starts its linked applications through
-the Deskbar. `execvp` and `fork` return `ENOSYS`.
-
-On the P4X flash image, TikuOS starts the shell at boot. USB and the
-graphical Terminal share its command line. Terminal displays the current
-prompt on opening and releases its console capture on close. The desktop
-registers its event process and associates the desktop worker and the
-runtime and scanout PSRAM arenas with its PID.
+With application processes enabled, the POSIX adapter records the worker that
+opened each file descriptor and directory. A loaded app's `fopen` and
+`fdopen` streams are tracked until `fclose`. The application worker closes
+remaining streams, descriptors and directories before its private heap and
+stack return to the kernel. The same cleanup runs when startup fails.
 
 The P4X kernel registers TikuSurface at boot. In `ps`, the three `(img)`
 columns report linked bytes by component. SRAM and PSRAM give their resident
@@ -123,6 +129,39 @@ and cumulative CPU cycles. The desktop worker stack occupies part of the
 runtime arena. Tracker and the built-in application views share that worker.
 A program with its own registered TikuOS process has its own PID.
 
+The connected profile selects DNS, SNTP and the kernel's `ntp` command.
+Tracker reads the board manifest and exposes the Wi-Fi controls it lists.
+Scan, disconnect and staged profile SSID, authentication and connect go
+through the compatibility library and the kernel capability check.
+Credential values remain hidden. The local profile omits the radio nodes.
+
+The default desktop starts its linked applications through Deskbar. The P4X
+package profile loads trusted application modules with the TikuOS ELF reader,
+reserves their images through the PSRAM tier, and holds a module lease until
+the workspace releases the application. TFS stores the manifest, executable
+and resources as one file. The USB installer publishes a verified replacement
+with TFS rename. The S31 card package adapter uses the POSIX media client
+to scan a directory at one epoch, hold a file version for reads, and rename
+or unlink an expected object ID. After a publication or removal through the
+desktop’s own card client, the catalog calls `surface_desktop_card_published()`.
+The POSIX namespace refreshes its directory listings and publishes a root change
+to its readers. The P4X package profile runs graphical descriptors on the desktop worker.
+The application-process profile gives each loaded descriptor its own worker.
+`execvp` and `fork` return `ENOSYS`.
+
+The P4X desktop built with `SURFACE_APP_JOBS=1` supplies the versioned
+`tiku_app_basic_v1` service to Editor. Submit, output, status and close
+run on the kernel thread through `tiku_thread_call` and the existing
+owned BASIC job API. A positive job token remains valid until close.
+The SDK header installs with `make sdk-basic-job SDK_INCLUDE=/path/to/include`.
+The Korvo Editor package profile links the same BASIC job provider.
+
+On the P4X flash image, TikuOS starts the shell at boot. USB and the
+graphical Terminal share its command line. Terminal displays the current
+prompt on opening and releases its console capture on close. The desktop
+registers its event process and associates the desktop worker and the
+runtime and scanout PSRAM arenas with its PID.
+
 ## Checks
 
 The native image's post-link step refuses a system call taken from libnosys,
@@ -133,3 +172,13 @@ on the host under the address and undefined-behaviour sanitizers, and
 `tests/test_posix_threads.c` calls it from several threads against a card
 whose requests the test holds open, under the thread sanitizer and under the
 address sanitizer.
+
+## Installed application workers on P4X and Korvo
+
+The package-enabled process profile assigns a kernel process and a scheduled worker to each of two installed applications. Each worker communicates with the desktop through its own Stomme window session. The desktop copies submitted pixels before returning to the producer. The kernel owns the worker stack and its PSRAM heap arena. The package catalog holds the loaded image across worker exit and window retirement. The manifest's optional decimal `heap_bytes` selects an arena of at least 4096 bytes. An omitted value selects 1 MiB.
+
+The kernel publishes loaded code, writable data including zero-filled storage, stored package bytes and heap block usage through the process resource provider. Task Manager and the shell read that provider. After the desktop requests session shutdown, `ps`, `/proc/<pid>/state` and Task Manager report a retained worker as `stopping`. Its stack, heap and executable remain reserved until it returns. Heap use counts live TLSF blocks in the application's arena. C library and resident service allocations from the shared heap are outside that count.
+
+On the Korvo, the compact Tracker profile returns 608 KiB to the kernel PSRAM tier. The S31 process qualification profile uses TikuSurface's window-session adapter, TikuOS process registration, scheduled workers, local message queues and per-worker heaps. The card catalog owns the installed package bytes and holds an executable slot until its window session retires. The shell and the optional Task Manager use the kernel process resource provider for application code, writable data, stored package size, private heap use and worker stack size. The S31 qualification image has no linked footprint table for resident processes. Task Manager shows their linked memory as unreported. Worker exit reclaims the slot’s newlib state on the kernel thread before releasing its heap and stack.
+
+The compact S31 Editor profile keeps up to 16,384 sampled pixels per closing or minimizing window. Stomme draws from this snapshot during the animation and releases it when the animation ends. The four animation slots together can retain up to 256 KiB of pixels in the desktop heap. The compact Editor profile also limits the window drawing cache and the retained folder rows to 256 KiB each. The Editor process profile leaves another 960 KiB outside the desktop runtime reservation for kernel allocations. Each installed package declares its own private heap size. The Editor surface and document allocator use the worker heap. The process profile routes the Editor kit’s regex allocations to the calling worker’s heap. The process also owns BASIC jobs submitted through the package SDK. The kernel stops an abandoned job before reusing the worker slot. BASIC retains its interpreter workspace across jobs.
