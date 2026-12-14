@@ -42,7 +42,12 @@ const tiku_app_descriptor_t *surface_app_descriptor(const tiku_elf_image_t *imag
     uintptr_t code = image->address+image->code_offset;
     for (unsigned i = 0; i < sizeof callbacks/sizeof callbacks[0]; ++i) {
         uintptr_t fn = callbacks[i];
+#if defined(__arm__)
+        if (fn && (!(fn & 1u) || (fn & ~1u) < code || (fn & ~1u) - code >= image->code_bytes))
+            return NULL;
+#else
         if (fn && (fn % 2 || fn < code || fn-code >= image->code_bytes)) return NULL;
+#endif
     }
     return app;
 }

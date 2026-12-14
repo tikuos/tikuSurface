@@ -21,7 +21,14 @@
 #include <arch/esp32p4/tiku_irq_arch.h>
 #elif defined(TIKU_BOARD_EK_RA8P1)
 #include <hal/tiku_mem_hal.h>
+#if TIKU_PROCESS_RESOURCES_ENABLE
+#include <kernel/process/tiku_process_resources.h>
+extern tiku_thread_t surface_desktop_worker;
+#endif
 int surface_ra8p1_desktop_memory(void);
+#if SURFACE_PACKAGES
+void surface_ra8p1_packages_start(void);
+#endif
 #else
 #include <arch/esp32s31/tiku_runtime_arch.h>
 #endif
@@ -49,7 +56,7 @@ void *surface_os_reserve_frames(size_t bytes)
 }
 #endif
 
-#if TIKU_P4X_PSRAM_BOOT
+#if TIKU_P4X_PSRAM_BOOT || (defined(TIKU_BOARD_EK_RA8P1) && TIKU_PROCESS_RESOURCES_ENABLE)
 static const tiku_process_reservation_t desktop_arenas[] = {
     {"runtime", &arena}, {"scanout", &frames}
 };
@@ -138,6 +145,9 @@ int tiku_application_start(void)
     if (!surface_os_in_owner()) return 0;
 #if defined(TIKU_BOARD_EK_RA8P1)
     if (!surface_ra8p1_desktop_memory()) return 0;
+#if SURFACE_PACKAGES
+    surface_ra8p1_packages_start();
+#endif
 #endif
 #if TIKU_P4X_PSRAM_BOOT
     if (!surface_p4x_services_start()) return 0;
@@ -160,6 +170,9 @@ int tiku_application_start(void)
 #if defined(TIKU_BOARD_EK_RA8P1)
         if (tiku_process_register("TikuSurface", &surface_process) < 0)
             tiku_process_start(&surface_process, NULL);
+#if TIKU_PROCESS_RESOURCES_ENABLE
+        surface_process.resources = &desktop_resources;
+#endif
 #else
         tiku_process_start(&surface_process, NULL);
 #endif

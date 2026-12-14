@@ -162,3 +162,14 @@ sdk-p4x-app:
 .PHONY: test-p4x-app-sdk
 test-p4x-app-sdk: sdk-p4x-app
 	$(PYTHON) tests/p4x/check_app_sdk.py "$(APP_SDK_ARCHIVE)" --cross "$(CROSS_COMPILE)"
+
+RA8P1_APP_SDK_ARCHIVE ?= build/sdk/ra8p1-app-sdk.zip
+RA8P1_CROSS_COMPILE ?= arm-none-eabi-
+.PHONY: sdk-ra8p1-app
+sdk-ra8p1-app:
+	$(PYTHON) tools/build_app_sdk.py --target ek-ra8p1 --packages $(if $(DESKTOP_FOUNDATION),--foundation "$(DESKTOP_FOUNDATION)") --desktop "$(DESKTOP_ASSETS)" --cross "$(RA8P1_CROSS_COMPILE)" \
+	    --archive "$(RA8P1_APP_SDK_ARCHIVE)"
+
+.PHONY: test-ra8p1-app-sdk
+test-ra8p1-app-sdk: sdk-ra8p1-app
+	$(PYTHON) tests/p4x/check_app_sdk.py "$(RA8P1_APP_SDK_ARCHIVE)" --cross "$(RA8P1_CROSS_COMPILE)"

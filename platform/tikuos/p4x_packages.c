@@ -7,7 +7,11 @@
 #if SURFACE_APP_PROCESSES
 #include "app_worker.h"
 #endif
+#if defined(TIKU_BOARD_EK_RA8P1)
+int surface_ra8p1_packages_mount(tiku_tfs_t *fs);
+#else
 #include "p4x_store.h"
+#endif
 #include "tiku_trk_package.h"
 #include "tiku_trk_builtin.h"
 #include "tiku_app_asset.h"
@@ -207,6 +211,15 @@ static int resident_id(const char *id)
     return 0;
 }
 
+#if defined(TIKU_BOARD_EK_RA8P1)
+void surface_ra8p1_packages_start(void)
+{
+    if (!surface_ra8p1_packages_mount(&files))
+        media_status = surface_catalog_bind(&catalog, &files, resident_id);
+    (void)tiku_console_add_channel(CHANNEL, 0xff, 0, receive, NULL, frame, sizeof frame);
+    __atomic_store_n(&published, catalog.generation, __ATOMIC_RELEASE);
+}
+#else
 void surface_p4x_packages_start(void)
 {
     /* The document mapping starts at 0x49d00000 and occupies 64 mirrored
@@ -216,3 +229,4 @@ void surface_p4x_packages_start(void)
     (void)tiku_console_add_channel(CHANNEL, 0xff, 0, receive, NULL, frame, sizeof frame);
     __atomic_store_n(&published, catalog.generation, __ATOMIC_RELEASE);
 }
+#endif

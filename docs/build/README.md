@@ -162,9 +162,28 @@ desktop's statics, heap, stacks and two RGB565 buffers.
 The desktop profile maps the shared NVM tier and `/data` to external NOR
 starting at `0x90400000`. The default 32 KiB tier puts `/data` at
 `0x90408000`. Its extent ends at `0x93BFE000`, followed by two sectors
-for recovery before the desktop image. The first 4 MiB of NOR are outside
-this allocation. Firmware and durable cells use MRAM. Use
-`TIKU_RA8P1_NOR_DATA=0` to build the desktop with the MRAM store.
+for recovery before the desktop image. The first 4 MiB of NOR
+(`0x90000000`–`0x903FFFFF`) hold the application package volume when
+`SURFACE_PACKAGES=1` (the default in `product/ra8p1-native.mk`), with two
+recovery sectors at `0x903FE000` and `0x903FF000`. Firmware and durable cells
+use MRAM. Use `TIKU_RA8P1_NOR_DATA=0` to build the desktop with the MRAM store
+and `SURFACE_PACKAGES=0` to omit the loadable-application stack.
+
+With `SURFACE_PACKAGES=1` (which also enables `SURFACE_APP_PROCESSES=1` and
+`SURFACE_TASK_MANAGER=1`), the firmware build generates `ra8p1-app-sdk.zip`
+under `BUILD_DIR` and checks the firmware's exported symbol addresses and kinds
+against the SDK fingerprint (`tools/check_app_exports.py`). Build the example
+ARM Thumb-2 package with:
+
+```sh
+make MCU=ra8p1 TIKU_APPLICATION_MANIFEST=tikuSurface/product/ra8p1-native.mk \
+    DESKTOP_ASSETS=/path/to/TikuDesktop BUILD_DIR=build/ra8p1-native \
+    TARGET=build/ra8p1-native/native.elf ra8p1-swatches-package
+```
+
+This writes `packages/swatches.tsp` under `BUILD_DIR`. Standalone modules can
+also be built with `tools/build_app_sdk.py --target ek-ra8p1` and installed
+over the board console with `tools/surface_packages.py`.
 
 D/AVE 2D executes display lists for large fills, copies and RGB565
 conversion. The desktop checks each operation on the back buffer during

@@ -13,26 +13,39 @@ import tempfile
 
 P4X = "esp32-p4x"
 S31 = "esp32-s31"
+RA8P1 = "ek-ra8p1"
 ARCH = ["-march=rv32imafc_zicsr_zifencei", "-mabi=ilp32f"]
+RA8P1_ARCH = ["-mcpu=cortex-m85", "-mthumb", "-mfloat-abi=hard"]
 _P4X_FLAGS = ARCH + ["-Os", "-std=gnu11", "-fPIC", "-mno-relax", "-msmall-data-limit=0",
                  "-ffunction-sections", "-fdata-sections", "-Werror=implicit-function-declaration",
                  "-D_DEFAULT_SOURCE", "-D_GNU_SOURCE", "-DTIKU_SURFACE_TIKUOS=1",
                  "-DTIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD=1", "-DSURFACE_NATIVE_DESKTOP=1",
                  "-DSURFACE_APP_JOBS=1", "-DTIKU_APP_SO=1", "-DTIKU_EVENTS_MAX=32",
                  "-include", "tikuos_libc.h", "-include", "tiku_sdk_identity.h"]
+_RA8P1_FLAGS = RA8P1_ARCH + ["-Os", "-std=gnu11", "-fPIC",
+                 "-fno-asynchronous-unwind-tables", "-fno-unwind-tables",
+                 "-ffunction-sections", "-fdata-sections", "-Werror=implicit-function-declaration",
+                 "-D_DEFAULT_SOURCE", "-D_GNU_SOURCE", "-D_POSIX_MONOTONIC_CLOCK=200809L",
+                 "-D_POSIX_THREADS=200809L", "-D_UNIX98_THREAD_MUTEX_ATTRIBUTES=1",
+                 "-DTIKU_SURFACE_TIKUOS=1", "-DTIKU_BOARD_EK_RA8P1=1",
+                 "-DSURFACE_NATIVE_DESKTOP=1", "-DTIKU_APP_SO=1", "-DTIKU_EVENTS_MAX=32",
+                 "-include", "tikuos_libc.h", "-include", "tiku_sdk_identity.h"]
 
 
 def board_target(sdk):
     profile = sdk/"target.txt"
     target = profile.read_text().strip() if profile.exists() else P4X
-    if target not in (P4X, S31):
+    if target not in (P4X, S31, RA8P1):
         raise ValueError("unknown SDK board target")
     return target
 
 
 def compiler_flags(sdk):
-    if board_target(sdk) == P4X:
+    target = board_target(sdk)
+    if target == P4X:
         return _P4X_FLAGS
+    if target == RA8P1:
+        return _RA8P1_FLAGS
     flags = list(_P4X_FLAGS)
     flags[flags.index("-DTIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD=1")] = "-DTIKU_BOARD_ESP32S31_KORVO1=1"
     flags.remove("-DSURFACE_APP_JOBS=1")
@@ -70,12 +83,21 @@ def inspect(sdk, module):
     from elftools.elf.relocation import RelocationSection
 
     exports = load_exports(sdk)
+    target = board_target(sdk)
+    is_arm = target == RA8P1
     fingerprint_bytes = bytes.fromhex((sdk/"identity.sha256").read_text().strip())
     layout = json.loads((sdk/"layout.json").read_text())
     with module.open("rb") as stream:
         elf = ELFFile(stream)
-        if not (elf.elfclass == 32 and elf.little_endian and elf["e_machine"] == "EM_RISCV"
-                and elf["e_type"] == "ET_DYN" and elf["e_flags"] == 3):
+        if is_arm:
+            header_ok = (elf.elfclass == 32 and elf.little_endian and elf["e_machine"] == "EM_ARM"
+                         and elf["e_type"] == "ET_DYN"
+                         and (elf["e_flags"] & 0xff000000) == 0x05000000
+                         and (elf["e_flags"] & 0x00000400) != 0)
+        else:
+            header_ok = (elf.elfclass == 32 and elf.little_endian and elf["e_machine"] == "EM_RISCV"
+                         and elf["e_type"] == "ET_DYN" and elf["e_flags"] == 3)
+        if not header_ok:
             raise ValueError("incompatible target or floating-point ABI")
         tag = elf.get_section_by_name(".tiku.abi")
         if tag is None or tag.data() != fingerprint_bytes:
@@ -123,9 +145,15 @@ def inspect(sdk, module):
         if any(seg["p_type"] in ("PT_INTERP", "PT_TLS") for seg in elf.iter_segments()):
             raise ValueError("module requires an interpreter or TLS initialization")
         dynamic = elf.get_section_by_name(".dynamic")
-        supported_tags = {"DT_NULL", "DT_PLTRELSZ", "DT_PLTGOT", "DT_HASH", "DT_STRTAB",
-                          "DT_SYMTAB", "DT_RELA", "DT_RELASZ", "DT_RELAENT", "DT_STRSZ",
-                          "DT_SYMENT", "DT_PLTREL", "DT_JMPREL", "DT_RELACOUNT"}
+        if is_arm:
+            supported_tags = {"DT_NULL", "DT_PLTRELSZ", "DT_PLTGOT", "DT_HASH", "DT_STRTAB",
+                              "DT_SYMTAB", "DT_REL", "DT_RELSZ", "DT_RELENT", "DT_STRSZ",
+                              "DT_SYMENT", "DT_PLTREL", "DT_JMPREL", "DT_SYMBOLIC",
+                              "DT_BIND_NOW", "DT_FLAGS", "DT_RELCOUNT", "DT_FLAGS_1"}
+        else:
+            supported_tags = {"DT_NULL", "DT_PLTRELSZ", "DT_PLTGOT", "DT_HASH", "DT_STRTAB",
+                              "DT_SYMTAB", "DT_RELA", "DT_RELASZ", "DT_RELAENT", "DT_STRSZ",
+                              "DT_SYMENT", "DT_PLTREL", "DT_JMPREL", "DT_RELACOUNT"}
         if dynamic is None or any(t.entry.d_tag not in supported_tags for t in dynamic.iter_tags()):
             raise ValueError("unsupported dynamic dependency or initializer")
         address = published[0]["st_value"]
@@ -147,8 +175,11 @@ def inspect(sdk, module):
                 raise ValueError("module TLS and packed relocations require a loader extension")
             if not isinstance(section, RelocationSection):
                 continue
-            if not section.is_RELA() or elf.get_section(section["sh_link"]).name != ".dynsym":
+            if (is_arm and section.is_RELA()) or (not is_arm and not section.is_RELA()) or (
+                    elf.get_section(section["sh_link"]).name != ".dynsym"):
                 raise ValueError("unsupported relocation table")
+            rw_data = writable[0].data()
+            rw_vaddr = writable[0]["p_vaddr"]
             for relocation in section.iter_relocations():
                 kind = relocation["r_info_type"]
                 address = relocation["r_offset"]
@@ -159,19 +190,37 @@ def inspect(sdk, module):
                 if address % 4 or not any(seg["p_vaddr"] <= address and
                         address + 4 <= seg["p_vaddr"] + seg["p_memsz"] for seg in writable):
                     raise ValueError("relocation outside aligned writable module storage")
-                if kind == 3 and index == 0:  # R_RISCV_RELATIVE
-                    value = relocation["r_addend"]
-                    if address == descriptor_pointer:
-                        segment_at(value, size, True)
-                        found_descriptor = True
-                    else:
-                        segment_at(value, 1)
-                    continue
-                if kind not in (1, 5) or not index:  # R_RISCV_32, R_RISCV_JUMP_SLOT
-                    raise ValueError(f"unsupported RISC-V relocation {kind}")
-                name = dyn.get_symbol(index).name
-                if name not in imports or (kind == 5 and exports[name] != "function"):
-                    raise ValueError(f"incompatible relocation for {name}")
+                if is_arm:
+                    if kind == 23 and index == 0:  # R_ARM_RELATIVE
+                        off = address - rw_vaddr
+                        if off < 0 or off + 4 > len(rw_data):
+                            raise ValueError("in-place addend outside initialized RW storage")
+                        value = struct.unpack_from("<I", rw_data, off)[0]
+                        if address == descriptor_pointer:
+                            segment_at(value, size, True)
+                            found_descriptor = True
+                        else:
+                            segment_at(value, 1)
+                        continue
+                    if kind not in (2, 21, 22) or not index:  # R_ARM_ABS32, GLOB_DAT, JUMP_SLOT
+                        raise ValueError(f"unsupported ARM relocation {kind}")
+                    name = dyn.get_symbol(index).name
+                    if name not in imports or (kind == 22 and exports[name] != "function"):
+                        raise ValueError(f"incompatible relocation for {name}")
+                else:
+                    if kind == 3 and index == 0:  # R_RISCV_RELATIVE
+                        value = relocation["r_addend"]
+                        if address == descriptor_pointer:
+                            segment_at(value, size, True)
+                            found_descriptor = True
+                        else:
+                            segment_at(value, 1)
+                        continue
+                    if kind not in (1, 5) or not index:  # R_RISCV_32, R_RISCV_JUMP_SLOT
+                        raise ValueError(f"unsupported RISC-V relocation {kind}")
+                    name = dyn.get_symbol(index).name
+                    if name not in imports or (kind == 5 and exports[name] != "function"):
+                        raise ValueError(f"incompatible relocation for {name}")
         if not found_descriptor:
             raise ValueError("module export lacks its local descriptor relocation")
         return len(imports)
@@ -190,7 +239,8 @@ def check_base_identity(sdk, path):
         symbol = symbols[0]
         section = base.get_section(symbol["st_shndx"])
         offset = symbol["st_value"] - section["sh_addr"]
-        resident = (".surface_assets",) if board_target(sdk) == P4X else (".flash.rodata", ".flash.text")
+        resident = {P4X: (".surface_assets",), S31: (".flash.rodata", ".flash.text"),
+                    RA8P1: (".surface_image", ".rodata", ".text")}[board_target(sdk)]
         if section.name not in resident or offset < 0 or offset+40 > section["sh_size"]:
             raise ValueError("base export table is outside the desktop payload")
         expected = bytes.fromhex((sdk/"identity.sha256").read_text())
@@ -226,9 +276,16 @@ def build(sdk, prefix, sources, includes, defines, output):
         version = work/"exports.ld"
         version.write_text("{ global: tiku_app_v1; local: *; };\n")
         candidate = work/"module.so"
-        subprocess.run([prefix+"gcc", *ARCH, "-shared", "-nostdlib",
+        if board_target(sdk) == RA8P1:
+            link_cmd = [prefix+"gcc", *RA8P1_ARCH, "-shared", "-nostdlib",
+                        "-Wl,--gc-sections,--build-id=none,--hash-style=sysv,-z,max-page-size=4096,"
+                        "-u,tiku_app_v1,-u,tiku_surface_module_abi",
+                        "-Wl,--version-script="+str(version), *objects, "-o", candidate]
+        else:
+            link_cmd = [prefix+"gcc", *ARCH, "-shared", "-nostdlib",
                         "-Wl,--gc-sections,--no-relax,--build-id=none,-u,tiku_app_v1,-u,tiku_surface_module_abi",
-                        "-Wl,--version-script="+str(version), *objects, "-o", candidate], check=True)
+                        "-Wl,--version-script="+str(version), *objects, "-o", candidate]
+        subprocess.run(link_cmd, check=True)
         count = inspect(sdk, candidate)
         candidate.replace(output)
         return count

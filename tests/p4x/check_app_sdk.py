@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
 # SPDX-License-Identifier: Apache-2.0
-"""Cross-build C modules against compatible and incompatible P4X SDKs."""
+"""Cross-build C modules against compatible and incompatible board SDKs."""
 import argparse
 import importlib.util
 import shutil
@@ -32,11 +32,21 @@ def run(archive, cross):
         sdk = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(sdk)
         source = root/"app.c"
-        src = ('#include "tiku_app.h"\n#include "tiku_app_basic.h"\n'
-               'static int start(void **s, const tiku_app_services_t *v) '
-               '{ return tiku_app_basic_v1() == 0; }\n'
-               'static const tiku_app_descriptor_t app = {.id="check",.start=start};\n'
-               'const tiku_app_export_t tiku_app_v1 = {TIKU_APP_ABI, sizeof app, &app};\n')
+        target = sdk.board_target(old)
+        if target == sdk.P4X:
+            src = ('#include "tiku_app.h"\n#include "tiku_app_basic.h"\n'
+                   'static int start(void **s, const tiku_app_services_t *v) '
+                   '{ return tiku_app_basic_v1() == 0; }\n'
+                   'static const tiku_app_descriptor_t app = {.id="check",.start=start};\n'
+                   'const tiku_app_export_t tiku_app_v1 = {TIKU_APP_ABI, sizeof app, &app};\n')
+            bad_call = "return tiku_app_basic_v1() == 0;"
+        else:
+            src = ('#include "tiku_app.h"\n#include "tiku_gfx.h"\n'
+                   'static int start(void **s, const tiku_app_services_t *v) '
+                   '{ tiku_surface_free(0); return 0; }\n'
+                   'static const tiku_app_descriptor_t app = {.id="check",.start=start};\n'
+                   'const tiku_app_export_t tiku_app_v1 = {TIKU_APP_ABI, sizeof app, &app};\n')
+            bad_call = "tiku_surface_free(0); return 0;"
         source.write_text(src)
         real = root/"app.so"
         build = lambda base, out: sdk.build(base, cross, [source], [], [], out)
@@ -66,7 +76,7 @@ def run(archive, cross):
             reject(lambda: sdk.inspect(new, real), "fingerprint mismatch")
             reject(lambda: sdk.inspect(old, new_module), "fingerprint mismatch")
             print(change + " changed the fingerprint and both stale modules were refused")
-        source.write_text(src.replace("return tiku_app_basic_v1() == 0;",
+        source.write_text(src.replace(bad_call,
                                       "extern int private_job(void); return private_job();"))
         reject(lambda: build(old, real), "undeclared import private_job")
         source.write_text(src.replace("sizeof app, &app", "sizeof app - 4, &app"))
@@ -76,7 +86,8 @@ def run(archive, cross):
             elf = ELFFile(stream)
             dynamic_offset = elf.get_section_by_name(".dynamic")["sh_offset"]
         unsupported = bytearray(saved)
-        unsupported[dynamic_offset:dynamic_offset+4] = (24).to_bytes(4, "little")  # DT_BIND_NOW
+        bad_tag = 1 if target == sdk.RA8P1 else 24  # DT_NEEDED on ARM, DT_BIND_NOW on RV32
+        unsupported[dynamic_offset:dynamic_offset+4] = bad_tag.to_bytes(4, "little")
         altered = root/"unhandled-dynamic.so"
         altered.write_bytes(unsupported)
         reject(lambda: sdk.inspect(old, altered), "unsupported dynamic")

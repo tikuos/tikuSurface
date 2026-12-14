@@ -24,6 +24,7 @@ def main():
         LONG(0x54535552)
         LONG(SIZEOF(.surface_image))
         *libsurface_desktop.a:*(.text* .rodata* .gnu.linkonce.r.*)
+        *surface_app_exports.o(.rodata* .gnu.linkonce.r.*)
         . = ALIGN(32);
         __surface_image_end = .;
     } > SURFACE_RAM AT > SURFACE_NOR

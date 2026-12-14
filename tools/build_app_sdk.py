@@ -15,14 +15,14 @@ import zipfile
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = ROOT/"product/sdk"
 sys.path.insert(0, str(SPEC))
-from app_sdk import P4X, S31, compiler_flags, fingerprint, load_exports
+from app_sdk import P4X, RA8P1, S31, compiler_flags, fingerprint, load_exports
 
 
 def generate(work, desktop, foundation, prefix, table, packages=False, target_name=P4X, editor_kit=False, terminal=False):
     include = work/"include"
     include.mkdir()
-    if target_name == S31:
-        (work/"target.txt").write_text(S31+"\n")
+    if target_name != P4X:
+        (work/"target.txt").write_text(target_name+"\n")
     roots = {"surface": ROOT, "desktop": desktop}
     for path in (SPEC/"p4x-headers.txt").read_text().splitlines():
         key, rest = path.split("/", 1)
@@ -36,7 +36,8 @@ def generate(work, desktop, foundation, prefix, table, packages=False, target_na
     (include/"tiku_sdk_identity.h").write_text('#define TIKU_SDK_IDENTITY "tikusurface-desktop"\n'
             f'#define TIKU_FOUNDATION_REVISION "{rev}"\n#define TIKU_SDK_HOST "tikuos"\n')
     shutil.copyfile(SPEC/"app_sdk.py", work/"app_sdk.py")
-    shutil.copyfile(SPEC/("s31-imports.txt" if target_name == S31 else "p4x-imports.txt"), work/"imports.txt")
+    imports_spec = {P4X: "p4x-imports.txt", S31: "s31-imports.txt", RA8P1: "ra8p1-imports.txt"}[target_name]
+    shutil.copyfile(SPEC/imports_spec, work/"imports.txt")
     imports = (work/"imports.txt").read_text().splitlines()
     if editor_kit:
         imports.extend((SPEC/"s31-editor-kit-imports.txt").read_text().splitlines())
@@ -96,7 +97,7 @@ def generate(work, desktop, foundation, prefix, table, packages=False, target_na
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument("--target", choices=(P4X, S31), default=P4X)
+    p.add_argument("--target", choices=(P4X, S31, RA8P1), default=P4X)
     p.add_argument("--desktop", required=True, type=Path)
     p.add_argument("--foundation", type=Path, default=ROOT/"foundation")
     p.add_argument("--cross", default="riscv32-esp-elf-")
@@ -116,7 +117,7 @@ def main():
         with zipfile.ZipFile(archive, "w") as out:
             members = [work/n for n in ("app_sdk.py", "contract.h", "imports.txt",
                                             "layout.json", "identity.sha256")]
-            if args.target == S31:
+            if args.target != P4X:
                 members.append(work/"target.txt")
             if args.packages:
                 installer = work/"surface_packages.py"

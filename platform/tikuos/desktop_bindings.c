@@ -37,6 +37,8 @@ extern char __surface_psram_bss_end[] __attribute__((weak));
 
 #if TIKU_P4X_PSRAM_BOOT
 #include "p4x_services.h"
+#endif
+#if TIKU_P4X_PSRAM_BOOT || (defined(TIKU_BOARD_EK_RA8P1) && TIKU_PROCESS_RESOURCES_ENABLE)
 tiku_thread_t surface_desktop_worker;
 #else
 static tiku_thread_t surface_desktop_worker;

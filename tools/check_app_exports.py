@@ -20,7 +20,8 @@ def verify(image, archive):
         symbols = {s.name: s for s in table.iter_symbols()
                    if s["st_info"]["bind"] in ("STB_GLOBAL", "STB_WEAK") and s["st_shndx"] != "SHN_UNDEF"}
         sections = { "esp32-p4x": (".surface_assets",),
-                     "esp32-s31": (".flash.rodata", ".flash.text") }[target]
+                     "esp32-s31": (".flash.rodata", ".flash.text"),
+                     "ek-ra8p1": (".surface_image", ".rodata", ".text") }[target]
         resident_data = [(section["sh_addr"], section.data()) for name in sections
                          if (section := elf.get_section_by_name(name)) is not None]
 

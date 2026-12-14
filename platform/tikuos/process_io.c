@@ -8,7 +8,8 @@
 #include <kernel/process/tiku_process.h>
 #include <kernel/timers/tiku_clock.h>
 #include <string.h>
-#if TIKU_PROCESS_IMAGE_ENABLE || TIKU_PROCESS_MODULE_STATS
+#if TIKU_PROCESS_IMAGE_ENABLE || TIKU_PROCESS_MODULE_STATS || \
+    (SURFACE_TASK_MANAGER && TIKU_PROCESS_RESOURCES_ENABLE)
 #include "../../desktop/task_snapshot.h"
 #include <kernel/process/tiku_process_resources.h>
 #endif
@@ -58,7 +59,8 @@ int surface_os_process_read(void *context, unsigned index, surface_process_info_
     return 1;
 }
 
-#if TIKU_PROCESS_IMAGE_ENABLE || TIKU_PROCESS_MODULE_STATS
+#if TIKU_PROCESS_IMAGE_ENABLE || TIKU_PROCESS_MODULE_STATS || \
+    (SURFACE_TASK_MANAGER && TIKU_PROCESS_RESOURCES_ENABLE)
 _Static_assert(TIKU_PROCESS_MAX <= SURFACE_TASK_SLOTS, "process snapshot capacity");
 
 #if TIKU_PROCESS_IMAGE_ENABLE
