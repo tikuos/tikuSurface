@@ -17,6 +17,7 @@
 #include "recorder.h"
 #include "orbit.h"
 #include "widgets.h"
+#include "widgets_more.h"
 #include "task_manager.h"
 #include "tiku_posix.h"
 #include <fcntl.h>
@@ -142,6 +143,16 @@ void surface_builtins_tray_sync(const tiku_trk_builtin_shell_snapshot_t *shell)
     int notes_open = 0, clock_open = 0, cal_open = 0, slide_open = 0;
     surface_weather_status_t weather;
     surface_stocks_status_t stocks;
+    surface_pomodoro_status_t pomo;
+    surface_worldclock_status_t wclk;
+    surface_timer_status_t tmr;
+    surface_stopwatch_status_t sw;
+    surface_todo_status_t todo;
+    surface_counter_status_t cnt;
+    surface_sketch_status_t sketch;
+    surface_media_status_t media;
+    surface_smarthome_status_t home;
+    surface_telemetry_status_t tele;
     int image_open_now;
 
     /* Core system utilities: always present beside the switch and clock. */
@@ -164,6 +175,16 @@ void surface_builtins_tray_sync(const tiku_trk_builtin_shell_snapshot_t *shell)
     surface_slideshow_widget_status(&slide_open, NULL, NULL, NULL, NULL, 0u);
     surface_weather_widget_status(&weather);
     surface_stocks_widget_status(&stocks);
+    surface_pomodoro_widget_status(&pomo);
+    surface_worldclock_widget_status(&wclk);
+    surface_timer_widget_status(&tmr);
+    surface_stopwatch_widget_status(&sw);
+    surface_todo_widget_status(&todo);
+    surface_counter_widget_status(&cnt);
+    surface_sketch_widget_status(&sketch);
+    surface_media_widget_status(&media);
+    surface_smarthome_widget_status(&home);
+    surface_telemetry_widget_status(&tele);
     image_open_now = viewer != NULL && tiku_image_window_handle(viewer) != NULL;
 
     sync_tray_utility("notes", "app_notes", "Sticky Notes", notes_open);
@@ -172,6 +193,16 @@ void surface_builtins_tray_sync(const tiku_trk_builtin_shell_snapshot_t *shell)
     sync_tray_utility("slideshow", "image_viewer", "Slideshow", slide_open);
     sync_tray_utility("weather", "app_sensors", "Weather", weather.open);
     sync_tray_utility("stocks", "tool_monitor", "Stocks", stocks.open);
+    sync_tray_utility("pomodoro", "app_clock", "Pomodoro", pomo.open);
+    sync_tray_utility("worldclock", "app_clock", "World Clock", wclk.open);
+    sync_tray_utility("timer", "app_clock", "Timers", tmr.open);
+    sync_tray_utility("stopwatch", "app_clock", "Stopwatch", sw.open);
+    sync_tray_utility("todo", "app_notes", "Checklist", todo.open);
+    sync_tray_utility("counter", "app_counter", "Tally", cnt.open);
+    sync_tray_utility("sketch", "app_sketch", "Sketchpad", sketch.open);
+    sync_tray_utility("media", "sound_recorder", "Now Playing", media.open);
+    sync_tray_utility("smarthome", "section_power", "Smart Home", home.open);
+    sync_tray_utility("telemetry", "tool_monitor", "Telemetry", tele.open);
     sync_tray_utility("basic-launcher", "app_basic", "Basic Launcher",
                       snapshot_has_title(shell, "Basic Launcher"));
     sync_tray_utility("camera", "camera", "Camera",
@@ -234,6 +265,16 @@ int tiku_trk_builtin_tray_hit(const char *id)
         { "slideshow",      "Slideshow",         0 },
         { "weather",        "Weather",           0 },
         { "stocks",         "Stocks",            0 },
+        { "pomodoro",       "Pomodoro",          0 },
+        { "worldclock",     "World Clock",       0 },
+        { "timer",          "Timers",            0 },
+        { "stopwatch",      "Stopwatch",         0 },
+        { "todo",           "Checklist",         0 },
+        { "counter",        "Tally",             0 },
+        { "sketch",         "Sketchpad",         0 },
+        { "media",          "Now Playing",       0 },
+        { "smarthome",      "Smart Home",        0 },
+        { "telemetry",      "Telemetry",         0 },
         { "basic-launcher", "Basic Launcher",    0 },
         { "camera",         "Camera",            0 },
         { "orbit",          "Orbit",             0 },
@@ -342,6 +383,36 @@ const tiku_trk_builtin_t *tiku_trk_builtins(int *count)
         {.id = "stocks", .name = "Stocks", .icon = "tool_monitor",
          .category = "widgets", .open = surface_stocks_widget_open,
          .tick = surface_stocks_widget_tick},
+        {.id = "pomodoro", .name = "Pomodoro", .icon = "app_clock",
+         .category = "widgets", .open = surface_pomodoro_widget_open,
+         .tick = surface_pomodoro_widget_tick},
+        {.id = "worldclock", .name = "World Clock", .icon = "app_clock",
+         .category = "widgets", .open = surface_worldclock_widget_open,
+         .tick = surface_worldclock_widget_tick},
+        {.id = "timer", .name = "Timers", .icon = "app_clock",
+         .category = "widgets", .open = surface_timer_widget_open,
+         .tick = surface_timer_widget_tick},
+        {.id = "stopwatch", .name = "Stopwatch", .icon = "app_clock",
+         .category = "widgets", .open = surface_stopwatch_widget_open,
+         .tick = surface_stopwatch_widget_tick},
+        {.id = "todo", .name = "Checklist", .icon = "app_notes",
+         .category = "widgets", .open = surface_todo_widget_open,
+         .tick = surface_todo_widget_tick},
+        {.id = "counter", .name = "Tally", .icon = "app_counter",
+         .category = "widgets", .open = surface_counter_widget_open,
+         .tick = surface_counter_widget_tick},
+        {.id = "sketch", .name = "Sketchpad", .icon = "app_sketch",
+         .category = "widgets", .open = surface_sketch_widget_open,
+         .tick = surface_sketch_widget_tick},
+        {.id = "media", .name = "Now Playing", .icon = "sound_recorder",
+         .category = "widgets", .open = surface_media_widget_open,
+         .tick = surface_media_widget_tick},
+        {.id = "smarthome", .name = "Smart Home", .icon = "section_power",
+         .category = "widgets", .open = surface_smarthome_widget_open,
+         .tick = surface_smarthome_widget_tick},
+        {.id = "telemetry", .name = "Telemetry", .icon = "tool_monitor",
+         .category = "widgets", .open = surface_telemetry_widget_open,
+         .tick = surface_telemetry_widget_tick},
         {.id = "basic-launcher", .name = "Basic Launcher", .icon = "app_basic",
          .category = "development", .open = surface_basic_launcher_open},
 #if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD)

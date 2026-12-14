@@ -13,6 +13,7 @@
 #include "touch_preferences.h"
 #include "ui_vfs.h"
 #include "widgets.h"
+#include "widgets_more.h"
 #include <kernel/vfs/tiku_vfs.h>
 #include <assert.h>
 #include <stdio.h>
@@ -59,8 +60,18 @@ typedef struct {
     int slide_index;
     int slide_count;
     char slide_path[128];
-    surface_weather_status_t weather;
-    surface_stocks_status_t  stocks;
+    surface_weather_status_t    weather;
+    surface_stocks_status_t     stocks;
+    surface_pomodoro_status_t   pomo;
+    surface_worldclock_status_t wclk;
+    surface_timer_status_t      timer;
+    surface_stopwatch_status_t  sw;
+    surface_todo_status_t       todo;
+    surface_counter_status_t    cnt;
+    surface_sketch_status_t     sketch;
+    surface_media_status_t      media;
+    surface_smarthome_status_t  home;
+    surface_telemetry_status_t  tele;
     int wakes;
 } mock_desktop_t;
 
@@ -137,6 +148,16 @@ const tiku_trk_builtin_t *tiku_trk_builtins(int *count)
         {.id = "slideshow", .name = "Slideshow", .category = "widgets"},
         {.id = "weather", .name = "Weather", .category = "widgets"},
         {.id = "stocks", .name = "Stocks", .category = "widgets"},
+        {.id = "pomodoro", .name = "Pomodoro", .category = "widgets"},
+        {.id = "worldclock", .name = "World Clock", .category = "widgets"},
+        {.id = "timer", .name = "Timers", .category = "widgets"},
+        {.id = "stopwatch", .name = "Stopwatch", .category = "widgets"},
+        {.id = "todo", .name = "Checklist", .category = "widgets"},
+        {.id = "counter", .name = "Tally", .category = "widgets"},
+        {.id = "sketch", .name = "Sketchpad", .category = "widgets"},
+        {.id = "media", .name = "Now Playing", .category = "widgets"},
+        {.id = "smarthome", .name = "Smart Home", .category = "widgets"},
+        {.id = "telemetry", .name = "Telemetry", .category = "widgets"},
         {.id = "terminal", .name = "Terminal", .category = "utilities"}
     };
 
@@ -609,6 +630,103 @@ int surface_stocks_widget_apply_quote(const char *cmd)
 }
 void surface_stocks_widget_close(void) { mock.stocks.open = 0; }
 
+/* Lightweight mocks for the 10 additional desktop widgets. */
+void surface_pomodoro_widget_status(surface_pomodoro_status_t *o) { if (o) *o = mock.pomo; }
+void surface_pomodoro_widget_set_mode(int m) { mock.pomo.mode = m; }
+void surface_pomodoro_widget_action(int a) { mock.pomo.state = (a == 1) ? 1 : (a == 2 ? 0 : 2); }
+void surface_pomodoro_widget_set_remaining(int s) { mock.pomo.remaining_sec = s; }
+void surface_pomodoro_widget_set_completed(int c) { mock.pomo.completed = c; }
+void surface_pomodoro_widget_close(void) { mock.pomo.open = 0; }
+
+void surface_worldclock_widget_status(surface_worldclock_status_t *o) { if (o) *o = mock.wclk; }
+int surface_worldclock_validate_cities(const char *r, size_t l) { return r && l > 0u && memchr(r, ':', l) != NULL; }
+void surface_worldclock_widget_set_24h(int u) { mock.wclk.use_24h = u != 0; }
+int surface_worldclock_widget_set_cities(const char *s)
+{
+    snprintf(mock.wclk.cities, sizeof mock.wclk.cities, "%s", s);
+    snprintf(mock.wclk.summary, sizeof mock.wclk.summary, "%s", s);
+    return 1;
+}
+void surface_worldclock_widget_close(void) { mock.wclk.open = 0; }
+
+void surface_timer_widget_status(surface_timer_status_t *o) { if (o) *o = mock.timer; }
+int surface_timer_validate_set(const char *r, size_t l) { return r && l >= 3u && r[0] >= '1' && r[0] <= '3' && r[1] == ':'; }
+int surface_timer_validate_action(const char *r, size_t l) { return r && l >= 7u && memchr(r, ':', l) != NULL; }
+int surface_timer_widget_apply_set(const char *s) { snprintf(mock.timer.slots, sizeof mock.timer.slots, "%s", s); return 1; }
+int surface_timer_widget_apply_action(const char *c) { if (strncmp(c, "start:", 6u) == 0) mock.timer.running_count = 1; return 1; }
+void surface_timer_widget_close(void) { mock.timer.open = 0; }
+
+void surface_stopwatch_widget_status(surface_stopwatch_status_t *o) { if (o) *o = mock.sw; }
+void surface_stopwatch_widget_action(int a)
+{
+    if (a == 1) mock.sw.state = 1;
+    else if (a == 0) mock.sw.state = 2;
+    else if (a == 2) { mock.sw.state = 0; mock.sw.lap_count = 0; mock.sw.elapsed_ms = 0u; }
+    else if (a == 4) { mock.sw.lap_count++; snprintf(mock.sw.laps, sizeof mock.sw.laps, "1:00:01.00"); }
+}
+void surface_stopwatch_widget_close(void) { mock.sw.open = 0; }
+
+void surface_todo_widget_status(surface_todo_status_t *o) { if (o) *o = mock.todo; }
+int surface_todo_widget_set_items(const char *s) { snprintf(mock.todo.items, sizeof mock.todo.items, "%s", s); mock.todo.count = 2; return 1; }
+int surface_todo_widget_add(const char *t) { (void)t; mock.todo.count++; return 1; }
+int surface_todo_widget_toggle(int i) { (void)i; mock.todo.done_count++; return 1; }
+void surface_todo_widget_clear_done(void) { mock.todo.count -= mock.todo.done_count; mock.todo.done_count = 0; }
+void surface_todo_widget_close(void) { mock.todo.open = 0; }
+
+void surface_counter_widget_status(surface_counter_status_t *o) { if (o) *o = mock.cnt; }
+int surface_counter_validate_slots(const char *r, size_t l) { return r && l > 0u && memchr(r, ':', l) != NULL; }
+void surface_counter_widget_set_active(int a) { mock.cnt.active = a; }
+void surface_counter_widget_set_value(int v) { mock.cnt.value = v; }
+void surface_counter_widget_set_goal(int g) { mock.cnt.goal = g; }
+int surface_counter_widget_set_slots(const char *s) { snprintf(mock.cnt.slots, sizeof mock.cnt.slots, "%s", s); return 1; }
+void surface_counter_widget_close(void) { mock.cnt.open = 0; }
+
+void surface_sketch_widget_status(surface_sketch_status_t *o) { if (o) *o = mock.sketch; }
+void surface_sketch_widget_set_color(int c) { mock.sketch.color = c; }
+void surface_sketch_widget_set_brush(int b) { mock.sketch.brush = b; }
+void surface_sketch_widget_clear(void) { mock.sketch.strokes = 0u; }
+void surface_sketch_widget_close(void) { mock.sketch.open = 0; }
+
+void surface_media_widget_status(surface_media_status_t *o) { if (o) *o = mock.media; }
+int surface_media_validate_progress(const char *r, size_t l, int *p, int *d)
+{
+    if (!r || !memchr(r, '/', l)) return 0;
+    if (p) *p = 30;
+    if (d) *d = 180;
+    return 1;
+}
+void surface_media_widget_set_title(const char *t) { snprintf(mock.media.title, sizeof mock.media.title, "%s", t); }
+void surface_media_widget_set_artist(const char *a) { snprintf(mock.media.artist, sizeof mock.media.artist, "%s", a); }
+void surface_media_widget_set_state(int s) { mock.media.state = s == 3 ? 2 : s; }
+void surface_media_widget_set_progress(int p, int d) { mock.media.pos_sec = p; mock.media.dur_sec = d; }
+void surface_media_widget_set_volume(int v) { mock.media.volume = v; }
+void surface_media_widget_command(const char *c) { snprintf(mock.media.command, sizeof mock.media.command, "%s", c); }
+void surface_media_widget_close(void) { mock.media.open = 0; }
+
+void surface_smarthome_widget_status(surface_smarthome_status_t *o) { if (o) *o = mock.home; }
+int surface_smarthome_validate_climate(const char *r, size_t l, int *t, int *h, int *c)
+{
+    if (!r || !memchr(r, ':', l)) return 0;
+    if (t) *t = 22;
+    if (h) *h = 50;
+    if (c) *c = 450;
+    return 1;
+}
+int surface_smarthome_validate_devices(const char *r, size_t l) { return r && l > 0u && memchr(r, ':', l) != NULL; }
+void surface_smarthome_widget_set_room(const char *r) { snprintf(mock.home.room, sizeof mock.home.room, "%s", r); }
+void surface_smarthome_widget_set_climate(int t, int h, int c) { mock.home.temp_c = t; mock.home.humidity = h; mock.home.co2_ppm = c; }
+int surface_smarthome_widget_set_devices(const char *s) { snprintf(mock.home.devices, sizeof mock.home.devices, "%s", s); return 1; }
+int surface_smarthome_widget_toggle(const char *t) { if (strcmp(t, "all_off") == 0) mock.home.active_count = 0; else mock.home.active_count = 1; return 1; }
+void surface_smarthome_widget_close(void) { mock.home.open = 0; }
+
+void surface_telemetry_widget_status(surface_telemetry_status_t *o) { if (o) *o = mock.tele; }
+void surface_telemetry_widget_set_channel(int c) { mock.tele.channel = c != 0; }
+void surface_telemetry_widget_set_label(const char *l) { snprintf(mock.tele.label, sizeof mock.tele.label, "%s", l); }
+void surface_telemetry_widget_set_unit(const char *u) { snprintf(mock.tele.unit, sizeof mock.tele.unit, "%s", u); }
+void surface_telemetry_widget_push(int s) { mock.tele.latest = s; mock.tele.count++; }
+void surface_telemetry_widget_clear(void) { mock.tele.count = 0; }
+void surface_telemetry_widget_close(void) { mock.tele.open = 0; }
+
 /** @brief Collect listed node names into a newline-separated buffer. */
 static void collect_list(const tiku_vfs_node_t *node, void *ctx)
 {
@@ -624,7 +742,7 @@ int main(void)
     static const tiku_vfs_node_t root = {.name = "", .type = TIKU_VFS_DIR};
     char buf[512];
     char list[512];
-    char manifest[8192];
+    char manifest[16384];
 
     memset(&mock, 0, sizeof mock);
     mock.deskbar_clock = 1;
@@ -706,6 +824,16 @@ int main(void)
     assert(strstr(manifest, "/surface/widgets/stocks/watchlist") != NULL);
     assert(strstr(manifest, "/surface/widgets/stocks/quote") != NULL);
     assert(strstr(manifest, "/surface/widgets/stocks/summary") != NULL);
+    assert(strstr(manifest, "/surface/widgets/pomodoro/mode") != NULL);
+    assert(strstr(manifest, "/surface/widgets/worldclock/cities") != NULL);
+    assert(strstr(manifest, "/surface/widgets/timer/set") != NULL);
+    assert(strstr(manifest, "/surface/widgets/stopwatch/laps") != NULL);
+    assert(strstr(manifest, "/surface/widgets/todo/items") != NULL);
+    assert(strstr(manifest, "/surface/widgets/counter/value") != NULL);
+    assert(strstr(manifest, "/surface/widgets/sketch/color") != NULL);
+    assert(strstr(manifest, "/surface/widgets/media/volume") != NULL);
+    assert(strstr(manifest, "/surface/widgets/smarthome/climate") != NULL);
+    assert(strstr(manifest, "/surface/widgets/telemetry/push") != NULL);
 
     /* Capability and owner gating. */
     tiku_vfs_caller_cap_set(TIKU_VFS_CAP_NONE);
@@ -945,6 +1073,60 @@ int main(void)
                strcmp(buf, "STI:3845.5:+15.5:+0.40\n") == 0);
         assert(tiku_vfs_read("/surface/widgets/stocks/watchlist", buf, sizeof buf) > 0 &&
                strcmp(buf, "META:610.50:+8.10:+1.34\n") == 0);
+    }
+
+    /* Ten additional touch widgets VFS control, validation and capabilities. */
+    {
+        tiku_vfs_caller_cap_set(TIKU_VFS_CAP_NONE);
+        assert(tiku_vfs_write("/surface/widgets/pomodoro/mode", "short", 5u) == TIKU_VFS_EPERM);
+        assert(tiku_vfs_write("/surface/widgets/media/volume", "80", 2u) == TIKU_VFS_EPERM);
+        assert(tiku_vfs_write("/surface/widgets/smarthome/toggle", "1", 1u) == TIKU_VFS_EPERM);
+        assert(tiku_vfs_write("/surface/widgets/telemetry/push", "42", 2u) == TIKU_VFS_EPERM);
+        tiku_vfs_caller_cap_set(TIKU_VFS_CAP_ALL);
+
+        assert(tiku_vfs_write("/surface/widgets/pomodoro/mode", "bad", 3u) == TIKU_VFS_EINVAL);
+        assert(tiku_vfs_write("/surface/widgets/worldclock/format", "48h", 3u) == TIKU_VFS_EINVAL);
+        assert(tiku_vfs_write("/surface/widgets/media/volume", "150", 3u) == TIKU_VFS_EINVAL);
+        assert(tiku_vfs_write("/surface/widgets/sketch/color", "purple", 6u) == TIKU_VFS_EINVAL);
+        assert(tiku_vfs_write("/surface/widgets/counter/active", "9", 1u) == TIKU_VFS_EINVAL);
+
+        assert(tiku_vfs_write("/surface/widgets/pomodoro/mode", "short", 5u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/pomodoro/state", "start", 5u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/pomodoro/completed", "3", 1u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/worldclock/cities", "SGP:+8 NYC:-5", 13u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/timer/set", "1:90:Tea", 8u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/timer/action", "start:1", 7u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/stopwatch/state", "start", 5u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/stopwatch/state", "lap", 3u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/todo/items", "[ ] A; [x] B", 12u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/todo/add", "C", 1u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/counter/active", "2", 1u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/counter/value", "7", 1u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/sketch/color", "blue", 4u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/sketch/brush", "thick", 5u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/media/title", "Radio", 5u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/media/volume", "65", 2u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/media/command", "next", 4u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/smarthome/room", "Lab", 3u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/smarthome/climate", "22:50:450", 9u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/telemetry/channel", "custom", 6u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/telemetry/push", "88", 2u) == TIKU_VFS_OK);
+        tiku_trk_builtin_turn_hook();
+
+        assert(tiku_vfs_read("/surface/widgets/pomodoro/mode", buf, sizeof buf) > 0 && strcmp(buf, "short\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/pomodoro/completed", buf, sizeof buf) > 0 && strcmp(buf, "3\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/worldclock/cities", buf, sizeof buf) > 0 && strcmp(buf, "SGP:+8 NYC:-5\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/timer/slots", buf, sizeof buf) > 0 && strcmp(buf, "1:90:Tea\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/stopwatch/laps", buf, sizeof buf) > 0 && strcmp(buf, "1:00:01.00\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/counter/value", buf, sizeof buf) > 0 && strcmp(buf, "7\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/sketch/color", buf, sizeof buf) > 0 && strcmp(buf, "blue\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/sketch/brush", buf, sizeof buf) > 0 && strcmp(buf, "thick\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/media/volume", buf, sizeof buf) > 0 && strcmp(buf, "65\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/media/command", buf, sizeof buf) > 0 && strcmp(buf, "next\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/smarthome/room", buf, sizeof buf) > 0 && strcmp(buf, "Lab\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/smarthome/climate", buf, sizeof buf) > 0 && strcmp(buf, "22:50:450\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/telemetry/channel", buf, sizeof buf) > 0 && strcmp(buf, "custom\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/telemetry/value", buf, sizeof buf) > 0 && strcmp(buf, "88\n") == 0);
     }
 
     assert(mock.wakes > 0);

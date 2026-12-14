@@ -14,6 +14,7 @@
 #endif
 #include "touch_preferences.h"
 #include "widgets.h"
+#include "widgets_more.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -23,7 +24,7 @@ extern int surface_keyboard_height(void) __attribute__((weak));
 extern void surface_builtins_tray_sync(
     const tiku_trk_builtin_shell_snapshot_t *shell) __attribute__((weak));
 
-#define UI_CMD_SLOTS    16u
+#define UI_CMD_SLOTS    24u
 #define UI_CMD_TEXT_MAX 224u
 #define UI_CMD_LBL_MAX  16u
 #define UI_PKG_MAX      16u
@@ -91,7 +92,52 @@ typedef enum {
     UI_CMD_STOCKS_EXPANDED,
     UI_CMD_STOCKS_INDICES,
     UI_CMD_STOCKS_WATCHLIST,
-    UI_CMD_STOCKS_QUOTE
+    UI_CMD_STOCKS_QUOTE,
+    UI_CMD_POMO_OPEN,
+    UI_CMD_POMO_MODE,
+    UI_CMD_POMO_ACTION,
+    UI_CMD_POMO_REM,
+    UI_CMD_POMO_DONE,
+    UI_CMD_WCLK_OPEN,
+    UI_CMD_WCLK_24H,
+    UI_CMD_WCLK_CITIES,
+    UI_CMD_TIMER_OPEN,
+    UI_CMD_TIMER_SET,
+    UI_CMD_TIMER_ACTION,
+    UI_CMD_SW_OPEN,
+    UI_CMD_SW_ACTION,
+    UI_CMD_TODO_OPEN,
+    UI_CMD_TODO_ITEMS,
+    UI_CMD_TODO_ADD,
+    UI_CMD_TODO_TOGGLE,
+    UI_CMD_TODO_CLEAR_DONE,
+    UI_CMD_CNT_OPEN,
+    UI_CMD_CNT_ACTIVE,
+    UI_CMD_CNT_VALUE,
+    UI_CMD_CNT_GOAL,
+    UI_CMD_CNT_SLOTS,
+    UI_CMD_SKETCH_OPEN,
+    UI_CMD_SKETCH_COLOR,
+    UI_CMD_SKETCH_BRUSH,
+    UI_CMD_SKETCH_CLEAR,
+    UI_CMD_MEDIA_OPEN,
+    UI_CMD_MEDIA_TITLE,
+    UI_CMD_MEDIA_ARTIST,
+    UI_CMD_MEDIA_STATE,
+    UI_CMD_MEDIA_PROGRESS,
+    UI_CMD_MEDIA_VOLUME,
+    UI_CMD_MEDIA_CMD,
+    UI_CMD_HOME_OPEN,
+    UI_CMD_HOME_ROOM,
+    UI_CMD_HOME_CLIMATE,
+    UI_CMD_HOME_DEVICES,
+    UI_CMD_HOME_TOGGLE,
+    UI_CMD_TELE_OPEN,
+    UI_CMD_TELE_CHAN,
+    UI_CMD_TELE_LABEL,
+    UI_CMD_TELE_UNIT,
+    UI_CMD_TELE_PUSH,
+    UI_CMD_TELE_CLEAR
 } ui_cmd_kind_t;
 
 /** @brief One bounded command slot in the kernel-to-desktop SPSC ring. */
@@ -134,8 +180,18 @@ typedef struct {
     int      slide_index;
     int      slide_count;
     char     slide_path[128];
-    surface_weather_status_t weather;
-    surface_stocks_status_t  stocks;
+    surface_weather_status_t    weather;
+    surface_stocks_status_t     stocks;
+    surface_pomodoro_status_t   pomo;
+    surface_worldclock_status_t wclk;
+    surface_timer_status_t      timer;
+    surface_stopwatch_status_t  sw;
+    surface_todo_status_t       todo;
+    surface_counter_status_t    cnt;
+    surface_sketch_status_t     sketch;
+    surface_media_status_t      media;
+    surface_smarthome_status_t  home;
+    surface_telemetry_status_t  tele;
     unsigned pkg_count;
     ui_pkg_entry_t pkgs[UI_PKG_MAX];
 } ui_snapshot_t;
@@ -522,6 +578,151 @@ static void exec_cmd(const ui_cmd_t *cmd)
     case UI_CMD_STOCKS_QUOTE:
         (void)surface_stocks_widget_apply_quote(cmd->text);
         break;
+    case UI_CMD_POMO_OPEN:
+        if (cmd->arg0) (void)tiku_trk_builtin_shell_launch("pomodoro");
+        else surface_pomodoro_widget_close();
+        break;
+    case UI_CMD_POMO_MODE:
+        surface_pomodoro_widget_set_mode(cmd->arg0);
+        break;
+    case UI_CMD_POMO_ACTION:
+        surface_pomodoro_widget_action(cmd->arg0);
+        break;
+    case UI_CMD_POMO_REM:
+        surface_pomodoro_widget_set_remaining(cmd->arg0);
+        break;
+    case UI_CMD_POMO_DONE:
+        surface_pomodoro_widget_set_completed(cmd->arg0);
+        break;
+    case UI_CMD_WCLK_OPEN:
+        if (cmd->arg0) (void)tiku_trk_builtin_shell_launch("worldclock");
+        else surface_worldclock_widget_close();
+        break;
+    case UI_CMD_WCLK_24H:
+        surface_worldclock_widget_set_24h(cmd->arg0);
+        break;
+    case UI_CMD_WCLK_CITIES:
+        (void)surface_worldclock_widget_set_cities(cmd->text);
+        break;
+    case UI_CMD_TIMER_OPEN:
+        if (cmd->arg0) (void)tiku_trk_builtin_shell_launch("timer");
+        else surface_timer_widget_close();
+        break;
+    case UI_CMD_TIMER_SET:
+        (void)surface_timer_widget_apply_set(cmd->text);
+        break;
+    case UI_CMD_TIMER_ACTION:
+        (void)surface_timer_widget_apply_action(cmd->text);
+        break;
+    case UI_CMD_SW_OPEN:
+        if (cmd->arg0) (void)tiku_trk_builtin_shell_launch("stopwatch");
+        else surface_stopwatch_widget_close();
+        break;
+    case UI_CMD_SW_ACTION:
+        surface_stopwatch_widget_action(cmd->arg0);
+        break;
+    case UI_CMD_TODO_OPEN:
+        if (cmd->arg0) (void)tiku_trk_builtin_shell_launch("todo");
+        else surface_todo_widget_close();
+        break;
+    case UI_CMD_TODO_ITEMS:
+        (void)surface_todo_widget_set_items(cmd->text);
+        break;
+    case UI_CMD_TODO_ADD:
+        (void)surface_todo_widget_add(cmd->text);
+        break;
+    case UI_CMD_TODO_TOGGLE:
+        (void)surface_todo_widget_toggle(cmd->arg0);
+        break;
+    case UI_CMD_TODO_CLEAR_DONE:
+        surface_todo_widget_clear_done();
+        break;
+    case UI_CMD_CNT_OPEN:
+        if (cmd->arg0) (void)tiku_trk_builtin_shell_launch("counter");
+        else surface_counter_widget_close();
+        break;
+    case UI_CMD_CNT_ACTIVE:
+        surface_counter_widget_set_active(cmd->arg0);
+        break;
+    case UI_CMD_CNT_VALUE:
+        surface_counter_widget_set_value(cmd->arg0);
+        break;
+    case UI_CMD_CNT_GOAL:
+        surface_counter_widget_set_goal(cmd->arg0);
+        break;
+    case UI_CMD_CNT_SLOTS:
+        (void)surface_counter_widget_set_slots(cmd->text);
+        break;
+    case UI_CMD_SKETCH_OPEN:
+        if (cmd->arg0) (void)tiku_trk_builtin_shell_launch("sketch");
+        else surface_sketch_widget_close();
+        break;
+    case UI_CMD_SKETCH_COLOR:
+        surface_sketch_widget_set_color(cmd->arg0);
+        break;
+    case UI_CMD_SKETCH_BRUSH:
+        surface_sketch_widget_set_brush(cmd->arg0);
+        break;
+    case UI_CMD_SKETCH_CLEAR:
+        surface_sketch_widget_clear();
+        break;
+    case UI_CMD_MEDIA_OPEN:
+        if (cmd->arg0) (void)tiku_trk_builtin_shell_launch("media");
+        else surface_media_widget_close();
+        break;
+    case UI_CMD_MEDIA_TITLE:
+        surface_media_widget_set_title(cmd->text);
+        break;
+    case UI_CMD_MEDIA_ARTIST:
+        surface_media_widget_set_artist(cmd->text);
+        break;
+    case UI_CMD_MEDIA_STATE:
+        surface_media_widget_set_state(cmd->arg0);
+        break;
+    case UI_CMD_MEDIA_PROGRESS:
+        surface_media_widget_set_progress(cmd->arg0, cmd->arg1);
+        break;
+    case UI_CMD_MEDIA_VOLUME:
+        surface_media_widget_set_volume(cmd->arg0);
+        break;
+    case UI_CMD_MEDIA_CMD:
+        surface_media_widget_command(cmd->text);
+        break;
+    case UI_CMD_HOME_OPEN:
+        if (cmd->arg0) (void)tiku_trk_builtin_shell_launch("smarthome");
+        else surface_smarthome_widget_close();
+        break;
+    case UI_CMD_HOME_ROOM:
+        surface_smarthome_widget_set_room(cmd->text);
+        break;
+    case UI_CMD_HOME_CLIMATE:
+        surface_smarthome_widget_set_climate(cmd->arg0, cmd->arg1, cmd->arg2);
+        break;
+    case UI_CMD_HOME_DEVICES:
+        (void)surface_smarthome_widget_set_devices(cmd->text);
+        break;
+    case UI_CMD_HOME_TOGGLE:
+        (void)surface_smarthome_widget_toggle(cmd->text);
+        break;
+    case UI_CMD_TELE_OPEN:
+        if (cmd->arg0) (void)tiku_trk_builtin_shell_launch("telemetry");
+        else surface_telemetry_widget_close();
+        break;
+    case UI_CMD_TELE_CHAN:
+        surface_telemetry_widget_set_channel(cmd->arg0);
+        break;
+    case UI_CMD_TELE_LABEL:
+        surface_telemetry_widget_set_label(cmd->text);
+        break;
+    case UI_CMD_TELE_UNIT:
+        surface_telemetry_widget_set_unit(cmd->text);
+        break;
+    case UI_CMD_TELE_PUSH:
+        surface_telemetry_widget_push(cmd->arg0);
+        break;
+    case UI_CMD_TELE_CLEAR:
+        surface_telemetry_widget_clear();
+        break;
     default:
         break;
     }
@@ -578,6 +779,16 @@ void surface_ui_vfs_poll(void)
                                     sizeof snap[next].slide_path);
     surface_weather_widget_status(&snap[next].weather);
     surface_stocks_widget_status(&snap[next].stocks);
+    surface_pomodoro_widget_status(&snap[next].pomo);
+    surface_worldclock_widget_status(&snap[next].wclk);
+    surface_timer_widget_status(&snap[next].timer);
+    surface_stopwatch_widget_status(&snap[next].sw);
+    surface_todo_widget_status(&snap[next].todo);
+    surface_counter_widget_status(&snap[next].cnt);
+    surface_sketch_widget_status(&snap[next].sketch);
+    surface_media_widget_status(&snap[next].media);
+    surface_smarthome_widget_status(&snap[next].home);
+    surface_telemetry_widget_status(&snap[next].tele);
 #if TIKU_SHELL_PACKAGE_HOST
     {
         static unsigned pkg_gen = ~0u;
@@ -645,6 +856,16 @@ static int cur_weather_open(const ui_snapshot_t *s) { return s->weather.open; }
 static int cur_weather_hourly_open(const ui_snapshot_t *s) { return s->weather.hourly_open; }
 static int cur_stocks_open(const ui_snapshot_t *s) { return s->stocks.open; }
 static int cur_stocks_expanded(const ui_snapshot_t *s) { return s->stocks.expanded; }
+static int cur_pomo_open(const ui_snapshot_t *s) { return s->pomo.open; }
+static int cur_wclk_open(const ui_snapshot_t *s) { return s->wclk.open; }
+static int cur_timer_open(const ui_snapshot_t *s) { return s->timer.open; }
+static int cur_sw_open(const ui_snapshot_t *s) { return s->sw.open; }
+static int cur_todo_open(const ui_snapshot_t *s) { return s->todo.open; }
+static int cur_cnt_open(const ui_snapshot_t *s) { return s->cnt.open; }
+static int cur_sketch_open(const ui_snapshot_t *s) { return s->sketch.open; }
+static int cur_media_open(const ui_snapshot_t *s) { return s->media.open; }
+static int cur_home_open(const ui_snapshot_t *s) { return s->home.open; }
+static int cur_tele_open(const ui_snapshot_t *s) { return s->tele.open; }
 
 int surface_ui_read_theme(char *buf, size_t cap)
 {
@@ -2416,6 +2637,989 @@ int surface_ui_read_stocks_summary(char *buf, size_t cap)
                  s->stocks.expanded ? 1 : 0,
                  s->stocks.index_count, s->stocks.watch_count,
                  s->stocks.summary_indices);
+    snap_release(slot);
+    return n;
+}
+
+/** @brief Read one boolean flag field from the published UI snapshot. */
+static int read_flag(char *buf, size_t cap, int (*fn)(const ui_snapshot_t *))
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s);
+    int v;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    v = fn(s) != 0;
+    snap_release(slot);
+    return snprintf(buf, cap, "%d\n", v);
+}
+
+/** @brief Validate printable single-line text and queue a text command. */
+static int push_str_cmd(ui_cmd_kind_t kind, const char *buf, size_t len,
+                        size_t max_len, int allow_empty)
+{
+    size_t n = 0u;
+    ui_cmd_t cmd;
+
+    if (!trim_text(buf, len, &n) || (!allow_empty && n == 0u) ||
+        n >= max_len || n >= sizeof cmd.text) {
+        return SURFACE_UI_EINVAL;
+    }
+    for (size_t i = 0u; i < n; i++) {
+        unsigned char c = (unsigned char)buf[i];
+        if (c < 0x20u || c == 0x7fu) return SURFACE_UI_EINVAL;
+    }
+    memset(&cmd, 0, sizeof cmd);
+    cmd.kind = kind;
+    memcpy(cmd.text, buf, n);
+    cmd.text[n] = '\0';
+    cmd.len = n;
+    return cmd_push(&cmd);
+}
+
+/** @brief Queue one integer-argument command. */
+static int push_int_cmd(ui_cmd_kind_t kind, int a0)
+{
+    ui_cmd_t cmd;
+
+    memset(&cmd, 0, sizeof cmd);
+    cmd.kind = kind;
+    cmd.arg0 = a0;
+    return cmd_push(&cmd);
+}
+
+/* 1. Pomodoro VFS handlers ------------------------------------------------- */
+
+int surface_ui_read_pomodoro_open(char *buf, size_t cap)
+{ return read_flag(buf, cap, cur_pomo_open); }
+int surface_ui_write_pomodoro_open(const char *buf, size_t len)
+{ return push_toggle_cmd(UI_CMD_POMO_OPEN, buf, len, cur_pomo_open); }
+
+int surface_ui_read_pomodoro_mode(char *buf, size_t cap)
+{
+    static const char *const names[3] = { "focus", "short", "long" };
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), m;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    m = s->pomo.mode;
+    snap_release(slot);
+    if (m < 0 || m > 2) m = 0;
+    return snprintf(buf, cap, "%s\n", names[m]);
+}
+
+int surface_ui_write_pomodoro_mode(const char *buf, size_t len)
+{
+    size_t n = 0u;
+
+    if (!trim_text(buf, len, &n)) return SURFACE_UI_EINVAL;
+    if (n == 5u && memcmp(buf, "focus", 5u) == 0) return push_int_cmd(UI_CMD_POMO_MODE, 0);
+    if (n == 5u && memcmp(buf, "short", 5u) == 0) return push_int_cmd(UI_CMD_POMO_MODE, 1);
+    if (n == 4u && memcmp(buf, "long", 4u) == 0)  return push_int_cmd(UI_CMD_POMO_MODE, 2);
+    return SURFACE_UI_EINVAL;
+}
+
+int surface_ui_read_pomodoro_state(char *buf, size_t cap)
+{
+    static const char *const names[4] = { "idle", "running", "paused", "done" };
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), st;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    st = s->pomo.state & 3;
+    snap_release(slot);
+    return snprintf(buf, cap, "%s\n", names[st]);
+}
+
+int surface_ui_write_pomodoro_state(const char *buf, size_t len)
+{
+    size_t n = 0u;
+
+    if (!trim_text(buf, len, &n)) return SURFACE_UI_EINVAL;
+    if (n == 5u && memcmp(buf, "pause", 5u) == 0)  return push_int_cmd(UI_CMD_POMO_ACTION, 0);
+    if (n == 5u && memcmp(buf, "start", 5u) == 0)  return push_int_cmd(UI_CMD_POMO_ACTION, 1);
+    if (n == 5u && memcmp(buf, "reset", 5u) == 0)  return push_int_cmd(UI_CMD_POMO_ACTION, 2);
+    if ((n == 6u && memcmp(buf, "toggle", 6u) == 0) || (n == 1u && buf[0] == 't')) {
+        return push_int_cmd(UI_CMD_POMO_ACTION, 3);
+    }
+    return SURFACE_UI_EINVAL;
+}
+
+int surface_ui_read_pomodoro_remaining(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), rem;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    rem = s->pomo.remaining_sec;
+    snap_release(slot);
+    return snprintf(buf, cap, "%d\n", rem);
+}
+
+int surface_ui_write_pomodoro_remaining(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    uint32_t v = 0u;
+
+    if (!trim_text(buf, len, &n) || !parse_u32(buf, n, 7200u, &v) || v < 1u) {
+        return SURFACE_UI_EINVAL;
+    }
+    return push_int_cmd(UI_CMD_POMO_REM, (int)v);
+}
+
+int surface_ui_read_pomodoro_completed(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), c;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    c = s->pomo.completed;
+    snap_release(slot);
+    return snprintf(buf, cap, "%d\n", c);
+}
+
+int surface_ui_write_pomodoro_completed(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    uint32_t v = 0u;
+
+    if (!trim_text(buf, len, &n) || !parse_u32(buf, n, 999u, &v)) {
+        return SURFACE_UI_EINVAL;
+    }
+    return push_int_cmd(UI_CMD_POMO_DONE, (int)v);
+}
+
+int surface_ui_read_pomodoro_summary(char *buf, size_t cap)
+{
+    static const char *const mnames[3] = { "focus", "short", "long" };
+    static const char *const snames[4] = { "idle", "running", "paused", "done" };
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap, "mode=%s state=%s remaining=%ds completed=%d\n",
+                 mnames[s->pomo.mode % 3], snames[s->pomo.state & 3],
+                 s->pomo.remaining_sec, s->pomo.completed);
+    snap_release(slot);
+    return n;
+}
+
+/* 2. World Clock VFS handlers ---------------------------------------------- */
+
+int surface_ui_read_worldclock_open(char *buf, size_t cap)
+{ return read_flag(buf, cap, cur_wclk_open); }
+int surface_ui_write_worldclock_open(const char *buf, size_t len)
+{ return push_toggle_cmd(UI_CMD_WCLK_OPEN, buf, len, cur_wclk_open); }
+
+int surface_ui_read_worldclock_format(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), f;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    f = s->wclk.use_24h;
+    snap_release(slot);
+    return snprintf(buf, cap, "%s\n", f ? "24h" : "12h");
+}
+
+int surface_ui_write_worldclock_format(const char *buf, size_t len)
+{
+    size_t n = 0u;
+
+    if (!trim_text(buf, len, &n)) return SURFACE_UI_EINVAL;
+    if (n == 3u && memcmp(buf, "24h", 3u) == 0) return push_int_cmd(UI_CMD_WCLK_24H, 1);
+    if (n == 3u && memcmp(buf, "12h", 3u) == 0) return push_int_cmd(UI_CMD_WCLK_24H, 0);
+    if (n == 1u && buf[0] == 't') {
+        const ui_snapshot_t *s;
+        int slot = snap_acquire(&s), v;
+        if (slot < 0) return SURFACE_UI_EIO;
+        v = !s->wclk.use_24h;
+        snap_release(slot);
+        return push_int_cmd(UI_CMD_WCLK_24H, v);
+    }
+    return SURFACE_UI_EINVAL;
+}
+
+int surface_ui_read_worldclock_cities(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap, "%s\n", s->wclk.cities);
+    snap_release(slot);
+    return n;
+}
+
+int surface_ui_write_worldclock_cities(const char *buf, size_t len)
+{
+    size_t n = 0u;
+
+    if (!trim_text(buf, len, &n) || !surface_worldclock_validate_cities(buf, n)) {
+        return SURFACE_UI_EINVAL;
+    }
+    return push_str_cmd(UI_CMD_WCLK_CITIES, buf, len, sizeof snap[0].wclk.cities, 0);
+}
+
+int surface_ui_read_worldclock_summary(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap, "format=%s %s\n",
+                 s->wclk.use_24h ? "24h" : "12h", s->wclk.summary);
+    snap_release(slot);
+    return n;
+}
+
+/* 3. Timers VFS handlers --------------------------------------------------- */
+
+int surface_ui_read_timer_open(char *buf, size_t cap)
+{ return read_flag(buf, cap, cur_timer_open); }
+int surface_ui_write_timer_open(const char *buf, size_t len)
+{ return push_toggle_cmd(UI_CMD_TIMER_OPEN, buf, len, cur_timer_open); }
+
+int surface_ui_read_timer_slots(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap, "%s\n", s->timer.slots);
+    snap_release(slot);
+    return n;
+}
+
+int surface_ui_write_timer_set(const char *buf, size_t len)
+{
+    size_t n = 0u;
+
+    if (!trim_text(buf, len, &n) || !surface_timer_validate_set(buf, n)) {
+        return SURFACE_UI_EINVAL;
+    }
+    return push_str_cmd(UI_CMD_TIMER_SET, buf, len, 64u, 0);
+}
+
+int surface_ui_write_timer_action(const char *buf, size_t len)
+{
+    size_t n = 0u;
+
+    if (!trim_text(buf, len, &n) || !surface_timer_validate_action(buf, n)) {
+        return SURFACE_UI_EINVAL;
+    }
+    return push_str_cmd(UI_CMD_TIMER_ACTION, buf, len, 32u, 0);
+}
+
+int surface_ui_read_timer_summary(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap, "running=%d done=%d %s\n",
+                 s->timer.running_count, s->timer.done_count, s->timer.slots);
+    snap_release(slot);
+    return n;
+}
+
+/* 4. Stopwatch VFS handlers ------------------------------------------------ */
+
+int surface_ui_read_stopwatch_open(char *buf, size_t cap)
+{ return read_flag(buf, cap, cur_sw_open); }
+int surface_ui_write_stopwatch_open(const char *buf, size_t len)
+{ return push_toggle_cmd(UI_CMD_SW_OPEN, buf, len, cur_sw_open); }
+
+int surface_ui_read_stopwatch_state(char *buf, size_t cap)
+{
+    static const char *const names[3] = { "idle", "running", "paused" };
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), st;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    st = s->sw.state;
+    snap_release(slot);
+    if (st < 0 || st > 2) st = 0;
+    return snprintf(buf, cap, "%s\n", names[st]);
+}
+
+int surface_ui_write_stopwatch_state(const char *buf, size_t len)
+{
+    size_t n = 0u;
+
+    if (!trim_text(buf, len, &n)) return SURFACE_UI_EINVAL;
+    if ((n == 4u && memcmp(buf, "stop", 4u) == 0) ||
+        (n == 5u && memcmp(buf, "pause", 5u) == 0)) return push_int_cmd(UI_CMD_SW_ACTION, 0);
+    if (n == 5u && memcmp(buf, "start", 5u) == 0)   return push_int_cmd(UI_CMD_SW_ACTION, 1);
+    if (n == 5u && memcmp(buf, "reset", 5u) == 0)   return push_int_cmd(UI_CMD_SW_ACTION, 2);
+    if ((n == 6u && memcmp(buf, "toggle", 6u) == 0) || (n == 1u && buf[0] == 't')) {
+        return push_int_cmd(UI_CMD_SW_ACTION, 3);
+    }
+    if (n == 3u && memcmp(buf, "lap", 3u) == 0)     return push_int_cmd(UI_CMD_SW_ACTION, 4);
+    return SURFACE_UI_EINVAL;
+}
+
+int surface_ui_read_stopwatch_elapsed(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s);
+    uint32_t ms;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    ms = s->sw.elapsed_ms;
+    snap_release(slot);
+    return snprintf(buf, cap, "%lu\n", (unsigned long)ms);
+}
+
+int surface_ui_read_stopwatch_laps(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap, "%s\n", s->sw.laps[0] ? s->sw.laps : "none");
+    snap_release(slot);
+    return n;
+}
+
+int surface_ui_read_stopwatch_summary(char *buf, size_t cap)
+{
+    static const char *const names[3] = { "idle", "running", "paused" };
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap, "state=%s elapsed_ms=%lu laps=%d\n",
+                 names[s->sw.state % 3], (unsigned long)s->sw.elapsed_ms,
+                 s->sw.lap_count);
+    snap_release(slot);
+    return n;
+}
+
+/* 5. Checklist VFS handlers ------------------------------------------------ */
+
+int surface_ui_read_todo_open(char *buf, size_t cap)
+{ return read_flag(buf, cap, cur_todo_open); }
+int surface_ui_write_todo_open(const char *buf, size_t len)
+{ return push_toggle_cmd(UI_CMD_TODO_OPEN, buf, len, cur_todo_open); }
+
+int surface_ui_read_todo_items(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap, "%s\n", s->todo.items);
+    snap_release(slot);
+    return n;
+}
+
+int surface_ui_write_todo_items(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    ui_cmd_t cmd;
+
+    if (!trim_text(buf, len, &n) || n >= sizeof cmd.text) {
+        return SURFACE_UI_EINVAL;
+    }
+    for (size_t i = 0u; i < n; i++) {
+        unsigned char c = (unsigned char)buf[i];
+        if ((c < 0x20u && c != '\n') || c == 0x7fu) return SURFACE_UI_EINVAL;
+    }
+    memset(&cmd, 0, sizeof cmd);
+    cmd.kind = UI_CMD_TODO_ITEMS;
+    memcpy(cmd.text, buf, n);
+    cmd.text[n] = '\0';
+    cmd.len = n;
+    return cmd_push(&cmd);
+}
+
+int surface_ui_write_todo_add(const char *buf, size_t len)
+{ return push_str_cmd(UI_CMD_TODO_ADD, buf, len, 28u, 0); }
+
+int surface_ui_write_todo_toggle(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    uint32_t idx = 0u;
+
+    if (!trim_text(buf, len, &n) || !parse_u32(buf, n, 7u, &idx) || idx < 1u) {
+        return SURFACE_UI_EINVAL;
+    }
+    return push_int_cmd(UI_CMD_TODO_TOGGLE, (int)idx);
+}
+
+int surface_ui_write_todo_clear_done(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    int v = 0;
+
+    if (!trim_text(buf, len, &n) || !parse_bool(buf, n, &v) || !v) {
+        return SURFACE_UI_EINVAL;
+    }
+    return push_int_cmd(UI_CMD_TODO_CLEAR_DONE, 1);
+}
+
+int surface_ui_read_todo_summary(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap, "done=%d/%d %s\n",
+                 s->todo.done_count, s->todo.count, s->todo.items);
+    snap_release(slot);
+    return n;
+}
+
+/* 6. Tally Counter VFS handlers -------------------------------------------- */
+
+int surface_ui_read_counter_open(char *buf, size_t cap)
+{ return read_flag(buf, cap, cur_cnt_open); }
+int surface_ui_write_counter_open(const char *buf, size_t len)
+{ return push_toggle_cmd(UI_CMD_CNT_OPEN, buf, len, cur_cnt_open); }
+
+int surface_ui_read_counter_active(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), a;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    a = s->cnt.active;
+    snap_release(slot);
+    return snprintf(buf, cap, "%d\n", a);
+}
+
+int surface_ui_write_counter_active(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    uint32_t v = 0u;
+
+    if (!trim_text(buf, len, &n) || !parse_u32(buf, n, 4u, &v) || v < 1u) {
+        return SURFACE_UI_EINVAL;
+    }
+    return push_int_cmd(UI_CMD_CNT_ACTIVE, (int)v);
+}
+
+int surface_ui_read_counter_value(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), v;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    v = s->cnt.value;
+    snap_release(slot);
+    return snprintf(buf, cap, "%d\n", v);
+}
+
+int surface_ui_write_counter_value(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    int v = 0;
+
+    if (!trim_text(buf, len, &n) || !parse_i32(buf, n, -9999, 99999, &v)) {
+        return SURFACE_UI_EINVAL;
+    }
+    return push_int_cmd(UI_CMD_CNT_VALUE, v);
+}
+
+int surface_ui_read_counter_goal(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), g;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    g = s->cnt.goal;
+    snap_release(slot);
+    return snprintf(buf, cap, "%d\n", g);
+}
+
+int surface_ui_write_counter_goal(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    uint32_t v = 0u;
+
+    if (!trim_text(buf, len, &n) || !parse_u32(buf, n, 99999u, &v)) {
+        return SURFACE_UI_EINVAL;
+    }
+    return push_int_cmd(UI_CMD_CNT_GOAL, (int)v);
+}
+
+int surface_ui_read_counter_slots(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap, "%s\n", s->cnt.slots);
+    snap_release(slot);
+    return n;
+}
+
+int surface_ui_write_counter_slots(const char *buf, size_t len)
+{
+    size_t n = 0u;
+
+    if (!trim_text(buf, len, &n) || !surface_counter_validate_slots(buf, n)) {
+        return SURFACE_UI_EINVAL;
+    }
+    return push_str_cmd(UI_CMD_CNT_SLOTS, buf, len, sizeof snap[0].cnt.slots, 0);
+}
+
+int surface_ui_read_counter_summary(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap, "active=%s(%d/%d) step=%d %s\n",
+                 s->cnt.name, s->cnt.value, s->cnt.goal,
+                 s->cnt.step, s->cnt.slots);
+    snap_release(slot);
+    return n;
+}
+
+/* 7. Sketchpad VFS handlers ------------------------------------------------ */
+
+static const char *const sketch_color_names[6] = {
+    "ink", "blue", "red", "green", "amber", "eraser"
+};
+
+int surface_ui_read_sketch_open(char *buf, size_t cap)
+{ return read_flag(buf, cap, cur_sketch_open); }
+int surface_ui_write_sketch_open(const char *buf, size_t len)
+{ return push_toggle_cmd(UI_CMD_SKETCH_OPEN, buf, len, cur_sketch_open); }
+
+int surface_ui_read_sketch_color(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), c;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    c = s->sketch.color;
+    snap_release(slot);
+    if (c < 0 || c > 5) c = 0;
+    return snprintf(buf, cap, "%s\n", sketch_color_names[c]);
+}
+
+int surface_ui_write_sketch_color(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    uint32_t v = 0u;
+
+    if (!trim_text(buf, len, &n) || n == 0u) return SURFACE_UI_EINVAL;
+    if (parse_u32(buf, n, 5u, &v)) return push_int_cmd(UI_CMD_SKETCH_COLOR, (int)v);
+    for (int i = 0; i < 6; i++) {
+        if (strlen(sketch_color_names[i]) == n &&
+            memcmp(buf, sketch_color_names[i], n) == 0) {
+            return push_int_cmd(UI_CMD_SKETCH_COLOR, i);
+        }
+    }
+    return SURFACE_UI_EINVAL;
+}
+
+int surface_ui_read_sketch_brush(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), b;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    b = s->sketch.brush;
+    snap_release(slot);
+    return snprintf(buf, cap, "%s\n", b >= 2 ? "thick" : "thin");
+}
+
+int surface_ui_write_sketch_brush(const char *buf, size_t len)
+{
+    size_t n = 0u;
+
+    if (!trim_text(buf, len, &n)) return SURFACE_UI_EINVAL;
+    if ((n == 4u && memcmp(buf, "thin", 4u) == 0) || (n == 1u && buf[0] == '1')) {
+        return push_int_cmd(UI_CMD_SKETCH_BRUSH, 1);
+    }
+    if ((n == 5u && memcmp(buf, "thick", 5u) == 0) || (n == 1u && buf[0] == '2')) {
+        return push_int_cmd(UI_CMD_SKETCH_BRUSH, 2);
+    }
+    if (n == 1u && buf[0] == 't') {
+        const ui_snapshot_t *s;
+        int slot = snap_acquire(&s), b;
+        if (slot < 0) return SURFACE_UI_EIO;
+        b = s->sketch.brush >= 2 ? 1 : 2;
+        snap_release(slot);
+        return push_int_cmd(UI_CMD_SKETCH_BRUSH, b);
+    }
+    return SURFACE_UI_EINVAL;
+}
+
+int surface_ui_read_sketch_strokes(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s);
+    uint32_t st;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    st = s->sketch.strokes;
+    snap_release(slot);
+    return snprintf(buf, cap, "%lu\n", (unsigned long)st);
+}
+
+int surface_ui_write_sketch_clear(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    int v = 0;
+
+    if (!trim_text(buf, len, &n) || !parse_bool(buf, n, &v) || !v) {
+        return SURFACE_UI_EINVAL;
+    }
+    return push_int_cmd(UI_CMD_SKETCH_CLEAR, 1);
+}
+
+/* 8. Now Playing / Media VFS handlers -------------------------------------- */
+
+int surface_ui_read_media_open(char *buf, size_t cap)
+{ return read_flag(buf, cap, cur_media_open); }
+int surface_ui_write_media_open(const char *buf, size_t len)
+{ return push_toggle_cmd(UI_CMD_MEDIA_OPEN, buf, len, cur_media_open); }
+
+int surface_ui_read_media_title(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap, "%s\n", s->media.title);
+    snap_release(slot);
+    return n;
+}
+
+int surface_ui_write_media_title(const char *buf, size_t len)
+{ return push_str_cmd(UI_CMD_MEDIA_TITLE, buf, len, sizeof snap[0].media.title, 0); }
+
+int surface_ui_read_media_artist(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap, "%s\n", s->media.artist);
+    snap_release(slot);
+    return n;
+}
+
+int surface_ui_write_media_artist(const char *buf, size_t len)
+{ return push_str_cmd(UI_CMD_MEDIA_ARTIST, buf, len, sizeof snap[0].media.artist, 0); }
+
+int surface_ui_read_media_state(char *buf, size_t cap)
+{
+    static const char *const names[3] = { "stopped", "playing", "paused" };
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), st;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    st = s->media.state;
+    snap_release(slot);
+    if (st < 0 || st > 2) st = 0;
+    return snprintf(buf, cap, "%s\n", names[st]);
+}
+
+int surface_ui_write_media_state(const char *buf, size_t len)
+{
+    size_t n = 0u;
+
+    if (!trim_text(buf, len, &n)) return SURFACE_UI_EINVAL;
+    if (n == 7u && memcmp(buf, "stopped", 7u) == 0) return push_int_cmd(UI_CMD_MEDIA_STATE, 0);
+    if (n == 7u && memcmp(buf, "playing", 7u) == 0) return push_int_cmd(UI_CMD_MEDIA_STATE, 1);
+    if (n == 6u && memcmp(buf, "paused", 6u) == 0)  return push_int_cmd(UI_CMD_MEDIA_STATE, 2);
+    if (n == 1u && buf[0] == 't')                   return push_int_cmd(UI_CMD_MEDIA_STATE, 3);
+    return SURFACE_UI_EINVAL;
+}
+
+int surface_ui_read_media_progress(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap, "%d/%d\n", s->media.pos_sec, s->media.dur_sec);
+    snap_release(slot);
+    return n;
+}
+
+int surface_ui_write_media_progress(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    int pos = 0, dur = 0;
+    ui_cmd_t cmd;
+
+    if (!trim_text(buf, len, &n) ||
+        !surface_media_validate_progress(buf, n, &pos, &dur)) {
+        return SURFACE_UI_EINVAL;
+    }
+    memset(&cmd, 0, sizeof cmd);
+    cmd.kind = UI_CMD_MEDIA_PROGRESS;
+    cmd.arg0 = pos;
+    cmd.arg1 = dur;
+    return cmd_push(&cmd);
+}
+
+int surface_ui_read_media_volume(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), v;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    v = s->media.volume;
+    snap_release(slot);
+    return snprintf(buf, cap, "%d\n", v);
+}
+
+int surface_ui_write_media_volume(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    uint32_t v = 0u;
+
+    if (!trim_text(buf, len, &n) || !parse_u32(buf, n, 100u, &v)) {
+        return SURFACE_UI_EINVAL;
+    }
+    return push_int_cmd(UI_CMD_MEDIA_VOLUME, (int)v);
+}
+
+int surface_ui_read_media_command(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap, "%s\n", s->media.command);
+    snap_release(slot);
+    return n;
+}
+
+int surface_ui_write_media_command(const char *buf, size_t len)
+{
+    size_t n = 0u;
+
+    if (!trim_text(buf, len, &n)) return SURFACE_UI_EINVAL;
+    if ((n == 4u && memcmp(buf, "play", 4u) == 0) ||
+        (n == 5u && memcmp(buf, "pause", 5u) == 0) ||
+        (n == 4u && memcmp(buf, "next", 4u) == 0) ||
+        (n == 4u && memcmp(buf, "prev", 4u) == 0) ||
+        (n == 5u && memcmp(buf, "clear", 5u) == 0)) {
+        return push_str_cmd(UI_CMD_MEDIA_CMD, buf, len, sizeof snap[0].media.command, 0);
+    }
+    return SURFACE_UI_EINVAL;
+}
+
+int surface_ui_read_media_summary(char *buf, size_t cap)
+{
+    static const char *const names[3] = { "stopped", "playing", "paused" };
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap, "state=%s title=%s artist=%s pos=%d/%d vol=%d%% cmd=%s\n",
+                 names[s->media.state % 3], s->media.title, s->media.artist,
+                 s->media.pos_sec, s->media.dur_sec, s->media.volume,
+                 s->media.command);
+    snap_release(slot);
+    return n;
+}
+
+/* 9. Smart Home VFS handlers ----------------------------------------------- */
+
+int surface_ui_read_smarthome_open(char *buf, size_t cap)
+{ return read_flag(buf, cap, cur_home_open); }
+int surface_ui_write_smarthome_open(const char *buf, size_t len)
+{ return push_toggle_cmd(UI_CMD_HOME_OPEN, buf, len, cur_home_open); }
+
+int surface_ui_read_smarthome_room(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap, "%s\n", s->home.room);
+    snap_release(slot);
+    return n;
+}
+
+int surface_ui_write_smarthome_room(const char *buf, size_t len)
+{ return push_str_cmd(UI_CMD_HOME_ROOM, buf, len, sizeof snap[0].home.room, 0); }
+
+int surface_ui_read_smarthome_climate(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap, "%d:%d:%d\n",
+                 s->home.temp_c, s->home.humidity, s->home.co2_ppm);
+    snap_release(slot);
+    return n;
+}
+
+int surface_ui_write_smarthome_climate(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    int t = 0, h = 0, c = 0;
+    ui_cmd_t cmd;
+
+    if (!trim_text(buf, len, &n) ||
+        !surface_smarthome_validate_climate(buf, n, &t, &h, &c)) {
+        return SURFACE_UI_EINVAL;
+    }
+    memset(&cmd, 0, sizeof cmd);
+    cmd.kind = UI_CMD_HOME_CLIMATE;
+    cmd.arg0 = t;
+    cmd.arg1 = h;
+    cmd.arg2 = c;
+    return cmd_push(&cmd);
+}
+
+int surface_ui_read_smarthome_devices(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap, "%s\n", s->home.devices);
+    snap_release(slot);
+    return n;
+}
+
+int surface_ui_write_smarthome_devices(const char *buf, size_t len)
+{
+    size_t n = 0u;
+
+    if (!trim_text(buf, len, &n) ||
+        !surface_smarthome_validate_devices(buf, n)) {
+        return SURFACE_UI_EINVAL;
+    }
+    return push_str_cmd(UI_CMD_HOME_DEVICES, buf, len, sizeof snap[0].home.devices, 0);
+}
+
+int surface_ui_write_smarthome_toggle(const char *buf, size_t len)
+{ return push_str_cmd(UI_CMD_HOME_TOGGLE, buf, len, 24u, 0); }
+
+int surface_ui_read_smarthome_summary(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap, "room=%s temp=%dC hum=%d%% co2=%dppm active=%d %s\n",
+                 s->home.room, s->home.temp_c, s->home.humidity,
+                 s->home.co2_ppm, s->home.active_count, s->home.devices);
+    snap_release(slot);
+    return n;
+}
+
+/* 10. Telemetry Sparkline VFS handlers ------------------------------------- */
+
+int surface_ui_read_telemetry_open(char *buf, size_t cap)
+{ return read_flag(buf, cap, cur_tele_open); }
+int surface_ui_write_telemetry_open(const char *buf, size_t len)
+{ return push_toggle_cmd(UI_CMD_TELE_OPEN, buf, len, cur_tele_open); }
+
+int surface_ui_read_telemetry_channel(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), ch;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    ch = s->tele.channel;
+    snap_release(slot);
+    return snprintf(buf, cap, "%s\n", ch ? "custom" : "heap");
+}
+
+int surface_ui_write_telemetry_channel(const char *buf, size_t len)
+{
+    size_t n = 0u;
+
+    if (!trim_text(buf, len, &n)) return SURFACE_UI_EINVAL;
+    if (n == 4u && memcmp(buf, "heap", 4u) == 0)   return push_int_cmd(UI_CMD_TELE_CHAN, 0);
+    if (n == 6u && memcmp(buf, "custom", 6u) == 0) return push_int_cmd(UI_CMD_TELE_CHAN, 1);
+    if (n == 1u && buf[0] == 't') {
+        const ui_snapshot_t *s;
+        int slot = snap_acquire(&s), ch;
+        if (slot < 0) return SURFACE_UI_EIO;
+        ch = !s->tele.channel;
+        snap_release(slot);
+        return push_int_cmd(UI_CMD_TELE_CHAN, ch);
+    }
+    return SURFACE_UI_EINVAL;
+}
+
+int surface_ui_read_telemetry_label(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap, "%s\n", s->tele.label);
+    snap_release(slot);
+    return n;
+}
+
+int surface_ui_write_telemetry_label(const char *buf, size_t len)
+{ return push_str_cmd(UI_CMD_TELE_LABEL, buf, len, sizeof snap[0].tele.label, 0); }
+
+int surface_ui_read_telemetry_unit(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap, "%s\n", s->tele.unit);
+    snap_release(slot);
+    return n;
+}
+
+int surface_ui_write_telemetry_unit(const char *buf, size_t len)
+{ return push_str_cmd(UI_CMD_TELE_UNIT, buf, len, sizeof snap[0].tele.unit, 1); }
+
+int surface_ui_read_telemetry_value(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), v;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    v = s->tele.latest;
+    snap_release(slot);
+    return snprintf(buf, cap, "%d\n", v);
+}
+
+int surface_ui_write_telemetry_push(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    int v = 0;
+
+    if (!trim_text(buf, len, &n) || !parse_i32(buf, n, -1000000, 1000000, &v)) {
+        return SURFACE_UI_EINVAL;
+    }
+    return push_int_cmd(UI_CMD_TELE_PUSH, v);
+}
+
+int surface_ui_write_telemetry_clear(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    int v = 0;
+
+    if (!trim_text(buf, len, &n) || !parse_bool(buf, n, &v) || !v) {
+        return SURFACE_UI_EINVAL;
+    }
+    return push_int_cmd(UI_CMD_TELE_CLEAR, 1);
+}
+
+int surface_ui_read_telemetry_summary(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap, "channel=%s label=%s latest=%d%s min=%d max=%d count=%d\n",
+                 s->tele.channel ? "custom" : "heap", s->tele.label,
+                 s->tele.latest, s->tele.unit, s->tele.min_val,
+                 s->tele.max_val, s->tele.count);
     snap_release(slot);
     return n;
 }

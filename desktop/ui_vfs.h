@@ -285,4 +285,204 @@ int surface_ui_write_stocks_quote(const char *buf, size_t len);
 /** @brief Read single-line Stock Market summary across indices and state. */
 int surface_ui_read_stocks_summary(char *buf, size_t cap);
 
+/** @brief Read whether Pomodoro widget is open ("0" or "1"). */
+int surface_ui_read_pomodoro_open(char *buf, size_t cap);
+/** @brief Open ("1"), close ("0") or toggle ("t") Pomodoro widget. */
+int surface_ui_write_pomodoro_open(const char *buf, size_t len);
+/** @brief Read Pomodoro mode ("focus", "short" or "long"). */
+int surface_ui_read_pomodoro_mode(char *buf, size_t cap);
+/** @brief Set Pomodoro mode ("focus", "short" or "long"). */
+int surface_ui_write_pomodoro_mode(const char *buf, size_t len);
+/** @brief Read Pomodoro state ("idle", "running", "paused" or "done"). */
+int surface_ui_read_pomodoro_state(char *buf, size_t cap);
+/** @brief Control Pomodoro ("start", "pause", "reset" or "toggle"/"t"). */
+int surface_ui_write_pomodoro_state(const char *buf, size_t len);
+/** @brief Read remaining Pomodoro countdown seconds. */
+int surface_ui_read_pomodoro_remaining(char *buf, size_t cap);
+/** @brief Override remaining Pomodoro countdown seconds (1..7200). */
+int surface_ui_write_pomodoro_remaining(const char *buf, size_t len);
+/** @brief Read completed Pomodoro session count. */
+int surface_ui_read_pomodoro_completed(char *buf, size_t cap);
+/** @brief Set completed Pomodoro session count (0..999). */
+int surface_ui_write_pomodoro_completed(const char *buf, size_t len);
+/** @brief Read single-line Pomodoro summary. */
+int surface_ui_read_pomodoro_summary(char *buf, size_t cap);
+
+/** @brief Read whether World Clock widget is open ("0" or "1"). */
+int surface_ui_read_worldclock_open(char *buf, size_t cap);
+/** @brief Open ("1"), close ("0") or toggle ("t") World Clock widget. */
+int surface_ui_write_worldclock_open(const char *buf, size_t len);
+/** @brief Read World Clock hour format ("24h" or "12h"). */
+int surface_ui_read_worldclock_format(char *buf, size_t cap);
+/** @brief Set World Clock format ("24h", "12h" or "t"). */
+int surface_ui_write_worldclock_format(const char *buf, size_t len);
+/** @brief Read World Clock cities ("Label:+H:MM ..."). */
+int surface_ui_read_worldclock_cities(char *buf, size_t cap);
+/** @brief Replace World Clock cities (1..4 "Label:+H[:MM]" tokens). */
+int surface_ui_write_worldclock_cities(const char *buf, size_t len);
+/** @brief Read live World Clock summary. */
+int surface_ui_read_worldclock_summary(char *buf, size_t cap);
+
+/** @brief Read whether Timers widget is open ("0" or "1"). */
+int surface_ui_read_timer_open(char *buf, size_t cap);
+/** @brief Open ("1"), close ("0") or toggle ("t") Timers widget. */
+int surface_ui_write_timer_open(const char *buf, size_t len);
+/** @brief Read all three countdown timer slots. */
+int surface_ui_read_timer_slots(char *buf, size_t cap);
+/** @brief Configure one timer slot ("<1..3>:<sec>[:<label>]"). */
+int surface_ui_write_timer_set(const char *buf, size_t len);
+/** @brief Act on one timer slot ("start:1", "pause:2", "reset:3", "toggle:1"). */
+int surface_ui_write_timer_action(const char *buf, size_t len);
+/** @brief Read single-line Timers summary. */
+int surface_ui_read_timer_summary(char *buf, size_t cap);
+
+/** @brief Read whether Stopwatch widget is open ("0" or "1"). */
+int surface_ui_read_stopwatch_open(char *buf, size_t cap);
+/** @brief Open ("1"), close ("0") or toggle ("t") Stopwatch widget. */
+int surface_ui_write_stopwatch_open(const char *buf, size_t len);
+/** @brief Read Stopwatch state ("idle", "running" or "paused"). */
+int surface_ui_read_stopwatch_state(char *buf, size_t cap);
+/** @brief Control Stopwatch ("start", "stop", "lap", "reset" or "toggle"/"t"). */
+int surface_ui_write_stopwatch_state(const char *buf, size_t len);
+/** @brief Read Stopwatch elapsed milliseconds. */
+int surface_ui_read_stopwatch_elapsed(char *buf, size_t cap);
+/** @brief Read recorded Stopwatch lap split times. */
+int surface_ui_read_stopwatch_laps(char *buf, size_t cap);
+/** @brief Read single-line Stopwatch summary. */
+int surface_ui_read_stopwatch_summary(char *buf, size_t cap);
+
+/** @brief Read whether Checklist widget is open ("0" or "1"). */
+int surface_ui_read_todo_open(char *buf, size_t cap);
+/** @brief Open ("1"), close ("0") or toggle ("t") Checklist widget. */
+int surface_ui_write_todo_open(const char *buf, size_t len);
+/** @brief Read Checklist items ("[x] ...; [ ] ..."). */
+int surface_ui_read_todo_items(char *buf, size_t cap);
+/** @brief Replace Checklist items from semicolon or newline-separated text. */
+int surface_ui_write_todo_items(const char *buf, size_t len);
+/** @brief Append one new unchecked Checklist item. */
+int surface_ui_write_todo_add(const char *buf, size_t len);
+/** @brief Toggle Checklist item by 1-based index (1..7). */
+int surface_ui_write_todo_toggle(const char *buf, size_t len);
+/** @brief Remove checked items from the Checklist. */
+int surface_ui_write_todo_clear_done(const char *buf, size_t len);
+/** @brief Read single-line Checklist summary. */
+int surface_ui_read_todo_summary(char *buf, size_t cap);
+
+/** @brief Read whether Tally Counter widget is open ("0" or "1"). */
+int surface_ui_read_counter_open(char *buf, size_t cap);
+/** @brief Open ("1"), close ("0") or toggle ("t") Tally Counter widget. */
+int surface_ui_write_counter_open(const char *buf, size_t len);
+/** @brief Read active Tally slot index (1..4). */
+int surface_ui_read_counter_active(char *buf, size_t cap);
+/** @brief Select active Tally slot (1..4). */
+int surface_ui_write_counter_active(const char *buf, size_t len);
+/** @brief Read active Tally slot value. */
+int surface_ui_read_counter_value(char *buf, size_t cap);
+/** @brief Set active Tally slot value (-9999..99999). */
+int surface_ui_write_counter_value(const char *buf, size_t len);
+/** @brief Read active Tally slot goal. */
+int surface_ui_read_counter_goal(char *buf, size_t cap);
+/** @brief Set active Tally slot goal (0..99999). */
+int surface_ui_write_counter_goal(const char *buf, size_t len);
+/** @brief Read all four Tally slots ("Name:Val:Goal ..."). */
+int surface_ui_read_counter_slots(char *buf, size_t cap);
+/** @brief Replace Tally slots ("Name:Val:Goal ..."). */
+int surface_ui_write_counter_slots(const char *buf, size_t len);
+/** @brief Read single-line Tally summary. */
+int surface_ui_read_counter_summary(char *buf, size_t cap);
+
+/** @brief Read whether Sketchpad widget is open ("0" or "1"). */
+int surface_ui_read_sketch_open(char *buf, size_t cap);
+/** @brief Open ("1"), close ("0") or toggle ("t") Sketchpad widget. */
+int surface_ui_write_sketch_open(const char *buf, size_t len);
+/** @brief Read Sketchpad active pen color name. */
+int surface_ui_read_sketch_color(char *buf, size_t cap);
+/** @brief Set Sketchpad pen color ("ink", "blue", "red", "green", "amber", "eraser" or 0..5). */
+int surface_ui_write_sketch_color(const char *buf, size_t len);
+/** @brief Read Sketchpad brush size ("thin" or "thick"). */
+int surface_ui_read_sketch_brush(char *buf, size_t cap);
+/** @brief Set Sketchpad brush size ("thin"/"1", "thick"/"2" or "t"). */
+int surface_ui_write_sketch_brush(const char *buf, size_t len);
+/** @brief Read Sketchpad stroke count. */
+int surface_ui_read_sketch_strokes(char *buf, size_t cap);
+/** @brief Clear the Sketchpad canvas. */
+int surface_ui_write_sketch_clear(const char *buf, size_t len);
+
+/** @brief Read whether Now Playing widget is open ("0" or "1"). */
+int surface_ui_read_media_open(char *buf, size_t cap);
+/** @brief Open ("1"), close ("0") or toggle ("t") Now Playing widget. */
+int surface_ui_write_media_open(const char *buf, size_t len);
+/** @brief Read Now Playing track title. */
+int surface_ui_read_media_title(char *buf, size_t cap);
+/** @brief Set Now Playing track title. */
+int surface_ui_write_media_title(const char *buf, size_t len);
+/** @brief Read Now Playing artist subtitle. */
+int surface_ui_read_media_artist(char *buf, size_t cap);
+/** @brief Set Now Playing artist subtitle. */
+int surface_ui_write_media_artist(const char *buf, size_t len);
+/** @brief Read Now Playing playback state ("stopped", "playing" or "paused"). */
+int surface_ui_read_media_state(char *buf, size_t cap);
+/** @brief Set Now Playing playback state ("stopped", "playing", "paused" or "t"). */
+int surface_ui_write_media_state(const char *buf, size_t len);
+/** @brief Read Now Playing progress ("pos/dur" in seconds). */
+int surface_ui_read_media_progress(char *buf, size_t cap);
+/** @brief Set Now Playing progress ("pos/dur" in seconds). */
+int surface_ui_write_media_progress(const char *buf, size_t len);
+/** @brief Read Now Playing volume (0..100). */
+int surface_ui_read_media_volume(char *buf, size_t cap);
+/** @brief Set Now Playing volume (0..100). */
+int surface_ui_write_media_volume(const char *buf, size_t len);
+/** @brief Read last Now Playing transport command triggered on touch or VFS. */
+int surface_ui_read_media_command(char *buf, size_t cap);
+/** @brief Send or clear a Now Playing command ("play", "pause", "next", "prev", "clear"). */
+int surface_ui_write_media_command(const char *buf, size_t len);
+/** @brief Read single-line Now Playing summary. */
+int surface_ui_read_media_summary(char *buf, size_t cap);
+
+/** @brief Read whether Smart Home widget is open ("0" or "1"). */
+int surface_ui_read_smarthome_open(char *buf, size_t cap);
+/** @brief Open ("1"), close ("0") or toggle ("t") Smart Home widget. */
+int surface_ui_write_smarthome_open(const char *buf, size_t len);
+/** @brief Read Smart Home room header name. */
+int surface_ui_read_smarthome_room(char *buf, size_t cap);
+/** @brief Set Smart Home room header name. */
+int surface_ui_write_smarthome_room(const char *buf, size_t len);
+/** @brief Read Smart Home climate ("tempC:hum%:co2ppm"). */
+int surface_ui_read_smarthome_climate(char *buf, size_t cap);
+/** @brief Set Smart Home climate ("tempC:hum%[:co2ppm]"). */
+int surface_ui_write_smarthome_climate(const char *buf, size_t len);
+/** @brief Read Smart Home device tiles ("Name:0|1:pct ..."). */
+int surface_ui_read_smarthome_devices(char *buf, size_t cap);
+/** @brief Replace Smart Home device tiles (1..4 "Name:0|1:pct" tokens). */
+int surface_ui_write_smarthome_devices(const char *buf, size_t len);
+/** @brief Toggle a Smart Home device ("1".."4", name, "all_on", "all_off"). */
+int surface_ui_write_smarthome_toggle(const char *buf, size_t len);
+/** @brief Read single-line Smart Home summary. */
+int surface_ui_read_smarthome_summary(char *buf, size_t cap);
+
+/** @brief Read whether Telemetry widget is open ("0" or "1"). */
+int surface_ui_read_telemetry_open(char *buf, size_t cap);
+/** @brief Open ("1"), close ("0") or toggle ("t") Telemetry widget. */
+int surface_ui_write_telemetry_open(const char *buf, size_t len);
+/** @brief Read active Telemetry channel ("heap" or "custom"). */
+int surface_ui_read_telemetry_channel(char *buf, size_t cap);
+/** @brief Select Telemetry channel ("heap", "custom" or "t"). */
+int surface_ui_write_telemetry_channel(const char *buf, size_t len);
+/** @brief Read active Telemetry label. */
+int surface_ui_read_telemetry_label(char *buf, size_t cap);
+/** @brief Set custom Telemetry channel label. */
+int surface_ui_write_telemetry_label(const char *buf, size_t len);
+/** @brief Read active Telemetry unit. */
+int surface_ui_read_telemetry_unit(char *buf, size_t cap);
+/** @brief Set custom Telemetry channel unit. */
+int surface_ui_write_telemetry_unit(const char *buf, size_t len);
+/** @brief Read latest sample on the active Telemetry channel. */
+int surface_ui_read_telemetry_value(char *buf, size_t cap);
+/** @brief Push a numeric sample into the custom Telemetry sparkline ring. */
+int surface_ui_write_telemetry_push(const char *buf, size_t len);
+/** @brief Clear all samples on the custom Telemetry channel. */
+int surface_ui_write_telemetry_clear(const char *buf, size_t len);
+/** @brief Read single-line Telemetry summary. */
+int surface_ui_read_telemetry_summary(char *buf, size_t cap);
+
 #endif /* SURFACE_UI_VFS_H_ */

@@ -417,6 +417,101 @@ static int stocks_watch_read(char *b, size_t c) { return ui_read(surface_ui_read
 static int stocks_watch_write(const char *b, size_t l) { return ui_write(surface_ui_write_stocks_watchlist, b, l); }
 static int stocks_quote_write(const char *b, size_t l) { return ui_write(surface_ui_write_stocks_quote, b, l); }
 static int stocks_sum_read(char *b, size_t c) { return ui_read(surface_ui_read_stocks_summary, b, c); }
+static int pomo_open_read(char *b, size_t c) { return ui_read(surface_ui_read_pomodoro_open, b, c); }
+static int pomo_open_write(const char *b, size_t l) { return ui_write(surface_ui_write_pomodoro_open, b, l); }
+static int pomo_mode_read(char *b, size_t c) { return ui_read(surface_ui_read_pomodoro_mode, b, c); }
+static int pomo_mode_write(const char *b, size_t l) { return ui_write(surface_ui_write_pomodoro_mode, b, l); }
+static int pomo_state_read(char *b, size_t c) { return ui_read(surface_ui_read_pomodoro_state, b, c); }
+static int pomo_state_write(const char *b, size_t l) { return ui_write(surface_ui_write_pomodoro_state, b, l); }
+static int pomo_rem_read(char *b, size_t c) { return ui_read(surface_ui_read_pomodoro_remaining, b, c); }
+static int pomo_rem_write(const char *b, size_t l) { return ui_write(surface_ui_write_pomodoro_remaining, b, l); }
+static int pomo_done_read(char *b, size_t c) { return ui_read(surface_ui_read_pomodoro_completed, b, c); }
+static int pomo_done_write(const char *b, size_t l) { return ui_write(surface_ui_write_pomodoro_completed, b, l); }
+static int pomo_sum_read(char *b, size_t c) { return ui_read(surface_ui_read_pomodoro_summary, b, c); }
+static int wclk_open_read(char *b, size_t c) { return ui_read(surface_ui_read_worldclock_open, b, c); }
+static int wclk_open_write(const char *b, size_t l) { return ui_write(surface_ui_write_worldclock_open, b, l); }
+static int wclk_fmt_read(char *b, size_t c) { return ui_read(surface_ui_read_worldclock_format, b, c); }
+static int wclk_fmt_write(const char *b, size_t l) { return ui_write(surface_ui_write_worldclock_format, b, l); }
+static int wclk_cities_read(char *b, size_t c) { return ui_read(surface_ui_read_worldclock_cities, b, c); }
+static int wclk_cities_write(const char *b, size_t l) { return ui_write(surface_ui_write_worldclock_cities, b, l); }
+static int wclk_sum_read(char *b, size_t c) { return ui_read(surface_ui_read_worldclock_summary, b, c); }
+static int tmr_open_read(char *b, size_t c) { return ui_read(surface_ui_read_timer_open, b, c); }
+static int tmr_open_write(const char *b, size_t l) { return ui_write(surface_ui_write_timer_open, b, l); }
+static int tmr_slots_read(char *b, size_t c) { return ui_read(surface_ui_read_timer_slots, b, c); }
+static int tmr_set_write(const char *b, size_t l) { return ui_write(surface_ui_write_timer_set, b, l); }
+static int tmr_act_write(const char *b, size_t l) { return ui_write(surface_ui_write_timer_action, b, l); }
+static int tmr_sum_read(char *b, size_t c) { return ui_read(surface_ui_read_timer_summary, b, c); }
+static int sw_open_read(char *b, size_t c) { return ui_read(surface_ui_read_stopwatch_open, b, c); }
+static int sw_open_write(const char *b, size_t l) { return ui_write(surface_ui_write_stopwatch_open, b, l); }
+static int sw_state_read(char *b, size_t c) { return ui_read(surface_ui_read_stopwatch_state, b, c); }
+static int sw_state_write(const char *b, size_t l) { return ui_write(surface_ui_write_stopwatch_state, b, l); }
+static int sw_elap_read(char *b, size_t c) { return ui_read(surface_ui_read_stopwatch_elapsed, b, c); }
+static int sw_laps_read(char *b, size_t c) { return ui_read(surface_ui_read_stopwatch_laps, b, c); }
+static int sw_sum_read(char *b, size_t c) { return ui_read(surface_ui_read_stopwatch_summary, b, c); }
+static int todo_open_read(char *b, size_t c) { return ui_read(surface_ui_read_todo_open, b, c); }
+static int todo_open_write(const char *b, size_t l) { return ui_write(surface_ui_write_todo_open, b, l); }
+static int todo_items_read(char *b, size_t c) { return ui_read(surface_ui_read_todo_items, b, c); }
+static int todo_items_write(const char *b, size_t l) { return ui_write(surface_ui_write_todo_items, b, l); }
+static int todo_add_write(const char *b, size_t l) { return ui_write(surface_ui_write_todo_add, b, l); }
+static int todo_tog_write(const char *b, size_t l) { return ui_write(surface_ui_write_todo_toggle, b, l); }
+static int todo_clr_write(const char *b, size_t l) { return ui_write(surface_ui_write_todo_clear_done, b, l); }
+static int todo_sum_read(char *b, size_t c) { return ui_read(surface_ui_read_todo_summary, b, c); }
+static int cnt_open_read(char *b, size_t c) { return ui_read(surface_ui_read_counter_open, b, c); }
+static int cnt_open_write(const char *b, size_t l) { return ui_write(surface_ui_write_counter_open, b, l); }
+static int cnt_act_read(char *b, size_t c) { return ui_read(surface_ui_read_counter_active, b, c); }
+static int cnt_act_write(const char *b, size_t l) { return ui_write(surface_ui_write_counter_active, b, l); }
+static int cnt_val_read(char *b, size_t c) { return ui_read(surface_ui_read_counter_value, b, c); }
+static int cnt_val_write(const char *b, size_t l) { return ui_write(surface_ui_write_counter_value, b, l); }
+static int cnt_goal_read(char *b, size_t c) { return ui_read(surface_ui_read_counter_goal, b, c); }
+static int cnt_goal_write(const char *b, size_t l) { return ui_write(surface_ui_write_counter_goal, b, l); }
+static int cnt_slots_read(char *b, size_t c) { return ui_read(surface_ui_read_counter_slots, b, c); }
+static int cnt_slots_write(const char *b, size_t l) { return ui_write(surface_ui_write_counter_slots, b, l); }
+static int cnt_sum_read(char *b, size_t c) { return ui_read(surface_ui_read_counter_summary, b, c); }
+static int sk_open_read(char *b, size_t c) { return ui_read(surface_ui_read_sketch_open, b, c); }
+static int sk_open_write(const char *b, size_t l) { return ui_write(surface_ui_write_sketch_open, b, l); }
+static int sk_col_read(char *b, size_t c) { return ui_read(surface_ui_read_sketch_color, b, c); }
+static int sk_col_write(const char *b, size_t l) { return ui_write(surface_ui_write_sketch_color, b, l); }
+static int sk_br_read(char *b, size_t c) { return ui_read(surface_ui_read_sketch_brush, b, c); }
+static int sk_br_write(const char *b, size_t l) { return ui_write(surface_ui_write_sketch_brush, b, l); }
+static int sk_str_read(char *b, size_t c) { return ui_read(surface_ui_read_sketch_strokes, b, c); }
+static int sk_clr_write(const char *b, size_t l) { return ui_write(surface_ui_write_sketch_clear, b, l); }
+static int med_open_read(char *b, size_t c) { return ui_read(surface_ui_read_media_open, b, c); }
+static int med_open_write(const char *b, size_t l) { return ui_write(surface_ui_write_media_open, b, l); }
+static int med_title_read(char *b, size_t c) { return ui_read(surface_ui_read_media_title, b, c); }
+static int med_title_write(const char *b, size_t l) { return ui_write(surface_ui_write_media_title, b, l); }
+static int med_art_read(char *b, size_t c) { return ui_read(surface_ui_read_media_artist, b, c); }
+static int med_art_write(const char *b, size_t l) { return ui_write(surface_ui_write_media_artist, b, l); }
+static int med_st_read(char *b, size_t c) { return ui_read(surface_ui_read_media_state, b, c); }
+static int med_st_write(const char *b, size_t l) { return ui_write(surface_ui_write_media_state, b, l); }
+static int med_prog_read(char *b, size_t c) { return ui_read(surface_ui_read_media_progress, b, c); }
+static int med_prog_write(const char *b, size_t l) { return ui_write(surface_ui_write_media_progress, b, l); }
+static int med_vol_read(char *b, size_t c) { return ui_read(surface_ui_read_media_volume, b, c); }
+static int med_vol_write(const char *b, size_t l) { return ui_write(surface_ui_write_media_volume, b, l); }
+static int med_cmd_read(char *b, size_t c) { return ui_read(surface_ui_read_media_command, b, c); }
+static int med_cmd_write(const char *b, size_t l) { return ui_write(surface_ui_write_media_command, b, l); }
+static int med_sum_read(char *b, size_t c) { return ui_read(surface_ui_read_media_summary, b, c); }
+static int home_open_read(char *b, size_t c) { return ui_read(surface_ui_read_smarthome_open, b, c); }
+static int home_open_write(const char *b, size_t l) { return ui_write(surface_ui_write_smarthome_open, b, l); }
+static int home_room_read(char *b, size_t c) { return ui_read(surface_ui_read_smarthome_room, b, c); }
+static int home_room_write(const char *b, size_t l) { return ui_write(surface_ui_write_smarthome_room, b, l); }
+static int home_clim_read(char *b, size_t c) { return ui_read(surface_ui_read_smarthome_climate, b, c); }
+static int home_clim_write(const char *b, size_t l) { return ui_write(surface_ui_write_smarthome_climate, b, l); }
+static int home_dev_read(char *b, size_t c) { return ui_read(surface_ui_read_smarthome_devices, b, c); }
+static int home_dev_write(const char *b, size_t l) { return ui_write(surface_ui_write_smarthome_devices, b, l); }
+static int home_tog_write(const char *b, size_t l) { return ui_write(surface_ui_write_smarthome_toggle, b, l); }
+static int home_sum_read(char *b, size_t c) { return ui_read(surface_ui_read_smarthome_summary, b, c); }
+static int tele_open_read(char *b, size_t c) { return ui_read(surface_ui_read_telemetry_open, b, c); }
+static int tele_open_write(const char *b, size_t l) { return ui_write(surface_ui_write_telemetry_open, b, l); }
+static int tele_ch_read(char *b, size_t c) { return ui_read(surface_ui_read_telemetry_channel, b, c); }
+static int tele_ch_write(const char *b, size_t l) { return ui_write(surface_ui_write_telemetry_channel, b, l); }
+static int tele_lbl_read(char *b, size_t c) { return ui_read(surface_ui_read_telemetry_label, b, c); }
+static int tele_lbl_write(const char *b, size_t l) { return ui_write(surface_ui_write_telemetry_label, b, l); }
+static int tele_unit_read(char *b, size_t c) { return ui_read(surface_ui_read_telemetry_unit, b, c); }
+static int tele_unit_write(const char *b, size_t l) { return ui_write(surface_ui_write_telemetry_unit, b, l); }
+static int tele_val_read(char *b, size_t c) { return ui_read(surface_ui_read_telemetry_value, b, c); }
+static int tele_push_write(const char *b, size_t l) { return ui_write(surface_ui_write_telemetry_push, b, l); }
+static int tele_clr_write(const char *b, size_t l) { return ui_write(surface_ui_write_telemetry_clear, b, l); }
+static int tele_sum_read(char *b, size_t c) { return ui_read(surface_ui_read_telemetry_summary, b, c); }
 
 static void win_dyn_list_dir(const char *prefix, tiku_vfs_dyn_list_cb cb, void *ctx)
 {
@@ -582,6 +677,154 @@ static const tiku_vfs_node_t stocks_children[] = {
      .desc = &desc_str}
 };
 
+static const tiku_vfs_node_t pomodoro_children[] = {
+    {.name = "open", .type = TIKU_VFS_FILE, .read = pomo_open_read,
+     .write = pomo_open_write, .desc = &desc_bool, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "mode", .type = TIKU_VFS_FILE, .read = pomo_mode_read,
+     .write = pomo_mode_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "state", .type = TIKU_VFS_FILE, .read = pomo_state_read,
+     .write = pomo_state_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "remaining", .type = TIKU_VFS_FILE, .read = pomo_rem_read,
+     .write = pomo_rem_write, .desc = &desc_id, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "completed", .type = TIKU_VFS_FILE, .read = pomo_done_read,
+     .write = pomo_done_write, .desc = &desc_id, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "summary", .type = TIKU_VFS_FILE, .read = pomo_sum_read,
+     .desc = &desc_str}
+};
+
+static const tiku_vfs_node_t worldclock_children[] = {
+    {.name = "open", .type = TIKU_VFS_FILE, .read = wclk_open_read,
+     .write = wclk_open_write, .desc = &desc_bool, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "format", .type = TIKU_VFS_FILE, .read = wclk_fmt_read,
+     .write = wclk_fmt_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "cities", .type = TIKU_VFS_FILE, .read = wclk_cities_read,
+     .write = wclk_cities_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "summary", .type = TIKU_VFS_FILE, .read = wclk_sum_read,
+     .desc = &desc_str}
+};
+
+static const tiku_vfs_node_t timer_children[] = {
+    {.name = "open", .type = TIKU_VFS_FILE, .read = tmr_open_read,
+     .write = tmr_open_write, .desc = &desc_bool, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "slots", .type = TIKU_VFS_FILE, .read = tmr_slots_read,
+     .desc = &desc_str},
+    {.name = "set", .type = TIKU_VFS_FILE, .write = tmr_set_write,
+     .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "action", .type = TIKU_VFS_FILE, .write = tmr_act_write,
+     .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "summary", .type = TIKU_VFS_FILE, .read = tmr_sum_read,
+     .desc = &desc_str}
+};
+
+static const tiku_vfs_node_t stopwatch_children[] = {
+    {.name = "open", .type = TIKU_VFS_FILE, .read = sw_open_read,
+     .write = sw_open_write, .desc = &desc_bool, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "state", .type = TIKU_VFS_FILE, .read = sw_state_read,
+     .write = sw_state_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "elapsed_ms", .type = TIKU_VFS_FILE, .read = sw_elap_read,
+     .desc = &desc_id},
+    {.name = "laps", .type = TIKU_VFS_FILE, .read = sw_laps_read,
+     .desc = &desc_str},
+    {.name = "summary", .type = TIKU_VFS_FILE, .read = sw_sum_read,
+     .desc = &desc_str}
+};
+
+static const tiku_vfs_node_t todo_children[] = {
+    {.name = "open", .type = TIKU_VFS_FILE, .read = todo_open_read,
+     .write = todo_open_write, .desc = &desc_bool, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "items", .type = TIKU_VFS_FILE, .read = todo_items_read,
+     .write = todo_items_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "add", .type = TIKU_VFS_FILE, .write = todo_add_write,
+     .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "toggle", .type = TIKU_VFS_FILE, .write = todo_tog_write,
+     .desc = &desc_id, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "clear_done", .type = TIKU_VFS_FILE, .write = todo_clr_write,
+     .desc = &desc_bool, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "summary", .type = TIKU_VFS_FILE, .read = todo_sum_read,
+     .desc = &desc_str}
+};
+
+static const tiku_vfs_node_t counter_children[] = {
+    {.name = "open", .type = TIKU_VFS_FILE, .read = cnt_open_read,
+     .write = cnt_open_write, .desc = &desc_bool, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "active", .type = TIKU_VFS_FILE, .read = cnt_act_read,
+     .write = cnt_act_write, .desc = &desc_id, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "value", .type = TIKU_VFS_FILE, .read = cnt_val_read,
+     .write = cnt_val_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "goal", .type = TIKU_VFS_FILE, .read = cnt_goal_read,
+     .write = cnt_goal_write, .desc = &desc_id, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "slots", .type = TIKU_VFS_FILE, .read = cnt_slots_read,
+     .write = cnt_slots_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "summary", .type = TIKU_VFS_FILE, .read = cnt_sum_read,
+     .desc = &desc_str}
+};
+
+static const tiku_vfs_node_t sketch_children[] = {
+    {.name = "open", .type = TIKU_VFS_FILE, .read = sk_open_read,
+     .write = sk_open_write, .desc = &desc_bool, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "color", .type = TIKU_VFS_FILE, .read = sk_col_read,
+     .write = sk_col_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "brush", .type = TIKU_VFS_FILE, .read = sk_br_read,
+     .write = sk_br_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "strokes", .type = TIKU_VFS_FILE, .read = sk_str_read,
+     .desc = &desc_id},
+    {.name = "clear", .type = TIKU_VFS_FILE, .write = sk_clr_write,
+     .desc = &desc_bool, .req_cap = TIKU_VFS_CAP_SYS}
+};
+
+static const tiku_vfs_node_t media_children[] = {
+    {.name = "open", .type = TIKU_VFS_FILE, .read = med_open_read,
+     .write = med_open_write, .desc = &desc_bool, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "title", .type = TIKU_VFS_FILE, .read = med_title_read,
+     .write = med_title_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "artist", .type = TIKU_VFS_FILE, .read = med_art_read,
+     .write = med_art_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "state", .type = TIKU_VFS_FILE, .read = med_st_read,
+     .write = med_st_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "progress", .type = TIKU_VFS_FILE, .read = med_prog_read,
+     .write = med_prog_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "volume", .type = TIKU_VFS_FILE, .read = med_vol_read,
+     .write = med_vol_write, .desc = &desc_pct, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "command", .type = TIKU_VFS_FILE, .read = med_cmd_read,
+     .write = med_cmd_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "summary", .type = TIKU_VFS_FILE, .read = med_sum_read,
+     .desc = &desc_str}
+};
+
+static const tiku_vfs_node_t smarthome_children[] = {
+    {.name = "open", .type = TIKU_VFS_FILE, .read = home_open_read,
+     .write = home_open_write, .desc = &desc_bool, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "room", .type = TIKU_VFS_FILE, .read = home_room_read,
+     .write = home_room_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "climate", .type = TIKU_VFS_FILE, .read = home_clim_read,
+     .write = home_clim_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "devices", .type = TIKU_VFS_FILE, .read = home_dev_read,
+     .write = home_dev_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "toggle", .type = TIKU_VFS_FILE, .write = home_tog_write,
+     .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "summary", .type = TIKU_VFS_FILE, .read = home_sum_read,
+     .desc = &desc_str}
+};
+
+static const tiku_vfs_node_t telemetry_children[] = {
+    {.name = "open", .type = TIKU_VFS_FILE, .read = tele_open_read,
+     .write = tele_open_write, .desc = &desc_bool, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "channel", .type = TIKU_VFS_FILE, .read = tele_ch_read,
+     .write = tele_ch_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "label", .type = TIKU_VFS_FILE, .read = tele_lbl_read,
+     .write = tele_lbl_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "unit", .type = TIKU_VFS_FILE, .read = tele_unit_read,
+     .write = tele_unit_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "value", .type = TIKU_VFS_FILE, .read = tele_val_read,
+     .desc = &desc_str},
+    {.name = "push", .type = TIKU_VFS_FILE, .write = tele_push_write,
+     .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "clear", .type = TIKU_VFS_FILE, .write = tele_clr_write,
+     .desc = &desc_bool, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "summary", .type = TIKU_VFS_FILE, .read = tele_sum_read,
+     .desc = &desc_str}
+};
+
 static const tiku_vfs_node_t widgets_children[] = {
     {.name = "clock", .type = TIKU_VFS_DIR,
      .children = clock_children,
@@ -600,7 +843,37 @@ static const tiku_vfs_node_t widgets_children[] = {
      .child_count = sizeof weather_children / sizeof weather_children[0]},
     {.name = "stocks", .type = TIKU_VFS_DIR,
      .children = stocks_children,
-     .child_count = sizeof stocks_children / sizeof stocks_children[0]}
+     .child_count = sizeof stocks_children / sizeof stocks_children[0]},
+    {.name = "pomodoro", .type = TIKU_VFS_DIR,
+     .children = pomodoro_children,
+     .child_count = sizeof pomodoro_children / sizeof pomodoro_children[0]},
+    {.name = "worldclock", .type = TIKU_VFS_DIR,
+     .children = worldclock_children,
+     .child_count = sizeof worldclock_children / sizeof worldclock_children[0]},
+    {.name = "timer", .type = TIKU_VFS_DIR,
+     .children = timer_children,
+     .child_count = sizeof timer_children / sizeof timer_children[0]},
+    {.name = "stopwatch", .type = TIKU_VFS_DIR,
+     .children = stopwatch_children,
+     .child_count = sizeof stopwatch_children / sizeof stopwatch_children[0]},
+    {.name = "todo", .type = TIKU_VFS_DIR,
+     .children = todo_children,
+     .child_count = sizeof todo_children / sizeof todo_children[0]},
+    {.name = "counter", .type = TIKU_VFS_DIR,
+     .children = counter_children,
+     .child_count = sizeof counter_children / sizeof counter_children[0]},
+    {.name = "sketch", .type = TIKU_VFS_DIR,
+     .children = sketch_children,
+     .child_count = sizeof sketch_children / sizeof sketch_children[0]},
+    {.name = "media", .type = TIKU_VFS_DIR,
+     .children = media_children,
+     .child_count = sizeof media_children / sizeof media_children[0]},
+    {.name = "smarthome", .type = TIKU_VFS_DIR,
+     .children = smarthome_children,
+     .child_count = sizeof smarthome_children / sizeof smarthome_children[0]},
+    {.name = "telemetry", .type = TIKU_VFS_DIR,
+     .children = telemetry_children,
+     .child_count = sizeof telemetry_children / sizeof telemetry_children[0]}
 };
 #endif
 
