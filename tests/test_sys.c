@@ -19,6 +19,8 @@ static struct { const char *path, *text; } nodes[] = {
     { "/sys/mem/sram_map", "bank\t393216\nstatic\t196224\ntier\t180608\t0\t1\nguard\t0\n"
                            "unassigned\t0\nstack\t16384\t11812\n" },
     { "/sys/mem/nvm_map", "kind\tFlash\ntotal\t16777216\ntier\t32768\t0\nstore\t1736704\t49152\n" },
+    { "", "2\n" },
+    { "", "2\n" },
 };
 static int open_fd = -1;
 static size_t read_at;
@@ -75,6 +77,20 @@ int main(void)
 
     surface_about_system_release(small, sizeof small);
     assert(!strcmp(small, "TikuOS 0.42") && open_fd == -1);
+    nodes[5].path = "/sys/cpu/cores";
+    nodes[6].path = "/sys/cpu/online";
+    nodes[5].text = "2\n";
+    nodes[6].text = "2\n";
+    surface_about_system_release(small, sizeof small);
+    assert(!strcmp(small, "TikuOS 0.42 (2/2 cores active)") && open_fd == -1);
+    nodes[6].text = "1\n";
+    surface_about_system_release(small, sizeof small);
+    assert(!strcmp(small, "TikuOS 0.42 (1/2 cores active)") && open_fd == -1);
+    nodes[5].text = "1\n";
+    surface_about_system_release(small, sizeof small);
+    assert(!strcmp(small, "TikuOS 0.42") && open_fd == -1);
+    nodes[5].path = "";
+    nodes[6].path = "";
     nodes[0].path = "";
     surface_about_system_release(small, sizeof small);
     assert(!small[0]);

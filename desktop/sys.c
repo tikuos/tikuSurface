@@ -35,12 +35,23 @@ static int node_line(const char *path, char *out, size_t max)
 /** @brief The running kernel release shown in the desktop About window. */
 void surface_about_system_release(char *out, size_t size)
 {
-    char version[48];
+    char version[48], text[16];
+    unsigned long cores = 1, online = 1;
 
     if (!out || !size) return;
     out[0] = '\0';
-    if (node_line("/sys/version", version, sizeof version) > 0)
+    if (node_line("/sys/version", version, sizeof version) <= 0) return;
+    if (node_line("/sys/cpu/cores", text, sizeof text) > 0) cores = strtoul(text, NULL, 10);
+    if (cores > 1UL) {
+        if (node_line("/sys/cpu/online", text, sizeof text) > 0) {
+            online = strtoul(text, NULL, 10);
+        }
+        if (online < 1UL) online = 1UL;
+        if (online > cores) online = cores;
+        snprintf(out, size, "TikuOS %s (%lu/%lu cores active)", version, online, cores);
+    } else {
         snprintf(out, size, "TikuOS %s", version);
+    }
 }
 
 /* The kernel's part name and its CPU rate in force, which `freq` changes

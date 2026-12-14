@@ -67,7 +67,11 @@ static int clock_state = SURFACE_CLOCK_SET;
 /* TikuOS's compat/posix: the store's files in fake_store.h; any other path
  * is not the library's.  Each call is counted. */
 static int library_calls, entropy_open, store_held;
+static const char *sys_cpu_online_text, *sys_cpu_cores_text;
+static int cpu_online_open, cpu_cores_open;
 #define ENTROPY_FD 110
+#define CPU_ONLINE_FD 111
+#define CPU_CORES_FD 112
 static int entropy_name(const char *path)
 {
     return strcmp(path, "/dev/random") == 0 || strcmp(path, "/dev/urandom") == 0;
@@ -81,6 +85,16 @@ int tiku_posix_open(const char *path, int flags)
         entropy_open = 1;
         return ENTROPY_FD;
     }
+    if (sys_cpu_online_text && strcmp(path, "/sys/cpu/online") == 0) {
+        assert(!cpu_online_open);
+        cpu_online_open = 1;
+        return CPU_ONLINE_FD;
+    }
+    if (sys_cpu_cores_text && strcmp(path, "/sys/cpu/cores") == 0) {
+        assert(!cpu_cores_open);
+        cpu_cores_open = 1;
+        return CPU_CORES_FD;
+    }
     if (!store_held && fake_path(path)) return fake_open(path, flags);
     errno = ENOENT;
     return -1;
@@ -91,6 +105,18 @@ ssize_t tiku_posix_read(int fd, void *buf, size_t n)
     if (entropy_open && fd == ENTROPY_FD) {
         if (n) memset(buf, 0xa5, n);
         return (ssize_t)n;
+    }
+    if (cpu_online_open && fd == CPU_ONLINE_FD) {
+        size_t len = strlen(sys_cpu_online_text);
+        if (len > n) len = n;
+        memcpy(buf, sys_cpu_online_text, len);
+        return (ssize_t)len;
+    }
+    if (cpu_cores_open && fd == CPU_CORES_FD) {
+        size_t len = strlen(sys_cpu_cores_text);
+        if (len > n) len = n;
+        memcpy(buf, sys_cpu_cores_text, len);
+        return (ssize_t)len;
     }
     if (fake_fd(fd)) return fake_read(fd, buf, n);
     errno = EBADF;
@@ -108,6 +134,8 @@ int tiku_posix_close(int fd)
 {
     library_calls++;
     if (entropy_open && fd == ENTROPY_FD) { entropy_open = 0; return 0; }
+    if (cpu_online_open && fd == CPU_ONLINE_FD) { cpu_online_open = 0; return 0; }
+    if (cpu_cores_open && fd == CPU_CORES_FD) { cpu_cores_open = 0; return 0; }
     if (fake_fd(fd)) return fake_close(fd);
     errno = EBADF;
     return -1;
@@ -606,6 +634,22 @@ int main(int argc, char **argv)
         }
         assert(bd != NULL && closedir(bd) == 0 && !listed && library_calls == calls);
     }
+
+    /* sysconf() reports online and configured cores from /sys/cpu/ nodes. */
+    sys_cpu_online_text = NULL;
+    sys_cpu_cores_text = NULL;
+    assert(sysconf(_SC_NPROCESSORS_ONLN) == 1);
+    assert(sysconf(_SC_NPROCESSORS_CONF) == 1);
+    sys_cpu_cores_text = "2\n";
+    sys_cpu_online_text = "2\n";
+    assert(sysconf(_SC_NPROCESSORS_CONF) == 2 && !cpu_cores_open);
+    assert(sysconf(_SC_NPROCESSORS_ONLN) == 2 && !cpu_online_open);
+    sys_cpu_online_text = "1\n";
+    assert(sysconf(_SC_NPROCESSORS_ONLN) == 1 && !cpu_online_open);
+    sys_cpu_online_text = "0\n";
+    assert(sysconf(_SC_NPROCESSORS_ONLN) == 1 && !cpu_online_open);
+    sys_cpu_online_text = NULL;
+    sys_cpu_cores_text = NULL;
 
     test_settings_store();
     test_attributes();

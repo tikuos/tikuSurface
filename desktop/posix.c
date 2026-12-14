@@ -3700,12 +3700,30 @@ int nanosleep(const struct timespec *request, struct timespec *remain)
     return 0;
 }
 
+/** @brief Positive decimal integer from kernel node @p path, or 1 on absence. */
+static long read_sys_count(const char *path)
+{
+    char buf[16];
+    int fd = tiku_posix_open(path, O_RDONLY);
+    ssize_t n;
+    char *end;
+    long val;
+
+    if (fd < 0) return 1;
+    n = tiku_posix_read(fd, buf, sizeof buf - 1u);
+    (void)tiku_posix_close(fd);
+    if (n <= 0) return 1;
+    buf[n] = '\0';
+    val = strtol(buf, &end, 10);
+    return (end != buf && val > 0) ? val : 1;
+}
+
 long sysconf(int name)
 {
     switch (name) {
     case _SC_PAGESIZE: return 4096;
-    case _SC_NPROCESSORS_ONLN: return 1;
-    case _SC_NPROCESSORS_CONF: return 1;
+    case _SC_NPROCESSORS_ONLN: return read_sys_count("/sys/cpu/online");
+    case _SC_NPROCESSORS_CONF: return read_sys_count("/sys/cpu/cores");
     case _SC_CLK_TCK: return 128;
     default: errno = EINVAL; return -1;
     }
