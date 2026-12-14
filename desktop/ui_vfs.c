@@ -24,7 +24,7 @@ extern void surface_builtins_tray_sync(
     const tiku_trk_builtin_shell_snapshot_t *shell) __attribute__((weak));
 
 #define UI_CMD_SLOTS    16u
-#define UI_CMD_TEXT_MAX 160u
+#define UI_CMD_TEXT_MAX 224u
 #define UI_CMD_LBL_MAX  16u
 #define UI_PKG_MAX      16u
 #ifndef SURFACE_PPA_PAINT
@@ -82,7 +82,15 @@ typedef enum {
     UI_CMD_WEATHER_UPDATED,
     UI_CMD_WEATHER_FORECAST,
     UI_CMD_WEATHER_HOURLY_OPEN,
-    UI_CMD_WEATHER_HOURLY
+    UI_CMD_WEATHER_HOURLY,
+    UI_CMD_STOCKS_OPEN,
+    UI_CMD_STOCKS_TITLE,
+    UI_CMD_STOCKS_STATUS,
+    UI_CMD_STOCKS_MODE,
+    UI_CMD_STOCKS_EXPANDED,
+    UI_CMD_STOCKS_INDICES,
+    UI_CMD_STOCKS_WATCHLIST,
+    UI_CMD_STOCKS_QUOTE
 } ui_cmd_kind_t;
 
 /** @brief One bounded command slot in the kernel-to-desktop SPSC ring. */
@@ -126,6 +134,7 @@ typedef struct {
     int      slide_count;
     char     slide_path[128];
     surface_weather_status_t weather;
+    surface_stocks_status_t  stocks;
     unsigned pkg_count;
     ui_pkg_entry_t pkgs[UI_PKG_MAX];
 } ui_snapshot_t;
@@ -484,6 +493,31 @@ static void exec_cmd(const ui_cmd_t *cmd)
     case UI_CMD_WEATHER_HOURLY:
         (void)surface_weather_widget_set_hourly(cmd->text);
         break;
+    case UI_CMD_STOCKS_OPEN:
+        if (cmd->arg0) (void)tiku_trk_builtin_shell_launch("stocks");
+        else surface_stocks_widget_close();
+        break;
+    case UI_CMD_STOCKS_TITLE:
+        surface_stocks_widget_set_title(cmd->text);
+        break;
+    case UI_CMD_STOCKS_STATUS:
+        surface_stocks_widget_set_status(cmd->text);
+        break;
+    case UI_CMD_STOCKS_MODE:
+        surface_stocks_widget_set_points(cmd->arg0);
+        break;
+    case UI_CMD_STOCKS_EXPANDED:
+        surface_stocks_widget_set_expanded(cmd->arg0);
+        break;
+    case UI_CMD_STOCKS_INDICES:
+        (void)surface_stocks_widget_set_indices(cmd->text);
+        break;
+    case UI_CMD_STOCKS_WATCHLIST:
+        (void)surface_stocks_widget_set_watchlist(cmd->text);
+        break;
+    case UI_CMD_STOCKS_QUOTE:
+        (void)surface_stocks_widget_apply_quote(cmd->text);
+        break;
     default:
         break;
     }
@@ -539,6 +573,7 @@ void surface_ui_vfs_poll(void)
                                     snap[next].slide_path,
                                     sizeof snap[next].slide_path);
     surface_weather_widget_status(&snap[next].weather);
+    surface_stocks_widget_status(&snap[next].stocks);
 #if TIKU_SHELL_PACKAGE_HOST
     {
         static unsigned pkg_gen = ~0u;
@@ -603,6 +638,8 @@ static int cur_slide_open(const ui_snapshot_t *s) { return s->slide_open; }
 static int cur_slide_playing(const ui_snapshot_t *s) { return s->slide_playing; }
 static int cur_weather_open(const ui_snapshot_t *s) { return s->weather.open; }
 static int cur_weather_hourly_open(const ui_snapshot_t *s) { return s->weather.hourly_open; }
+static int cur_stocks_open(const ui_snapshot_t *s) { return s->stocks.open; }
+static int cur_stocks_expanded(const ui_snapshot_t *s) { return s->stocks.expanded; }
 
 int surface_ui_read_theme(char *buf, size_t cap)
 {
@@ -2125,6 +2162,238 @@ int surface_ui_read_weather_summary(char *buf, size_t cap)
                  s->weather.humidity, s->weather.wind_kmh,
                  s->weather.fahrenheit ? "F" : "C",
                  s->weather.hourly_open ? 1 : 0, s->weather.updated);
+    snap_release(slot);
+    return n;
+}
+
+int surface_ui_read_stocks_open(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s);
+    int v;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    v = s->stocks.open;
+    snap_release(slot);
+    return snprintf(buf, cap, "%d\n", v ? 1 : 0);
+}
+
+int surface_ui_write_stocks_open(const char *buf, size_t len)
+{
+    return push_toggle_cmd(UI_CMD_STOCKS_OPEN, buf, len, cur_stocks_open);
+}
+
+int surface_ui_read_stocks_title(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s);
+    int n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap, "%s\n", s->stocks.title);
+    snap_release(slot);
+    return n;
+}
+
+int surface_ui_write_stocks_title(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    ui_cmd_t cmd;
+
+    if (!trim_text(buf, len, &n) || !is_printable_line(buf, n) ||
+        n >= sizeof snap[0].stocks.title) {
+        return SURFACE_UI_EINVAL;
+    }
+    memset(&cmd, 0, sizeof cmd);
+    cmd.kind = UI_CMD_STOCKS_TITLE;
+    memcpy(cmd.text, buf, n);
+    cmd.text[n] = '\0';
+    cmd.len = n;
+    return cmd_push(&cmd);
+}
+
+int surface_ui_read_stocks_status(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s);
+    int n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap, "%s\n", s->stocks.status);
+    snap_release(slot);
+    return n;
+}
+
+int surface_ui_write_stocks_status(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    ui_cmd_t cmd;
+
+    if (!trim_text(buf, len, &n) || !is_printable_line(buf, n) ||
+        n >= sizeof snap[0].stocks.status) {
+        return SURFACE_UI_EINVAL;
+    }
+    memset(&cmd, 0, sizeof cmd);
+    cmd.kind = UI_CMD_STOCKS_STATUS;
+    memcpy(cmd.text, buf, n);
+    cmd.text[n] = '\0';
+    cmd.len = n;
+    return cmd_push(&cmd);
+}
+
+int surface_ui_read_stocks_mode(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s);
+    int pts;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    pts = s->stocks.show_points;
+    snap_release(slot);
+    return snprintf(buf, cap, "%s\n", pts ? "pts" : "pct");
+}
+
+int surface_ui_write_stocks_mode(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    int pts = 0;
+    ui_cmd_t cmd;
+
+    if (!trim_text(buf, len, &n) || n == 0u) return SURFACE_UI_EINVAL;
+    if (n == 1u && (buf[0] == 't' || buf[0] == 'T')) {
+        const ui_snapshot_t *s;
+        int slot = snap_acquire(&s);
+
+        if (slot < 0) return SURFACE_UI_EIO;
+        pts = !s->stocks.show_points;
+        snap_release(slot);
+    } else if ((n == 3u && memcmp(buf, "pct", 3u) == 0) ||
+               (n == 1u && buf[0] == '%') ||
+               (n == 7u && memcmp(buf, "percent", 7u) == 0)) {
+        pts = 0;
+    } else if ((n == 3u && memcmp(buf, "pts", 3u) == 0) ||
+               (n == 3u && memcmp(buf, "chg", 3u) == 0) ||
+               (n == 6u && memcmp(buf, "points", 6u) == 0)) {
+        pts = 1;
+    } else {
+        return SURFACE_UI_EINVAL;
+    }
+    memset(&cmd, 0, sizeof cmd);
+    cmd.kind = UI_CMD_STOCKS_MODE;
+    cmd.arg0 = pts;
+    return cmd_push(&cmd);
+}
+
+int surface_ui_read_stocks_expanded(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s);
+    int v;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    v = s->stocks.expanded;
+    snap_release(slot);
+    return snprintf(buf, cap, "%d\n", v ? 1 : 0);
+}
+
+int surface_ui_write_stocks_expanded(const char *buf, size_t len)
+{
+    return push_toggle_cmd(UI_CMD_STOCKS_EXPANDED, buf, len, cur_stocks_expanded);
+}
+
+int surface_ui_read_stocks_indices(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s);
+    int n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap, "%s\n", s->stocks.indices);
+    snap_release(slot);
+    return n;
+}
+
+int surface_ui_write_stocks_indices(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    ui_cmd_t cmd;
+
+    if (!trim_text(buf, len, &n) || n == 0u ||
+        n >= sizeof snap[0].stocks.indices ||
+        !surface_stocks_validate_list(buf, n, 3)) {
+        return SURFACE_UI_EINVAL;
+    }
+    memset(&cmd, 0, sizeof cmd);
+    cmd.kind = UI_CMD_STOCKS_INDICES;
+    memcpy(cmd.text, buf, n);
+    cmd.text[n] = '\0';
+    cmd.len = n;
+    return cmd_push(&cmd);
+}
+
+int surface_ui_read_stocks_watchlist(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s);
+    int n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap, "%s\n", s->stocks.watchlist);
+    snap_release(slot);
+    return n;
+}
+
+int surface_ui_write_stocks_watchlist(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    ui_cmd_t cmd;
+
+    if (!trim_text(buf, len, &n) || n == 0u ||
+        n >= sizeof snap[0].stocks.watchlist ||
+        n >= sizeof cmd.text ||
+        !surface_stocks_validate_list(buf, n, 8)) {
+        return SURFACE_UI_EINVAL;
+    }
+    memset(&cmd, 0, sizeof cmd);
+    cmd.kind = UI_CMD_STOCKS_WATCHLIST;
+    memcpy(cmd.text, buf, n);
+    cmd.text[n] = '\0';
+    cmd.len = n;
+    return cmd_push(&cmd);
+}
+
+int surface_ui_write_stocks_quote(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    ui_cmd_t cmd;
+
+    if (!trim_text(buf, len, &n) || n == 0u ||
+        n >= sizeof cmd.text ||
+        !surface_stocks_validate_quote(buf, n)) {
+        return SURFACE_UI_EINVAL;
+    }
+    memset(&cmd, 0, sizeof cmd);
+    cmd.kind = UI_CMD_STOCKS_QUOTE;
+    memcpy(cmd.text, buf, n);
+    cmd.text[n] = '\0';
+    cmd.len = n;
+    return cmd_push(&cmd);
+}
+
+int surface_ui_read_stocks_summary(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s);
+    int n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap,
+                 "title=%s status=%s mode=%s expanded=%d indices=%d stocks=%d %s\n",
+                 s->stocks.title, s->stocks.status,
+                 s->stocks.show_points ? "pts" : "pct",
+                 s->stocks.expanded ? 1 : 0,
+                 s->stocks.index_count, s->stocks.watch_count,
+                 s->stocks.summary_indices);
     snap_release(slot);
     return n;
 }

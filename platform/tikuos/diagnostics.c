@@ -399,6 +399,22 @@ static int weather_hopen_write(const char *b, size_t l) { return ui_write(surfac
 static int weather_hr_read(char *b, size_t c) { return ui_read(surface_ui_read_weather_hourly, b, c); }
 static int weather_hr_write(const char *b, size_t l) { return ui_write(surface_ui_write_weather_hourly, b, l); }
 static int weather_sum_read(char *b, size_t c) { return ui_read(surface_ui_read_weather_summary, b, c); }
+static int stocks_open_read(char *b, size_t c) { return ui_read(surface_ui_read_stocks_open, b, c); }
+static int stocks_open_write(const char *b, size_t l) { return ui_write(surface_ui_write_stocks_open, b, l); }
+static int stocks_title_read(char *b, size_t c) { return ui_read(surface_ui_read_stocks_title, b, c); }
+static int stocks_title_write(const char *b, size_t l) { return ui_write(surface_ui_write_stocks_title, b, l); }
+static int stocks_status_read(char *b, size_t c) { return ui_read(surface_ui_read_stocks_status, b, c); }
+static int stocks_status_write(const char *b, size_t l) { return ui_write(surface_ui_write_stocks_status, b, l); }
+static int stocks_mode_read(char *b, size_t c) { return ui_read(surface_ui_read_stocks_mode, b, c); }
+static int stocks_mode_write(const char *b, size_t l) { return ui_write(surface_ui_write_stocks_mode, b, l); }
+static int stocks_exp_read(char *b, size_t c) { return ui_read(surface_ui_read_stocks_expanded, b, c); }
+static int stocks_exp_write(const char *b, size_t l) { return ui_write(surface_ui_write_stocks_expanded, b, l); }
+static int stocks_idx_read(char *b, size_t c) { return ui_read(surface_ui_read_stocks_indices, b, c); }
+static int stocks_idx_write(const char *b, size_t l) { return ui_write(surface_ui_write_stocks_indices, b, l); }
+static int stocks_watch_read(char *b, size_t c) { return ui_read(surface_ui_read_stocks_watchlist, b, c); }
+static int stocks_watch_write(const char *b, size_t l) { return ui_write(surface_ui_write_stocks_watchlist, b, l); }
+static int stocks_quote_write(const char *b, size_t l) { return ui_write(surface_ui_write_stocks_quote, b, l); }
+static int stocks_sum_read(char *b, size_t c) { return ui_read(surface_ui_read_stocks_summary, b, c); }
 
 static void win_dyn_list_dir(const char *prefix, tiku_vfs_dyn_list_cb cb, void *ctx)
 {
@@ -543,6 +559,27 @@ static const tiku_vfs_node_t weather_children[] = {
      .desc = &desc_str}
 };
 
+static const tiku_vfs_node_t stocks_children[] = {
+    {.name = "open", .type = TIKU_VFS_FILE, .read = stocks_open_read,
+     .write = stocks_open_write, .desc = &desc_bool, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "title", .type = TIKU_VFS_FILE, .read = stocks_title_read,
+     .write = stocks_title_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "status", .type = TIKU_VFS_FILE, .read = stocks_status_read,
+     .write = stocks_status_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "mode", .type = TIKU_VFS_FILE, .read = stocks_mode_read,
+     .write = stocks_mode_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "expanded", .type = TIKU_VFS_FILE, .read = stocks_exp_read,
+     .write = stocks_exp_write, .desc = &desc_bool, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "indices", .type = TIKU_VFS_FILE, .read = stocks_idx_read,
+     .write = stocks_idx_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "watchlist", .type = TIKU_VFS_FILE, .read = stocks_watch_read,
+     .write = stocks_watch_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "quote", .type = TIKU_VFS_FILE, .write = stocks_quote_write,
+     .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "summary", .type = TIKU_VFS_FILE, .read = stocks_sum_read,
+     .desc = &desc_str}
+};
+
 static const tiku_vfs_node_t widgets_children[] = {
     {.name = "clock", .type = TIKU_VFS_DIR,
      .children = clock_children,
@@ -558,7 +595,10 @@ static const tiku_vfs_node_t widgets_children[] = {
      .child_count = sizeof slideshow_children / sizeof slideshow_children[0]},
     {.name = "weather", .type = TIKU_VFS_DIR,
      .children = weather_children,
-     .child_count = sizeof weather_children / sizeof weather_children[0]}
+     .child_count = sizeof weather_children / sizeof weather_children[0]},
+    {.name = "stocks", .type = TIKU_VFS_DIR,
+     .children = stocks_children,
+     .child_count = sizeof stocks_children / sizeof stocks_children[0]}
 };
 #endif
 

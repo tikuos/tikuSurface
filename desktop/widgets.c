@@ -1,6 +1,6 @@
 /*
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * widgets.c - floating Clock, Calendar, Slideshow and Weather desktop widgets.
+ * widgets.c - floating Clock, Calendar, Slideshow, Weather and Stocks widgets.
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "widgets.h"
@@ -42,6 +42,11 @@ extern int tiku_posix_close(int fd) __attribute__((weak));
 #define WEATHER_H_HOURLY 336
 #define WEATHER_SLOTS    3
 #define WEATHER_HSLOTS   4
+#define STOCKS_W         280
+#define STOCKS_H         280
+#define STOCKS_INDEX_MAX 3
+#define STOCKS_WATCH_MAX 8
+#define STOCKS_ROW_H     28
 #define WIDGET_PI        3.14159265f
 #define DRAG_SLOP        5
 
@@ -2461,5 +2466,796 @@ void surface_weather_widget_close(void)
     if (weather_win && weather_win->open && widget_ws) {
         tiku_workspace_close(widget_ws, weather_win);
         if (weather_dirty) *weather_dirty = 1;
+    }
+}
+
+/*---------------------------------------------------------------------------*/
+/* STOCK MARKET WIDGET                                                       */
+/*---------------------------------------------------------------------------*/
+
+typedef struct {
+    char   symbol[12];
+    char   price[14];
+    char   chg[12];
+    char   pct[12];
+    int8_t dir;
+    uint8_t mag;
+} stock_entry_t;
+
+static const char stocks_store_path[] = "/data/ts/stocks";
+static tiku_window_t *stocks_win;
+static int *stocks_dirty;
+static widget_drag_t stocks_drag;
+static int stocks_loaded;
+static int stocks_expanded;
+static int stocks_show_points;
+static char stocks_title[24] = "Markets";
+static char stocks_status_text[24] = "VFS";
+static char stocks_indices_str[128] =
+    "SPX:6052.8:+38.4:+0.64 NDX:21480:+192.5:+0.90 STI:3812.4:-11.2:-0.29";
+static char stocks_watch_str[224] =
+    "AAPL:246.80:+3.10:+1.27 NVDA:138.45:+4.25:+3.17 MSFT:442.10:-1.80:-0.41 "
+    "GOOGL:192.30:+2.60:+1.37 AMZN:224.50:+1.95:+0.88 TSLA:389.20:-6.40:-1.62";
+static stock_entry_t stocks_indices[STOCKS_INDEX_MAX];
+static int stocks_index_count;
+static stock_entry_t stocks_watch[STOCKS_WATCH_MAX];
+static int stocks_watch_count;
+
+/** @brief Validate a decimal number token; optional sign and trailing '%'. */
+static int stocks_valid_decimal(const char *s, size_t len, int allow_sign,
+                                int allow_pct)
+{
+    size_t i = 0u;
+    int digits = 0;
+    int dots = 0;
+
+    if (!s || len == 0u) return 0;
+    if (allow_pct && len > 1u && s[len - 1u] == '%') len--;
+    if (allow_sign && (s[0] == '+' || s[0] == '-')) i = 1u;
+    if (i >= len) return 0;
+    for (; i < len; i++) {
+        if (s[i] >= '0' && s[i] <= '9') {
+            digits++;
+        } else if (s[i] == '.') {
+            if (++dots > 1) return 0;
+        } else {
+            return 0;
+        }
+    }
+    return digits > 0;
+}
+
+/** @brief Derive sign (-1, 0, +1) and integer magnitude bucket (0..3) from @p s. */
+static void stocks_classify_delta(const char *s, int8_t *dir, uint8_t *mag)
+{
+    int neg = 0;
+    int nonzero = 0;
+    int whole = 0;
+    int seen_dot = 0;
+
+    if (!s || !s[0]) {
+        if (dir) *dir = 0;
+        if (mag) *mag = 0u;
+        return;
+    }
+    if (*s == '-') { neg = 1; s++; }
+    else if (*s == '+') { s++; }
+    for (; *s; s++) {
+        if (*s == '.') {
+            seen_dot = 1;
+        } else if (*s >= '0' && *s <= '9') {
+            if (*s != '0') nonzero = 1;
+            if (!seen_dot && whole < 10) whole = whole * 10 + (*s - '0');
+        }
+    }
+    if (dir) *dir = nonzero ? (neg ? -1 : 1) : 0;
+    if (mag) *mag = !nonzero ? 0u : (whole >= 3 ? 3u : (whole >= 1 ? 2u : 1u));
+}
+
+/** @brief Parse one "SYM:PRICE[:CHG]:PCT" token into @p out. */
+static int stocks_parse_entry(const char *tok, size_t len, stock_entry_t *out)
+{
+    const char *p = tok;
+    const char *end = tok + len;
+    const char *parts[4];
+    size_t plens[4];
+    int nparts = 0;
+    stock_entry_t e;
+
+    if (!tok || len == 0u) return 0;
+    while (p <= end && nparts < 4) {
+        const char *col = memchr(p, ':', (size_t)(end - p));
+        if (!col) {
+            parts[nparts] = p;
+            plens[nparts] = (size_t)(end - p);
+            nparts++;
+            p = end + 1;
+            break;
+        }
+        parts[nparts] = p;
+        plens[nparts] = (size_t)(col - p);
+        nparts++;
+        p = col + 1;
+    }
+    if (p <= end || (nparts != 3 && nparts != 4)) return 0;
+    if (plens[0] == 0u || plens[0] >= sizeof e.symbol ||
+        !weather_valid_text(parts[0], plens[0])) {
+        return 0;
+    }
+    if (plens[1] == 0u || plens[1] >= sizeof e.price ||
+        !stocks_valid_decimal(parts[1], plens[1], 0, 0)) {
+        return 0;
+    }
+    memset(&e, 0, sizeof e);
+    memcpy(e.symbol, parts[0], plens[0]);
+    memcpy(e.price, parts[1], plens[1]);
+    if (nparts == 4) {
+        size_t plen = plens[3];
+        if (plens[2] == 0u || plens[2] >= sizeof e.chg ||
+            !stocks_valid_decimal(parts[2], plens[2], 1, 0)) {
+            return 0;
+        }
+        if (plen > 1u && parts[3][plen - 1u] == '%') plen--;
+        if (plen == 0u || plen >= sizeof e.pct ||
+            !stocks_valid_decimal(parts[3], plen, 1, 0)) {
+            return 0;
+        }
+        memcpy(e.chg, parts[2], plens[2]);
+        memcpy(e.pct, parts[3], plen);
+    } else {
+        size_t plen = plens[2];
+        if (plen > 1u && parts[2][plen - 1u] == '%') plen--;
+        if (plen == 0u || plen >= sizeof e.pct ||
+            !stocks_valid_decimal(parts[2], plen, 1, 0)) {
+            return 0;
+        }
+        memcpy(e.pct, parts[2], plen);
+    }
+    stocks_classify_delta(e.pct, &e.dir, &e.mag);
+    if (e.dir == 0 && e.chg[0]) stocks_classify_delta(e.chg, &e.dir, &e.mag);
+    if (out) *out = e;
+    return 1;
+}
+
+/** @brief Parse up to @p max_items space-separated stock entries. */
+static int stocks_parse_list(const char *raw, size_t len,
+                             stock_entry_t *out, int max_items, int *out_count)
+{
+    const char *p = raw;
+    const char *end = raw + len;
+    int count = 0;
+
+    if (!raw || max_items <= 0) return 0;
+    while (p < end) {
+        while (p < end && (*p == ' ' || *p == '\t' || *p == ',')) p++;
+        if (p >= end) break;
+        const char *tok = p;
+        while (p < end && *p != ' ' && *p != '\t' && *p != ',') p++;
+        if (count >= max_items) return 0;
+        stock_entry_t item;
+        if (!stocks_parse_entry(tok, (size_t)(p - tok), &item)) return 0;
+        if (out) out[count] = item;
+        count++;
+    }
+    if (out_count) *out_count = count;
+    return count > 0;
+}
+
+/** @brief Serialize @p count stock entries back into @p dst (@p cap bytes). */
+static void stocks_format_list(const stock_entry_t *items, int count,
+                               char *dst, size_t cap)
+{
+    size_t pos = 0u;
+
+    if (!dst || cap == 0u) return;
+    dst[0] = '\0';
+    for (int i = 0; i < count && pos + 1u < cap; i++) {
+        int n;
+        if (items[i].chg[0]) {
+            n = snprintf(dst + pos, cap - pos, "%s%s:%s:%s:%s",
+                         i > 0 ? " " : "", items[i].symbol, items[i].price,
+                         items[i].chg, items[i].pct);
+        } else {
+            n = snprintf(dst + pos, cap - pos, "%s%s:%s:%s",
+                         i > 0 ? " " : "", items[i].symbol, items[i].price,
+                         items[i].pct);
+        }
+        if (n <= 0 || pos + (size_t)n >= cap) break;
+        pos += (size_t)n;
+    }
+}
+
+int surface_stocks_validate_list(const char *raw, size_t len, int max_items)
+{
+    return stocks_parse_list(raw, len, NULL, max_items, NULL);
+}
+
+int surface_stocks_validate_quote(const char *raw, size_t len)
+{
+    if (!raw || len == 0u) return 0;
+    if (len > 5u && memcmp(raw, "drop:", 5u) == 0) {
+        size_t slen = len - 5u;
+        return slen > 0u && slen < sizeof stocks_watch[0].symbol &&
+               memchr(raw + 5u, ' ', slen) == NULL &&
+               memchr(raw + 5u, ':', slen) == NULL &&
+               weather_valid_text(raw + 5u, slen);
+    }
+    if (len > 6u && memcmp(raw, "index:", 6u) == 0) {
+        return stocks_parse_entry(raw + 6u, len - 6u, NULL);
+    }
+    return stocks_parse_entry(raw, len, NULL);
+}
+
+/** @brief Compute Stock Market window height for current expansion and row count. */
+static int stocks_target_height(void)
+{
+    int vis = stocks_expanded ? (stocks_watch_count > 4 ? stocks_watch_count : 4) : 4;
+
+    return STOCKS_H + (vis - 4) * STOCKS_ROW_H;
+}
+
+/** @brief Mark the Stock Market widget damaged when open. */
+static void stocks_redraw(void)
+{
+    if (stocks_win && stocks_win->open) {
+        tiku_trk_builtin_damage(stocks_win, stocks_win->frame);
+    }
+    if (stocks_dirty) *stocks_dirty = 1;
+}
+
+/** @brief Resize the open Stock Market window to match visible watchlist rows. */
+static void stocks_apply_height(void)
+{
+    int target_h;
+    tiku_surface_t *ws_s;
+
+    if (!stocks_win || !stocks_win->open) return;
+    target_h = stocks_target_height();
+    if (stocks_win->frame.h != target_h) {
+        tiku_trk_builtin_damage(stocks_win, stocks_win->frame);
+        stocks_win->frame.h = target_h;
+        ws_s = widget_ws ? tiku_workspace_surface(widget_ws) : NULL;
+        if (ws_s && stocks_win->frame.y + target_h > ws_s->h - 8) {
+            int ny = ws_s->h - 8 - target_h;
+            stocks_win->frame.y = ny < 20 ? 20 : ny;
+        }
+        if (widget_ws) tiku_workspace_cache_forget(widget_ws, stocks_win);
+        (void)tiku_trk_builtin_shell_window_frame(
+            (uint32_t)stocks_win->generation, stocks_win->frame);
+    }
+    stocks_redraw();
+}
+
+/** @brief Persist Stock Market fields to /data/ts/stocks when storage is mounted. */
+static void stocks_save(void)
+{
+    char buf[512];
+    int n, fd;
+
+    if ((uintptr_t)tiku_posix_open == 0u ||
+        (uintptr_t)tiku_posix_write == 0u ||
+        (uintptr_t)tiku_posix_close == 0u) {
+        return;
+    }
+    n = snprintf(buf, sizeof buf,
+                 "title=%s\nstatus=%s\nmode=%s\nexpanded=%d\n"
+                 "indices=%s\nwatchlist=%s\n",
+                 stocks_title, stocks_status_text,
+                 stocks_show_points ? "pts" : "pct",
+                 stocks_expanded ? 1 : 0,
+                 stocks_indices_str, stocks_watch_str);
+    if (n <= 0 || (size_t)n >= sizeof buf) return;
+    fd = tiku_posix_open(stocks_store_path, O_WRONLY | O_CREAT | O_TRUNC);
+    if (fd < 0) return;
+    (void)tiku_posix_write(fd, buf, (size_t)n);
+    (void)tiku_posix_close(fd);
+}
+
+/** @brief Load persisted Stock Market state from /data/ts/stocks once. */
+static void stocks_ensure_loaded(void)
+{
+    char buf[512];
+    ssize_t got;
+    int fd;
+
+    if (stocks_loaded) return;
+    stocks_loaded = 1;
+    (void)stocks_parse_list(stocks_indices_str, strlen(stocks_indices_str),
+                            stocks_indices, STOCKS_INDEX_MAX, &stocks_index_count);
+    (void)stocks_parse_list(stocks_watch_str, strlen(stocks_watch_str),
+                            stocks_watch, STOCKS_WATCH_MAX, &stocks_watch_count);
+    if ((uintptr_t)tiku_posix_open == 0u ||
+        (uintptr_t)tiku_posix_read == 0u ||
+        (uintptr_t)tiku_posix_close == 0u) {
+        return;
+    }
+    fd = tiku_posix_open(stocks_store_path, O_RDONLY);
+    if (fd < 0) return;
+    got = tiku_posix_read(fd, buf, sizeof buf - 1u);
+    (void)tiku_posix_close(fd);
+    if (got <= 0) return;
+    buf[got] = '\0';
+
+    char *line = buf;
+    while (*line) {
+        char *nl = strchr(line, '\n');
+        if (nl) *nl = '\0';
+        char *eq = strchr(line, '=');
+        if (eq && eq > line) {
+            *eq = '\0';
+            const char *val = eq + 1;
+            size_t vlen = strlen(val);
+            if (vlen > 0u && val[vlen - 1u] == '\r') vlen--;
+
+            if (strcmp(line, "title") == 0 && weather_valid_text(val, vlen)) {
+                snprintf(stocks_title, sizeof stocks_title, "%.*s", (int)vlen, val);
+            } else if (strcmp(line, "status") == 0 && weather_valid_text(val, vlen)) {
+                snprintf(stocks_status_text, sizeof stocks_status_text, "%.*s",
+                         (int)vlen, val);
+            } else if (strcmp(line, "mode") == 0) {
+                if (vlen == 3u && memcmp(val, "pts", 3u) == 0) stocks_show_points = 1;
+                else if (vlen == 3u && memcmp(val, "pct", 3u) == 0) stocks_show_points = 0;
+            } else if (strcmp(line, "expanded") == 0 && vlen == 1u) {
+                if (val[0] == '1') stocks_expanded = 1;
+                else if (val[0] == '0') stocks_expanded = 0;
+            } else if (strcmp(line, "indices") == 0 &&
+                       vlen > 0u && vlen < sizeof stocks_indices_str) {
+                stock_entry_t tmp[STOCKS_INDEX_MAX];
+                int n = 0;
+                if (stocks_parse_list(val, vlen, tmp, STOCKS_INDEX_MAX, &n)) {
+                    memcpy(stocks_indices, tmp, sizeof tmp);
+                    stocks_index_count = n;
+                    stocks_format_list(stocks_indices, stocks_index_count,
+                                       stocks_indices_str, sizeof stocks_indices_str);
+                }
+            } else if (strcmp(line, "watchlist") == 0 &&
+                       vlen > 0u && vlen < sizeof stocks_watch_str) {
+                stock_entry_t tmp[STOCKS_WATCH_MAX];
+                int n = 0;
+                if (stocks_parse_list(val, vlen, tmp, STOCKS_WATCH_MAX, &n)) {
+                    memcpy(stocks_watch, tmp, sizeof tmp);
+                    stocks_watch_count = n;
+                    stocks_format_list(stocks_watch, stocks_watch_count,
+                                       stocks_watch_str, sizeof stocks_watch_str);
+                }
+            }
+        }
+        if (!nl) break;
+        line = nl + 1;
+    }
+}
+
+/** @brief Draw a compact up/down/flat trend triangle centered at (@p cx, @p cy). */
+static void stocks_draw_arrow(tiku_surface_t *s, int cx, int cy, int8_t dir,
+                              tiku_rgb_t col)
+{
+    if (dir > 0) {
+        tiku_hline(s, cx,     cy - 2, 1, col);
+        tiku_hline(s, cx - 1, cy - 1, 3, col);
+        tiku_hline(s, cx - 2, cy,     5, col);
+        tiku_hline(s, cx - 3, cy + 1, 7, col);
+    } else if (dir < 0) {
+        tiku_hline(s, cx - 3, cy - 1, 7, col);
+        tiku_hline(s, cx - 2, cy,     5, col);
+        tiku_hline(s, cx - 1, cy + 1, 3, col);
+        tiku_hline(s, cx,     cy + 2, 1, col);
+    } else {
+        tiku_hline(s, cx - 3, cy, 7, col);
+    }
+}
+
+/** @brief Draw a stylized 4-segment micro-sparkline inside @p box. */
+static void stocks_draw_spark(tiku_surface_t *s, tiku_rect_t box,
+                              int8_t dir, uint8_t mag, tiku_rgb_t col,
+                              tiku_rgb_t base)
+{
+    static const int8_t up_pts[4][5] = {
+        { 0,  0,  0,  0,  0 },
+        { 3,  1,  2,  0, -2 },
+        { 4,  2,  3, -1, -4 },
+        { 5,  3,  1, -2, -5 }
+    };
+    int my = box.y + box.h / 2;
+    int m = mag > 3u ? 3 : (int)mag;
+
+    tiku_hline(s, box.x, my, box.w, base);
+    for (int i = 0; i < 4; i++) {
+        int x0 = box.x + (i * (box.w - 1)) / 4;
+        int x1 = box.x + ((i + 1) * (box.w - 1)) / 4;
+        int o0 = dir > 0 ? up_pts[m][i] : (dir < 0 ? -up_pts[m][i] : 0);
+        int o1 = dir > 0 ? up_pts[m][i + 1] : (dir < 0 ? -up_pts[m][i + 1] : 0);
+        draw_line_seg(s, x0, my + o0, x1, my + o1, 1, col);
+    }
+}
+
+/** @brief Format displayed change badge text for @p e into @p out. */
+static void stocks_delta_text(const stock_entry_t *e, char *out, size_t cap)
+{
+    if (stocks_show_points && e->chg[0]) {
+        snprintf(out, cap, "%s", e->chg);
+    } else {
+        snprintf(out, cap, "%s%%", e->pct);
+    }
+}
+
+/** @brief Return the clickable More toggle pill rectangle inside @p r. */
+static tiku_rect_t stocks_more_pill(tiku_rect_t r)
+{
+    return (tiku_rect_t){ r.x + r.w - 94, r.y + 12, 42, 18 };
+}
+
+/** @brief Return the clickable %/Pts mode pill rectangle inside @p r. */
+static tiku_rect_t stocks_mode_pill(tiku_rect_t r)
+{
+    return (tiku_rect_t){ r.x + r.w - 48, r.y + 12, 34, 18 };
+}
+
+/** @brief Paint the floating Stock Market widget: banner, 3 index cards, watchlist. */
+static void stocks_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
+                         void *ctx)
+{
+    const tiku_font_t *sf = small_font();
+    const tiku_font_t *bold = tiku_font_bold();
+    tiku_rgb_t border = tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_2);
+    tiku_rgb_t card_bg = TIKU_C_DOC;
+    int dark_card = ((((card_bg >> 16) & 0xffu) + ((card_bg >> 8) & 0xffu) +
+                      (card_bg & 0xffu)) < 384u);
+    tiku_rgb_t accent = w_col(0x1d4ed8);
+    tiku_rgb_t banner_bg = w_mix(card_bg, accent, 44u);
+    tiku_rgb_t quiet = tiku_dim(TIKU_C_TEXT, card_bg);
+    tiku_rgb_t sep = w_mix(card_bg, border, 120u);
+    tiku_rgb_t up_ink = w_col(dark_card ? 0x4ade80 : 0x15803d);
+    tiku_rgb_t dn_ink = w_col(dark_card ? 0xf87171 : 0xb91c1c);
+    tiku_rgb_t up_bar = w_col(dark_card ? 0x22c55e : 0x16a34a);
+    tiku_rgb_t dn_bar = w_col(dark_card ? 0xef4444 : 0xdc2626);
+    tiku_rgb_t up_bg = dark_card ? w_mix(card_bg, up_bar, 58u) : w_col(0xdcfce7);
+    tiku_rgb_t dn_bg = dark_card ? w_mix(card_bg, dn_bar, 58u) : w_col(0xfee2e2);
+    tiku_rgb_t flat_bg = w_mix(card_bg, border, 55u);
+    tiku_rect_t banner = { r.x + 8, r.y + 7, r.w - 16, 28 };
+    tiku_rect_t more_pill = stocks_more_pill(r);
+    tiku_rect_t mode_pill = stocks_mode_pill(r);
+
+    (void)w;
+    (void)ctx;
+    stocks_ensure_loaded();
+    tiku_ui_panel(s, r);
+
+    /* Top header banner with Markets title, status badge, and toggle pills. */
+    tiku_fill_round(s, banner, 5, TIKU_CORNER_ALL, banner_bg);
+    tiku_frame_round(s, banner, 5, TIKU_CORNER_ALL, border);
+    tiku_rect_t saved = s->clip;
+    tiku_clip_set(s, clip_intersect(saved,
+        (tiku_rect_t){ banner.x + 8, banner.y,
+                       more_pill.x - banner.x - 12, banner.h }));
+    tiku_text(s, bold, banner.x + 10, banner.y + 6 + bold->ascent,
+              stocks_title, TIKU_C_TEXT);
+    int tw = tiku_text_width(bold, stocks_title);
+    tiku_text(s, sf, banner.x + 16 + tw, banner.y + 8 + sf->ascent,
+              stocks_status_text, quiet);
+    tiku_clip_set(s, saved);
+    paint_pill(s, more_pill, "More", stocks_expanded, accent);
+    paint_pill(s, mode_pill, stocks_show_points ? "Pts" : "%", 1, accent);
+
+    /* 3 market index summary cards. */
+    int iy = banner.y + banner.h + 7;
+    int ih = 62;
+    int gap = 7;
+    int iw = (banner.w - (STOCKS_INDEX_MAX - 1) * gap) / STOCKS_INDEX_MAX;
+
+    for (int i = 0; i < STOCKS_INDEX_MAX; i++) {
+        tiku_rect_t ic = { banner.x + i * (iw + gap), iy, iw, ih };
+        tiku_fill_round(s, ic, 5, TIKU_CORNER_ALL, card_bg);
+        if (i < stocks_index_count) {
+            const stock_entry_t *e = &stocks_indices[i];
+            tiku_rgb_t ink = e->dir > 0 ? up_ink : (e->dir < 0 ? dn_ink : quiet);
+            tiku_rgb_t bar = e->dir > 0 ? up_bar : (e->dir < 0 ? dn_bar : quiet);
+            tiku_rgb_t pbg = e->dir > 0 ? up_bg : (e->dir < 0 ? dn_bg : flat_bg);
+            char d_s[16];
+
+            tiku_fill_round(s, (tiku_rect_t){ ic.x + 1, ic.y + 1, ic.w - 2, 3 },
+                            2, TIKU_CORNER_TOP, bar);
+            tiku_text(s, bold, ic.x + 7, ic.y + 7 + bold->ascent,
+                      e->symbol, TIKU_C_TEXT);
+            stocks_draw_arrow(s, ic.x + ic.w - 11, ic.y + 13, e->dir, ink);
+            tiku_text(s, sf, ic.x + 7, ic.y + 24 + sf->ascent, e->price, quiet);
+            stocks_delta_text(e, d_s, sizeof d_s);
+            tiku_rect_t badge = { ic.x + 5, ic.y + ic.h - 20, ic.w - 10, 15 };
+            tiku_fill_round(s, badge, 3, TIKU_CORNER_ALL, pbg);
+            tiku_text_centered(s, sf, badge, d_s, ink);
+        }
+        tiku_frame_round(s, ic, 5, TIKU_CORNER_ALL, border);
+    }
+
+    /* Watchlist card with individual stocks. */
+    int wy = iy + ih + 7;
+    int wh = r.y + r.h - 7 - wy;
+    tiku_rect_t wcard = { banner.x, wy, banner.w, wh };
+    int max_vis = stocks_expanded ? stocks_watch_count : 4;
+    if (max_vis > stocks_watch_count) max_vis = stocks_watch_count;
+
+    tiku_fill_round(s, wcard, 5, TIKU_CORNER_ALL, card_bg);
+    tiku_frame_round(s, wcard, 5, TIKU_CORNER_ALL, border);
+    tiku_text(s, sf, wcard.x + 8, wcard.y + 2 + sf->ascent, "Watchlist", quiet);
+    const char *hdr_r = stocks_show_points ? "Price / Pts" : "Price / Chg";
+    tiku_text(s, sf, wcard.x + wcard.w - 8 - tiku_text_width(sf, hdr_r),
+              wcard.y + 2 + sf->ascent, hdr_r, quiet);
+    tiku_hline(s, wcard.x + 1, wcard.y + 16, wcard.w - 2, sep);
+
+    for (int i = 0; i < max_vis; i++) {
+        int ry = wcard.y + 17 + i * STOCKS_ROW_H;
+        if (ry + STOCKS_ROW_H > wcard.y + wcard.h + 1) break;
+        const stock_entry_t *e = &stocks_watch[i];
+        tiku_rgb_t ink = e->dir > 0 ? up_ink : (e->dir < 0 ? dn_ink : quiet);
+        tiku_rgb_t bar = e->dir > 0 ? up_bar : (e->dir < 0 ? dn_bar : quiet);
+        tiku_rgb_t pbg = e->dir > 0 ? up_bg : (e->dir < 0 ? dn_bg : flat_bg);
+        tiku_rect_t spark = { wcard.x + 82, ry + 7, 36, 14 };
+        tiku_rect_t pill = { wcard.x + wcard.w - 62, ry + 5, 56, 18 };
+        char d_s[16];
+
+        if (i > 0) {
+            tiku_hline(s, wcard.x + 6, ry, wcard.w - 12, sep);
+        }
+        tiku_fill_round(s, (tiku_rect_t){ wcard.x + 6, ry + 6, 3, 16 },
+                        1, TIKU_CORNER_ALL, bar);
+        tiku_text(s, bold, wcard.x + 14,
+                  ry + (STOCKS_ROW_H - bold->height) / 2 + bold->ascent,
+                  e->symbol, TIKU_C_TEXT);
+        stocks_draw_spark(s, spark, e->dir, e->mag, ink, sep);
+        int pw = tiku_text_width(bold, e->price);
+        tiku_text(s, bold, pill.x - 8 - pw,
+                  ry + (STOCKS_ROW_H - bold->height) / 2 + bold->ascent,
+                  e->price, TIKU_C_TEXT);
+        stocks_delta_text(e, d_s, sizeof d_s);
+        tiku_fill_round(s, pill, 4, TIKU_CORNER_ALL, pbg);
+        tiku_text_centered(s, sf, pill, d_s, ink);
+    }
+}
+
+/** @brief Handle Stock Market body dragging, More expand, and %/Pts mode tap. */
+static int stocks_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
+{
+    tiku_rect_t r = tiku_window_content(w);
+    tiku_rect_t mp = stocks_more_pill(r);
+    tiku_rect_t mode = stocks_mode_pill(r);
+
+    (void)ctx;
+    if (ev->type == TIKU_EVENT_KEY_DOWN && ev->key == TIKU_KEY_ESCAPE) return 1;
+    if (!widget_drag_step(&stocks_drag, w, ev, stocks_dirty)) return 0;
+    if (pt_in(mp, stocks_drag.start_x, stocks_drag.start_y) &&
+        pt_in(mp, ev->x, ev->y)) {
+        stocks_expanded = !stocks_expanded;
+        stocks_save();
+        stocks_apply_height();
+        return 0;
+    }
+    if (pt_in(mode, stocks_drag.start_x, stocks_drag.start_y) &&
+        pt_in(mode, ev->x, ev->y)) {
+        stocks_show_points = !stocks_show_points;
+        stocks_save();
+        stocks_redraw();
+    }
+    return 0;
+}
+
+/** @brief Clear the cached Stock Market widget handle on destroy. */
+static void stocks_destroy(tiku_window_t *w, void *ctx)
+{
+    (void)ctx;
+    widget_drag_cancel(&stocks_drag, w);
+    stocks_win = NULL;
+}
+
+tiku_window_t *surface_stocks_widget_open(tiku_workspace_t *workspace,
+                                          tiku_rect_t area, int *dirty,
+                                          const char *path)
+{
+    (void)path;
+    widget_ws = workspace;
+    stocks_dirty = dirty;
+    stocks_ensure_loaded();
+    if (!stocks_win || !stocks_win->open) {
+        int sh = stocks_target_height();
+        int x = area.x + area.w - STOCKS_W - 24;
+        int y = area.y + CLOCK_H + 34;
+        tiku_rect_t frame;
+
+        if (x < area.x + 8) x = area.x + 8;
+        if (y + sh > area.y + area.h - 8) y = area.y + 20;
+        frame = (tiku_rect_t){ x, y, STOCKS_W, sh };
+        stocks_win = tiku_workspace_open(workspace, "Stocks", frame,
+                                         stocks_paint, NULL, NULL);
+        if (!stocks_win) return NULL;
+        tiku_window_set_opaque(stocks_win, 1);
+        tiku_window_set_size_controls(stocks_win, 0, 0);
+        tiku_window_set_tab_auto_hide(stocks_win, 1);
+        tiku_window_set_handlers(stocks_win, stocks_event, NULL, stocks_destroy);
+    }
+    tiku_workspace_activate(workspace, stocks_win);
+    if (dirty) *dirty = 1;
+    return stocks_win;
+}
+
+void surface_stocks_widget_tick(int64_t now)
+{
+    (void)now;
+}
+
+void surface_stocks_widget_status(surface_stocks_status_t *out)
+{
+    size_t pos = 0u;
+
+    if (!out) return;
+    stocks_ensure_loaded();
+    memset(out, 0, sizeof *out);
+    out->open = (stocks_win != NULL && stocks_win->open);
+    out->expanded = stocks_expanded;
+    out->show_points = stocks_show_points;
+    out->index_count = stocks_index_count;
+    out->watch_count = stocks_watch_count;
+    snprintf(out->title, sizeof out->title, "%s", stocks_title);
+    snprintf(out->status, sizeof out->status, "%s", stocks_status_text);
+    snprintf(out->indices, sizeof out->indices, "%s", stocks_indices_str);
+    snprintf(out->watchlist, sizeof out->watchlist, "%s", stocks_watch_str);
+    for (int i = 0; i < stocks_index_count && pos + 1u < sizeof out->summary_indices; i++) {
+        int n = snprintf(out->summary_indices + pos, sizeof out->summary_indices - pos,
+                         "%s%s=%s(%s%%)", i > 0 ? " " : "",
+                         stocks_indices[i].symbol, stocks_indices[i].price,
+                         stocks_indices[i].pct);
+        if (n <= 0 || pos + (size_t)n >= sizeof out->summary_indices) break;
+        pos += (size_t)n;
+    }
+}
+
+void surface_stocks_widget_set_title(const char *title)
+{
+    if (!title || !weather_valid_text(title, strlen(title))) return;
+    stocks_ensure_loaded();
+    snprintf(stocks_title, sizeof stocks_title, "%s", title);
+    stocks_save();
+    stocks_redraw();
+}
+
+void surface_stocks_widget_set_status(const char *status)
+{
+    if (!status || !weather_valid_text(status, strlen(status))) return;
+    stocks_ensure_loaded();
+    snprintf(stocks_status_text, sizeof stocks_status_text, "%s", status);
+    stocks_save();
+    stocks_redraw();
+}
+
+void surface_stocks_widget_set_points(int show_points)
+{
+    stocks_ensure_loaded();
+    stocks_show_points = show_points != 0;
+    stocks_save();
+    stocks_redraw();
+}
+
+void surface_stocks_widget_set_expanded(int expanded)
+{
+    stocks_ensure_loaded();
+    stocks_expanded = expanded != 0;
+    stocks_save();
+    stocks_apply_height();
+}
+
+int surface_stocks_widget_set_indices(const char *indices)
+{
+    stock_entry_t tmp[STOCKS_INDEX_MAX];
+    size_t len;
+    int n = 0;
+
+    if (!indices) return 0;
+    len = strlen(indices);
+    if (len == 0u || len >= sizeof stocks_indices_str ||
+        !stocks_parse_list(indices, len, tmp, STOCKS_INDEX_MAX, &n)) {
+        return 0;
+    }
+    stocks_ensure_loaded();
+    memcpy(stocks_indices, tmp, sizeof tmp);
+    stocks_index_count = n;
+    stocks_format_list(stocks_indices, stocks_index_count,
+                       stocks_indices_str, sizeof stocks_indices_str);
+    stocks_save();
+    stocks_redraw();
+    return 1;
+}
+
+int surface_stocks_widget_set_watchlist(const char *watchlist)
+{
+    stock_entry_t tmp[STOCKS_WATCH_MAX];
+    size_t len;
+    int n = 0;
+
+    if (!watchlist) return 0;
+    len = strlen(watchlist);
+    if (len == 0u || len >= sizeof stocks_watch_str ||
+        !stocks_parse_list(watchlist, len, tmp, STOCKS_WATCH_MAX, &n)) {
+        return 0;
+    }
+    stocks_ensure_loaded();
+    memcpy(stocks_watch, tmp, sizeof tmp);
+    stocks_watch_count = n;
+    stocks_format_list(stocks_watch, stocks_watch_count,
+                       stocks_watch_str, sizeof stocks_watch_str);
+    stocks_save();
+    stocks_apply_height();
+    return 1;
+}
+
+/** @brief Upsert @p e into @p list (length *@p count, cap @p max_items). */
+static int stocks_upsert(stock_entry_t *list, int *count, int max_items,
+                         const stock_entry_t *e)
+{
+    for (int i = 0; i < *count; i++) {
+        if (strcmp(list[i].symbol, e->symbol) == 0) {
+            list[i] = *e;
+            return 1;
+        }
+    }
+    if (*count >= max_items) return 0;
+    list[(*count)++] = *e;
+    return 1;
+}
+
+int surface_stocks_widget_apply_quote(const char *cmd)
+{
+    size_t len;
+
+    if (!cmd) return 0;
+    len = strlen(cmd);
+    if (len == 0u) return 0;
+    stocks_ensure_loaded();
+    if (len > 5u && memcmp(cmd, "drop:", 5u) == 0) {
+        const char *sym = cmd + 5u;
+        for (int i = 0; i < stocks_watch_count; i++) {
+            if (strcmp(stocks_watch[i].symbol, sym) == 0) {
+                for (int j = i + 1; j < stocks_watch_count; j++) {
+                    stocks_watch[j - 1] = stocks_watch[j];
+                }
+                stocks_watch_count--;
+                stocks_format_list(stocks_watch, stocks_watch_count,
+                                   stocks_watch_str, sizeof stocks_watch_str);
+                stocks_save();
+                stocks_apply_height();
+                return 1;
+            }
+        }
+        return 0;
+    }
+    if (len > 6u && memcmp(cmd, "index:", 6u) == 0) {
+        stock_entry_t e;
+        if (!stocks_parse_entry(cmd + 6u, len - 6u, &e)) return 0;
+        if (!stocks_upsert(stocks_indices, &stocks_index_count,
+                           STOCKS_INDEX_MAX, &e)) {
+            return 0;
+        }
+        stocks_format_list(stocks_indices, stocks_index_count,
+                           stocks_indices_str, sizeof stocks_indices_str);
+        stocks_save();
+        stocks_redraw();
+        return 1;
+    }
+    {
+        stock_entry_t e;
+        if (!stocks_parse_entry(cmd, len, &e)) return 0;
+        if (!stocks_upsert(stocks_watch, &stocks_watch_count,
+                           STOCKS_WATCH_MAX, &e)) {
+            return 0;
+        }
+        stocks_format_list(stocks_watch, stocks_watch_count,
+                           stocks_watch_str, sizeof stocks_watch_str);
+        stocks_save();
+        stocks_apply_height();
+        return 1;
+    }
+}
+
+void surface_stocks_widget_close(void)
+{
+    if (stocks_win && stocks_win->open && widget_ws) {
+        tiku_workspace_close(widget_ws, stocks_win);
+        if (stocks_dirty) *stocks_dirty = 1;
     }
 }

@@ -330,7 +330,7 @@ int main(int argc, char **argv)
     void *state = NULL;
     void *state2 = NULL;
     int dirty = 0;
-    tiku_window_t *clock_w, *cal_w, *slide_w, *weather_w;
+    tiku_window_t *clock_w, *cal_w, *slide_w, *weather_w, *stocks_w;
 
     assert(mkdtemp(dir) != NULL);
     assert(mkdtemp(sdir) != NULL);
@@ -445,6 +445,120 @@ int main(int argc, char **argv)
         weather_w->frame.y = 232;
         tiku_workspace_cache_forget(ws, NULL);
         tiku_workspace_draw(ws);
+    }
+
+    /* Open Stock Market widget, render previews, drag, toggle pills, and test updates. */
+    stocks_w = surface_stocks_widget_open(ws, (tiku_rect_t){ 0, 0, 800, 480 }, &dirty, NULL);
+    assert(stocks_w && stocks_w->auto_hide_tab && !stocks_w->resizable);
+    surface_stocks_widget_tick(1000000);
+    if (argc >= 3 && strcmp(argv[1], "--preview") == 0) {
+        char out[256];
+
+        stocks_w->frame.x = 260;
+        stocks_w->frame.y = 140;
+        tiku_workspace_deactivate(ws, stocks_w);
+        tiku_theme_set(NULL);
+        tiku_workspace_cache_forget(ws, NULL);
+        tiku_workspace_draw(ws);
+        snprintf(out, sizeof out, "%s/stocks-compact-light.ppm", argv[2]);
+        save_ppm(surf, out);
+
+        surface_stocks_widget_set_expanded(1);
+        stocks_w->frame.y = 90;
+        tiku_workspace_cache_forget(ws, NULL);
+        tiku_workspace_draw(ws);
+        snprintf(out, sizeof out, "%s/stocks-expanded-light.ppm", argv[2]);
+        save_ppm(surf, out);
+
+        tiku_theme_set(tiku_theme_dark());
+        tiku_workspace_cache_forget(ws, NULL);
+        tiku_workspace_draw(ws);
+        snprintf(out, sizeof out, "%s/stocks-expanded-dark.ppm", argv[2]);
+        save_ppm(surf, out);
+
+        tiku_theme_set(tiku_theme_mono());
+        tiku_workspace_cache_forget(ws, NULL);
+        tiku_workspace_draw(ws);
+        snprintf(out, sizeof out, "%s/stocks-mono.ppm", argv[2]);
+        save_ppm(surf, out);
+
+        tiku_theme_set(NULL);
+        surface_stocks_widget_set_expanded(0);
+        tiku_workspace_cache_forget(ws, NULL);
+        tiku_workspace_draw(ws);
+    }
+
+    {
+        surface_stocks_status_t st;
+        tiku_rect_t s0 = stocks_w->frame;
+        tiku_rect_t sc = tiku_window_content(stocks_w);
+        int compact_h = stocks_w->frame.h;
+
+        surface_stocks_widget_status(&st);
+        assert(st.open == 1 && st.expanded == 0 && st.show_points == 0);
+        assert(st.index_count == 3 && st.watch_count == 6);
+        assert(strcmp(st.title, "Markets") == 0);
+        assert(strcmp(st.status, "VFS") == 0);
+        assert(strstr(st.indices, "SPX:6052.8") != NULL);
+        assert(strstr(st.watchlist, "NVDA:138.45") != NULL);
+
+        /* Body drag moves the Stocks widget smoothly. */
+        win_drag(stocks_w, sc.x + 120, sc.y + 120, sc.x + 95, sc.y + 140);
+        assert(stocks_w->frame.x == s0.x - 25 && stocks_w->frame.y == s0.y + 20);
+
+        /* Click More toggle pill to expand (6 rows) and collapse back (4 rows). */
+        sc = tiku_window_content(stocks_w);
+        win_click(stocks_w, sc.x + sc.w - 72, sc.y + 20);
+        surface_stocks_widget_status(&st);
+        assert(st.expanded == 1 && stocks_w->frame.h > compact_h);
+        tiku_workspace_cache_forget(ws, stocks_w);
+        tiku_workspace_draw(ws);
+        sc = tiku_window_content(stocks_w);
+        win_click(stocks_w, sc.x + sc.w - 72, sc.y + 20);
+        surface_stocks_widget_status(&st);
+        assert(st.expanded == 0 && stocks_w->frame.h == compact_h);
+
+        /* Click %/Pts pill twice. */
+        sc = tiku_window_content(stocks_w);
+        win_click(stocks_w, sc.x + sc.w - 30, sc.y + 20);
+        surface_stocks_widget_status(&st);
+        assert(st.show_points == 1);
+        tiku_workspace_cache_forget(ws, stocks_w);
+        tiku_workspace_draw(ws);
+        win_click(stocks_w, sc.x + sc.w - 30, sc.y + 20);
+        surface_stocks_widget_status(&st);
+        assert(st.show_points == 0);
+
+        /* Setters, single-ticker upserts, index upsert, drop, and malformed rejections. */
+        surface_stocks_widget_set_title("SG & US");
+        surface_stocks_widget_set_title("Bad\nTitle");
+        surface_stocks_widget_set_status("16:00");
+        surface_stocks_widget_set_status("Bad\rStat");
+        assert(surface_stocks_widget_set_indices("SPX:6100.2:+0.78% NDX:21650:+0.79 STI:3830.0:0.00") == 1);
+        assert(surface_stocks_widget_set_indices("bad") == 0);
+        assert(surface_stocks_widget_set_indices("A:1:+1 B:2:+2 C:3:+3 D:4:+4") == 0);
+        assert(surface_stocks_widget_apply_quote("NVDA:145.00:+6.55:+4.73") == 1);
+        assert(surface_stocks_widget_apply_quote("META:610.50:+8.10:+1.34") == 1);
+        assert(surface_stocks_widget_apply_quote("index:STI:3845.5:+15.5:+0.40") == 1);
+        assert(surface_stocks_widget_apply_quote("drop:TSLA") == 1);
+        assert(surface_stocks_widget_apply_quote("drop:MISSING") == 0);
+        assert(surface_stocks_widget_apply_quote("AAPL:bad:+1.0") == 0);
+        surface_stocks_widget_set_expanded(1);
+        surface_stocks_widget_status(&st);
+        assert(strcmp(st.title, "SG & US") == 0);
+        assert(strcmp(st.status, "16:00") == 0);
+        assert(st.index_count == 3 && st.watch_count == 6);
+        assert(strstr(st.indices, "STI:3845.5:+15.5:+0.40") != NULL);
+        assert(strstr(st.watchlist, "NVDA:145.00:+6.55:+4.73") != NULL);
+        assert(strstr(st.watchlist, "META:610.50:+8.10:+1.34") != NULL);
+        assert(strstr(st.watchlist, "TSLA") == NULL);
+        tiku_workspace_cache_forget(ws, stocks_w);
+        tiku_workspace_draw(ws);
+
+        /* Close Stocks before Slideshow pixel-peek test to avoid z-order overlap. */
+        surface_stocks_widget_close();
+        surface_stocks_widget_status(&st);
+        assert(st.open == 0);
     }
 
     /* Drag Clock and Calendar by their body (outside titlebar). */
@@ -736,6 +850,6 @@ int main(int argc, char **argv)
     unlink(img_a);
     unlink(img_b);
     rmdir(sdir);
-    printf("PASS notes_widgets: Sticky Notes, autosave, Clock, Calendar, Slideshow, and Weather\n");
+    printf("PASS notes_widgets: Sticky Notes, autosave, Clock, Calendar, Slideshow, Weather, and Stocks\n");
     return 0;
 }

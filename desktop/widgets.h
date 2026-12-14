@@ -1,6 +1,6 @@
 /*
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * widgets.h - floating Clock, Calendar, Slideshow and Weather desktop widgets.
+ * widgets.h - floating Clock, Calendar, Slideshow, Weather and Stocks widgets.
  * SPDX-License-Identifier: Apache-2.0
  */
 #ifndef SURFACE_WIDGETS_H_
@@ -143,5 +143,55 @@ void surface_weather_widget_set_hourly_open(int open);
 int surface_weather_widget_set_hourly(const char *hourly);
 /** @brief Close the Weather widget if open. */
 void surface_weather_widget_close(void);
+
+/** @brief Snapshot of the floating Stock Market widget state for VFS inspection. */
+typedef struct {
+    int  open;
+    int  expanded;
+    int  show_points;
+    int  index_count;
+    int  watch_count;
+    char title[24];
+    char status[24];
+    char indices[128];
+    char watchlist[224];
+    char summary_indices[128];
+} surface_stocks_status_t;
+
+/** @brief Open or raise the floating Stock Market desktop widget. */
+tiku_window_t *surface_stocks_widget_open(tiku_workspace_t *workspace,
+                                          tiku_rect_t area, int *dirty,
+                                          const char *path);
+
+/** @brief Periodic desktop turn hook for the Stock Market widget. */
+void surface_stocks_widget_tick(int64_t now);
+
+/** @brief Copy live Stock Market widget state on the desktop thread. */
+void surface_stocks_widget_status(surface_stocks_status_t *out);
+
+/** @brief Validate a space-separated list of up to @p max_items stock/index entries.
+ *  @return 1 if valid, 0 otherwise. */
+int surface_stocks_validate_list(const char *raw, size_t len, int max_items);
+
+/** @brief Validate a single-ticker upsert or drop command for /stocks/quote.
+ *  @return 1 if valid, 0 otherwise. */
+int surface_stocks_validate_quote(const char *raw, size_t len);
+
+/** @brief Update Stock Market header title on the desktop thread. */
+void surface_stocks_widget_set_title(const char *title);
+/** @brief Update Stock Market status/updated caption on the desktop thread. */
+void surface_stocks_widget_set_status(const char *status);
+/** @brief Select change display: 0 for percent ("pct"), 1 for points ("pts"). */
+void surface_stocks_widget_set_points(int show_points);
+/** @brief Expand (1) or collapse (0) the extended watchlist view. */
+void surface_stocks_widget_set_expanded(int expanded);
+/** @brief Replace up to 3 market indices ("SYM:PRICE[:CHG]:PCT ..."). */
+int surface_stocks_widget_set_indices(const char *indices);
+/** @brief Replace up to 8 watchlist stocks ("SYM:PRICE[:CHG]:PCT ..."). */
+int surface_stocks_widget_set_watchlist(const char *watchlist);
+/** @brief Upsert one stock/index ("SYM:...", "index:SYM:...") or drop ("drop:SYM"). */
+int surface_stocks_widget_apply_quote(const char *cmd);
+/** @brief Close the Stock Market widget if open. */
+void surface_stocks_widget_close(void);
 
 #endif /* SURFACE_WIDGETS_H_ */

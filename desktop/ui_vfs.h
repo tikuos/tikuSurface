@@ -248,4 +248,37 @@ int surface_ui_write_weather_hourly(const char *buf, size_t len);
 /** @brief Read single-line Weather summary across all current fields. */
 int surface_ui_read_weather_summary(char *buf, size_t cap);
 
+/** @brief Read whether the Stock Market widget is open ("0" or "1"). */
+int surface_ui_read_stocks_open(char *buf, size_t cap);
+/** @brief Open ("1"), close ("0") or toggle ("t") the Stock Market widget. */
+int surface_ui_write_stocks_open(const char *buf, size_t len);
+/** @brief Read Stock Market header title. */
+int surface_ui_read_stocks_title(char *buf, size_t cap);
+/** @brief Set Stock Market header title (1..23 printable bytes). */
+int surface_ui_write_stocks_title(const char *buf, size_t len);
+/** @brief Read Stock Market status/updated badge. */
+int surface_ui_read_stocks_status(char *buf, size_t cap);
+/** @brief Set Stock Market status/updated badge (1..23 printable bytes). */
+int surface_ui_write_stocks_status(const char *buf, size_t len);
+/** @brief Read Stock Market change display mode ("pct" or "pts"). */
+int surface_ui_read_stocks_mode(char *buf, size_t cap);
+/** @brief Set Stock Market change mode ("pct", "pts"/"chg", or "t" to toggle). */
+int surface_ui_write_stocks_mode(const char *buf, size_t len);
+/** @brief Read whether Stock Market extended watchlist is expanded ("0" or "1"). */
+int surface_ui_read_stocks_expanded(char *buf, size_t cap);
+/** @brief Expand ("1"), collapse ("0") or toggle ("t") the watchlist. */
+int surface_ui_write_stocks_expanded(const char *buf, size_t len);
+/** @brief Read Stock Market indices ("SYM:PRICE[:CHG]:PCT ..."). */
+int surface_ui_read_stocks_indices(char *buf, size_t cap);
+/** @brief Replace up to 3 Stock Market indices. */
+int surface_ui_write_stocks_indices(const char *buf, size_t len);
+/** @brief Read Stock Market individual stocks watchlist. */
+int surface_ui_read_stocks_watchlist(char *buf, size_t cap);
+/** @brief Replace up to 8 Stock Market watchlist stocks. */
+int surface_ui_write_stocks_watchlist(const char *buf, size_t len);
+/** @brief Upsert one stock ("SYM:...") / index ("index:SYM:...") or drop ("drop:SYM"). */
+int surface_ui_write_stocks_quote(const char *buf, size_t len);
+/** @brief Read single-line Stock Market summary across indices and state. */
+int surface_ui_read_stocks_summary(char *buf, size_t cap);
+
 #endif /* SURFACE_UI_VFS_H_ */

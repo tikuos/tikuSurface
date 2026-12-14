@@ -59,6 +59,7 @@ typedef struct {
     int slide_count;
     char slide_path[128];
     surface_weather_status_t weather;
+    surface_stocks_status_t  stocks;
     int wakes;
 } mock_desktop_t;
 
@@ -134,6 +135,7 @@ const tiku_trk_builtin_t *tiku_trk_builtins(int *count)
         {.id = "calendar", .name = "Calendar", .category = "widgets"},
         {.id = "slideshow", .name = "Slideshow", .category = "widgets"},
         {.id = "weather", .name = "Weather", .category = "widgets"},
+        {.id = "stocks", .name = "Stocks", .category = "widgets"},
         {.id = "terminal", .name = "Terminal", .category = "utilities"}
     };
 
@@ -219,6 +221,7 @@ int tiku_trk_builtin_shell_launch(const char *id)
         }
     }
     if (strcmp(id, "weather") == 0) mock.weather.open = 1;
+    if (strcmp(id, "stocks") == 0) mock.stocks.open = 1;
     return 1;
 }
 
@@ -513,6 +516,91 @@ int surface_weather_widget_set_hourly(const char *hr)
 }
 void surface_weather_widget_close(void) { mock.weather.open = 0; }
 
+static int mock_stock_tok(const char *s, size_t len)
+{
+    const char *c1 = memchr(s, ':', len);
+    if (!c1 || c1 == s) return 0;
+    const char *c2 = memchr(c1 + 1, ':', (size_t)(s + len - (c1 + 1)));
+    if (!c2 || c2 == c1 + 1 || c2 + 1 >= s + len) return 0;
+    return 1;
+}
+
+int surface_stocks_validate_list(const char *raw, size_t len, int max_items)
+{
+    const char *p = raw;
+    const char *end = raw + len;
+    int count = 0;
+
+    if (!raw || len == 0u || max_items <= 0) return 0;
+    while (p < end) {
+        while (p < end && *p == ' ') p++;
+        if (p >= end) break;
+        const char *tok = p;
+        while (p < end && *p != ' ') p++;
+        if (count >= max_items || !mock_stock_tok(tok, (size_t)(p - tok))) return 0;
+        count++;
+    }
+    return count > 0;
+}
+
+int surface_stocks_validate_quote(const char *raw, size_t len)
+{
+    if (!raw || len == 0u) return 0;
+    if (len > 5u && memcmp(raw, "drop:", 5u) == 0) {
+        return memchr(raw + 5u, ' ', len - 5u) == NULL;
+    }
+    if (len > 6u && memcmp(raw, "index:", 6u) == 0) {
+        return mock_stock_tok(raw + 6u, len - 6u);
+    }
+    return mock_stock_tok(raw, len);
+}
+
+void surface_stocks_widget_status(surface_stocks_status_t *out)
+{
+    if (out) *out = mock.stocks;
+}
+void surface_stocks_widget_set_title(const char *t)
+{
+    snprintf(mock.stocks.title, sizeof mock.stocks.title, "%s", t);
+}
+void surface_stocks_widget_set_status(const char *st)
+{
+    snprintf(mock.stocks.status, sizeof mock.stocks.status, "%s", st);
+}
+void surface_stocks_widget_set_points(int p) { mock.stocks.show_points = p != 0; }
+void surface_stocks_widget_set_expanded(int e) { mock.stocks.expanded = e != 0; }
+int surface_stocks_widget_set_indices(const char *s)
+{
+    if (!surface_stocks_validate_list(s, strlen(s), 3)) return 0;
+    snprintf(mock.stocks.indices, sizeof mock.stocks.indices, "%s", s);
+    snprintf(mock.stocks.summary_indices, sizeof mock.stocks.summary_indices, "SPX=6100.2(+0.78%%)");
+    mock.stocks.index_count = 2;
+    return 1;
+}
+int surface_stocks_widget_set_watchlist(const char *s)
+{
+    if (!surface_stocks_validate_list(s, strlen(s), 8)) return 0;
+    snprintf(mock.stocks.watchlist, sizeof mock.stocks.watchlist, "%s", s);
+    mock.stocks.watch_count = 2;
+    return 1;
+}
+int surface_stocks_widget_apply_quote(const char *cmd)
+{
+    if (!surface_stocks_validate_quote(cmd, strlen(cmd))) return 0;
+    if (strncmp(cmd, "drop:", 5u) == 0) {
+        if (mock.stocks.watch_count > 0) mock.stocks.watch_count--;
+        return 1;
+    }
+    if (strncmp(cmd, "index:", 6u) == 0) {
+        snprintf(mock.stocks.indices, sizeof mock.stocks.indices, "%s", cmd + 6u);
+        return 1;
+    }
+    snprintf(mock.stocks.watchlist, sizeof mock.stocks.watchlist, "%s", cmd);
+    mock.stocks.watch_count++;
+    return 1;
+}
+void surface_stocks_widget_close(void) { mock.stocks.open = 0; }
+
 /** @brief Collect listed node names into a newline-separated buffer. */
 static void collect_list(const tiku_vfs_node_t *node, void *ctx)
 {
@@ -573,6 +661,16 @@ int main(void)
              "Tue:rain:31/25 Wed:partly_cloudy:32/26 Thu:clear:33/26");
     snprintf(mock.weather.hourly, sizeof mock.weather.hourly,
              "12:00:partly_cloudy:30 15:00:rain:29 18:00:storm:27 21:00:night:26");
+    mock.stocks.index_count = 3;
+    mock.stocks.watch_count = 6;
+    snprintf(mock.stocks.title, sizeof mock.stocks.title, "Markets");
+    snprintf(mock.stocks.status, sizeof mock.stocks.status, "VFS");
+    snprintf(mock.stocks.indices, sizeof mock.stocks.indices,
+             "SPX:6052.8:+38.4:+0.64 NDX:21480:+192.5:+0.90 STI:3812.4:-11.2:-0.29");
+    snprintf(mock.stocks.watchlist, sizeof mock.stocks.watchlist,
+             "AAPL:246.80:+3.10:+1.27 NVDA:138.45:+4.25:+3.17");
+    snprintf(mock.stocks.summary_indices, sizeof mock.stocks.summary_indices,
+             "SPX=6052.8(+0.64%%) NDX=21480(+0.90%%) STI=3812.4(-0.29%%)");
 
     surface_ui_vfs_reset();
     tiku_vfs_init(&root);
@@ -595,6 +693,10 @@ int main(void)
     assert(strstr(manifest, "/surface/widgets/weather/hourly_open") != NULL);
     assert(strstr(manifest, "/surface/widgets/weather/hourly") != NULL);
     assert(strstr(manifest, "/surface/widgets/weather/summary") != NULL);
+    assert(strstr(manifest, "/surface/widgets/stocks/indices") != NULL);
+    assert(strstr(manifest, "/surface/widgets/stocks/watchlist") != NULL);
+    assert(strstr(manifest, "/surface/widgets/stocks/quote") != NULL);
+    assert(strstr(manifest, "/surface/widgets/stocks/summary") != NULL);
 
     /* Capability and owner gating. */
     tiku_vfs_caller_cap_set(TIKU_VFS_CAP_NONE);
@@ -766,6 +868,61 @@ int main(void)
         assert(tiku_vfs_read("/surface/widgets/weather/unit", buf, sizeof buf) > 0 && strcmp(buf, "C\n") == 0);
         assert(tiku_vfs_read("/surface/widgets/weather/hourly_open", buf, sizeof buf) > 0 && strcmp(buf, "0\n") == 0);
         assert(tiku_vfs_read("/surface/widgets/weather/open", buf, sizeof buf) > 0 && strcmp(buf, "0\n") == 0);
+    }
+
+    /* Stock Market widget VFS nodes: capabilities, indices, watchlist, quote upsert/drop, summary. */
+    {
+        tiku_vfs_caller_cap_set(TIKU_VFS_CAP_NONE);
+        assert(tiku_vfs_write("/surface/widgets/stocks/indices", "SPX:6100:+1", 11u) == TIKU_VFS_EPERM);
+        assert(tiku_vfs_write("/surface/widgets/stocks/quote", "NVDA:140:+2", 11u) == TIKU_VFS_EPERM);
+        tiku_vfs_caller_cap_set(TIKU_VFS_CAP_ALL);
+        assert(tiku_vfs_write("/surface/widgets/stocks/summary", "x", 1u) == TIKU_VFS_EACCES);
+        assert(tiku_vfs_read("/surface/widgets/stocks/quote", buf, sizeof buf) == TIKU_VFS_EACCES);
+
+        /* Reject malformed inputs. */
+        assert(tiku_vfs_write("/surface/widgets/stocks/title", "Bad\nT", 5u) == TIKU_VFS_EINVAL);
+        assert(tiku_vfs_write("/surface/widgets/stocks/mode", "usd", 3u) == TIKU_VFS_EINVAL);
+        assert(tiku_vfs_write("/surface/widgets/stocks/indices", "bad", 3u) == TIKU_VFS_EINVAL);
+        assert(tiku_vfs_write("/surface/widgets/stocks/indices", "A:1:1 B:2:2 C:3:3 D:4:4", 23u) == TIKU_VFS_EINVAL);
+        assert(tiku_vfs_write("/surface/widgets/stocks/watchlist", "bad", 3u) == TIKU_VFS_EINVAL);
+        assert(tiku_vfs_write("/surface/widgets/stocks/quote", "bad", 3u) == TIKU_VFS_EINVAL);
+
+        /* Update Stocks widget fields via VFS. */
+        assert(tiku_vfs_write("/surface/widgets/stocks/open", "1", 1u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/stocks/title", "Global", 6u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/stocks/status", "Live", 4u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/stocks/mode", "pts", 3u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/stocks/expanded", "t", 1u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/stocks/indices",
+                              "SPX:6100.2:+47.4:+0.78 NDX:21650:+170:+0.79", 43u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/stocks/watchlist",
+                              "AAPL:250.00:+3.20:+1.30 NVDA:142.00:+3.55:+2.56", 47u) == TIKU_VFS_OK);
+        tiku_trk_builtin_turn_hook();
+
+        assert(tiku_vfs_read("/surface/widgets/stocks/open", buf, sizeof buf) > 0 && strcmp(buf, "1\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/stocks/title", buf, sizeof buf) > 0 && strcmp(buf, "Global\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/stocks/status", buf, sizeof buf) > 0 && strcmp(buf, "Live\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/stocks/mode", buf, sizeof buf) > 0 && strcmp(buf, "pts\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/stocks/expanded", buf, sizeof buf) > 0 && strcmp(buf, "1\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/stocks/indices", buf, sizeof buf) > 0 &&
+               strcmp(buf, "SPX:6100.2:+47.4:+0.78 NDX:21650:+170:+0.79\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/stocks/watchlist", buf, sizeof buf) > 0 &&
+               strcmp(buf, "AAPL:250.00:+3.20:+1.30 NVDA:142.00:+3.55:+2.56\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/stocks/summary", buf, sizeof buf) > 0 &&
+               strstr(buf, "title=Global status=Live mode=pts expanded=1 indices=2 stocks=2 SPX=6100.2(+0.78%)") != NULL);
+
+        /* Single-ticker upsert, drop, mode toggle, and close. */
+        assert(tiku_vfs_write("/surface/widgets/stocks/quote", "META:610.50:+8.10:+1.34", 23u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/stocks/quote", "index:STI:3845.5:+15.5:+0.40", 28u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/stocks/mode", "t", 1u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/stocks/open", "0", 1u) == TIKU_VFS_OK);
+        tiku_trk_builtin_turn_hook();
+        assert(tiku_vfs_read("/surface/widgets/stocks/mode", buf, sizeof buf) > 0 && strcmp(buf, "pct\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/stocks/open", buf, sizeof buf) > 0 && strcmp(buf, "0\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/stocks/indices", buf, sizeof buf) > 0 &&
+               strcmp(buf, "STI:3845.5:+15.5:+0.40\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/stocks/watchlist", buf, sizeof buf) > 0 &&
+               strcmp(buf, "META:610.50:+8.10:+1.34\n") == 0);
     }
 
     assert(mock.wakes > 0);
