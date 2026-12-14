@@ -18,6 +18,8 @@ struct tiku_host {
     int width, height;
     uint64_t frames, bytes, rectangles;
     int x, y;
+    uint32_t pointer_seq;
+    const tiku_surface_t *surface;
 };
 
 static struct tiku_host panel;
@@ -32,7 +34,10 @@ tiku_host_t *tiku_host_open(int width, int height, const char *title)
     return &panel;
 }
 
-void tiku_host_close(tiku_host_t *host) { (void)host; }
+void tiku_host_close(tiku_host_t *host)
+{
+    if (host != NULL) host->surface = NULL;
+}
 void tiku_host_cancel_composition(tiku_host_t *host) { (void)host; }
 void tiku_host_text_rect(tiku_host_t *host, tiku_rect_t rect) { (void)host; (void)rect; }
 int tiku_host_scale(const tiku_host_t *host) { (void)host; return 1; }
@@ -59,6 +64,7 @@ int tiku_host_present_in(tiku_host_t *host, const tiku_surface_t *surface,
         if (x1 <= x0 || y1 <= y0) return 0;
         r = (tiku_rect_t){x0, y0, x1 - x0, y1 - y0};
     }
+    host->surface = surface;
     int result = surface_desktop_present(surface, r);
     if (result != 0) return result;
     host->frames++;
@@ -70,6 +76,48 @@ int tiku_host_present_in(tiku_host_t *host, const tiku_surface_t *surface,
 uint64_t surface_desktop_presented_frames(void)
 {
     return panel.frames;
+}
+
+/** @brief Report live desktop dimensions and last global pointer position. */
+int surface_host_screen_info(int *w, int *h, int *px, int *py, uint32_t *seq)
+{
+    if (panel.width <= 0 || panel.height <= 0) return 0;
+    if (w != NULL) *w = panel.width;
+    if (h != NULL) *h = panel.height;
+    if (px != NULL) *px = panel.x;
+    if (py != NULL) *py = panel.y;
+    if (seq != NULL) *seq = panel.pointer_seq;
+    return 1;
+}
+
+/** @brief Sample a rectangular pixel patch from the live desktop surface. */
+int surface_host_sample_rect(int x0, int y0, int w, int h,
+                             uint32_t *out, uint8_t *valid)
+{
+    const tiku_surface_t *s = panel.surface;
+    int scale, stride;
+
+    if (s == NULL || s->px == NULL || out == NULL || w <= 0 || h <= 0) return 0;
+    scale = s->scale > 0 ? s->scale : 1;
+    stride = s->stride > 0 ? s->stride : s->w * scale;
+    for (int dy = 0; dy < h; dy++) {
+        int sy = y0 + dy;
+        for (int dx = 0; dx < w; dx++) {
+            int sx = x0 + dx;
+            size_t idx = (size_t)dy * (size_t)w + (size_t)dx;
+
+            if (sx < 0 || sy < 0 || sx >= s->w || sy >= s->h) {
+                out[idx] = 0u;
+                if (valid != NULL) valid[idx] = 0u;
+            } else {
+                size_t pos = (size_t)(sy * scale) * (size_t)stride +
+                             (size_t)(sx * scale);
+                out[idx] = s->px[pos] & 0x00ffffffu;
+                if (valid != NULL) valid[idx] = 1u;
+            }
+        }
+    }
+    return 1;
 }
 
 int tiku_host_present(tiku_host_t *host, const tiku_surface_t *surface)
@@ -103,6 +151,7 @@ int tiku_host_poll(tiku_host_t *host, tiku_event_t *event)
         surface_desktop_pointer_source(source == 2);
         host->x = event->x;
         host->y = event->y;
+        host->pointer_seq++;
     }
     return 1;
 }

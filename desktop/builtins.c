@@ -8,6 +8,7 @@
 #include "basic_launcher.h"
 #include "calculator.h"
 #include "camera.h"
+#include "magnify.h"
 #include "notes.h"
 #include "recorder.h"
 #include "orbit.h"
@@ -166,6 +167,9 @@ void surface_builtins_tray_sync(const tiku_trk_builtin_shell_snapshot_t *shell)
                           surface_calculator_app.id));
     sync_tray_utility("orbit", "application", "Orbit",
                       snapshot_has_title(shell, "Orbit"));
+    sync_tray_utility("magnify", "magnifier", "Magnify",
+                      tiku_trk_builtin_shell_embed_running(
+                          surface_magnify_app.id));
 #if SURFACE_TOUCH_MODE
     sync_tray_utility("mouse-prefs", "folder_prefs", "Mouse Preferences",
                       snapshot_has_title(shell, "Mouse Preferences"));
@@ -210,6 +214,11 @@ int tiku_trk_builtin_tray_hit(const char *id)
         return tiku_trk_builtin_shell_embed_raise(
                    surface_calculator_app.id) ||
                tiku_trk_builtin_shell_launch("calculator");
+    }
+    if (strcmp(id, "magnify") == 0) {
+        return tiku_trk_builtin_shell_embed_raise(
+                   surface_magnify_app.id) ||
+               tiku_trk_builtin_shell_launch("magnify");
     }
     if (strcmp(id, "image") == 0) {
         tiku_window_t *w = viewer != NULL ? tiku_image_window_handle(viewer) : NULL;
@@ -274,6 +283,8 @@ const tiku_trk_builtin_t *tiku_trk_builtins(int *count)
          .category = "utilities", .descriptor = &surface_vfs_explorer_app},
         {.id = "orbit", .name = "Orbit", .icon = "application", .category = "demos",
          .open = surface_orbit_open, .tick = surface_orbit_tick},
+        {.id = "magnify", .name = "Magnify", .icon = "magnifier", .category = "demos",
+         .descriptor = &surface_magnify_app},
     };
     *count = (int)(sizeof list / sizeof list[0]);
     return list;
