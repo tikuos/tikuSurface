@@ -140,6 +140,7 @@ static void sync_tray_utility(const char *id, const char *icon,
 void surface_builtins_tray_sync(const tiku_trk_builtin_shell_snapshot_t *shell)
 {
     int notes_open = 0, clock_open = 0, cal_open = 0, slide_open = 0;
+    surface_weather_status_t weather;
     int image_open_now;
 
     /* Core system utilities: always present beside the switch and clock. */
@@ -160,12 +161,14 @@ void surface_builtins_tray_sync(const tiku_trk_builtin_shell_snapshot_t *shell)
     surface_clock_widget_status(&clock_open, NULL, NULL);
     surface_calendar_widget_status(&cal_open, NULL, NULL, NULL);
     surface_slideshow_widget_status(&slide_open, NULL, NULL, NULL, NULL, 0u);
+    surface_weather_widget_status(&weather);
     image_open_now = viewer != NULL && tiku_image_window_handle(viewer) != NULL;
 
     sync_tray_utility("notes", "app_notes", "Sticky Notes", notes_open);
     sync_tray_utility("clock", "app_clock", "Clock", clock_open);
     sync_tray_utility("calendar", "doc_pages", "Calendar", cal_open);
     sync_tray_utility("slideshow", "image_viewer", "Slideshow", slide_open);
+    sync_tray_utility("weather", "app_sensors", "Weather", weather.open);
     sync_tray_utility("basic-launcher", "app_basic", "Basic Launcher",
                       snapshot_has_title(shell, "Basic Launcher"));
     sync_tray_utility("camera", "camera", "Camera",
@@ -226,6 +229,7 @@ int tiku_trk_builtin_tray_hit(const char *id)
         { "clock",          "Clock",             0 },
         { "calendar",       "Calendar",          0 },
         { "slideshow",      "Slideshow",         0 },
+        { "weather",        "Weather",           0 },
         { "basic-launcher", "Basic Launcher",    0 },
         { "camera",         "Camera",            0 },
         { "orbit",          "Orbit",             0 },
@@ -328,6 +332,9 @@ const tiku_trk_builtin_t *tiku_trk_builtins(int *count)
         {.id = "slideshow", .name = "Slideshow", .icon = "image_viewer",
          .category = "widgets", .open = surface_slideshow_widget_open,
          .tick = surface_slideshow_widget_tick},
+        {.id = "weather", .name = "Weather", .icon = "app_sensors",
+         .category = "widgets", .open = surface_weather_widget_open,
+         .tick = surface_weather_widget_tick},
         {.id = "basic-launcher", .name = "Basic Launcher", .icon = "app_basic",
          .category = "development", .open = surface_basic_launcher_open},
 #if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD)

@@ -1,6 +1,6 @@
 /*
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * widgets.c - floating Clock, Calendar and Slideshow desktop widgets.
+ * widgets.c - floating Clock, Calendar, Slideshow and Weather desktop widgets.
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "widgets.h"
@@ -12,12 +12,19 @@
 #include "tiku_ui.h"
 #include <ctype.h>
 #include <dirent.h>
+#include <fcntl.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/types.h>
 #include <time.h>
+
+extern int tiku_posix_open(const char *path, int flags) __attribute__((weak));
+extern ssize_t tiku_posix_read(int fd, void *buf, size_t n) __attribute__((weak));
+extern ssize_t tiku_posix_write(int fd, const void *buf, size_t n) __attribute__((weak));
+extern int tiku_posix_close(int fd) __attribute__((weak));
 
 #define CLOCK_W          212
 #define CLOCK_H          136
@@ -30,6 +37,9 @@
 #define SLIDE_MAX        64
 #define SLIDE_PATH_MAX   256
 #define SLIDE_STEP_US    5000000
+#define WEATHER_W        266
+#define WEATHER_H        244
+#define WEATHER_SLOTS    3
 #define WIDGET_PI        3.14159265f
 #define DRAG_SLOP        5
 
@@ -1388,5 +1398,863 @@ void surface_slideshow_widget_close(void)
     if (slide_win && slide_win->open && widget_ws) {
         tiku_workspace_close(widget_ws, slide_win);
         if (slide_dirty) *slide_dirty = 1;
+    }
+}
+
+/*---------------------------------------------------------------------------*/
+/* WEATHER WIDGET                                                            */
+/*---------------------------------------------------------------------------*/
+
+typedef enum {
+    WCOND_CLEAR = 0,
+    WCOND_PARTLY_CLOUDY,
+    WCOND_CLOUDY,
+    WCOND_RAIN,
+    WCOND_STORM,
+    WCOND_SNOW,
+    WCOND_FOG,
+    WCOND_NIGHT
+} weather_cond_t;
+
+typedef struct {
+    char           day[10];
+    weather_cond_t cond;
+    int            high_c;
+    int            low_c;
+} weather_day_t;
+
+static const char weather_store_path[] = "/data/ts/weather";
+static tiku_window_t *weather_win;
+static int *weather_dirty;
+static widget_drag_t weather_drag;
+static int weather_loaded;
+static int weather_temp_c = 30;
+static int weather_feels_c = 34;
+static int weather_high_c = 32;
+static int weather_low_c = 26;
+static int weather_humidity = 74;
+static int weather_wind_kmh = 12;
+static int weather_fahrenheit = 0;
+static weather_cond_t weather_cond = WCOND_PARTLY_CLOUDY;
+static char weather_city[32] = "Singapore";
+static char weather_updated[24] = "VFS";
+static char weather_forecast[96] =
+    "Tue:rain:31/25 Wed:partly_cloudy:32/26 Thu:clear:33/26";
+static weather_day_t weather_days[WEATHER_SLOTS];
+static int weather_day_count;
+
+/** @brief Canonical VFS condition key for @p c. */
+static const char *weather_cond_key(weather_cond_t c)
+{
+    static const char *const keys[] = {
+        "clear", "partly_cloudy", "cloudy", "rain",
+        "storm", "snow", "fog", "night"
+    };
+    return (c >= WCOND_CLEAR && c <= WCOND_NIGHT) ? keys[c] : "partly_cloudy";
+}
+
+/** @brief Human-readable label for weather condition @p c. */
+static const char *weather_cond_label(weather_cond_t c)
+{
+    static const char *const labels[] = {
+        "Clear", "Partly Cloudy", "Cloudy", "Rain",
+        "Thunderstorm", "Snow", "Fog", "Clear Night"
+    };
+    return (c >= WCOND_CLEAR && c <= WCOND_NIGHT) ? labels[c] : "Partly Cloudy";
+}
+
+/** @brief Case-insensitive comparison of @p s (length @p n) to literal @p lit. */
+static int weather_eq_ci(const char *s, size_t n, const char *lit)
+{
+    size_t i;
+
+    for (i = 0u; i < n && lit[i] != '\0'; i++) {
+        unsigned char a = (unsigned char)s[i];
+        unsigned char b = (unsigned char)lit[i];
+        if (a == '-' || a == ' ') a = '_';
+        if (tolower(a) != tolower(b)) return 0;
+    }
+    return i == n && lit[i] == '\0';
+}
+
+/** @brief Map a condition name or alias to @p out enum. */
+static int weather_parse_cond_enum(const char *s, size_t n, weather_cond_t *out)
+{
+    static const struct {
+        const char    *name;
+        weather_cond_t cond;
+    } map[] = {
+        { "clear",         WCOND_CLEAR },
+        { "sunny",         WCOND_CLEAR },
+        { "sun",           WCOND_CLEAR },
+        { "partly_cloudy", WCOND_PARTLY_CLOUDY },
+        { "scattered",     WCOND_PARTLY_CLOUDY },
+        { "cloudy",        WCOND_CLOUDY },
+        { "clouds",        WCOND_CLOUDY },
+        { "overcast",      WCOND_CLOUDY },
+        { "rain",          WCOND_RAIN },
+        { "rainy",         WCOND_RAIN },
+        { "showers",       WCOND_RAIN },
+        { "drizzle",       WCOND_RAIN },
+        { "storm",         WCOND_STORM },
+        { "thunderstorm",  WCOND_STORM },
+        { "thunder",       WCOND_STORM },
+        { "snow",          WCOND_SNOW },
+        { "snowy",         WCOND_SNOW },
+        { "sleet",         WCOND_SNOW },
+        { "fog",           WCOND_FOG },
+        { "foggy",         WCOND_FOG },
+        { "mist",          WCOND_FOG },
+        { "haze",          WCOND_FOG },
+        { "night",         WCOND_NIGHT },
+        { "clear_night",   WCOND_NIGHT },
+        { "moon",          WCOND_NIGHT }
+    };
+
+    if (!s || n == 0u) return 0;
+    for (size_t i = 0u; i < sizeof map / sizeof map[0]; i++) {
+        if (weather_eq_ci(s, n, map[i].name)) {
+            if (out) *out = map[i].cond;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int surface_weather_normalize_condition(const char *raw, size_t len,
+                                        char *out, size_t cap)
+{
+    weather_cond_t c = WCOND_PARTLY_CLOUDY;
+
+    if (!weather_parse_cond_enum(raw, len, &c)) return 0;
+    if (out && cap > 0u) {
+        snprintf(out, cap, "%s", weather_cond_key(c));
+    }
+    return 1;
+}
+
+/** @brief Parse unsigned integer within [0, @p hi] from [@p p, @p end). */
+static int weather_parse_uint(const char *p, const char *end, int hi, int *out)
+{
+    int val = 0;
+
+    if (p >= end) return 0;
+    while (p < end) {
+        if (*p < '0' || *p > '9') return 0;
+        val = val * 10 + (*p - '0');
+        if (val > hi) return 0;
+        p++;
+    }
+    *out = val;
+    return 1;
+}
+
+/** @brief Nonzero when @p s contains printable single-line text of length @p len. */
+static int weather_valid_text(const char *s, size_t len)
+{
+    if (!s || len == 0u) return 0;
+    for (size_t i = 0u; i < len; i++) {
+        if ((unsigned char)s[i] < 0x20u || s[i] == 0x7f) return 0;
+    }
+    return 1;
+}
+
+/** @brief Parse signed integer within [-60, 60] from [@p p, @p end). */
+static int weather_parse_temp(const char *p, const char *end, int *out)
+{
+    int neg = 0;
+    int val = 0;
+
+    if (p >= end) return 0;
+    if (*p == '-') {
+        neg = 1;
+        p++;
+    } else if (*p == '+') {
+        p++;
+    }
+    if (p >= end) return 0;
+    while (p < end) {
+        if (*p < '0' || *p > '9') return 0;
+        val = val * 10 + (*p - '0');
+        if (val > 60) return 0;
+        p++;
+    }
+    *out = neg ? -val : val;
+    return 1;
+}
+
+/** @brief Parse up to 3 whitespace-separated "Day:cond:hi/lo" forecast entries. */
+static int weather_parse_forecast_str(const char *raw, size_t len,
+                                      weather_day_t *out, int *out_count)
+{
+    const char *p = raw;
+    const char *end = raw + len;
+    int count = 0;
+
+    if (!raw) return 0;
+    while (p < end) {
+        while (p < end && (*p == ' ' || *p == '\t' || *p == ',')) p++;
+        if (p >= end) break;
+        const char *tok = p;
+        while (p < end && *p != ' ' && *p != '\t' && *p != ',') p++;
+        if (count >= WEATHER_SLOTS) return 0;
+
+        const char *c1 = memchr(tok, ':', (size_t)(p - tok));
+        if (!c1 || c1 == tok) return 0;
+        const char *c2 = memchr(c1 + 1, ':', (size_t)(p - (c1 + 1)));
+        if (!c2 || c2 == c1 + 1) return 0;
+        const char *sl = memchr(c2 + 1, '/', (size_t)(p - (c2 + 1)));
+        if (!sl || sl == c2 + 1 || sl + 1 >= p) return 0;
+
+        size_t dlen = (size_t)(c1 - tok);
+        if (dlen >= sizeof out[0].day) dlen = sizeof out[0].day - 1u;
+        weather_cond_t cond = WCOND_PARTLY_CLOUDY;
+        int hi = 0, lo = 0;
+
+        if (!weather_parse_cond_enum(c1 + 1, (size_t)(c2 - (c1 + 1)), &cond)) {
+            return 0;
+        }
+        if (!weather_parse_temp(c2 + 1, sl, &hi) ||
+            !weather_parse_temp(sl + 1, p, &lo)) {
+            return 0;
+        }
+        if (out) {
+            memcpy(out[count].day, tok, dlen);
+            out[count].day[dlen] = '\0';
+            out[count].cond = cond;
+            out[count].high_c = hi;
+            out[count].low_c = lo;
+        }
+        count++;
+    }
+    if (out_count) *out_count = count;
+    return count > 0;
+}
+
+int surface_weather_validate_forecast(const char *raw, size_t len)
+{
+    return weather_parse_forecast_str(raw, len, NULL, NULL);
+}
+
+/** @brief Clamp integer @p v into [@p lo, @p hi]. */
+static int weather_clamp(int v, int lo, int hi)
+{
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
+/** @brief Convert Celsius @p c to display unit (C or F). */
+static int weather_disp_temp(int c)
+{
+    if (!weather_fahrenheit) return c;
+    return (c * 9 + (c >= 0 ? 2 : -2)) / 5 + 32;
+}
+
+/** @brief Persist current Weather fields to /data/ts/weather when available. */
+static void weather_save(void)
+{
+    char buf[384];
+    int n, fd;
+
+    if ((uintptr_t)tiku_posix_open == 0u ||
+        (uintptr_t)tiku_posix_write == 0u ||
+        (uintptr_t)tiku_posix_close == 0u) {
+        return;
+    }
+    n = snprintf(buf, sizeof buf,
+                 "city=%s\ntemp=%d\nfeels=%d\nhigh=%d\nlow=%d\n"
+                 "condition=%s\nhumidity=%d\nwind=%d\nunit=%s\n"
+                 "updated=%s\nforecast=%s\n",
+                 weather_city, weather_temp_c, weather_feels_c,
+                 weather_high_c, weather_low_c,
+                 weather_cond_key(weather_cond), weather_humidity,
+                 weather_wind_kmh, weather_fahrenheit ? "F" : "C",
+                 weather_updated, weather_forecast);
+    if (n <= 0 || (size_t)n >= sizeof buf) return;
+    fd = tiku_posix_open(weather_store_path, O_WRONLY | O_CREAT | O_TRUNC);
+    if (fd < 0) return;
+    (void)tiku_posix_write(fd, buf, (size_t)n);
+    (void)tiku_posix_close(fd);
+}
+
+/** @brief Load persisted Weather fields from /data/ts/weather once. */
+static void weather_ensure_loaded(void)
+{
+    char buf[384];
+    ssize_t got;
+    int fd;
+
+    if (weather_loaded) return;
+    weather_loaded = 1;
+    (void)weather_parse_forecast_str(weather_forecast, strlen(weather_forecast),
+                                     weather_days, &weather_day_count);
+    if ((uintptr_t)tiku_posix_open == 0u ||
+        (uintptr_t)tiku_posix_read == 0u ||
+        (uintptr_t)tiku_posix_close == 0u) {
+        return;
+    }
+    fd = tiku_posix_open(weather_store_path, O_RDONLY);
+    if (fd < 0) return;
+    got = tiku_posix_read(fd, buf, sizeof buf - 1u);
+    (void)tiku_posix_close(fd);
+    if (got <= 0) return;
+    buf[got] = '\0';
+
+    char *line = buf;
+    while (*line) {
+        char *nl = strchr(line, '\n');
+        if (nl) *nl = '\0';
+        char *eq = strchr(line, '=');
+        if (eq && eq > line) {
+            *eq = '\0';
+            const char *val = eq + 1;
+            size_t vlen = strlen(val);
+            if (vlen > 0u && val[vlen - 1u] == '\r') vlen--;
+
+            if (strcmp(line, "city") == 0 && weather_valid_text(val, vlen)) {
+                snprintf(weather_city, sizeof weather_city, "%.*s",
+                         (int)vlen, val);
+            } else if (strcmp(line, "temp") == 0) {
+                int v = 0;
+                if (weather_parse_temp(val, val + vlen, &v)) weather_temp_c = v;
+            } else if (strcmp(line, "feels") == 0) {
+                int v = 0;
+                if (weather_parse_temp(val, val + vlen, &v)) weather_feels_c = v;
+            } else if (strcmp(line, "high") == 0) {
+                int v = 0;
+                if (weather_parse_temp(val, val + vlen, &v)) weather_high_c = v;
+            } else if (strcmp(line, "low") == 0) {
+                int v = 0;
+                if (weather_parse_temp(val, val + vlen, &v)) weather_low_c = v;
+            } else if (strcmp(line, "condition") == 0) {
+                weather_cond_t c = weather_cond;
+                if (weather_parse_cond_enum(val, vlen, &c)) weather_cond = c;
+            } else if (strcmp(line, "humidity") == 0) {
+                int v = 0;
+                if (weather_parse_uint(val, val + vlen, 100, &v)) {
+                    weather_humidity = v;
+                }
+            } else if (strcmp(line, "wind") == 0) {
+                int v = 0;
+                if (weather_parse_uint(val, val + vlen, 300, &v)) {
+                    weather_wind_kmh = v;
+                }
+            } else if (strcmp(line, "unit") == 0 && vlen == 1u) {
+                if (val[0] == 'F' || val[0] == 'f') weather_fahrenheit = 1;
+                else if (val[0] == 'C' || val[0] == 'c') weather_fahrenheit = 0;
+            } else if (strcmp(line, "updated") == 0 &&
+                       weather_valid_text(val, vlen)) {
+                snprintf(weather_updated, sizeof weather_updated, "%.*s",
+                         (int)vlen, val);
+            } else if (strcmp(line, "forecast") == 0 &&
+                       vlen > 0u && vlen < sizeof weather_forecast) {
+                weather_day_t parsed[WEATHER_SLOTS];
+                int n = 0;
+                if (weather_parse_forecast_str(val, vlen, parsed, &n)) {
+                    snprintf(weather_forecast, sizeof weather_forecast, "%.*s",
+                             (int)vlen, val);
+                    memcpy(weather_days, parsed, sizeof parsed);
+                    weather_day_count = n;
+                }
+            }
+        }
+        if (!nl) break;
+        line = nl + 1;
+    }
+}
+
+/** @brief Mark the Weather widget damaged when open. */
+static void weather_redraw(void)
+{
+    if (weather_win && weather_win->open) {
+        tiku_trk_builtin_damage(weather_win, weather_win->frame);
+    }
+    if (weather_dirty) *weather_dirty = 1;
+}
+
+/** @brief Map pictorial color @p c through greyscale when the theme is mono. */
+static tiku_rgb_t w_col(tiku_rgb_t c)
+{
+    return tiku_theme_achromatic() ? tiku_grey(c) : c;
+}
+
+/** @brief Blend @p fg over @p bg by alpha @p a in 0..255. */
+static tiku_rgb_t w_mix(tiku_rgb_t bg, tiku_rgb_t fg, unsigned a)
+{
+    unsigned r = (((bg >> 16) & 0xffu) * (255u - a) +
+                  ((fg >> 16) & 0xffu) * a) / 255u;
+    unsigned g = (((bg >> 8) & 0xffu) * (255u - a) +
+                  ((fg >> 8) & 0xffu) * a) / 255u;
+    unsigned b = ((bg & 0xffu) * (255u - a) +
+                  (fg & 0xffu) * a) / 255u;
+
+    return (r << 16) | (g << 8) | b;
+}
+
+/** @brief Draw a filled circle centered at (@p cx, @p cy) with radius @p rad. */
+static void w_disc(tiku_surface_t *s, int cx, int cy, int rad, tiku_rgb_t c)
+{
+    if (rad <= 0) {
+        tiku_pixel(s, cx, cy, c);
+        return;
+    }
+    tiku_fill_round(s, (tiku_rect_t){ cx - rad, cy - rad, rad * 2 + 1, rad * 2 + 1 },
+                    rad, TIKU_CORNER_ALL, c);
+}
+
+/** @brief Draw a stylized sun centered at (@p cx, @p cy). */
+static void w_draw_sun(tiku_surface_t *s, int cx, int cy, int rad, int rays)
+{
+    tiku_rgb_t glow = w_col(0xf8cf58);
+    tiku_rgb_t core = w_col(0xf2a61c);
+
+    if (rays) {
+        int r0 = rad + 3;
+        int r1 = rad + (rad >= 10 ? 7 : 4);
+        for (int i = 0; i < 8; i++) {
+            float a = ((float)i / 8.0f) * 2.0f * WIDGET_PI;
+            int x0 = cx + (int)(cosf(a) * (float)r0);
+            int y0 = cy + (int)(sinf(a) * (float)r0);
+            int x1 = cx + (int)(cosf(a) * (float)r1);
+            int y1 = cy + (int)(sinf(a) * (float)r1);
+            draw_line_seg(s, x0, y0, x1, y1, rad >= 10 ? 2 : 1, core);
+        }
+    }
+    w_disc(s, cx, cy, rad + 1, glow);
+    w_disc(s, cx, cy, rad - 1, core);
+}
+
+/** @brief Draw a layered cloud anchored around (@p cx, @p cy) at @p scale (1=mini, 2=hero). */
+static void w_draw_cloud(tiku_surface_t *s, int cx, int cy, int scale,
+                         tiku_rgb_t body, tiku_rgb_t shade)
+{
+    int u = scale;
+    tiku_rect_t base = { cx - 10 * u, cy, 20 * u, 7 * u };
+    tiku_rect_t bottom = { cx - 9 * u, cy + 4 * u, 18 * u, 3 * u };
+
+    w_disc(s, cx - 5 * u, cy, 5 * u, body);
+    w_disc(s, cx + 1 * u, cy - 3 * u, 6 * u, body);
+    w_disc(s, cx + 6 * u, cy + 1 * u, 4 * u, body);
+    tiku_fill_round(s, base, 3 * u, TIKU_CORNER_ALL, body);
+    tiku_fill_round(s, bottom, 2 * u, TIKU_CORNER_ALL, shade);
+}
+
+/** @brief Paint condition icon @p c inside @p box (hero when @p mini is 0). */
+static void w_draw_icon(tiku_surface_t *s, tiku_rect_t box,
+                        weather_cond_t c, int mini, tiku_rgb_t bg)
+{
+    int cx = box.x + box.w / 2;
+    int cy = box.y + box.h / 2;
+    int sc = mini ? 1 : 2;
+    int light_bg = (((bg >> 16) & 0xffu) + ((bg >> 8) & 0xffu) + (bg & 0xffu)) > 480u;
+    tiku_rgb_t light_cloud = w_col(light_bg ? 0xdbe3ee : 0xf1f5f9);
+    tiku_rgb_t cloud_shade = w_col(light_bg ? 0x94a3b8 : 0xcbd5e1);
+    tiku_rgb_t mid_cloud = w_col(light_bg ? 0xc0ccd9 : 0xd8e0ea);
+    tiku_rgb_t dark_cloud = w_col(0x64748b);
+    tiku_rgb_t dark_shade = w_col(0x475569);
+    tiku_rgb_t rain_c = w_col(0x3b82f6);
+    tiku_rgb_t bolt_c = w_col(0xfacc15);
+    tiku_rgb_t snow_c = w_col(light_bg ? 0x3b82f6 : 0x93c5fd);
+
+    switch (c) {
+    case WCOND_CLEAR:
+        w_draw_sun(s, cx, cy, mini ? 5 : 12, 1);
+        break;
+    case WCOND_PARTLY_CLOUDY:
+        w_draw_sun(s, cx + 5 * sc, cy - 4 * sc, mini ? 4 : 9, 1);
+        w_draw_cloud(s, cx - 2 * sc, cy + 2 * sc, sc, light_cloud, cloud_shade);
+        break;
+    case WCOND_CLOUDY:
+        w_draw_cloud(s, cx + 3 * sc, cy - 2 * sc, sc, mid_cloud, cloud_shade);
+        w_draw_cloud(s, cx - 2 * sc, cy + 2 * sc, sc, light_cloud, cloud_shade);
+        break;
+    case WCOND_RAIN:
+        w_draw_cloud(s, cx, cy - 3 * sc, sc, mid_cloud, dark_cloud);
+        for (int i = -1; i <= 1; i++) {
+            int rx = cx + i * 5 * sc;
+            int ry = cy + 6 * sc;
+            draw_line_seg(s, rx + sc, ry, rx - sc, ry + 4 * sc,
+                          mini ? 1 : 2, rain_c);
+        }
+        break;
+    case WCOND_STORM:
+        w_draw_cloud(s, cx, cy - 3 * sc, sc, dark_cloud, dark_shade);
+        draw_line_seg(s, cx + sc, cy + 4 * sc, cx - 2 * sc, cy + 8 * sc,
+                      mini ? 1 : 2, bolt_c);
+        draw_line_seg(s, cx - 2 * sc, cy + 8 * sc, cx + 2 * sc, cy + 8 * sc,
+                      mini ? 1 : 2, bolt_c);
+        draw_line_seg(s, cx + 2 * sc, cy + 8 * sc, cx - sc, cy + 12 * sc,
+                      mini ? 1 : 2, bolt_c);
+        if (!mini) {
+            draw_line_seg(s, cx - 10, cy + 12, cx - 13, cy + 20, 2, rain_c);
+            draw_line_seg(s, cx + 12, cy + 12, cx + 9, cy + 20, 2, rain_c);
+        }
+        break;
+    case WCOND_SNOW:
+        w_draw_cloud(s, cx, cy - 3 * sc, sc, light_cloud, cloud_shade);
+        for (int i = -1; i <= 1; i++) {
+            int sx = cx + i * 6 * sc;
+            int sy = cy + 8 * sc + (i == 0 ? sc : 0);
+            w_disc(s, sx, sy, mini ? 1 : 2, snow_c);
+        }
+        break;
+    case WCOND_FOG:
+        w_draw_cloud(s, cx, cy - 4 * sc, sc, mid_cloud, cloud_shade);
+        for (int i = 0; i < 3; i++) {
+            int fy = cy + 5 * sc + i * (mini ? 3 : 5);
+            int fw = (mini ? 16 : 34) - (i == 1 ? (mini ? 4 : 8) : 0);
+            tiku_fill_round(s, (tiku_rect_t){ cx - fw / 2, fy, fw, mini ? 2 : 3 },
+                            1, TIKU_CORNER_ALL, cloud_shade);
+        }
+        break;
+    case WCOND_NIGHT:
+        w_disc(s, cx - sc, cy, mini ? 6 : 13, w_col(0xfde047));
+        w_disc(s, cx + 2 * sc, cy - 2 * sc, mini ? 5 : 11, bg);
+        tiku_pixel(s, cx + 6 * sc, cy - 5 * sc, w_col(0xfef08a));
+        tiku_pixel(s, cx + 8 * sc, cy + 2 * sc, w_col(0xfef08a));
+        tiku_pixel(s, cx - 8 * sc, cy - 6 * sc, w_col(0xfef08a));
+        if (!mini) {
+            w_disc(s, cx + 13, cy - 11, 1, w_col(0xfef08a));
+            w_disc(s, cx + 16, cy + 5, 1, w_col(0xfef08a));
+        }
+        break;
+    }
+}
+
+/** @brief Sky accent hue for condition @p c. */
+static tiku_rgb_t weather_accent(weather_cond_t c)
+{
+    switch (c) {
+    case WCOND_CLEAR:         return w_col(0xd97706);
+    case WCOND_PARTLY_CLOUDY: return w_col(0x2563eb);
+    case WCOND_CLOUDY:        return w_col(0x64748b);
+    case WCOND_RAIN:          return w_col(0x1d4ed8);
+    case WCOND_STORM:         return w_col(0x4338ca);
+    case WCOND_SNOW:          return w_col(0x0284c7);
+    case WCOND_FOG:           return w_col(0x64748b);
+    case WCOND_NIGHT:         return w_col(0x312e81);
+    }
+    return w_col(0x2563eb);
+}
+
+/** @brief Return the clickable °C/°F unit pill rectangle inside @p r. */
+static tiku_rect_t weather_unit_pill(tiku_rect_t r)
+{
+    return (tiku_rect_t){ r.x + r.w - 48, r.y + 12, 34, 18 };
+}
+
+/** @brief Paint the floating Weather widget card and 3-day forecast strip. */
+static void weather_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
+                          void *ctx)
+{
+    const tiku_font_t *sf = small_font();
+    const tiku_font_t *bold = tiku_font_bold();
+    const tiku_font_t *big = clock_big_font();
+    const tiku_font_t *unit_f = tiku_font_styled(tiku_font_at(16), TIKU_FONT_BOLD);
+    tiku_rgb_t border = tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_2);
+    tiku_rgb_t accent = weather_accent(weather_cond);
+    tiku_rgb_t card_bg = TIKU_C_DOC;
+    int dark_card = ((((card_bg >> 16) & 0xffu) + ((card_bg >> 8) & 0xffu) +
+                      (card_bg & 0xffu)) < 384u);
+    tiku_rgb_t accent_text = dark_card ? w_mix(accent, 0xffffff, 110u) : accent;
+    tiku_rgb_t hero_bg = w_mix(card_bg, accent, 30u);
+    tiku_rgb_t banner_bg = w_mix(card_bg, accent, 52u);
+    tiku_rgb_t quiet = tiku_dim(TIKU_C_TEXT, card_bg);
+    tiku_rect_t hero = { r.x + 8, r.y + 7, r.w - 16, 126 };
+    tiku_rect_t banner = { hero.x, hero.y, hero.w, 28 };
+    tiku_rect_t unit_pill = weather_unit_pill(r);
+    tiku_rect_t icon_box = { hero.x + 10, hero.y + 34, 64, 58 };
+    char num_s[12], unit_s[8], hl_s[40], hum_s[24], wind_s[24];
+    int wind_val = weather_fahrenheit
+                       ? (weather_wind_kmh * 62 + 50) / 100
+                       : weather_wind_kmh;
+    int rx = icon_box.x + icon_box.w + 10;
+
+    (void)w;
+    (void)ctx;
+    if (!unit_f) unit_f = bold;
+    weather_ensure_loaded();
+    tiku_ui_panel(s, r);
+
+    /* Main weather card with condition-tinted sky banner. */
+    tiku_fill_round(s, hero, 6, TIKU_CORNER_ALL, hero_bg);
+    tiku_fill_round(s, banner, 6, TIKU_CORNER_TOP, banner_bg);
+    tiku_hline(s, hero.x + 1, banner.y + banner.h, hero.w - 2,
+               w_mix(border, accent, 60u));
+    tiku_frame_round(s, hero, 6, TIKU_CORNER_ALL, border);
+
+    /* City name, updated badge and unit pill. */
+    tiku_rect_t saved = s->clip;
+    tiku_clip_set(s, clip_intersect(saved,
+        (tiku_rect_t){ hero.x + 8, banner.y,
+                       unit_pill.x - hero.x - 12, banner.h }));
+    tiku_text(s, bold, hero.x + 10, banner.y + 6 + bold->ascent,
+              weather_city, TIKU_C_TEXT);
+    int cw = tiku_text_width(bold, weather_city);
+    tiku_text(s, sf, hero.x + 16 + cw, banner.y + 8 + sf->ascent,
+              weather_updated, quiet);
+    tiku_clip_set(s, saved);
+    paint_pill(s, unit_pill, weather_fahrenheit ? "\xC2\xB0" "F" : "\xC2\xB0" "C",
+               1, accent);
+
+    /* Hero weather illustration and temperature readout. */
+    w_draw_icon(s, icon_box, weather_cond, 0, hero_bg);
+    snprintf(num_s, sizeof num_s, "%d", weather_disp_temp(weather_temp_c));
+    snprintf(unit_s, sizeof unit_s, "\xC2\xB0%s",
+             weather_fahrenheit ? "F" : "C");
+    tiku_text(s, big, rx, hero.y + 33 + big->ascent, num_s, TIKU_C_TEXT);
+    tiku_text(s, unit_f, rx + tiku_text_width(big, num_s) + 2,
+              hero.y + 35 + unit_f->ascent, unit_s, quiet);
+    tiku_text(s, bold, rx, hero.y + 65 + bold->ascent,
+              weather_cond_label(weather_cond), accent_text);
+    snprintf(hl_s, sizeof hl_s, "H:%d\xC2\xB0 L:%d\xC2\xB0  Feels %d\xC2\xB0",
+             weather_disp_temp(weather_high_c),
+             weather_disp_temp(weather_low_c),
+             weather_disp_temp(weather_feels_c));
+    if (tiku_text_width(sf, hl_s) > hero.x + hero.w - 8 - rx) {
+        snprintf(hl_s, sizeof hl_s, "H:%d\xC2\xB0 L:%d\xC2\xB0",
+                 weather_disp_temp(weather_high_c),
+                 weather_disp_temp(weather_low_c));
+    }
+    tiku_text(s, sf, rx, hero.y + 83 + sf->ascent, hl_s, quiet);
+
+    /* Metrics footer strip inside the hero card. */
+    tiku_hline(s, hero.x + 10, hero.y + 101, hero.w - 20, border);
+    snprintf(hum_s, sizeof hum_s, "Humidity %d%%", weather_humidity);
+    snprintf(wind_s, sizeof wind_s, "Wind %d %s",
+             wind_val, weather_fahrenheit ? "mph" : "km/h");
+    tiku_text(s, sf, hero.x + 10, hero.y + 107 + sf->ascent, hum_s, TIKU_C_TEXT);
+    int ww = tiku_text_width(sf, wind_s);
+    tiku_text(s, sf, hero.x + hero.w - 10 - ww, hero.y + 107 + sf->ascent,
+              wind_s, TIKU_C_TEXT);
+
+    /* Bottom 3-day forecast cards. */
+    int gap = 6;
+    int fy = hero.y + hero.h + 7;
+    int fh = r.y + r.h - 7 - fy;
+    int fw = (hero.w - (WEATHER_SLOTS - 1) * gap) / WEATHER_SLOTS;
+
+    for (int i = 0; i < WEATHER_SLOTS; i++) {
+        tiku_rect_t fc = { hero.x + i * (fw + gap), fy, fw, fh };
+        int icon_top = fc.y + bold->height + 5;
+        int icon_bot = fc.y + fc.h - sf->height - 6;
+        tiku_rect_t mb = { fc.x + (fc.w - 30) / 2, icon_top,
+                           30, icon_bot - icon_top };
+        char range_s[20];
+
+        tiku_fill_round(s, fc, 5, TIKU_CORNER_ALL, card_bg);
+        tiku_frame_round(s, fc, 5, TIKU_CORNER_ALL, border);
+        if (i < weather_day_count) {
+            tiku_text_centered(s, bold,
+                               (tiku_rect_t){ fc.x, fc.y + 4, fc.w, bold->height },
+                               weather_days[i].day, TIKU_C_TEXT);
+            if (mb.h >= 16) {
+                w_draw_icon(s, mb, weather_days[i].cond, 1, card_bg);
+            }
+            snprintf(range_s, sizeof range_s, "%d\xC2\xB0/%d\xC2\xB0",
+                     weather_disp_temp(weather_days[i].high_c),
+                     weather_disp_temp(weather_days[i].low_c));
+            tiku_text_centered(s, sf,
+                               (tiku_rect_t){ fc.x, fc.y + fc.h - sf->height - 5,
+                                              fc.w, sf->height },
+                               range_s, quiet);
+        }
+    }
+}
+
+/** @brief Handle Weather widget body dragging and °C/°F unit pill tap. */
+static int weather_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
+{
+    tiku_rect_t r = tiku_window_content(w);
+    tiku_rect_t pill = weather_unit_pill(r);
+
+    (void)ctx;
+    if (ev->type == TIKU_EVENT_KEY_DOWN && ev->key == TIKU_KEY_ESCAPE) return 1;
+    if (!widget_drag_step(&weather_drag, w, ev, weather_dirty)) return 0;
+    if (pt_in(pill, weather_drag.start_x, weather_drag.start_y) &&
+        pt_in(pill, ev->x, ev->y)) {
+        weather_fahrenheit = !weather_fahrenheit;
+        weather_save();
+        weather_redraw();
+    }
+    return 0;
+}
+
+/** @brief Clear the cached Weather widget handle on destroy. */
+static void weather_destroy(tiku_window_t *w, void *ctx)
+{
+    (void)ctx;
+    widget_drag_cancel(&weather_drag, w);
+    weather_win = NULL;
+}
+
+tiku_window_t *surface_weather_widget_open(tiku_workspace_t *workspace,
+                                           tiku_rect_t area, int *dirty,
+                                           const char *path)
+{
+    (void)path;
+    widget_ws = workspace;
+    weather_dirty = dirty;
+    weather_ensure_loaded();
+    if (!weather_win || !weather_win->open) {
+        int x = area.x + area.w - WEATHER_W - 24;
+        int y = area.y + CLOCK_H + 34;
+        tiku_rect_t frame;
+
+        if (x < area.x + 8) x = area.x + 8;
+        if (y + WEATHER_H > area.y + area.h - 8) y = area.y + 20;
+        frame = (tiku_rect_t){ x, y, WEATHER_W, WEATHER_H };
+        weather_win = tiku_workspace_open(workspace, "Weather", frame,
+                                          weather_paint, NULL, NULL);
+        if (!weather_win) return NULL;
+        tiku_window_set_opaque(weather_win, 1);
+        tiku_window_set_size_controls(weather_win, 0, 0);
+        tiku_window_set_tab_auto_hide(weather_win, 1);
+        tiku_window_set_handlers(weather_win, weather_event, NULL,
+                                 weather_destroy);
+    }
+    tiku_workspace_activate(workspace, weather_win);
+    if (dirty) *dirty = 1;
+    return weather_win;
+}
+
+void surface_weather_widget_tick(int64_t now)
+{
+    (void)now;
+}
+
+void surface_weather_widget_status(surface_weather_status_t *out)
+{
+    if (!out) return;
+    weather_ensure_loaded();
+    memset(out, 0, sizeof *out);
+    out->open = (weather_win != NULL && weather_win->open);
+    out->temp_c = weather_temp_c;
+    out->feels_c = weather_feels_c;
+    out->high_c = weather_high_c;
+    out->low_c = weather_low_c;
+    out->humidity = weather_humidity;
+    out->wind_kmh = weather_wind_kmh;
+    out->fahrenheit = weather_fahrenheit;
+    snprintf(out->city, sizeof out->city, "%s", weather_city);
+    snprintf(out->condition, sizeof out->condition, "%s",
+             weather_cond_key(weather_cond));
+    snprintf(out->updated, sizeof out->updated, "%s", weather_updated);
+    snprintf(out->forecast, sizeof out->forecast, "%s", weather_forecast);
+}
+
+void surface_weather_widget_set_city(const char *city)
+{
+    if (!city || !weather_valid_text(city, strlen(city))) return;
+    weather_ensure_loaded();
+    snprintf(weather_city, sizeof weather_city, "%s", city);
+    weather_save();
+    weather_redraw();
+}
+
+void surface_weather_widget_set_temp(int temp_c)
+{
+    weather_ensure_loaded();
+    weather_temp_c = weather_clamp(temp_c, -60, 60);
+    weather_save();
+    weather_redraw();
+}
+
+void surface_weather_widget_set_feels(int feels_c)
+{
+    weather_ensure_loaded();
+    weather_feels_c = weather_clamp(feels_c, -60, 60);
+    weather_save();
+    weather_redraw();
+}
+
+void surface_weather_widget_set_high(int high_c)
+{
+    weather_ensure_loaded();
+    weather_high_c = weather_clamp(high_c, -60, 60);
+    weather_save();
+    weather_redraw();
+}
+
+void surface_weather_widget_set_low(int low_c)
+{
+    weather_ensure_loaded();
+    weather_low_c = weather_clamp(low_c, -60, 60);
+    weather_save();
+    weather_redraw();
+}
+
+int surface_weather_widget_set_condition(const char *cond)
+{
+    weather_cond_t c = WCOND_PARTLY_CLOUDY;
+
+    if (!cond || !weather_parse_cond_enum(cond, strlen(cond), &c)) return 0;
+    weather_ensure_loaded();
+    weather_cond = c;
+    weather_save();
+    weather_redraw();
+    return 1;
+}
+
+void surface_weather_widget_set_humidity(int humidity)
+{
+    weather_ensure_loaded();
+    weather_humidity = weather_clamp(humidity, 0, 100);
+    weather_save();
+    weather_redraw();
+}
+
+void surface_weather_widget_set_wind(int wind_kmh)
+{
+    weather_ensure_loaded();
+    weather_wind_kmh = weather_clamp(wind_kmh, 0, 300);
+    weather_save();
+    weather_redraw();
+}
+
+void surface_weather_widget_set_fahrenheit(int fahrenheit)
+{
+    weather_ensure_loaded();
+    weather_fahrenheit = fahrenheit != 0;
+    weather_save();
+    weather_redraw();
+}
+
+void surface_weather_widget_set_updated(const char *updated)
+{
+    if (!updated || !weather_valid_text(updated, strlen(updated))) return;
+    weather_ensure_loaded();
+    snprintf(weather_updated, sizeof weather_updated, "%s", updated);
+    weather_save();
+    weather_redraw();
+}
+
+int surface_weather_widget_set_forecast(const char *forecast)
+{
+    weather_day_t parsed[WEATHER_SLOTS];
+    size_t len;
+    int n = 0;
+
+    if (!forecast) return 0;
+    len = strlen(forecast);
+    if (len == 0u || len >= sizeof weather_forecast ||
+        !weather_parse_forecast_str(forecast, len, parsed, &n)) {
+        return 0;
+    }
+    weather_ensure_loaded();
+    snprintf(weather_forecast, sizeof weather_forecast, "%s", forecast);
+    memcpy(weather_days, parsed, sizeof parsed);
+    weather_day_count = n;
+    weather_save();
+    weather_redraw();
+    return 1;
+}
+
+void surface_weather_widget_close(void)
+{
+    if (weather_win && weather_win->open && widget_ws) {
+        tiku_workspace_close(widget_ws, weather_win);
+        if (weather_dirty) *weather_dirty = 1;
     }
 }

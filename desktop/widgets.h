@@ -1,6 +1,6 @@
 /*
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * widgets.h - floating Clock, Calendar and Slideshow desktop widgets.
+ * widgets.h - floating Clock, Calendar, Slideshow and Weather desktop widgets.
  * SPDX-License-Identifier: Apache-2.0
  */
 #ifndef SURFACE_WIDGETS_H_
@@ -72,5 +72,66 @@ void surface_slideshow_widget_set_path(const char *path);
 
 /** @brief Close the Slideshow widget if open. */
 void surface_slideshow_widget_close(void);
+
+/** @brief Snapshot of the floating Weather widget state for VFS inspection. */
+typedef struct {
+    int  open;
+    int  temp_c;
+    int  feels_c;
+    int  high_c;
+    int  low_c;
+    int  humidity;
+    int  wind_kmh;
+    int  fahrenheit;
+    char city[32];
+    char condition[20];
+    char updated[24];
+    char forecast[96];
+} surface_weather_status_t;
+
+/** @brief Open or raise the floating Weather desktop widget. */
+tiku_window_t *surface_weather_widget_open(tiku_workspace_t *workspace,
+                                           tiku_rect_t area, int *dirty,
+                                           const char *path);
+
+/** @brief Periodic desktop turn hook for the Weather widget. */
+void surface_weather_widget_tick(int64_t now);
+
+/** @brief Copy live Weather widget state on the desktop thread. */
+void surface_weather_widget_status(surface_weather_status_t *out);
+
+/** @brief Normalize @p raw condition name or alias into canonical @p out.
+ *  @return 1 if recognized, 0 otherwise. */
+int surface_weather_normalize_condition(const char *raw, size_t len,
+                                        char *out, size_t cap);
+
+/** @brief Validate a 3-slot forecast string "Day:cond:hi/lo ...".
+ *  @return 1 if valid, 0 otherwise. */
+int surface_weather_validate_forecast(const char *raw, size_t len);
+
+/** @brief Update Weather city name on the desktop thread. */
+void surface_weather_widget_set_city(const char *city);
+/** @brief Update current temperature in degrees Celsius (-60..60). */
+void surface_weather_widget_set_temp(int temp_c);
+/** @brief Update feels-like temperature in degrees Celsius (-60..60). */
+void surface_weather_widget_set_feels(int feels_c);
+/** @brief Update daily high temperature in degrees Celsius (-60..60). */
+void surface_weather_widget_set_high(int high_c);
+/** @brief Update daily low temperature in degrees Celsius (-60..60). */
+void surface_weather_widget_set_low(int low_c);
+/** @brief Update weather condition key (canonical or recognized alias). */
+int surface_weather_widget_set_condition(const char *cond);
+/** @brief Update relative humidity percentage (0..100). */
+void surface_weather_widget_set_humidity(int humidity);
+/** @brief Update wind speed in km/h (0..300). */
+void surface_weather_widget_set_wind(int wind_kmh);
+/** @brief Select display unit: 0 for Celsius, 1 for Fahrenheit. */
+void surface_weather_widget_set_fahrenheit(int fahrenheit);
+/** @brief Update timestamp or data-source caption shown on the Weather header. */
+void surface_weather_widget_set_updated(const char *updated);
+/** @brief Update 3-day forecast string ("Day:cond:hi/lo ..."). */
+int surface_weather_widget_set_forecast(const char *forecast);
+/** @brief Close the Weather widget if open. */
+void surface_weather_widget_close(void);
 
 #endif /* SURFACE_WIDGETS_H_ */

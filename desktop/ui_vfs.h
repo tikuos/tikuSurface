@@ -189,4 +189,55 @@ int surface_ui_read_slide_current(char *buf, size_t cap);
 /** @brief Step ("next"/"prev"), jump (1-based index), or set image/folder path. */
 int surface_ui_write_slide_current(const char *buf, size_t len);
 
+/** @brief Read whether the Weather widget is open ("0" or "1"). */
+int surface_ui_read_weather_open(char *buf, size_t cap);
+/** @brief Open ("1"), close ("0") or toggle ("t") the Weather widget. */
+int surface_ui_write_weather_open(const char *buf, size_t len);
+/** @brief Read Weather city name. */
+int surface_ui_read_weather_city(char *buf, size_t cap);
+/** @brief Set Weather city name (1..31 printable bytes). */
+int surface_ui_write_weather_city(const char *buf, size_t len);
+/** @brief Read Weather current temperature in integer degrees Celsius. */
+int surface_ui_read_weather_temp(char *buf, size_t cap);
+/** @brief Set Weather current temperature in integer degrees Celsius (-60..60). */
+int surface_ui_write_weather_temp(const char *buf, size_t len);
+/** @brief Read Weather feels-like temperature in integer degrees Celsius. */
+int surface_ui_read_weather_feels(char *buf, size_t cap);
+/** @brief Set Weather feels-like temperature in integer degrees Celsius (-60..60). */
+int surface_ui_write_weather_feels(const char *buf, size_t len);
+/** @brief Read Weather daily high temperature in integer degrees Celsius. */
+int surface_ui_read_weather_high(char *buf, size_t cap);
+/** @brief Set Weather daily high temperature in integer degrees Celsius (-60..60). */
+int surface_ui_write_weather_high(const char *buf, size_t len);
+/** @brief Read Weather daily low temperature in integer degrees Celsius. */
+int surface_ui_read_weather_low(char *buf, size_t cap);
+/** @brief Set Weather daily low temperature in integer degrees Celsius (-60..60). */
+int surface_ui_write_weather_low(const char *buf, size_t len);
+/** @brief Read Weather canonical condition key. */
+int surface_ui_read_weather_condition(char *buf, size_t cap);
+/** @brief Set Weather condition key or recognized alias. */
+int surface_ui_write_weather_condition(const char *buf, size_t len);
+/** @brief Read Weather relative humidity percentage (0..100). */
+int surface_ui_read_weather_humidity(char *buf, size_t cap);
+/** @brief Set Weather relative humidity percentage (0..100). */
+int surface_ui_write_weather_humidity(const char *buf, size_t len);
+/** @brief Read Weather wind speed in km/h (0..300). */
+int surface_ui_read_weather_wind(char *buf, size_t cap);
+/** @brief Set Weather wind speed in km/h (0..300). */
+int surface_ui_write_weather_wind(const char *buf, size_t len);
+/** @brief Read Weather display temperature unit ("C" or "F"). */
+int surface_ui_read_weather_unit(char *buf, size_t cap);
+/** @brief Set Weather display unit ("C", "F" or "t" to toggle). */
+int surface_ui_write_weather_unit(const char *buf, size_t len);
+/** @brief Read Weather updated timestamp or data-source caption. */
+int surface_ui_read_weather_updated(char *buf, size_t cap);
+/** @brief Set Weather updated caption (1..23 printable bytes). */
+int surface_ui_write_weather_updated(const char *buf, size_t len);
+/** @brief Read Weather 3-day forecast string ("Day:cond:hi/lo ..."). */
+int surface_ui_read_weather_forecast(char *buf, size_t cap);
+/** @brief Set Weather 3-day forecast string ("Day:cond:hi/lo ..."). */
+int surface_ui_write_weather_forecast(const char *buf, size_t len);
+/** @brief Read single-line Weather summary across all current fields. */
+int surface_ui_read_weather_summary(char *buf, size_t cap);
+
 #endif /* SURFACE_UI_VFS_H_ */

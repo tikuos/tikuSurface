@@ -58,6 +58,7 @@ typedef struct {
     int slide_index;
     int slide_count;
     char slide_path[128];
+    surface_weather_status_t weather;
     int wakes;
 } mock_desktop_t;
 
@@ -132,6 +133,7 @@ const tiku_trk_builtin_t *tiku_trk_builtins(int *count)
         {.id = "clock", .name = "Clock", .category = "widgets"},
         {.id = "calendar", .name = "Calendar", .category = "widgets"},
         {.id = "slideshow", .name = "Slideshow", .category = "widgets"},
+        {.id = "weather", .name = "Weather", .category = "widgets"},
         {.id = "terminal", .name = "Terminal", .category = "utilities"}
     };
 
@@ -216,6 +218,7 @@ int tiku_trk_builtin_shell_launch(const char *id)
                      "/system/wallpapers/dune.jpg");
         }
     }
+    if (strcmp(id, "weather") == 0) mock.weather.open = 1;
     return 1;
 }
 
@@ -386,6 +389,90 @@ void surface_slideshow_widget_set_path(const char *path)
 }
 void surface_slideshow_widget_close(void) { mock.slide_open = 0; }
 
+int surface_weather_normalize_condition(const char *raw, size_t len,
+                                        char *out, size_t cap)
+{
+    static const struct {
+        const char *alias;
+        const char *canon;
+    } map[] = {
+        { "clear", "clear" }, { "sunny", "clear" },
+        { "partly_cloudy", "partly_cloudy" }, { "cloudy", "cloudy" },
+        { "rain", "rain" }, { "storm", "storm" }, { "thunderstorm", "storm" },
+        { "snow", "snow" }, { "fog", "fog" }, { "night", "night" }
+    };
+
+    if (!raw || len == 0u) return 0;
+    for (size_t i = 0u; i < sizeof map / sizeof map[0]; i++) {
+        if (strlen(map[i].alias) == len && memcmp(raw, map[i].alias, len) == 0) {
+            if (out && cap > 0u) snprintf(out, cap, "%s", map[i].canon);
+            return 1;
+        }
+    }
+    return 0;
+}
+
+int surface_weather_validate_forecast(const char *raw, size_t len)
+{
+    const char *p = raw;
+    const char *end = raw + len;
+    int count = 0;
+
+    if (!raw || len == 0u) return 0;
+    while (p < end) {
+        while (p < end && *p == ' ') p++;
+        if (p >= end) break;
+        const char *tok = p;
+        while (p < end && *p != ' ') p++;
+        if (count >= 3) return 0;
+        const char *c1 = memchr(tok, ':', (size_t)(p - tok));
+        if (!c1 || c1 == tok) return 0;
+        const char *c2 = memchr(c1 + 1, ':', (size_t)(p - (c1 + 1)));
+        if (!c2 || c2 == c1 + 1) return 0;
+        const char *sl = memchr(c2 + 1, '/', (size_t)(p - (c2 + 1)));
+        if (!sl || sl == c2 + 1 || sl + 1 >= p) return 0;
+        if (!surface_weather_normalize_condition(c1 + 1, (size_t)(c2 - (c1 + 1)),
+                                                 NULL, 0u)) {
+            return 0;
+        }
+        count++;
+    }
+    return count > 0;
+}
+
+void surface_weather_widget_status(surface_weather_status_t *out)
+{
+    if (out) *out = mock.weather;
+}
+void surface_weather_widget_set_city(const char *city)
+{
+    snprintf(mock.weather.city, sizeof mock.weather.city, "%s", city);
+}
+void surface_weather_widget_set_temp(int t) { mock.weather.temp_c = t; }
+void surface_weather_widget_set_feels(int f) { mock.weather.feels_c = f; }
+void surface_weather_widget_set_high(int h) { mock.weather.high_c = h; }
+void surface_weather_widget_set_low(int l) { mock.weather.low_c = l; }
+int surface_weather_widget_set_condition(const char *cond)
+{
+    return surface_weather_normalize_condition(cond, strlen(cond),
+                                               mock.weather.condition,
+                                               sizeof mock.weather.condition);
+}
+void surface_weather_widget_set_humidity(int h) { mock.weather.humidity = h; }
+void surface_weather_widget_set_wind(int w) { mock.weather.wind_kmh = w; }
+void surface_weather_widget_set_fahrenheit(int f) { mock.weather.fahrenheit = f != 0; }
+void surface_weather_widget_set_updated(const char *u)
+{
+    snprintf(mock.weather.updated, sizeof mock.weather.updated, "%s", u);
+}
+int surface_weather_widget_set_forecast(const char *fc)
+{
+    if (!surface_weather_validate_forecast(fc, strlen(fc))) return 0;
+    snprintf(mock.weather.forecast, sizeof mock.weather.forecast, "%s", fc);
+    return 1;
+}
+void surface_weather_widget_close(void) { mock.weather.open = 0; }
+
 /** @brief Collect listed node names into a newline-separated buffer. */
 static void collect_list(const tiku_vfs_node_t *node, void *ctx)
 {
@@ -433,6 +520,17 @@ int main(void)
     mock.slide_index = 0;
     mock.slide_count = 3;
     snprintf(mock.slide_path, sizeof mock.slide_path, "/system/wallpapers/dune.jpg");
+    mock.weather.temp_c = 30;
+    mock.weather.feels_c = 34;
+    mock.weather.high_c = 32;
+    mock.weather.low_c = 26;
+    mock.weather.humidity = 74;
+    mock.weather.wind_kmh = 12;
+    snprintf(mock.weather.city, sizeof mock.weather.city, "Singapore");
+    snprintf(mock.weather.condition, sizeof mock.weather.condition, "partly_cloudy");
+    snprintf(mock.weather.updated, sizeof mock.weather.updated, "VFS");
+    snprintf(mock.weather.forecast, sizeof mock.weather.forecast,
+             "Tue:rain:31/25 Wed:partly_cloudy:32/26 Thu:clear:33/26");
 
     surface_ui_vfs_reset();
     tiku_vfs_init(&root);
@@ -450,6 +548,9 @@ int main(void)
     assert(strstr(manifest, "/surface/mouse/speed") != NULL);
     assert(strstr(manifest, "/surface/prefs/global_menubar") != NULL);
     assert(strstr(manifest, "/surface/widgets/notes/new") != NULL);
+    assert(strstr(manifest, "/surface/widgets/weather/temp") != NULL);
+    assert(strstr(manifest, "/surface/widgets/weather/humidity") != NULL);
+    assert(strstr(manifest, "/surface/widgets/weather/summary") != NULL);
 
     /* Capability and owner gating. */
     tiku_vfs_caller_cap_set(TIKU_VFS_CAP_NONE);
@@ -544,6 +645,74 @@ int main(void)
     assert(tiku_vfs_read("/surface/widgets/notes/count", buf, sizeof buf) > 0 && strcmp(buf, "2\n") == 0);
     assert(strcmp(mock.last_note, "Check temp sensor") == 0);
     assert(tiku_vfs_read("/surface/widgets/slideshow/playing", buf, sizeof buf) > 0 && strcmp(buf, "0\n") == 0);
+
+    /* Weather widget VFS nodes: typed descriptors, capability checks, writes, and validation. */
+    {
+        tiku_vfs_val_t tv;
+
+        assert(tiku_vfs_read_val("/surface/widgets/weather/temp", &tv) == TIKU_VFS_OK);
+        assert(tv.vtype == TIKU_VFS_T_I32 && tv.unit == TIKU_VFS_U_CELSIUS && tv.as.i == 30);
+        assert(tiku_vfs_read_val("/surface/widgets/weather/humidity", &tv) == TIKU_VFS_OK);
+        assert(tv.vtype == TIKU_VFS_T_U32 && tv.unit == TIKU_VFS_U_PERCENT && tv.as.u == 74u);
+        assert(tiku_vfs_read_val("/surface/widgets/weather/wind", &tv) == TIKU_VFS_OK);
+        assert(tv.vtype == TIKU_VFS_T_U32 && tv.as.u == 12u);
+
+        tiku_vfs_caller_cap_set(TIKU_VFS_CAP_NONE);
+        assert(tiku_vfs_write("/surface/widgets/weather/temp", "28", 2u) == TIKU_VFS_EPERM);
+        assert(tiku_vfs_write("/surface/widgets/weather/city", "Oslo", 4u) == TIKU_VFS_EPERM);
+        tiku_vfs_caller_cap_set(TIKU_VFS_CAP_ALL);
+        assert(tiku_vfs_write("/surface/widgets/weather/summary", "x", 1u) == TIKU_VFS_EACCES);
+
+        /* Reject out-of-range and malformed inputs before queueing. */
+        assert(tiku_vfs_write("/surface/widgets/weather/temp", "61", 2u) == TIKU_VFS_EINVAL);
+        assert(tiku_vfs_write("/surface/widgets/weather/temp", "-61", 3u) == TIKU_VFS_EINVAL);
+        assert(tiku_vfs_write("/surface/widgets/weather/humidity", "101", 3u) == TIKU_VFS_EINVAL);
+        assert(tiku_vfs_write("/surface/widgets/weather/wind", "301", 3u) == TIKU_VFS_EINVAL);
+        assert(tiku_vfs_write("/surface/widgets/weather/condition", "tornado", 7u) == TIKU_VFS_EINVAL);
+        assert(tiku_vfs_write("/surface/widgets/weather/unit", "K", 1u) == TIKU_VFS_EINVAL);
+        assert(tiku_vfs_write("/surface/widgets/weather/city", "", 0u) == TIKU_VFS_EINVAL);
+        assert(tiku_vfs_write("/surface/widgets/weather/city", "Bad\nName", 8u) == TIKU_VFS_EINVAL);
+        assert(tiku_vfs_write("/surface/widgets/weather/forecast", "bad", 3u) == TIKU_VFS_EINVAL);
+
+        /* Update all 12 writable weather fields in one burst. */
+        assert(tiku_vfs_write("/surface/widgets/weather/open", "1", 1u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/weather/city", "Zurich", 6u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/weather/temp", "-3", 2u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/weather/feels", "-7", 2u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/weather/high", "1", 1u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/weather/low", "-6", 2u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/weather/condition", "thunderstorm", 12u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/weather/humidity", "88", 2u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/weather/wind", "24", 2u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/weather/unit", "F", 1u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/weather/updated", "10:15", 5u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/weather/forecast",
+                              "Thu:snow:0/-5 Fri:clear:3/-4 Sat:fog:2/-3", 41u) == TIKU_VFS_OK);
+        tiku_trk_builtin_turn_hook();
+
+        assert(tiku_vfs_read("/surface/widgets/weather/open", buf, sizeof buf) > 0 && strcmp(buf, "1\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/weather/city", buf, sizeof buf) > 0 && strcmp(buf, "Zurich\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/weather/temp", buf, sizeof buf) > 0 && strcmp(buf, "-3\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/weather/feels", buf, sizeof buf) > 0 && strcmp(buf, "-7\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/weather/high", buf, sizeof buf) > 0 && strcmp(buf, "1\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/weather/low", buf, sizeof buf) > 0 && strcmp(buf, "-6\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/weather/condition", buf, sizeof buf) > 0 && strcmp(buf, "storm\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/weather/humidity", buf, sizeof buf) > 0 && strcmp(buf, "88\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/weather/wind", buf, sizeof buf) > 0 && strcmp(buf, "24\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/weather/unit", buf, sizeof buf) > 0 && strcmp(buf, "F\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/weather/updated", buf, sizeof buf) > 0 && strcmp(buf, "10:15\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/weather/forecast", buf, sizeof buf) > 0 &&
+               strcmp(buf, "Thu:snow:0/-5 Fri:clear:3/-4 Sat:fog:2/-3\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/weather/summary", buf, sizeof buf) > 0 &&
+               strstr(buf, "city=Zurich temp=-3C feels=-7C high=1C low=-6C condition=storm humidity=88% wind=24km/h unit=F updated=10:15") != NULL);
+
+        /* Toggle unit back to C and close widget. */
+        assert(tiku_vfs_write("/surface/widgets/weather/unit", "t", 1u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/weather/open", "0", 1u) == TIKU_VFS_OK);
+        tiku_trk_builtin_turn_hook();
+        assert(tiku_vfs_read("/surface/widgets/weather/unit", buf, sizeof buf) > 0 && strcmp(buf, "C\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/weather/open", buf, sizeof buf) > 0 && strcmp(buf, "0\n") == 0);
+    }
 
     assert(mock.wakes > 0);
     printf("PASS ui_vfs: full /surface UI tree, widgets, tray, font, mouse, prefs, and manifest\n");

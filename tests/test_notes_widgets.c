@@ -323,7 +323,7 @@ int main(int argc, char **argv)
     void *state = NULL;
     void *state2 = NULL;
     int dirty = 0;
-    tiku_window_t *clock_w, *cal_w, *slide_w;
+    tiku_window_t *clock_w, *cal_w, *slide_w, *weather_w;
 
     assert(mkdtemp(dir) != NULL);
     assert(mkdtemp(sdir) != NULL);
@@ -375,24 +375,29 @@ int main(int argc, char **argv)
     assert(host.text_focus_count >= 2);
 #endif
 
-    /* Open Clock, Calendar and Slideshow widgets beside the notes. */
+    /* Open Clock, Calendar, Slideshow and Weather widgets beside the notes. */
     clock_w = surface_clock_widget_open(ws, (tiku_rect_t){ 0, 0, 800, 480 }, &dirty, NULL);
     cal_w = surface_calendar_widget_open(ws, (tiku_rect_t){ 0, 0, 800, 480 }, &dirty, NULL);
     slide_w = surface_slideshow_widget_open(ws, (tiku_rect_t){ 0, 0, 800, 480 }, &dirty, NULL);
+    weather_w = surface_weather_widget_open(ws, (tiku_rect_t){ 0, 0, 800, 480 }, &dirty, NULL);
     assert(clock_w && clock_w->auto_hide_tab);
     assert(cal_w && cal_w->auto_hide_tab);
     assert(slide_w && slide_w->auto_hide_tab && slide_w->resizable);
-    /* Place Calendar and Slideshow cleanly below the notes for previews. */
+    assert(weather_w && weather_w->auto_hide_tab && !weather_w->resizable);
+    /* Place Calendar, Weather and Slideshow cleanly below the notes for previews. */
     cal_w->frame.x = 18;
     cal_w->frame.y = 248;
+    weather_w->frame.x = 252;
+    weather_w->frame.y = 232;
     slide_w->frame.x = 524;
     slide_w->frame.y = 248;
     surface_clock_widget_tick(1000000);
     surface_calendar_widget_tick(1000000);
     surface_slideshow_widget_tick(1000000);
+    surface_weather_widget_tick(1000000);
 
     /* Deactivate widgets/notes so auto-hide tabs are verified visually on previews. */
-    tiku_workspace_deactivate(ws, slide_w);
+    tiku_workspace_deactivate(ws, weather_w);
     tiku_workspace_draw(ws);
 
     if (argc >= 3 && strcmp(argv[1], "--preview") == 0) {
@@ -438,6 +443,95 @@ int main(int argc, char **argv)
         win_drag(slide_w, sc.x + sc.w / 2, sc.y + 48,
                  sc.x + sc.w / 2 - 20, sc.y + 38);
         assert(slide_w->frame.x == s0.x - 20 && slide_w->frame.y == s0.y - 10);
+
+        tiku_rect_t w0 = weather_w->frame;
+        tiku_rect_t wc = tiku_window_content(weather_w);
+
+        win_drag(weather_w, wc.x + 120, wc.y + 120,
+                 wc.x + 150, wc.y + 105);
+        assert(weather_w->frame.x == w0.x + 30 && weather_w->frame.y == w0.y - 15);
+    }
+
+    /* Exercise Weather defaults, unit toggle pill, all 8 conditions, and validation. */
+    {
+        surface_weather_status_t st;
+        tiku_rect_t wc = tiku_window_content(weather_w);
+        static const char *const cond_aliases[] = {
+            "sunny", "scattered", "overcast", "showers",
+            "thunderstorm", "sleet", "mist", "moon"
+        };
+        static const char *const cond_canon[] = {
+            "clear", "partly_cloudy", "cloudy", "rain",
+            "storm", "snow", "fog", "night"
+        };
+
+        surface_weather_widget_status(&st);
+        assert(st.open == 1);
+        assert(strcmp(st.city, "Singapore") == 0);
+        assert(st.temp_c == 30 && st.feels_c == 34);
+        assert(st.high_c == 32 && st.low_c == 26);
+        assert(strcmp(st.condition, "partly_cloudy") == 0);
+        assert(st.humidity == 74 && st.wind_kmh == 12);
+        assert(st.fahrenheit == 0);
+        assert(strcmp(st.updated, "VFS") == 0);
+        assert(strstr(st.forecast, "Tue:rain:31/25") != NULL);
+
+        /* Tap °C/°F pill twice and verify live toggle + repaint. */
+        win_click(weather_w, wc.x + wc.w - 30, wc.y + 22);
+        surface_weather_widget_status(&st);
+        assert(st.fahrenheit == 1);
+        tiku_workspace_cache_forget(ws, weather_w);
+        tiku_workspace_draw(ws);
+        win_click(weather_w, wc.x + wc.w - 30, wc.y + 22);
+        surface_weather_widget_status(&st);
+        assert(st.fahrenheit == 0);
+
+        /* Paint every weather condition across light, dark and mono themes. */
+        for (size_t i = 0u; i < sizeof cond_aliases / sizeof cond_aliases[0]; i++) {
+            assert(surface_weather_widget_set_condition(cond_aliases[i]) == 1);
+            surface_weather_widget_status(&st);
+            assert(strcmp(st.condition, cond_canon[i]) == 0);
+            tiku_theme_set(i % 3u == 0u ? NULL :
+                           (i % 3u == 1u ? tiku_theme_dark() : tiku_theme_mono()));
+            tiku_workspace_cache_forget(ws, weather_w);
+            tiku_workspace_draw(ws);
+        }
+        tiku_theme_set(NULL);
+
+        /* Setters, clamping, and malformed input rejections. */
+        surface_weather_widget_set_city("Tokyo");
+        surface_weather_widget_set_city("Bad\nCity");
+        surface_weather_widget_set_temp(-15);
+        surface_weather_widget_set_feels(-18);
+        surface_weather_widget_set_high(-8);
+        surface_weather_widget_set_low(-20);
+        surface_weather_widget_set_humidity(150);
+        surface_weather_widget_set_wind(500);
+        surface_weather_widget_set_updated("14:30");
+        surface_weather_widget_set_updated("Bad\rTime");
+        assert(surface_weather_widget_set_condition("tornado") == 0);
+        assert(surface_weather_widget_set_forecast("Fri:snow:-2/-10 Sat:clear:4/-4 Sun:night:1/-6") == 1);
+        assert(surface_weather_widget_set_forecast("bad") == 0);
+        assert(surface_weather_widget_set_forecast("Mon:tornado:10/5") == 0);
+        assert(surface_weather_widget_set_forecast("Mon:rain:99/5") == 0);
+        assert(surface_weather_widget_set_forecast("A:clear:1/0 B:clear:1/0 C:clear:1/0 D:clear:1/0") == 0);
+        surface_weather_widget_status(&st);
+        assert(strcmp(st.city, "Tokyo") == 0);
+        assert(st.temp_c == -15 && st.feels_c == -18);
+        assert(st.high_c == -8 && st.low_c == -20);
+        assert(st.humidity == 100 && st.wind_kmh == 300);
+        assert(strcmp(st.updated, "14:30") == 0);
+        assert(strcmp(st.condition, "night") == 0);
+        assert(strcmp(st.forecast, "Fri:snow:-2/-10 Sat:clear:4/-4 Sun:night:1/-6") == 0);
+        surface_weather_widget_set_temp(999);
+        surface_weather_widget_status(&st);
+        assert(st.temp_c == 60);
+        surface_weather_widget_set_temp(-999);
+        surface_weather_widget_status(&st);
+        assert(st.temp_c == -60);
+        surface_weather_widget_set_fahrenheit(1);
+        tiku_workspace_cache_forget(ws, weather_w);
+        tiku_workspace_draw(ws);
     }
 
     /* Drive Slideshow resize, folder picker, stepping, pause and auto-advance. */
@@ -448,6 +542,7 @@ int main(int argc, char **argv)
 
         slide_w->frame.x = 420;
         slide_w->frame.y = 210;
+        tiku_workspace_activate(ws, slide_w);
         f0 = slide_w->frame;
         rx = f0.x + f0.w - 4;
         ry = f0.y + f0.h - 4;
@@ -574,6 +669,13 @@ int main(int argc, char **argv)
     tiku_workspace_close(ws, clock_w);
     tiku_workspace_close(ws, cal_w);
     tiku_workspace_close(ws, slide_w);
+    surface_weather_widget_close();
+    {
+        surface_weather_status_t st;
+
+        surface_weather_widget_status(&st);
+        assert(st.open == 0);
+    }
     /* Picker callback firing after close must be a safe no-op. */
     if (host.pick_cb) host.pick_cb(host.pick_ctx, img_a);
     tiku_workspace_free(ws);
@@ -584,6 +686,6 @@ int main(int argc, char **argv)
     unlink(img_a);
     unlink(img_b);
     rmdir(sdir);
-    printf("PASS notes_widgets: Sticky Notes, autosave, Clock, Calendar, and Slideshow\n");
+    printf("PASS notes_widgets: Sticky Notes, autosave, Clock, Calendar, Slideshow, and Weather\n");
     return 0;
 }

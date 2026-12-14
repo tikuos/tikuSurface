@@ -68,7 +68,19 @@ typedef enum {
     UI_CMD_SLIDE_PLAYING,
     UI_CMD_SLIDE_STEP,
     UI_CMD_SLIDE_GOTO,
-    UI_CMD_SLIDE_PATH
+    UI_CMD_SLIDE_PATH,
+    UI_CMD_WEATHER_OPEN,
+    UI_CMD_WEATHER_CITY,
+    UI_CMD_WEATHER_TEMP,
+    UI_CMD_WEATHER_FEELS,
+    UI_CMD_WEATHER_HIGH,
+    UI_CMD_WEATHER_LOW,
+    UI_CMD_WEATHER_COND,
+    UI_CMD_WEATHER_HUMIDITY,
+    UI_CMD_WEATHER_WIND,
+    UI_CMD_WEATHER_UNIT,
+    UI_CMD_WEATHER_UPDATED,
+    UI_CMD_WEATHER_FORECAST
 } ui_cmd_kind_t;
 
 /** @brief One bounded command slot in the kernel-to-desktop SPSC ring. */
@@ -111,6 +123,7 @@ typedef struct {
     int      slide_index;
     int      slide_count;
     char     slide_path[128];
+    surface_weather_status_t weather;
     unsigned pkg_count;
     ui_pkg_entry_t pkgs[UI_PKG_MAX];
 } ui_snapshot_t;
@@ -426,6 +439,43 @@ static void exec_cmd(const ui_cmd_t *cmd)
         surface_slideshow_widget_set_path(cmd->text);
         break;
     }
+    case UI_CMD_WEATHER_OPEN:
+        if (cmd->arg0) (void)tiku_trk_builtin_shell_launch("weather");
+        else surface_weather_widget_close();
+        break;
+    case UI_CMD_WEATHER_CITY:
+        surface_weather_widget_set_city(cmd->text);
+        break;
+    case UI_CMD_WEATHER_TEMP:
+        surface_weather_widget_set_temp(cmd->arg0);
+        break;
+    case UI_CMD_WEATHER_FEELS:
+        surface_weather_widget_set_feels(cmd->arg0);
+        break;
+    case UI_CMD_WEATHER_HIGH:
+        surface_weather_widget_set_high(cmd->arg0);
+        break;
+    case UI_CMD_WEATHER_LOW:
+        surface_weather_widget_set_low(cmd->arg0);
+        break;
+    case UI_CMD_WEATHER_COND:
+        (void)surface_weather_widget_set_condition(cmd->text);
+        break;
+    case UI_CMD_WEATHER_HUMIDITY:
+        surface_weather_widget_set_humidity(cmd->arg0);
+        break;
+    case UI_CMD_WEATHER_WIND:
+        surface_weather_widget_set_wind(cmd->arg0);
+        break;
+    case UI_CMD_WEATHER_UNIT:
+        surface_weather_widget_set_fahrenheit(cmd->arg0);
+        break;
+    case UI_CMD_WEATHER_UPDATED:
+        surface_weather_widget_set_updated(cmd->text);
+        break;
+    case UI_CMD_WEATHER_FORECAST:
+        (void)surface_weather_widget_set_forecast(cmd->text);
+        break;
     default:
         break;
     }
@@ -480,6 +530,7 @@ void surface_ui_vfs_poll(void)
                                     &snap[next].slide_count,
                                     snap[next].slide_path,
                                     sizeof snap[next].slide_path);
+    surface_weather_widget_status(&snap[next].weather);
 #if TIKU_SHELL_PACKAGE_HOST
     {
         static unsigned pkg_gen = ~0u;
@@ -542,6 +593,7 @@ static int cur_cal_open(const ui_snapshot_t *s) { return s->cal_open; }
 static int cur_notes_open(const ui_snapshot_t *s) { return s->notes_open; }
 static int cur_slide_open(const ui_snapshot_t *s) { return s->slide_open; }
 static int cur_slide_playing(const ui_snapshot_t *s) { return s->slide_playing; }
+static int cur_weather_open(const ui_snapshot_t *s) { return s->weather.open; }
 
 int surface_ui_read_theme(char *buf, size_t cap)
 {
@@ -1677,4 +1729,344 @@ int surface_ui_write_slide_current(const char *buf, size_t len)
         return cmd_push(&cmd);
     }
     return SURFACE_UI_EINVAL;
+}
+
+/** @brief Nonzero when @p buf[0..@p n) holds printable single-line text. */
+static int is_printable_line(const char *buf, size_t n)
+{
+    if (!buf || n == 0u) return 0;
+    for (size_t i = 0u; i < n; i++) {
+        if ((unsigned char)buf[i] < 0x20u || buf[i] == 0x7f) return 0;
+    }
+    return 1;
+}
+
+/** @brief Push a Celsius temperature command validated against [-60, 60]. */
+static int push_weather_temp(ui_cmd_kind_t kind, const char *buf, size_t len)
+{
+    size_t n = 0u;
+    int v = 0;
+    ui_cmd_t cmd;
+
+    if (!trim_text(buf, len, &n) || !parse_i32(buf, n, -60, 60, &v)) {
+        return SURFACE_UI_EINVAL;
+    }
+    memset(&cmd, 0, sizeof cmd);
+    cmd.kind = kind;
+    cmd.arg0 = v;
+    return cmd_push(&cmd);
+}
+
+int surface_ui_read_weather_open(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s);
+    int v;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    v = s->weather.open;
+    snap_release(slot);
+    return snprintf(buf, cap, "%d\n", v ? 1 : 0);
+}
+
+int surface_ui_write_weather_open(const char *buf, size_t len)
+{
+    return push_toggle_cmd(UI_CMD_WEATHER_OPEN, buf, len, cur_weather_open);
+}
+
+int surface_ui_read_weather_city(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s);
+    int n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap, "%s\n", s->weather.city);
+    snap_release(slot);
+    return n;
+}
+
+int surface_ui_write_weather_city(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    ui_cmd_t cmd;
+
+    if (!trim_text(buf, len, &n) || !is_printable_line(buf, n) ||
+        n >= sizeof snap[0].weather.city) {
+        return SURFACE_UI_EINVAL;
+    }
+    memset(&cmd, 0, sizeof cmd);
+    cmd.kind = UI_CMD_WEATHER_CITY;
+    memcpy(cmd.text, buf, n);
+    cmd.text[n] = '\0';
+    cmd.len = n;
+    return cmd_push(&cmd);
+}
+
+int surface_ui_read_weather_temp(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s);
+    int v;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    v = s->weather.temp_c;
+    snap_release(slot);
+    return snprintf(buf, cap, "%d\n", v);
+}
+
+int surface_ui_write_weather_temp(const char *buf, size_t len)
+{
+    return push_weather_temp(UI_CMD_WEATHER_TEMP, buf, len);
+}
+
+int surface_ui_read_weather_feels(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s);
+    int v;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    v = s->weather.feels_c;
+    snap_release(slot);
+    return snprintf(buf, cap, "%d\n", v);
+}
+
+int surface_ui_write_weather_feels(const char *buf, size_t len)
+{
+    return push_weather_temp(UI_CMD_WEATHER_FEELS, buf, len);
+}
+
+int surface_ui_read_weather_high(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s);
+    int v;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    v = s->weather.high_c;
+    snap_release(slot);
+    return snprintf(buf, cap, "%d\n", v);
+}
+
+int surface_ui_write_weather_high(const char *buf, size_t len)
+{
+    return push_weather_temp(UI_CMD_WEATHER_HIGH, buf, len);
+}
+
+int surface_ui_read_weather_low(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s);
+    int v;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    v = s->weather.low_c;
+    snap_release(slot);
+    return snprintf(buf, cap, "%d\n", v);
+}
+
+int surface_ui_write_weather_low(const char *buf, size_t len)
+{
+    return push_weather_temp(UI_CMD_WEATHER_LOW, buf, len);
+}
+
+int surface_ui_read_weather_condition(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s);
+    int n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap, "%s\n", s->weather.condition);
+    snap_release(slot);
+    return n;
+}
+
+int surface_ui_write_weather_condition(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    ui_cmd_t cmd;
+
+    if (!trim_text(buf, len, &n) || n == 0u) return SURFACE_UI_EINVAL;
+    memset(&cmd, 0, sizeof cmd);
+    if (!surface_weather_normalize_condition(buf, n, cmd.text,
+                                             sizeof cmd.text)) {
+        return SURFACE_UI_EINVAL;
+    }
+    cmd.kind = UI_CMD_WEATHER_COND;
+    cmd.len = strlen(cmd.text);
+    return cmd_push(&cmd);
+}
+
+int surface_ui_read_weather_humidity(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s);
+    int v;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    v = s->weather.humidity;
+    snap_release(slot);
+    return snprintf(buf, cap, "%d\n", v);
+}
+
+int surface_ui_write_weather_humidity(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    uint32_t v = 0u;
+    ui_cmd_t cmd;
+
+    if (!trim_text(buf, len, &n) || !parse_u32(buf, n, 100u, &v)) {
+        return SURFACE_UI_EINVAL;
+    }
+    memset(&cmd, 0, sizeof cmd);
+    cmd.kind = UI_CMD_WEATHER_HUMIDITY;
+    cmd.arg0 = (int)v;
+    return cmd_push(&cmd);
+}
+
+int surface_ui_read_weather_wind(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s);
+    int v;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    v = s->weather.wind_kmh;
+    snap_release(slot);
+    return snprintf(buf, cap, "%d\n", v);
+}
+
+int surface_ui_write_weather_wind(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    uint32_t v = 0u;
+    ui_cmd_t cmd;
+
+    if (!trim_text(buf, len, &n) || !parse_u32(buf, n, 300u, &v)) {
+        return SURFACE_UI_EINVAL;
+    }
+    memset(&cmd, 0, sizeof cmd);
+    cmd.kind = UI_CMD_WEATHER_WIND;
+    cmd.arg0 = (int)v;
+    return cmd_push(&cmd);
+}
+
+int surface_ui_read_weather_unit(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s);
+    int f;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    f = s->weather.fahrenheit;
+    snap_release(slot);
+    return snprintf(buf, cap, "%s\n", f ? "F" : "C");
+}
+
+int surface_ui_write_weather_unit(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    int f = 0;
+    ui_cmd_t cmd;
+
+    if (!trim_text(buf, len, &n) || n == 0u) return SURFACE_UI_EINVAL;
+    if (n == 1u && (buf[0] == 't' || buf[0] == 'T')) {
+        const ui_snapshot_t *s;
+        int slot = snap_acquire(&s);
+
+        if (slot < 0) return SURFACE_UI_EIO;
+        f = !s->weather.fahrenheit;
+        snap_release(slot);
+    } else if ((n == 1u && (buf[0] == 'c' || buf[0] == 'C')) ||
+               (n == 7u && memcmp(buf, "celsius", 7u) == 0)) {
+        f = 0;
+    } else if ((n == 1u && (buf[0] == 'f' || buf[0] == 'F')) ||
+               (n == 10u && memcmp(buf, "fahrenheit", 10u) == 0)) {
+        f = 1;
+    } else {
+        return SURFACE_UI_EINVAL;
+    }
+    memset(&cmd, 0, sizeof cmd);
+    cmd.kind = UI_CMD_WEATHER_UNIT;
+    cmd.arg0 = f;
+    return cmd_push(&cmd);
+}
+
+int surface_ui_read_weather_updated(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s);
+    int n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap, "%s\n", s->weather.updated);
+    snap_release(slot);
+    return n;
+}
+
+int surface_ui_write_weather_updated(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    ui_cmd_t cmd;
+
+    if (!trim_text(buf, len, &n) || !is_printable_line(buf, n) ||
+        n >= sizeof snap[0].weather.updated) {
+        return SURFACE_UI_EINVAL;
+    }
+    memset(&cmd, 0, sizeof cmd);
+    cmd.kind = UI_CMD_WEATHER_UPDATED;
+    memcpy(cmd.text, buf, n);
+    cmd.text[n] = '\0';
+    cmd.len = n;
+    return cmd_push(&cmd);
+}
+
+int surface_ui_read_weather_forecast(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s);
+    int n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap, "%s\n", s->weather.forecast);
+    snap_release(slot);
+    return n;
+}
+
+int surface_ui_write_weather_forecast(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    ui_cmd_t cmd;
+
+    if (!trim_text(buf, len, &n) || n == 0u ||
+        n >= sizeof snap[0].weather.forecast ||
+        !surface_weather_validate_forecast(buf, n)) {
+        return SURFACE_UI_EINVAL;
+    }
+    memset(&cmd, 0, sizeof cmd);
+    cmd.kind = UI_CMD_WEATHER_FORECAST;
+    memcpy(cmd.text, buf, n);
+    cmd.text[n] = '\0';
+    cmd.len = n;
+    return cmd_push(&cmd);
+}
+
+int surface_ui_read_weather_summary(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s);
+    int n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap,
+                 "city=%s temp=%dC feels=%dC high=%dC low=%dC condition=%s "
+                 "humidity=%d%% wind=%dkm/h unit=%s updated=%s\n",
+                 s->weather.city, s->weather.temp_c, s->weather.feels_c,
+                 s->weather.high_c, s->weather.low_c, s->weather.condition,
+                 s->weather.humidity, s->weather.wind_kmh,
+                 s->weather.fahrenheit ? "F" : "C", s->weather.updated);
+    snap_release(slot);
+    return n;
 }

@@ -270,6 +270,15 @@ static const tiku_vfs_desc_t desc_id =
 static const tiku_vfs_desc_t desc_bool =
     TIKU_VFS_DESC(TIKU_VFS_T_BOOL, TIKU_VFS_U_BOOL, TIKU_VFS_FRESH_CACHED,
                   TIKU_VFS_E_FREE);
+static const tiku_vfs_desc_t desc_temp_c =
+    TIKU_VFS_DESC_R(TIKU_VFS_T_I32, TIKU_VFS_U_CELSIUS, TIKU_VFS_FRESH_CACHED,
+                    TIKU_VFS_E_FREE, -60, 60);
+static const tiku_vfs_desc_t desc_pct =
+    TIKU_VFS_DESC_R(TIKU_VFS_T_U32, TIKU_VFS_U_PERCENT, TIKU_VFS_FRESH_CACHED,
+                    TIKU_VFS_E_FREE, 0, 100);
+static const tiku_vfs_desc_t desc_wind =
+    TIKU_VFS_DESC_R(TIKU_VFS_T_U32, TIKU_VFS_U_NONE, TIKU_VFS_FRESH_CACHED,
+                    TIKU_VFS_E_FREE, 0, 300);
 
 /** @brief Map a desktop UI VFS status code onto its kernel VFS status. */
 static int map_ui_rc(int rc)
@@ -361,6 +370,31 @@ static int slide_playing_write(const char *b, size_t l) { return ui_write(surfac
 static int slide_count_read(char *b, size_t c) { return ui_read(surface_ui_read_slide_count, b, c); }
 static int slide_cur_read(char *b, size_t c) { return ui_read(surface_ui_read_slide_current, b, c); }
 static int slide_cur_write(const char *b, size_t l) { return ui_write(surface_ui_write_slide_current, b, l); }
+static int weather_open_read(char *b, size_t c) { return ui_read(surface_ui_read_weather_open, b, c); }
+static int weather_open_write(const char *b, size_t l) { return ui_write(surface_ui_write_weather_open, b, l); }
+static int weather_city_read(char *b, size_t c) { return ui_read(surface_ui_read_weather_city, b, c); }
+static int weather_city_write(const char *b, size_t l) { return ui_write(surface_ui_write_weather_city, b, l); }
+static int weather_temp_read(char *b, size_t c) { return ui_read(surface_ui_read_weather_temp, b, c); }
+static int weather_temp_write(const char *b, size_t l) { return ui_write(surface_ui_write_weather_temp, b, l); }
+static int weather_feels_read(char *b, size_t c) { return ui_read(surface_ui_read_weather_feels, b, c); }
+static int weather_feels_write(const char *b, size_t l) { return ui_write(surface_ui_write_weather_feels, b, l); }
+static int weather_high_read(char *b, size_t c) { return ui_read(surface_ui_read_weather_high, b, c); }
+static int weather_high_write(const char *b, size_t l) { return ui_write(surface_ui_write_weather_high, b, l); }
+static int weather_low_read(char *b, size_t c) { return ui_read(surface_ui_read_weather_low, b, c); }
+static int weather_low_write(const char *b, size_t l) { return ui_write(surface_ui_write_weather_low, b, l); }
+static int weather_cond_read(char *b, size_t c) { return ui_read(surface_ui_read_weather_condition, b, c); }
+static int weather_cond_write(const char *b, size_t l) { return ui_write(surface_ui_write_weather_condition, b, l); }
+static int weather_hum_read(char *b, size_t c) { return ui_read(surface_ui_read_weather_humidity, b, c); }
+static int weather_hum_write(const char *b, size_t l) { return ui_write(surface_ui_write_weather_humidity, b, l); }
+static int weather_wind_read(char *b, size_t c) { return ui_read(surface_ui_read_weather_wind, b, c); }
+static int weather_wind_write(const char *b, size_t l) { return ui_write(surface_ui_write_weather_wind, b, l); }
+static int weather_unit_read(char *b, size_t c) { return ui_read(surface_ui_read_weather_unit, b, c); }
+static int weather_unit_write(const char *b, size_t l) { return ui_write(surface_ui_write_weather_unit, b, l); }
+static int weather_upd_read(char *b, size_t c) { return ui_read(surface_ui_read_weather_updated, b, c); }
+static int weather_upd_write(const char *b, size_t l) { return ui_write(surface_ui_write_weather_updated, b, l); }
+static int weather_fc_read(char *b, size_t c) { return ui_read(surface_ui_read_weather_forecast, b, c); }
+static int weather_fc_write(const char *b, size_t l) { return ui_write(surface_ui_write_weather_forecast, b, l); }
+static int weather_sum_read(char *b, size_t c) { return ui_read(surface_ui_read_weather_summary, b, c); }
 
 static void win_dyn_list_dir(const char *prefix, tiku_vfs_dyn_list_cb cb, void *ctx)
 {
@@ -472,6 +506,35 @@ static const tiku_vfs_node_t slideshow_children[] = {
      .write = slide_cur_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS}
 };
 
+static const tiku_vfs_node_t weather_children[] = {
+    {.name = "open", .type = TIKU_VFS_FILE, .read = weather_open_read,
+     .write = weather_open_write, .desc = &desc_bool, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "city", .type = TIKU_VFS_FILE, .read = weather_city_read,
+     .write = weather_city_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "temp", .type = TIKU_VFS_FILE, .read = weather_temp_read,
+     .write = weather_temp_write, .desc = &desc_temp_c, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "feels", .type = TIKU_VFS_FILE, .read = weather_feels_read,
+     .write = weather_feels_write, .desc = &desc_temp_c, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "high", .type = TIKU_VFS_FILE, .read = weather_high_read,
+     .write = weather_high_write, .desc = &desc_temp_c, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "low", .type = TIKU_VFS_FILE, .read = weather_low_read,
+     .write = weather_low_write, .desc = &desc_temp_c, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "condition", .type = TIKU_VFS_FILE, .read = weather_cond_read,
+     .write = weather_cond_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "humidity", .type = TIKU_VFS_FILE, .read = weather_hum_read,
+     .write = weather_hum_write, .desc = &desc_pct, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "wind", .type = TIKU_VFS_FILE, .read = weather_wind_read,
+     .write = weather_wind_write, .desc = &desc_wind, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "unit", .type = TIKU_VFS_FILE, .read = weather_unit_read,
+     .write = weather_unit_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "updated", .type = TIKU_VFS_FILE, .read = weather_upd_read,
+     .write = weather_upd_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "forecast", .type = TIKU_VFS_FILE, .read = weather_fc_read,
+     .write = weather_fc_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "summary", .type = TIKU_VFS_FILE, .read = weather_sum_read,
+     .desc = &desc_str}
+};
+
 static const tiku_vfs_node_t widgets_children[] = {
     {.name = "clock", .type = TIKU_VFS_DIR,
      .children = clock_children,
@@ -484,7 +547,10 @@ static const tiku_vfs_node_t widgets_children[] = {
      .child_count = sizeof notes_children / sizeof notes_children[0]},
     {.name = "slideshow", .type = TIKU_VFS_DIR,
      .children = slideshow_children,
-     .child_count = sizeof slideshow_children / sizeof slideshow_children[0]}
+     .child_count = sizeof slideshow_children / sizeof slideshow_children[0]},
+    {.name = "weather", .type = TIKU_VFS_DIR,
+     .children = weather_children,
+     .child_count = sizeof weather_children / sizeof weather_children[0]}
 };
 #endif
 
