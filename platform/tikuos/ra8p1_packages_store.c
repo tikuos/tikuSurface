@@ -182,7 +182,7 @@ int surface_ra8p1_packages_mount(tiku_tfs_t *fs)
     if (tiku_ra8p1_xflash_mmap_enable() || pkg_recover()) return -1;
     pkg_online = 1;
     tiku_tfs_probe(&backend, &probe);
-    if (probe.kind == TFS_PROBE_BLANK) {
+    if (probe.kind == TFS_PROBE_BLANK || probe.kind == TFS_PROBE_UNKNOWN) {
         return tiku_tfs_init(fs, &backend) == TFS_OK ? 0 : -1;
     }
     if (probe.kind == TFS_PROBE_COMPATIBLE) {
