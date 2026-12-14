@@ -56,6 +56,7 @@ typedef struct {
     uint32_t                   id;
     int                        w;
     int                        h;
+    tiku_surface_t            *frame;
 
     int                        zoom_idx;
     int                        show_grid;
@@ -130,12 +131,25 @@ static const tiku_font_t *small_font(void)
     return f ? f : tiku_font_plain();
 }
 
+static void magnify_paint(void *app, uint32_t id, tiku_surface_t *s);
+
 /** @brief Schedule a repaint of the Magnify window. */
 static void request_redraw(mag_state_t *st)
 {
-    if (st->services && st->services->redraw && st->id) {
+    if (!st->services || !st->id) return;
+    if (st->services->redraw) {
         st->services->redraw(st->services->ctx, st->id);
+        return;
     }
+    if (!st->services->frame || st->w <= 0 || st->h <= 0) return;
+    if (!st->frame || st->frame->w != st->w || st->frame->h != st->h) {
+        tiku_surface_free(st->frame);
+        st->frame = tiku_surface_new(st->w, st->h, 0);
+        if (!st->frame) return;
+    }
+    magnify_paint(st, st->id, st->frame);
+    (void)st->services->frame(st->services->ctx, st->id,
+                              st->frame->px, st->frame->w, st->frame->h);
 }
 
 /** @brief Record the host's latest global pointer sequence so local clicks are ignored. */
@@ -621,7 +635,9 @@ static int magnify_event(void *state, const tiku_event_t *ev)
     mag_state_t *st = state;
     mag_layout_t L;
 
-    if (ev->type == TIKU_EVENT_CLOSE) return 1;
+    if (ev->type == TIKU_EVENT_CLOSE ||
+        (ev->type == TIKU_EVENT_KEY_DOWN && (ev->modifiers & TIKU_MOD_CMD) &&
+         (ev->key == 'w' || ev->key == 'q'))) return 1;
     if (ev->type == TIKU_EVENT_RESIZE) {
         st->w = ev->width;
         st->h = ev->height;
@@ -848,7 +864,11 @@ static int magnify_start(void **state, const tiku_app_services_t *services)
     int sw = 1024, sh = 600, gx = 0, gy = 0;
     uint32_t seq = 0u;
 
-    if (!services || !services->open_drawn) return -1;
+    if (!services) return -1;
+    if (!(services->open_drawn && services->redraw) &&
+        !(services->open && services->frame)) {
+        return -1;
+    }
     st = calloc(1, sizeof *st);
     if (st == NULL) return -1;
 
@@ -878,8 +898,12 @@ static int magnify_start(void **state, const tiku_app_services_t *services)
 
     (void)capture_patch(st, 1);
 
-    st->id = services->open_drawn(services->ctx, "Magnify",
-                                  st->w, st->h, magnify_paint, st);
+    if (services->open_drawn && services->redraw) {
+        st->id = services->open_drawn(services->ctx, "Magnify",
+                                      st->w, st->h, magnify_paint, st);
+    } else {
+        st->id = services->open(services->ctx, "Magnify", st->w, st->h);
+    }
     if (!st->id) {
         free(st->patch);
         free(st->valid);
@@ -901,6 +925,7 @@ static void magnify_stop(void *state)
     mag_state_t *st = state;
 
     if (st == NULL) return;
+    tiku_surface_free(st->frame);
     free(st->patch);
     free(st->valid);
     free(st->scratch);
@@ -917,3 +942,9 @@ const tiku_app_descriptor_t surface_magnify_app = {
     .tick = magnify_tick,
     .pick = magnify_pick
 };
+
+#ifdef SURFACE_APP_MODULE
+const tiku_app_export_t tiku_app_v1 = {
+    TIKU_APP_ABI, sizeof surface_magnify_app, &surface_magnify_app
+};
+#endif

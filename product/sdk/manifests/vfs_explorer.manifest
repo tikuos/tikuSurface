@@ -1,0 +1,7 @@
+version=1
+id=org.tikuos.vfs-explorer
+name=VFS Explorer
+module=vfs_explorer.so
+heap_bytes=3145728
+category=utilities
+icon=tool_inspector

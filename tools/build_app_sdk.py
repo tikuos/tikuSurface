@@ -57,9 +57,13 @@ def generate(work, desktop, foundation, prefix, table, packages=False, target_na
             declaration = "function "+name
             if declaration not in imports:
                 imports.append(declaration)
+    if target_name == RA8P1:
+        shutil.copyfile(ROOT/"desktop/compat/arm/dirent.h", include/"dirent.h")
+        shutil.copyfile(ROOT/"product/include/tiku_app_screen.h", include/"tiku_app_screen.h")
+        shutil.copyfile(ROOT/"product/include/tiku_app_vfs.h", include/"tiku_app_vfs.h")
     (work/"imports.txt").write_text("\n".join(sorted(imports, key=lambda line: line.split()[1]))+"\n")
-    system = ["ctype.h", "errno.h", "fcntl.h", "reent.h", "stdio.h", "stdlib.h", "string.h",
-              "strings.h", "sys/stat.h", "unistd.h"]
+    system = ["ctype.h", "errno.h", "fcntl.h", "math.h", "reent.h", "stdio.h", "stdlib.h",
+              "string.h", "strings.h", "sys/stat.h", "unistd.h"]
     headers = sorted(p.name for p in include.glob("*.h"))
     (work/"contract.h").write_text("".join(f"#include <{h}>\n" for h in system+headers))
     layout_names = ["abi", "descriptor", "services", "export", "basic"]

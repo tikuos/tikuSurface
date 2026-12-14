@@ -79,6 +79,9 @@ static int start(void **state, const tiku_app_services_t *services)
 static int event(void *state, const tiku_event_t *ev)
 {
     (void)state;
+    if (ev->type == TIKU_EVENT_CLOSE ||
+        (ev->type == TIKU_EVENT_KEY_DOWN && (ev->modifiers & TIKU_MOD_CMD) &&
+         (ev->key == 'w' || ev->key == 'q'))) return 1;
     if (view.frame && ev->type == TIKU_EVENT_RESIZE) {
         if (ev->width == view.frame->w && ev->height == view.frame->h) return 0;
         tiku_surface_t *next = tiku_surface_new(ev->width, ev->height, 0);

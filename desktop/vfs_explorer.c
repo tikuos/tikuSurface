@@ -9,8 +9,11 @@
 #include "tiku_font.h"
 #include "tiku_gfx.h"
 #include "tiku_iconpaint.h"
+#ifdef SURFACE_APP_MODULE
+#include "tiku_app_vfs.h"
+#else
 #include "tiku_posix.h"
-#include "tiku_remote.h"
+#endif
 #include "tiku_scroll.h"
 #include "tiku_ui.h"
 #include <ctype.h>
@@ -190,6 +193,7 @@ typedef struct {
 
     int                        dir_kids[DIR_PREVIEW_MAX];
     int                        dir_kid_count;
+    tiku_surface_t            *frame;
 } vfs_explorer_t;
 
 /*---------------------------------------------------------------------------*/
@@ -289,21 +293,32 @@ static int find_node(const vfs_explorer_t *st, const char *path)
     return -1;
 }
 
+static void explorer_paint(void *app, uint32_t id, tiku_surface_t *s);
+
 /** @brief Notify the desktop shell whether this window accepts text input. */
 static void set_text_focus(vfs_explorer_t *st, int active)
 {
     st->editing = !!active;
-#ifdef TIKU_MSG_TEXT_FOCUS
     if (st->id) (void)tiku_app_text_focus(st->services, st->id, !!active);
-#endif
 }
 
 /** @brief Schedule a repaint of the explorer window. */
 static void request_redraw(vfs_explorer_t *st)
 {
-    if (st->services && st->services->redraw && st->id) {
+    if (!st->services || !st->id) return;
+    if (st->services->redraw) {
         st->services->redraw(st->services->ctx, st->id);
+        return;
     }
+    if (!st->services->frame || st->w <= 0 || st->h <= 0) return;
+    if (!st->frame || st->frame->w != st->w || st->frame->h != st->h) {
+        tiku_surface_free(st->frame);
+        st->frame = tiku_surface_new(st->w, st->h, 0);
+        if (!st->frame) return;
+    }
+    explorer_paint(st, st->id, st->frame);
+    (void)st->services->frame(st->services->ctx, st->id,
+                              st->frame->px, st->frame->w, st->frame->h);
 }
 
 /** @brief Set the status strip message and severity (0 info, 1 ok, -1 err). */
@@ -2122,6 +2137,9 @@ static int explorer_event(void *state, const tiku_event_t *ev)
     explorer_layout_t L;
     const vfs_node_t *node;
 
+    if (ev->type == TIKU_EVENT_CLOSE ||
+        (ev->type == TIKU_EVENT_KEY_DOWN && (ev->modifiers & TIKU_MOD_CMD) &&
+         (ev->key == 'w' || ev->key == 'q'))) return 1;
     if (ev->type == TIKU_EVENT_RESIZE) {
         st->w = ev->width;
         st->h = ev->height;
@@ -2631,7 +2649,11 @@ static int explorer_start(void **state, const tiku_app_services_t *services)
 {
     vfs_explorer_t *st;
 
-    if (!services || !services->open_drawn) return -1;
+    if (!services) return -1;
+    if (!(services->open_drawn && services->redraw) &&
+        !(services->open && services->frame)) {
+        return -1;
+    }
     st = calloc(1, sizeof *st);
     if (st == NULL) return -1;
 
@@ -2653,8 +2675,12 @@ static int explorer_start(void **state, const tiku_app_services_t *services)
     read_selected(st, 0, 0);
     set_default_status(st);
 
-    st->id = services->open_drawn(services->ctx, "VFS Explorer",
-                                  st->w, st->h, explorer_paint, st);
+    if (services->open_drawn && services->redraw) {
+        st->id = services->open_drawn(services->ctx, "VFS Explorer",
+                                      st->w, st->h, explorer_paint, st);
+    } else {
+        st->id = services->open(services->ctx, "VFS Explorer", st->w, st->h);
+    }
     if (!st->id) {
         free(st);
         return -1;
@@ -2669,7 +2695,11 @@ static int explorer_start(void **state, const tiku_app_services_t *services)
 /** @brief Release VFS Explorer state on window close. */
 static void explorer_stop(void *state)
 {
-    free(state);
+    vfs_explorer_t *st = state;
+
+    if (st == NULL) return;
+    tiku_surface_free(st->frame);
+    free(st);
 }
 
 const tiku_app_descriptor_t surface_vfs_explorer_app = {
@@ -2681,3 +2711,9 @@ const tiku_app_descriptor_t surface_vfs_explorer_app = {
     .tick = explorer_tick,
     .pick = explorer_pick
 };
+
+#ifdef SURFACE_APP_MODULE
+const tiku_app_export_t tiku_app_v1 = {
+    TIKU_APP_ABI, sizeof surface_vfs_explorer_app, &surface_vfs_explorer_app
+};
+#endif

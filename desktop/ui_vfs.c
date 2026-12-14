@@ -9,6 +9,9 @@
 #include "mouse.h"
 #include "notes.h"
 #include "tiku_trk_builtin.h"
+#if TIKU_SHELL_PACKAGE_HOST
+#include "tiku_trk_package.h"
+#endif
 #include "touch_preferences.h"
 #include "widgets.h"
 #include <stdio.h>
@@ -23,6 +26,7 @@ extern void surface_builtins_tray_sync(
 #define UI_CMD_SLOTS    16u
 #define UI_CMD_TEXT_MAX 160u
 #define UI_CMD_LBL_MAX  16u
+#define UI_PKG_MAX      16u
 #ifndef SURFACE_PPA_PAINT
 #define SURFACE_PPA_PAINT 0
 #endif
@@ -80,6 +84,12 @@ typedef struct {
     char          text[UI_CMD_TEXT_MAX];
 } ui_cmd_t;
 
+typedef struct {
+    char id[64];
+    char category[24];
+    char name[48];
+} ui_pkg_entry_t;
+
 /** @brief Published UI state snapshot read wait-free by kernel VFS handlers. */
 typedef struct {
     tiku_trk_builtin_shell_snapshot_t shell;
@@ -101,6 +111,8 @@ typedef struct {
     int      slide_index;
     int      slide_count;
     char     slide_path[128];
+    unsigned pkg_count;
+    ui_pkg_entry_t pkgs[UI_PKG_MAX];
 } ui_snapshot_t;
 
 static ui_snapshot_t snap[2];
@@ -293,7 +305,11 @@ static void exec_cmd(const ui_cmd_t *cmd)
         (void)tiku_trk_builtin_shell_notify(cmd->text);
         break;
     case UI_CMD_LAUNCH:
-        (void)tiku_trk_builtin_shell_launch(cmd->text);
+        if (!tiku_trk_builtin_shell_launch(cmd->text)) {
+#if TIKU_SHELL_PACKAGE_PROCESSES
+            (void)tiku_trk_package_launch(cmd->text, NULL);
+#endif
+        }
         break;
     case UI_CMD_OPEN_PATH:
         (void)tiku_trk_builtin_shell_open_path(cmd->text);
@@ -464,6 +480,37 @@ void surface_ui_vfs_poll(void)
                                     &snap[next].slide_count,
                                     snap[next].slide_path,
                                     sizeof snap[next].slide_path);
+#if TIKU_SHELL_PACKAGE_HOST
+    {
+        static unsigned pkg_gen = ~0u;
+        static unsigned cached_count = 0u;
+        static ui_pkg_entry_t cached_pkgs[UI_PKG_MAX];
+        unsigned gen = tiku_trk_package_generation();
+
+        if (gen != pkg_gen) {
+            tiku_manifest_t m;
+            cached_count = 0u;
+            for (unsigned i = 0u;
+                 cached_count < UI_PKG_MAX && tiku_trk_package_manifest(i, &m);
+                 ++i) {
+                snprintf(cached_pkgs[cached_count].id,
+                         sizeof cached_pkgs[cached_count].id, "%s", m.id);
+                snprintf(cached_pkgs[cached_count].category,
+                         sizeof cached_pkgs[cached_count].category, "%s",
+                         m.category[0] ? m.category : "applications");
+                snprintf(cached_pkgs[cached_count].name,
+                         sizeof cached_pkgs[cached_count].name, "%s", m.name);
+                cached_count++;
+            }
+            pkg_gen = gen;
+        }
+        snap[next].pkg_count = cached_count;
+        if (cached_count > 0u) {
+            memcpy(snap[next].pkgs, cached_pkgs,
+                   cached_count * sizeof cached_pkgs[0]);
+        }
+    }
+#endif
     __atomic_store_n(&snap_active, next, __ATOMIC_RELEASE);
     __atomic_store_n(&snap_ready, 1u, __ATOMIC_RELEASE);
 }
@@ -695,6 +742,22 @@ int surface_ui_read_launch(char *buf, size_t cap)
                          list[i].name);
         if (wrote > 0) total += (size_t)wrote;
     }
+#if TIKU_SHELL_PACKAGE_HOST
+    {
+        const ui_snapshot_t *s = NULL;
+        int slot = snap_acquire(&s);
+        if (slot >= 0 && s != NULL) {
+            for (unsigned i = 0u; i < s->pkg_count; i++) {
+                int wrote = snprintf((buf && total < cap) ? buf + total : NULL,
+                                     (buf && total < cap) ? cap - total : 0u,
+                                     "%s\t%s\t%s\n", s->pkgs[i].id,
+                                     s->pkgs[i].category, s->pkgs[i].name);
+                if (wrote > 0) total += (size_t)wrote;
+            }
+            snap_release(slot);
+        }
+    }
+#endif
     return (int)total;
 }
 
@@ -720,6 +783,31 @@ int surface_ui_write_launch(const char *buf, size_t len)
             return cmd_push(&cmd);
         }
     }
+#if TIKU_SHELL_PACKAGE_HOST
+    {
+        const ui_snapshot_t *s = NULL;
+        int slot = snap_acquire(&s);
+        int found = 0;
+        if (slot >= 0 && s != NULL) {
+            for (unsigned i = 0u; i < s->pkg_count; i++) {
+                if (strlen(s->pkgs[i].id) == n &&
+                    memcmp(s->pkgs[i].id, buf, n) == 0) {
+                    found = 1;
+                    break;
+                }
+            }
+            snap_release(slot);
+        }
+        if (found) {
+            memset(&cmd, 0, sizeof cmd);
+            cmd.kind = UI_CMD_LAUNCH;
+            memcpy(cmd.text, buf, n);
+            cmd.text[n] = '\0';
+            cmd.len = n;
+            return cmd_push(&cmd);
+        }
+    }
+#endif
     return SURFACE_UI_ENOENT;
 }
 

@@ -6,9 +6,13 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "basic_launcher.h"
+#if !SURFACE_EXTERNAL_CALCULATOR
 #include "calculator.h"
+#endif
 #include "camera.h"
+#if !SURFACE_EXTERNAL_MAGNIFY
 #include "magnify.h"
+#endif
 #include "notes.h"
 #include "recorder.h"
 #include "orbit.h"
@@ -19,9 +23,14 @@
 #include "tiku_app_product.h"
 #include "terminal.h"
 #include "touch_preferences.h"
+#if !SURFACE_EXTERNAL_VFS_EXPLORER
 #include "vfs_explorer.h"
+#endif
 #include "tiku_image_window.h"
 #include "tiku_trk_builtin.h"
+#if TIKU_SHELL_PACKAGE_PROCESSES
+#include "tiku_trk_package.h"
+#endif
 #include <string.h>
 tiku_window_t *surface_mouse_preferences_open(tiku_workspace_t *, tiku_rect_t, int *, const char *);
 
@@ -170,17 +179,32 @@ void surface_builtins_tray_sync(const tiku_trk_builtin_shell_snapshot_t *shell)
     sync_tray_utility("task-manager", "tool_monitor", "Task Manager",
                       snapshot_has_title(shell, "Task Manager"));
 #endif
+#if !SURFACE_EXTERNAL_VFS_EXPLORER
     sync_tray_utility("vfs-explorer", "tool_inspector", "VFS Explorer",
                       tiku_trk_builtin_shell_embed_running(
                           surface_vfs_explorer_app.id));
+#else
+    sync_tray_utility("vfs-explorer", "tool_inspector", "VFS Explorer",
+                      snapshot_has_title(shell, "VFS Explorer"));
+#endif
+#if !SURFACE_EXTERNAL_CALCULATOR
     sync_tray_utility("calculator", "calculator", "Calculator",
                       tiku_trk_builtin_shell_embed_running(
                           surface_calculator_app.id));
+#else
+    sync_tray_utility("calculator", "calculator", "Calculator",
+                      snapshot_has_title(shell, "Calculator"));
+#endif
     sync_tray_utility("orbit", "application", "Orbit",
                       snapshot_has_title(shell, "Orbit"));
+#if !SURFACE_EXTERNAL_MAGNIFY
     sync_tray_utility("magnify", "magnifier", "Magnify",
                       tiku_trk_builtin_shell_embed_running(
                           surface_magnify_app.id));
+#else
+    sync_tray_utility("magnify", "magnifier", "Magnify",
+                      snapshot_has_title(shell, "Magnify"));
+#endif
 #if SURFACE_TOUCH_MODE
     sync_tray_utility("mouse-prefs", "folder_prefs", "Mouse Preferences",
                       snapshot_has_title(shell, "Mouse Preferences"));
@@ -220,19 +244,46 @@ int tiku_trk_builtin_tray_hit(const char *id)
     }
 #endif
     if (strcmp(id, "vfs-explorer") == 0) {
+#if !SURFACE_EXTERNAL_VFS_EXPLORER
         return tiku_trk_builtin_shell_embed_raise(
                    surface_vfs_explorer_app.id) ||
                tiku_trk_builtin_shell_launch("vfs-explorer");
+#else
+        if (tiku_trk_builtin_shell_focus_title("VFS Explorer", 0)) return 1;
+#if TIKU_SHELL_PACKAGE_PROCESSES
+        return tiku_trk_package_launch("org.tikuos.vfs-explorer", NULL);
+#else
+        return 0;
+#endif
+#endif
     }
     if (strcmp(id, "calculator") == 0) {
+#if !SURFACE_EXTERNAL_CALCULATOR
         return tiku_trk_builtin_shell_embed_raise(
                    surface_calculator_app.id) ||
                tiku_trk_builtin_shell_launch("calculator");
+#else
+        if (tiku_trk_builtin_shell_focus_title("Calculator", 0)) return 1;
+#if TIKU_SHELL_PACKAGE_PROCESSES
+        return tiku_trk_package_launch("org.tikuos.calculator", NULL);
+#else
+        return 0;
+#endif
+#endif
     }
     if (strcmp(id, "magnify") == 0) {
+#if !SURFACE_EXTERNAL_MAGNIFY
         return tiku_trk_builtin_shell_embed_raise(
                    surface_magnify_app.id) ||
                tiku_trk_builtin_shell_launch("magnify");
+#else
+        if (tiku_trk_builtin_shell_focus_title("Magnify", 0)) return 1;
+#if TIKU_SHELL_PACKAGE_PROCESSES
+        return tiku_trk_package_launch("org.tikuos.magnify", NULL);
+#else
+        return 0;
+#endif
+#endif
     }
     if (strcmp(id, "image") == 0) {
         tiku_window_t *w = viewer != NULL ? tiku_image_window_handle(viewer) : NULL;
@@ -313,14 +364,20 @@ const tiku_trk_builtin_t *tiku_trk_builtins(int *count)
         {.id = "terminal", .name = TIKU_PRODUCT_TERMINAL_NAME, .icon = "terminal",
          .category = "utilities", .start = surface_terminal_start},
 #endif
+#if !SURFACE_EXTERNAL_CALCULATOR
         {.id = "calculator", .name = "Calculator", .icon = "calculator",
          .category = "utilities", .descriptor = &surface_calculator_app},
+#endif
+#if !SURFACE_EXTERNAL_VFS_EXPLORER
         {.id = "vfs-explorer", .name = "VFS Explorer", .icon = "tool_inspector",
          .category = "utilities", .descriptor = &surface_vfs_explorer_app},
+#endif
         {.id = "orbit", .name = "Orbit", .icon = "application", .category = "demos",
          .open = surface_orbit_open, .tick = surface_orbit_tick},
+#if !SURFACE_EXTERNAL_MAGNIFY
         {.id = "magnify", .name = "Magnify", .icon = "magnifier", .category = "demos",
          .descriptor = &surface_magnify_app},
+#endif
     };
     *count = (int)(sizeof list / sizeof list[0]);
     return list;

@@ -16,6 +16,10 @@ TOOLCHAIN_PREFIX ?= arm-none-eabi-
 
 SURFACE_PACKAGES ?= 1
 SURFACE_APP_PROCESSES ?= $(SURFACE_PACKAGES)
+SURFACE_EXTERNAL_APPS ?= $(SURFACE_PACKAGES)
+SURFACE_EXTERNAL_CALCULATOR ?= $(SURFACE_EXTERNAL_APPS)
+SURFACE_EXTERNAL_MAGNIFY ?= $(SURFACE_EXTERNAL_APPS)
+SURFACE_EXTERNAL_VFS_EXPLORER ?= $(SURFACE_EXTERNAL_APPS)
 SURFACE_TASK_MANAGER ?= 1
 
 TIKU_RA8P1_NOR_DATA ?= 1
@@ -79,6 +83,9 @@ APPL_CHECK_ELF := python3 $(SURFACE_ROOT)/tools/check_app_exports.py $(TARGET) $
 
 $(RA8P1_APP_TABLE) $(RA8P1_APP_SDK) &: $(RA8P1_SDK_INPUTS) \
         $(SURFACE_ROOT)/product/include/tiku_app_asset.h \
+        $(SURFACE_ROOT)/product/include/tiku_app_screen.h \
+        $(SURFACE_ROOT)/product/include/tiku_app_vfs.h \
+        $(SURFACE_ROOT)/desktop/compat/arm/dirent.h \
         $(wildcard $(SURFACE_ROOT)/product/sdk/*.*) \
         $(wildcard $(SURFACE_ROOT)/product/sdk/examples/swatches/*) \
         $(SURFACE_ROOT)/tools/build_app_sdk.py $(SURFACE_ROOT)/tools/surface_packages.py \
@@ -87,11 +94,19 @@ $(RA8P1_APP_TABLE) $(RA8P1_APP_SDK) &: $(RA8P1_SDK_INPUTS) \
 	    --desktop "$(DESKTOP_ASSETS)" --foundation "$(DESKTOP_FOUNDATION)" \
 	    --cross "$(TOOLCHAIN_PREFIX)" --archive "$(RA8P1_APP_SDK)" --table "$(RA8P1_APP_TABLE)"
 
-.PHONY: ra8p1-swatches-package
+.PHONY: ra8p1-swatches-package ra8p1-packages
 ra8p1-swatches-package: $(BUILD_DIR)/packages/swatches.tsp
-$(BUILD_DIR)/packages/swatches.tsp: $(RA8P1_APP_SDK) $(TARGET)
+ra8p1-packages: $(BUILD_DIR)/packages/swatches.tsp \
+    $(BUILD_DIR)/packages/calculator.tsp \
+    $(BUILD_DIR)/packages/magnify.tsp \
+    $(BUILD_DIR)/packages/vfs_explorer.tsp
+
+$(BUILD_DIR)/packages/sdk/.unpacked: $(RA8P1_APP_SDK)
 	@mkdir -p $(BUILD_DIR)/packages $(BUILD_DIR)/packages/sdk
 	unzip -q -o "$(RA8P1_APP_SDK)" -d "$(BUILD_DIR)/packages/sdk"
+	@touch "$@"
+
+$(BUILD_DIR)/packages/swatches.tsp: $(BUILD_DIR)/packages/sdk/.unpacked $(TARGET)
 	python3 "$(BUILD_DIR)/packages/sdk/app_sdk.py" build --cross "$(TOOLCHAIN_PREFIX)" \
 	    -o "$(BUILD_DIR)/packages/swatches.so" \
 	    "$(BUILD_DIR)/packages/sdk/examples/swatches/swatches.c"
@@ -102,6 +117,42 @@ $(BUILD_DIR)/packages/swatches.tsp: $(RA8P1_APP_SDK) $(TARGET)
 	    "$(BUILD_DIR)/packages/sdk/examples/swatches/app.manifest" \
 	    --resource "$(BUILD_DIR)/packages/sdk/examples/swatches/palette.rgb" \
 	    -o "$@"
+
+$(BUILD_DIR)/packages/calculator.tsp: $(BUILD_DIR)/packages/sdk/.unpacked $(TARGET) \
+        $(SURFACE_ROOT)/desktop/calculator.c $(SURFACE_ROOT)/desktop/calculator.h \
+        $(SURFACE_ROOT)/product/sdk/manifests/calculator.manifest
+	python3 "$(BUILD_DIR)/packages/sdk/app_sdk.py" build --cross "$(TOOLCHAIN_PREFIX)" \
+	    -D SURFACE_APP_MODULE=1 -I "$(SURFACE_ROOT)/desktop" \
+	    -o "$(BUILD_DIR)/packages/calculator.so" "$(SURFACE_ROOT)/desktop/calculator.c"
+	python3 "$(BUILD_DIR)/packages/sdk/app_sdk.py" check --firmware "$(TARGET)" \
+	    "$(BUILD_DIR)/packages/calculator.so"
+	python3 "$(BUILD_DIR)/packages/sdk/app_sdk.py" package \
+	    "$(BUILD_DIR)/packages/calculator.so" \
+	    "$(SURFACE_ROOT)/product/sdk/manifests/calculator.manifest" -o "$@"
+
+$(BUILD_DIR)/packages/magnify.tsp: $(BUILD_DIR)/packages/sdk/.unpacked $(TARGET) \
+        $(SURFACE_ROOT)/desktop/magnify.c $(SURFACE_ROOT)/desktop/magnify.h \
+        $(SURFACE_ROOT)/product/sdk/manifests/magnify.manifest
+	python3 "$(BUILD_DIR)/packages/sdk/app_sdk.py" build --cross "$(TOOLCHAIN_PREFIX)" \
+	    -D SURFACE_APP_MODULE=1 -I "$(SURFACE_ROOT)/desktop" \
+	    -o "$(BUILD_DIR)/packages/magnify.so" "$(SURFACE_ROOT)/desktop/magnify.c"
+	python3 "$(BUILD_DIR)/packages/sdk/app_sdk.py" check --firmware "$(TARGET)" \
+	    "$(BUILD_DIR)/packages/magnify.so"
+	python3 "$(BUILD_DIR)/packages/sdk/app_sdk.py" package \
+	    "$(BUILD_DIR)/packages/magnify.so" \
+	    "$(SURFACE_ROOT)/product/sdk/manifests/magnify.manifest" -o "$@"
+
+$(BUILD_DIR)/packages/vfs_explorer.tsp: $(BUILD_DIR)/packages/sdk/.unpacked $(TARGET) \
+        $(SURFACE_ROOT)/desktop/vfs_explorer.c $(SURFACE_ROOT)/desktop/vfs_explorer.h \
+        $(SURFACE_ROOT)/product/sdk/manifests/vfs_explorer.manifest
+	python3 "$(BUILD_DIR)/packages/sdk/app_sdk.py" build --cross "$(TOOLCHAIN_PREFIX)" \
+	    -D SURFACE_APP_MODULE=1 -I "$(SURFACE_ROOT)/desktop" \
+	    -o "$(BUILD_DIR)/packages/vfs_explorer.so" "$(SURFACE_ROOT)/desktop/vfs_explorer.c"
+	python3 "$(BUILD_DIR)/packages/sdk/app_sdk.py" check --firmware "$(TARGET)" \
+	    "$(BUILD_DIR)/packages/vfs_explorer.so"
+	python3 "$(BUILD_DIR)/packages/sdk/app_sdk.py" package \
+	    "$(BUILD_DIR)/packages/vfs_explorer.so" \
+	    "$(SURFACE_ROOT)/product/sdk/manifests/vfs_explorer.manifest" -o "$@"
 endif
 
 .PHONY: ra8p1-desktop-archive
@@ -113,6 +164,9 @@ ra8p1-desktop-archive:
 	    DESKTOP_ARCH='-mcpu=cortex-m85 -mthumb -mfloat-abi=hard' \
 	    SURFACE_PACKAGES=$(SURFACE_PACKAGES) \
 	    SURFACE_APP_PROCESSES=$(SURFACE_APP_PROCESSES) \
+	    SURFACE_EXTERNAL_CALCULATOR=$(SURFACE_EXTERNAL_CALCULATOR) \
+	    SURFACE_EXTERNAL_MAGNIFY=$(SURFACE_EXTERNAL_MAGNIFY) \
+	    SURFACE_EXTERNAL_VFS_EXPLORER=$(SURFACE_EXTERNAL_VFS_EXPLORER) \
 	    SURFACE_TASK_MANAGER=$(SURFACE_TASK_MANAGER) \
 	    SURFACE_PPA_PAINT=$(TIKU_DRV_DRW_ENABLE) desktop-archive
 

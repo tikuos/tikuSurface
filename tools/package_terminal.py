@@ -11,7 +11,7 @@ from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "product/sdk"))
-from app_sdk import P4X, S31, board_target
+from app_sdk import P4X, RA8P1, S31, board_target
 
 
 def main():
@@ -28,7 +28,8 @@ def main():
         with ZipFile(args.sdk) as archive:
             archive.extractall(sdk)
         target = board_target(sdk)
-        width, height, heap = {P4X: (1024, 600, 3276800), S31: (800, 480, 1773568)}[target]
+        width, height, heap = {P4X: (1024, 600, 3276800), RA8P1: (1024, 600, 3276800),
+                               S31: (800, 480, 1773568)}[target]
         flags = ["TIKU_TERM_EXTERNAL_STREAM=1", "TIKU_APP_EMBED=1", "TIKU_TERM_ROWS=20",
                  f"TIKU_TERM_PANEL_WIDTH={width}", f"TIKU_TERM_PANEL_HEIGHT={height}"]
         if target == S31:

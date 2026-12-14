@@ -116,6 +116,7 @@ typedef struct {
     uint32_t                   id;
     int                        w;
     int                        h;
+    tiku_surface_t            *frame;
 
     int                        scientific;
     int                        second_fn;
@@ -259,12 +260,25 @@ static const tiku_font_t *small_font(void)
     return f ? f : tiku_font_plain();
 }
 
+static void calc_paint(void *app, uint32_t id, tiku_surface_t *s);
+
 /** @brief Schedule a repaint of the calculator window. */
 static void request_redraw(calc_state_t *st)
 {
-    if (st->services && st->services->redraw && st->id) {
+    if (!st->services || !st->id) return;
+    if (st->services->redraw) {
         st->services->redraw(st->services->ctx, st->id);
+        return;
     }
+    if (!st->services->frame || st->w <= 0 || st->h <= 0) return;
+    if (!st->frame || st->frame->w != st->w || st->frame->h != st->h) {
+        tiku_surface_free(st->frame);
+        st->frame = tiku_surface_new(st->w, st->h, 0);
+        if (!st->frame) return;
+    }
+    calc_paint(st, st->id, st->frame);
+    (void)st->services->frame(st->services->ctx, st->id,
+                              st->frame->px, st->frame->w, st->frame->h);
 }
 
 /** @brief Append @p text to the expression preview line, truncating safely. */
@@ -1446,9 +1460,15 @@ static void set_mode(calc_state_t *st, int scientific)
     if (!st->scientific) st->second_fn = 0;
     st->w = target_w;
     st->h = target_h;
-    if (st->services && st->services->resize && st->id) {
-        (void)st->services->resize(st->services->ctx, st->id,
-                                   target_w, target_h);
+    if (st->services && st->id) {
+        if (st->services->resize) {
+            (void)st->services->resize(st->services->ctx, st->id,
+                                       target_w, target_h);
+        } else if (st->services->configure) {
+            (void)st->services->configure(st->services->ctx, st->id,
+                                          "Calculator", target_w, target_h,
+                                          1, 1);
+        }
     }
     publish_menus(st);
     request_redraw(st);
@@ -1531,7 +1551,9 @@ static int calc_event(void *state, const tiku_event_t *ev)
     tiku_rect_t r_basic, r_sci, r_copy;
     int cols = st->scientific ? CALC_SCI_COLS : CALC_BASIC_COLS;
 
-    if (ev->type == TIKU_EVENT_CLOSE) return 1;
+    if (ev->type == TIKU_EVENT_CLOSE ||
+        (ev->type == TIKU_EVENT_KEY_DOWN && (ev->modifiers & TIKU_MOD_CMD) &&
+         (ev->key == 'w' || ev->key == 'q'))) return 1;
     if (ev->type == TIKU_EVENT_RESIZE) {
         st->w = ev->width;
         st->h = ev->height;
@@ -1676,7 +1698,11 @@ static int calc_start(void **state, const tiku_app_services_t *services)
 {
     calc_state_t *st;
 
-    if (!services || !services->open_drawn) return -1;
+    if (!services) return -1;
+    if (!(services->open_drawn && services->redraw) &&
+        !(services->open && services->frame)) {
+        return -1;
+    }
     st = calloc(1, sizeof *st);
     if (st == NULL) return -1;
 
@@ -1688,8 +1714,12 @@ static int calc_start(void **state, const tiku_app_services_t *services)
     st->press_col = -1;
     calc_clear_all(st);
 
-    st->id = services->open_drawn(services->ctx, "Calculator",
-                                  st->w, st->h, calc_paint, st);
+    if (services->open_drawn && services->redraw) {
+        st->id = services->open_drawn(services->ctx, "Calculator",
+                                      st->w, st->h, calc_paint, st);
+    } else {
+        st->id = services->open(services->ctx, "Calculator", st->w, st->h);
+    }
     if (!st->id) {
         free(st);
         return -1;
@@ -1704,7 +1734,11 @@ static int calc_start(void **state, const tiku_app_services_t *services)
 /** @brief Release Calculator state on window close. */
 static void calc_stop(void *state)
 {
-    free(state);
+    calc_state_t *st = state;
+
+    if (st == NULL) return;
+    tiku_surface_free(st->frame);
+    free(st);
 }
 
 const tiku_app_descriptor_t surface_calculator_app = {
@@ -1715,3 +1749,9 @@ const tiku_app_descriptor_t surface_calculator_app = {
     .event = calc_event,
     .pick = calc_pick
 };
+
+#ifdef SURFACE_APP_MODULE
+const tiku_app_export_t tiku_app_v1 = {
+    TIKU_APP_ABI, sizeof surface_calculator_app, &surface_calculator_app
+};
+#endif

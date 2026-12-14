@@ -169,20 +169,23 @@ recovery sectors at `0x903FE000` and `0x903FF000`. Firmware and durable cells
 use MRAM. Use `TIKU_RA8P1_NOR_DATA=0` to build the desktop with the MRAM store
 and `SURFACE_PACKAGES=0` to omit the loadable-application stack.
 
-With `SURFACE_PACKAGES=1` (which also enables `SURFACE_APP_PROCESSES=1` and
-`SURFACE_TASK_MANAGER=1`), the firmware build generates `ra8p1-app-sdk.zip`
-under `BUILD_DIR` and checks the firmware's exported symbol addresses and kinds
-against the SDK fingerprint (`tools/check_app_exports.py`). Build the example
-ARM Thumb-2 package with:
+With `SURFACE_PACKAGES=1` (which also enables `SURFACE_APP_PROCESSES=1`,
+`SURFACE_EXTERNAL_APPS=1` and `SURFACE_TASK_MANAGER=1`), the firmware build
+omits Calculator, Magnify and VFS Explorer from the base image, generates
+`ra8p1-app-sdk.zip` under `BUILD_DIR` and checks the firmware's exported symbol
+addresses and kinds against the SDK fingerprint (`tools/check_app_exports.py`).
+Pass `SURFACE_EXTERNAL_APPS=0` to keep those three applications linked into the
+desktop. Build all ARM Thumb-2 packages (`swatches.tsp`, `calculator.tsp`,
+`magnify.tsp` and `vfs_explorer.tsp`) with:
 
 ```sh
 make MCU=ra8p1 TIKU_APPLICATION_MANIFEST=tikuSurface/product/ra8p1-native.mk \
     DESKTOP_ASSETS=/path/to/TikuDesktop BUILD_DIR=build/ra8p1-native \
-    TARGET=build/ra8p1-native/native.elf ra8p1-swatches-package
+    TARGET=build/ra8p1-native/native.elf ra8p1-packages
 ```
 
-This writes `packages/swatches.tsp` under `BUILD_DIR`. Standalone modules can
-also be built with `tools/build_app_sdk.py --target ek-ra8p1` and installed
+This writes the `.tsp` bundles under `BUILD_DIR/packages/`. Standalone modules
+can also be built with `tools/build_app_sdk.py --target ek-ra8p1` and installed
 over the board console with `tools/surface_packages.py`.
 
 D/AVE 2D executes display lists for large fills, copies and RGB565
