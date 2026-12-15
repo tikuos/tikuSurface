@@ -29,6 +29,7 @@
 #include <malloc.h>
 #include <services/storage/tiku_media_card.h>
 #include <compat/posix/tiku_posix.h>
+#include <errno.h>
 #include <string.h>
 
 extern struct tiku_process surface_process;
@@ -137,15 +138,138 @@ int surface_os_desktop_authority(void)
 {
     if (!tiku_thread_in_kernel()) return -1;
     uint8_t cap = TIKU_VFS_CAP_SYS | TIKU_VFS_CAP_FS;
-#if TIKU_S31_WIFI_ENABLE
-    cap |= TIKU_VFS_CAP_NET;
-#endif
 #if TIKU_MIC_ENABLE || defined(TIKU_BOARD_EK_RA8P1)
     /* Sound Recorder and VFS Explorer actuate hardware nodes (LEDs, GPIO, mic). */
     cap |= TIKU_VFS_CAP_HW;
 #endif
     (void)tiku_posix_authority_set(cap);
     return 0;
+}
+
+/* Allow-listed network control paths and their minimum required capabilities. */
+static int net_control_cap(const char *path, tiku_vfs_cap_t *out_cap)
+{
+    static const char *const net_only[] = {
+        "/sys/net/active",
+        "/sys/net/ipv4/address",
+        "/sys/net/dns/override",
+        "/sys/net/dns/cache_flush",
+        "/sys/net/dhcp/action",
+        "/sys/net/slip/active",
+        "/sys/net/ntp/server",
+        "/sys/net/ntp/sync",
+        "/sys/net/wifi/power",
+        "/sys/net/wifi/scan",
+        "/sys/net/wifi/disconnect",
+    };
+    static const char *const net_fs[] = {
+        "/sys/net/wifi/saved",
+        "/sys/net/wifi/vault/save",
+        "/sys/net/wifi/vault/unlock",
+    };
+    static const char prof_pfx[] = "/sys/net/wifi/profiles/";
+    static const char cfg_pfx[] = "/sys/net/config/";
+
+    if (path == NULL || out_cap == NULL) return 0;
+    for (unsigned i = 0u; i < sizeof net_only / sizeof net_only[0]; i++) {
+        if (strcmp(path, net_only[i]) == 0) {
+            *out_cap = TIKU_VFS_CAP_NET;
+            return 1;
+        }
+    }
+    for (unsigned i = 0u; i < sizeof net_fs / sizeof net_fs[0]; i++) {
+        if (strcmp(path, net_fs[i]) == 0) {
+            *out_cap = (tiku_vfs_cap_t)(TIKU_VFS_CAP_NET | TIKU_VFS_CAP_FS);
+            return 1;
+        }
+    }
+    if (strncmp(path, prof_pfx, sizeof prof_pfx - 1u) == 0) {
+        const char *row = path + sizeof prof_pfx - 1u;
+        if (row[0] != '0' && row[0] != '1') return 0;
+        if (strcmp(row + 1, "/connect") == 0) {
+            *out_cap = (tiku_vfs_cap_t)(TIKU_VFS_CAP_NET | TIKU_VFS_CAP_FS);
+            return 1;
+        }
+        if (strcmp(row + 1, "/ssid") == 0 || strcmp(row + 1, "/auth") == 0 ||
+            strcmp(row + 1, "/password") == 0 || strcmp(row + 1, "/clear") == 0) {
+            *out_cap = TIKU_VFS_CAP_NET;
+            return 1;
+        }
+        return 0;
+    }
+    if (strncmp(path, cfg_pfx, sizeof cfg_pfx - 1u) == 0) {
+        const char *id = path + sizeof cfg_pfx - 1u;
+        const char *slash = strchr(id, '/');
+        size_t id_len;
+        if (slash == NULL) return 0;
+        id_len = (size_t)(slash - id);
+        if (id_len == 0u || id_len > 15u) return 0;
+        for (size_t i = 0u; i < id_len; i++) {
+            char c = id[i];
+            int ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                     (c >= '0' && c <= '9') || c == '-' || c == '_';
+            if (!ok) return 0;
+        }
+        if (strcmp(slash, "/mode") == 0 || strcmp(slash, "/address") == 0 ||
+            strcmp(slash, "/netmask") == 0 || strcmp(slash, "/gateway") == 0 ||
+            strcmp(slash, "/dns") == 0 || strcmp(slash, "/apply") == 0) {
+            *out_cap = TIKU_VFS_CAP_NET;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+typedef struct {
+    const char    *path;
+    const void    *value;
+    size_t         bytes;
+    tiku_vfs_cap_t cap;
+    int            vfs_rc;
+} net_write_req_t;
+
+static int net_write_kernel(void *arg)
+{
+    net_write_req_t *req = arg;
+    tiku_vfs_cap_t saved = tiku_vfs_caller_cap_set(req->cap);
+    req->vfs_rc = tiku_vfs_write(req->path, req->value, req->bytes);
+    (void)tiku_vfs_caller_cap_set(saved);
+    return 0;
+}
+
+static int vfs_rc_to_neg_errno(int rc)
+{
+    switch (rc) {
+    case TIKU_VFS_OK:      return 0;
+    case TIKU_VFS_ENOENT:  return -ENOENT;
+    case TIKU_VFS_EACCES:  return -EACCES;
+    case TIKU_VFS_EPERM:   return -EPERM;
+    case TIKU_VFS_EINVAL:  return -EINVAL;
+    case TIKU_VFS_EBUSY:   return -EBUSY;
+    case TIKU_VFS_ENOTSUP: return -ENOTSUP;
+    case TIKU_VFS_E2BIG:   return -E2BIG;
+    default:               return -EIO;
+    }
+}
+
+int surface_os_net_write(const char *path, const void *value, size_t bytes)
+{
+    net_write_req_t req;
+
+    if (path == NULL || value == NULL || bytes == 0u || bytes > 128u) {
+        return -EINVAL;
+    }
+    if (!net_control_cap(path, &req.cap)) {
+        return -EPERM;
+    }
+    req.path = path;
+    req.value = value;
+    req.bytes = bytes;
+    req.vfs_rc = TIKU_VFS_EIO;
+    if (surface_os_desktop_call(net_write_kernel, &req) != 0) {
+        return -EIO;
+    }
+    return vfs_rc_to_neg_errno(req.vfs_rc);
 }
 
 int surface_os_desktop_heap_memory(void *memory, size_t bytes)

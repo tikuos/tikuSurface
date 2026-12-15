@@ -204,6 +204,20 @@ int surface_os_form_write(const char *path, const void *data, size_t len)
            len == 1 && !memcmp(data, "1", 1) ? 0 : -1;
 }
 
+static int net_writes;
+
+int surface_os_net_write(const char *path, const void *data, size_t len)
+{
+    int v = value_of(path);
+
+    if (refuse_authority) return -EPERM;
+    if (v < 0 || len >= sizeof values[v].value) return -EINVAL;
+    memcpy(values[v].value, data, len);
+    values[v].value[len] = '\0';
+    net_writes++;
+    return 0;
+}
+
 int tiku_posix_stat(const char *path, struct stat *st)
 {
     int f = file_of(path);
@@ -341,11 +355,14 @@ int main(void)
            strstr(err, "authority") && !strcmp(values[1].value, "desk"));
     refuse_authority = 0;
 
+    assert(net_writes == 0);
     assert(b->ops->write(b, "/sys/net/wifi/scan", "start", 5, err, sizeof err) == 0);
+    assert(net_writes == 1);
     assert(!strcmp(values[value_of("/sys/net/wifi/scan")].value, "start"));
     assert(b->ops->write(b, "/sys/net/wifi/disconnect", "disconnect", 10, err, sizeof err) < 0);
     assert(b->ops->write(b, "/sys/net/wifi/saved", "forget", 6, err, sizeof err) < 0);
     assert(b->ops->write(b, "/sys/net/wifi/profiles/0/password", "secret", 6, err, sizeof err) < 0);
+    assert(net_writes == 1);
     refuse_authority = 1;
     assert(b->ops->write(b, "/sys/net/wifi/scan", "start", 5, err, sizeof err) < 0 &&
            strstr(err, "authority"));

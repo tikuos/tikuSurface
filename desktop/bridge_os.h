@@ -67,6 +67,11 @@ int surface_os_desktop_store_memory(void *memory, size_t bytes);
  *  system settings and the file store (TIKU_VFS_CAP_SYS | TIKU_VFS_CAP_FS).
  *  @return 0, or -1 off the kernel thread */
 int surface_os_desktop_authority(void);
+/** @brief Write @p bytes of @p value to an allow-listed /sys/net control node
+ *         in kernel context with scoped caller capability; restores the prior
+ *         capability before returning.
+ *  @return 0 on success, or a negative errno value */
+int surface_os_net_write(const char *path, const void *value, size_t bytes);
 /** @brief Make @p bytes at @p memory the C library's heap, through TikuOS's
  *         compat/posix heap group; 0, or -1 when refused.  Kernel owner
  *         only, before anything allocates. */

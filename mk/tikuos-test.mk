@@ -16,6 +16,15 @@ diagnostics-test: $(BUILD)/test-diagnostics
 	$(BUILD)/test-diagnostics
 -include $(BUILD)/vfs.d $(BUILD)/vfs-hooks.d
 
+$(BUILD)/test-net-write-binding: tests/tikuos/test_net_write_binding.c platform/tikuos/desktop_bindings.c desktop/bridge_os.h mk/tikuos-test.mk | $(BUILD)
+	$(CC) -std=gnu11 -Wall -Wextra -Werror -Wno-deprecated-declarations -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
+	    -DTIKU_S31_WIFI_ENABLE=1 -DTIKU_CLOCK_ARCH_SECOND=128 -DTIKU_CLOCK_CONF_TIME_T=uint32_t \
+	    -include $(BENCH)/include/tiku.h -Idesktop -I$(TIKUOS_ROOT) -I$(BENCH)/include \
+	    $(filter %.c,$^) -o $@
+.PHONY: net-write-binding-test
+net-write-binding-test: $(BUILD)/test-net-write-binding
+	$(BUILD)/test-net-write-binding
+
 $(BUILD)/test-display-async: tests/tikuos/test_display_async.c $(TIKUOS_ROOT)/interfaces/display/tiku_display.c $(TIKUOS_ROOT)/interfaces/display/tiku_display_async.c $(TIKUOS_ROOT)/interfaces/display/tiku_display.h $(TIKUOS_ROOT)/interfaces/display/tiku_display_async.h | $(BUILD)
 	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -I$(TIKUOS_ROOT) $(filter %.c,$^) -o $@
 .PHONY: display-test

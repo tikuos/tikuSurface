@@ -12,6 +12,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "board.h"
+#include "bridge_os.h"
 #include "tiku_model.h"
 #include "tiku_state.h"
 #include "tiku_posix.h"
@@ -427,6 +428,18 @@ static int bd_write(tiku_backend_t *be, const char *path, const void *buf, size_
     if (len == 0u && !store) {
         snprintf(err, errmax, "A setting needs a value.");
         return -1;
+    }
+    if (wifi_control(path)) {
+        int rc = surface_os_net_write(path, buf, len);
+        if (rc != 0) {
+            int errcode = rc < 0 ? -rc : EIO;
+            snprintf(err, errmax, "%s",
+                     errcode == EPERM
+                         ? "The desktop does not have the authority to change this."
+                         : strerror(errcode));
+            return -1;
+        }
+        return 0;
     }
     fd = tiku_posix_open(path, store ? (O_WRONLY | O_CREAT | O_TRUNC) : O_WRONLY);
     if (fd < 0) {

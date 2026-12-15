@@ -593,6 +593,18 @@ bluetooth-settings-test: $(BUILD)/test-bluetooth-settings
 	$(BUILD)/test-bluetooth-settings
 test: bluetooth-settings-test
 
+$(BUILD)/test-network-preferences: tests/test_network_preferences.c desktop/network_preferences.c desktop/network_preferences.h desktop/bridge_os.h \
+        foundation/kits/interface/tiku_text_layout_paint.c foundation/kits/application/tiku_app_cursor.c foundation/kits/support/tiku_msg.c $(LIBS) | $(BUILD)
+	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) $(CFLAGS) -std=gnu11 -Wall -Wextra -Werror \
+	    -fsanitize=address,undefined -fno-omit-frame-pointer \
+	    -Itests/posix_host -Idesktop -Ifoundation/kits/application -Ifoundation/packages/shell/system/desktop \
+	    $(addprefix -Ifoundation/kits/,interface support translation storage) -ffunction-sections -fdata-sections \
+	    $(filter %.c,$^) $(SDK_LIBRARIES) -Wl,--gc-sections -lm -o $@
+.PHONY: network-preferences-test
+network-preferences-test: $(BUILD)/test-network-preferences
+	$(BUILD)/test-network-preferences
+test: network-preferences-test
+
 $(BUILD)/test-task-manager-packages: private TASK_MANAGER_CFLAGS := -DSURFACE_APP_PROCESSES=1
 $(BUILD)/test-task-manager $(BUILD)/test-task-manager-packages: tests/test_task_manager.c desktop/task_manager.c desktop/task_manager.h desktop/task_snapshot.h $(LIBS) | $(BUILD)
 	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) $(CFLAGS) $(TASK_MANAGER_CFLAGS) -std=gnu11 -Wall -Wextra -Werror \

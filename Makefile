@@ -55,7 +55,7 @@ capture: host
 
 .PHONY: test-tikuos
 test-tikuos: sdk-host
-	$(MAKE) -f mk/tikuos-test.mk diagnostics-test desktop-requests-test p4x-store-test basic-jobs-test module-lifetime-test module-file-test module-package-test module-media-test
+	$(MAKE) -f mk/tikuos-test.mk diagnostics-test net-write-binding-test desktop-requests-test p4x-store-test basic-jobs-test module-lifetime-test module-file-test module-package-test module-media-test
 
 .PHONY: test-display
 test-display:

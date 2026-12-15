@@ -14,6 +14,7 @@
 #include "magnify.h"
 #endif
 #include "notes.h"
+#include "network_preferences.h"
 #include "recorder.h"
 #include "orbit.h"
 #include "widgets.h"
@@ -154,6 +155,9 @@ void surface_builtins_tray_sync(const tiku_trk_builtin_shell_snapshot_t *shell)
     surface_smarthome_status_t home;
     surface_telemetry_status_t tele;
     int image_open_now;
+    int net_avail = 0;
+    char net_icon[24];
+    char net_tip[64];
 
     /* Core system utilities: always present beside the switch and clock. */
 #if SURFACE_TOUCH_MODE
@@ -163,6 +167,9 @@ void surface_builtins_tray_sync(const tiku_trk_builtin_shell_snapshot_t *shell)
     (void)tiku_trk_builtin_shell_trayicon_set("mouse-prefs", "folder_prefs",
                                               "", "Mouse Preferences");
 #endif
+    surface_net_tray_status(&net_avail, net_icon, sizeof net_icon,
+                            net_tip, sizeof net_tip);
+    sync_tray_utility("network-prefs", net_icon, net_tip, net_avail);
     (void)tiku_trk_builtin_shell_trayicon_set("recorder", "sound_recorder",
                                               "", "Sound Recorder");
     (void)tiku_trk_builtin_shell_trayicon_set("terminal", "terminal",
@@ -285,6 +292,10 @@ int tiku_trk_builtin_tray_hit(const char *id)
     if (strcmp(id, "notes") == 0) {
         return tiku_trk_builtin_shell_embed_raise(surface_notes_app.id) ||
                tiku_trk_builtin_shell_launch("notes");
+    }
+    if (strcmp(id, "network-prefs") == 0) {
+        return tiku_trk_builtin_shell_embed_raise(surface_network_prefs_app.id) ||
+               tiku_trk_builtin_shell_launch("network-prefs");
     }
 #if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD) && !SURFACE_EXTERNAL_EDITOR
     if (strcmp(id, "editor") == 0) {
@@ -423,6 +434,11 @@ const tiku_trk_builtin_t *tiku_trk_builtins(int *count)
          .open = surface_bluetooth_open,
          .tick = surface_bluetooth_tick},
 #endif
+        {.id = "network-prefs",
+         .name = "Network",
+         .icon = "section_radio",
+         .category = "settings",
+         .descriptor = &surface_network_prefs_app},
         {.id = "mouse-prefs", .name = "Mouse", .icon = "folder_prefs",
          .category = "settings", .open = surface_mouse_preferences_open},
 #if SURFACE_TOUCH_MODE
