@@ -6,9 +6,16 @@ BOARD := esp32_p4x_function_ev_board
 ifdef P4X_FLASH_BOOT
 P4_PROFILE := p4x-psram
 P4_PSRAM_APPLICATION_HEADER := tikuSurface/platform/tikuos/boot.h
+TIKU_CPU_CORES ?= 2
+ifeq ($(TIKU_CPU_CORES),2)
+TIKU_THREADS_MAX ?= 16
+SURFACE_WORK_WORKERS ?= 4
+endif
 else
 MINIMAL := 1
 endif
+SURFACE_WORK_WORKERS ?= 1
+SURFACE_POSIX_THREADS ?= $(SURFACE_WORK_WORKERS)
 P4X_CPU_MHZ ?= 400
 P4X_MIC := 1
 SURFACE_PPA ?= 1
@@ -44,7 +51,7 @@ export SURFACE_APP_JOBS
 endif
 include Makefile
 
-P4_FLAGS += -DTIKU_BT_CONN_MAX=2 -DTIKU_P4X_DURABLE=1 -DTIKU_BT_SW_CRYPTO=1 -DSURFACE_PPA=$(SURFACE_PPA) -D_DEFAULT_SOURCE -DTIKU_MEM_NVM_ENABLE=0 -DTIKU_POSIX_THREADS=1 \
+P4_FLAGS += -DTIKU_BT_CONN_MAX=2 -DTIKU_P4X_DURABLE=1 -DTIKU_BT_SW_CRYPTO=1 -DSURFACE_PPA=$(SURFACE_PPA) -D_DEFAULT_SOURCE -DTIKU_MEM_NVM_ENABLE=0 -DTIKU_POSIX_THREADS=$(SURFACE_POSIX_THREADS) \
     -DTIKU_POSIX_MUTEXES=32 -DTIKU_POSIX_CONDS=16 -DTIKU_POSIX_STORE=1 \
     -DTIKU_TFS_MIN_SLOTS=16 -DTIKU_TFS_NAME_MAX=64 -DTIKU_POSIX_STAGE_MAX=16384u -DTIKU_TFS_ASYNC_ENABLE=1 \
     -DTIKU_PROCESS_OBSERVERS_ENABLE=1 -DTIKU_BASIC_JOB_OWNER_ENABLE=1 \
@@ -60,7 +67,7 @@ ifeq ($(SURFACE_APP_JOBS),1)
 P4_FLAGS += -DSURFACE_APP_JOBS=1 -I$(surface)/product/include
 endif
 
-shell_commands := ps timer queue echo calc clear ls cd read tree
+shell_commands := ps timer queue echo calc clear ls cd read write tree
 shell_flags := $(shell awk '$$1 == sprintf("%cifndef",35) && $$2 ~ /^TIKU_SHELL_CMD_/ {print $$2}' shell/tiku_shell_config.h)
 shell_enabled := HELP $(shell echo $(shell_commands) | tr a-z A-Z)
 P4_FLAGS += -DTIKU_SHELL_ENABLE=1 -DTIKU_SHELL_ALIASES_ENABLE=0 -DTIKU_CONSOLE_JTAG=1 \
@@ -94,7 +101,7 @@ surface_src := $(surface)/platform/tikuos/p4x_store.c $(surface)/platform/tikuos
     arch/esp32p4/tiku_mem_arch.c arch/esp32p4/tiku_trng_arch.c \
     arch/esp32p4/tiku_ppa_arch.c arch/esp32p4/tiku_dma2d_arch.c \
     services/link/tiku_link_local.c tikukits/crypto/sha256/tiku_kits_crypto_sha256.c \
-    $(addprefix $(surface)/platform/tikuos/,bindings.c desktop_bindings.c desktop_hash.c input.c display.c terminal_io.c console_io.c) \
+    $(addprefix $(surface)/platform/tikuos/,bindings.c diagnostics.c desktop_bindings.c desktop_hash.c basic_loader.c input.c display.c terminal_io.c console_io.c) \
     $(addprefix compat/posix/tiku_posix_,thread.c pthread.c lock.c store.c media.c heap.c sbrk.c time.c)
 surface_objs := $(patsubst %.c,$(BUILD_DIR)/%.o,$(surface_src))
 P4_OBJS := $(filter-out $(surface_objs),$(P4_OBJS))
@@ -111,7 +118,7 @@ $(app_store_obj): kernel/fs/tiku_tfs.c $(BUILD_DIR)/.flags
 endif
 -include $(surface_objs:.o=.d)
 
-image_stamp := $(BUILD_DIR)/.surface-$(P4_PROFILE)-$(P4X_CPU_MHZ)-$(SURFACE_PPA)$(if $(filter 1,$(SURFACE_APP_JOBS)),-app-jobs)$(if $(filter 1,$(SURFACE_APP_EXPORTS)),-app-exports)$(if $(filter 1,$(SURFACE_EXTERNAL_EDITOR)),-external-editor)$(if $(filter 1,$(SURFACE_EXTERNAL_TERMINAL)),-external-terminal)$(if $(filter 1,$(SURFACE_PACKAGES)),-packages)$(if $(filter 1,$(SURFACE_APP_PROCESSES)),-processes)
+image_stamp := $(BUILD_DIR)/.surface-$(P4_PROFILE)-$(P4X_CPU_MHZ)-$(SURFACE_PPA)-c$(TIKU_CPU_CORES)-t$(TIKU_THREADS_MAX)-w$(SURFACE_WORK_WORKERS)$(if $(filter 1,$(SURFACE_APP_JOBS)),-app-jobs)$(if $(filter 1,$(SURFACE_APP_EXPORTS)),-app-exports)$(if $(filter 1,$(SURFACE_EXTERNAL_EDITOR)),-external-editor)$(if $(filter 1,$(SURFACE_EXTERNAL_TERMINAL)),-external-terminal)$(if $(filter 1,$(SURFACE_PACKAGES)),-packages)$(if $(filter 1,$(SURFACE_APP_PROCESSES)),-processes)
 $(image_stamp):
 	@mkdir -p $(BUILD_DIR)
 	@rm -f $(BUILD_DIR)/.surface-*
@@ -121,6 +128,7 @@ $(P4_OBJS) $(surface_objs): $(image_stamp) $(surface)/platform/tikuos/p4x-image.
 .PHONY: surface-p4x-ram desktop-ram-archive
 desktop-ram-archive:
 	$(MAKE) -f $(surface)/desktop/desktop.mk DESKTOP_BOARD=$(BOARD) SURFACE_TASK_MANAGER=$(if $(P4X_FLASH_BOOT),1,0) \
+	    SURFACE_WORK_WORKERS=$(SURFACE_WORK_WORKERS) \
 	    $(if $(filter 1,$(SURFACE_APP_EXPORTS)),SURFACE_APP_JOBS=1) $(if $(filter 1,$(SURFACE_EXTERNAL_EDITOR)),SURFACE_EXTERNAL_EDITOR=1) SURFACE_PACKAGES=$(SURFACE_PACKAGES) SURFACE_EXTERNAL_TERMINAL=$(SURFACE_EXTERNAL_TERMINAL) DESKTOP_BUILD=$(desktop_build) CROSS_COMPILE=$(P4_TOOL) desktop-archive
 $(desktop_archive): desktop-ram-archive
 	@test -s "$@"

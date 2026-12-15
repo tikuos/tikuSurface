@@ -160,7 +160,7 @@ static int control_write(const char *text, size_t length)
     if (length > 5 && !memcmp(text, "exit=", 5)) {
         struct tiku_process *process = NULL;
         if (length == 13 && !memcmp(text + 5, "terminal", 8)) process = &terminal_process;
-#if !defined(TIKU_BOARD_EK_RA8P1)
+#if !defined(TIKU_BOARD_EK_RA8P1) && !defined(TIKU_P4X_PSRAM_BOOT)
         if (length == 10 && !memcmp(text + 5, "basic", 5)) process = &draw_program_process;
         if (length == 9 && !memcmp(text + 5, "demo", 4)) process = &gui_demo_process;
 #endif
@@ -184,7 +184,7 @@ static int control_write(const char *text, size_t length)
         surface_program_reconnect();
         return TIKU_VFS_OK;
     }
-#if !defined(TIKU_BOARD_EK_RA8P1)
+#if !defined(TIKU_BOARD_EK_RA8P1) && !defined(TIKU_P4X_PSRAM_BOOT)
     if (length == 12 && !memcmp(text, "basic-window", 12))
         return surface_basic_window_start() == 0 ? TIKU_VFS_OK : TIKU_VFS_EIO;
     if (length == 11 && !memcmp(text, "basic-close", 11)) {
@@ -928,7 +928,7 @@ static const tiku_vfs_node_t children[] = {
     {.name = "widgets", .type = TIKU_VFS_DIR,
      .children = widgets_children,
      .child_count = sizeof widgets_children / sizeof widgets_children[0]},
-#if !defined(TIKU_BOARD_EK_RA8P1)
+#if !defined(TIKU_BOARD_EK_RA8P1) && !defined(TIKU_P4X_PSRAM_BOOT)
     {.name = "queues", .type = TIKU_VFS_FILE, .read = surface_program_queue_status, .desc = &desc_str},
     {.name = "program", .type = TIKU_VFS_FILE, .read = surface_basic_window_status, .desc = &desc_str},
 #endif

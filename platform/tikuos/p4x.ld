@@ -45,6 +45,15 @@ SECTIONS
         *p4x_packages.o(.text* .rodata* .srodata*)
         *p4x_store.o(.text* .rodata* .srodata*)
         *libc.a:libc_a-reg*.o(.text* .rodata* .srodata*)
+        *libc.a:libc_a-strtod*.o(.text* .rodata* .srodata*)
+        *libc.a:libc_a-dtoa.o(.text* .rodata* .srodata*)
+        *libc.a:libc_a-mprec.o(.text* .rodata* .srodata*)
+        *libc.a:libc_a-strftime.o(.text* .rodata* .srodata*)
+        *libc.a:libc_a-svfscanf.o(.text* .rodata* .srodata*)
+        *libc.a:libc_a-svfiscanf.o(.text* .rodata* .srodata*)
+        *libm.a:*(.text* .rodata* .srodata*)
+        *basic_loader.o(.text* .rodata* .srodata*)
+        *diagnostics.o(.text* .rodata* .srodata*)
         *tiku_basic.o(.text* .rodata* .srodata*)
         *tiku_console.o(.text* .rodata* .srodata*)
         *console_io.o(.text* .rodata* .srodata*)
@@ -96,12 +105,12 @@ SECTIONS
         *(.sdata .sdata.*)
         . = ALIGN(4);
     } > SRAM
-    .bss (NOLOAD) : ALIGN(16) {
+    .bss (NOLOAD) : ALIGN(256) {
         __bss_start = .;
         __uninit_start = .;
         *tiku_bt.o(.persistent .persistent.*)
         *tiku_hog_names.o(.persistent .persistent.*)
-        . = ALIGN(4);
+        . = ALIGN(256);
         __uninit_end = .;
         *(.p4.ipc.sdmmc_descriptor .p4.ipc)
         *(.bss .bss.* .sbss .sbss.* COMMON)

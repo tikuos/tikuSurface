@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "p4x_services.h"
+#include "boot.h"
 #include <tiku.h>
 #include "p4x_store.h"
 #include "terminal.h"
@@ -61,6 +62,7 @@ int surface_p4x_services_start(void)
     static int started;
     if (started) return 1;
     if (tiku_vfs_mount("/sys", &desktop_node)) return 0;
+    if (tiku_vfs_mount("/", tiku_application_vfs_get())) return 0;
     if (surface_p4x_store_mount(&files, (void *)0x49d00000u, 3u * 1024u * 1024u)) return 0;
     if (!tiku_process_observer_add(owner_exit, NULL)) return 0;
 #if SURFACE_PACKAGES
