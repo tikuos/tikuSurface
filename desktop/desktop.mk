@@ -21,9 +21,13 @@ F := $(DESKTOP_FOUNDATION)
 DESKTOP_SHELL_SRCS := $(shell python3 $(DESKTOP_ROOT)/desktop/sources.py --foundation $(F) --kind shell)
 DESKTOP_KIT_SRCS := $(filter-out interface/tiku_font.c,$(shell python3 $(DESKTOP_ROOT)/desktop/sources.py --foundation $(F) --kind kits))
 SURFACE_TASK_MANAGER ?= 0
+SURFACE_NET_PREFS ?= 0
 DESKTOP_PLATFORM_SRCS := $(wildcard $(DESKTOP_ROOT)/desktop/*.c)
 ifeq ($(SURFACE_TASK_MANAGER),0)
 DESKTOP_PLATFORM_SRCS := $(filter-out %/task_manager.c,$(DESKTOP_PLATFORM_SRCS))
+endif
+ifeq ($(SURFACE_NET_PREFS),0)
+DESKTOP_PLATFORM_SRCS := $(filter-out %/network_preferences.c,$(DESKTOP_PLATFORM_SRCS))
 endif
 # The candidate's panel presentation and touch-settings codec, unchanged.
 DESKTOP_SURFACE_SRCS := platform/tikuos/presentation.c shell/settings.c desktop/heap_profile.c
@@ -81,7 +85,7 @@ DESKTOP_CFLAGS := $(DESKTOP_BOARD_FLAGS) $(DESKTOP_ARCH) -Os -g -std=gnu11 -D_DE
     -ffunction-sections -fdata-sections -fstack-usage -Wall -Wno-unused-parameter \
     -DTIKU_SURFACE_TIKUOS=1 -DSURFACE_NATIVE_DESKTOP=1 -DSURFACE_LCD_ENABLE=1 -DTIKU_WORK_WORKERS=$(SURFACE_WORK_WORKERS) \
     -DSURFACE_TOUCH_MODE=$(SURFACE_TOUCH_MODE) -DSURFACE_TASK_MANAGER=$(SURFACE_TASK_MANAGER) \
-    -DTIKU_STATE_XATTR=1 \
+    -DSURFACE_NET_PREFS=$(SURFACE_NET_PREFS) -DTIKU_STATE_XATTR=1 \
     -include $(DESKTOP_ROOT)/desktop/tikuos_libc.h \
     -include $(DESKTOP_GEN)/tiku_sdk_identity.h $(DESKTOP_LIMITS) $(DESKTOP_INCLUDES)
 
