@@ -276,6 +276,19 @@ int surface_os_net_write(const char *path, const void *value, size_t bytes)
 }
 
 /* Host app service stubs. */
+static int icon_add_count;
+static char icon_add_names[8][32];
+
+int tiku_icons_add(const char *name, const void *data, size_t len)
+{
+    assert(name != NULL && data != NULL && len >= 8u);
+    assert(memcmp(data, "ncif", 4u) == 0);
+    if (icon_add_count < 8) {
+        snprintf(icon_add_names[icon_add_count++], sizeof icon_add_names[0], "%s", name);
+    }
+    return 1;
+}
+
 int tiku_icon_paint(tiku_surface_t *s, const char *name, int x, int y, int size)
 {
     (void)s; (void)name; (void)x; (void)y; (void)size;
@@ -401,23 +414,23 @@ int main(void)
 
     reset_counts();
     assert(surface_network_prefs_app.start(&st, &svcs) == 0);
-    /* Click Apply on IP & DNS tab while inactive -> stages config + apply. */
-    click(st, 10 + 540 - 40, 128, 3100000);
+    /* Click Apply on IP & DNS tab (bottom-right: 406..508, y=352..386). */
+    click(st, 457, 369, 3100000);
     assert(log_contains("/sys/net/config/slip/apply=apply"));
-    /* Click Enable button (top-right: x=560-10-46=504, y=24). */
+    /* Toggle header Enable switch (top-right on IP & DNS: x=486, y=25). */
     reset_counts();
-    click(st, 504, 24, 3500000);
+    click(st, 486, 25, 3500000);
     assert(log_contains("/sys/net/active=slip"));
     /* Rapid double click within 200ms debounce window is ignored. */
-    click(st, 504, 24, 3550000);
+    click(st, 486, 25, 3550000);
     assert(net_write_count == 1);
     surface_net_tray_status_at(4500000, &avail, icon, sizeof icon, tip, sizeof tip);
     assert(avail == 1 && strstr(tip, "172.16.7.2") != NULL);
-    /* Switch to Time tab (3rd tab: Serial=10..86, IP&DNS=90..178, Time=182..258, y=98). */
-    click(st, 210, 98, 4600000);
+    /* Switch to Time tab (Serial=12..88, IP&DNS=88..176, Time=176..244, y=65). */
+    click(st, 210, 65, 4600000);
     reset_counts();
-    /* Click Sync Time (x=18+50=68, y=116+8+66+14=204). */
-    click(st, 68, 204, 4900000);
+    /* Click Sync Time (bottom-right: x=400..508, y=352..386). */
+    click(st, 454, 369, 4900000);
     assert(log_contains("/sys/net/ntp/sync=sync"));
     surface_network_prefs_app.stop(st);
 
@@ -450,52 +463,52 @@ int main(void)
 
     reset_counts();
     assert(surface_network_prefs_app.start(&st, &svcs) == 0);
-    /* Select Wi-Fi tab (10..86, y=98). */
-    click(st, 40, 98, 5000000);
-    /* Select row 1 ("LabWPA2": body.y=116, ap_well.y=144, row 1 y=146+26+10=182). */
-    click(st, 100, 182, 5300000);
+    /* Select Wi-Fi tab (12..88, y=65). */
+    click(st, 50, 65, 5000000);
+    /* Select row 1 ("LabWPA2": ap_rows.y=79, row 1 = 111..143, center y=127). */
+    click(st, 100, 127, 5300000);
     /* External scan arrives replacing row 1 with a different SSID -> stale guard! */
     fx.scan_gen = 2u;
     snprintf(fx.scan_rows[1], sizeof fx.scan_rows[1], "EvilTwin\t-40\t6\topen\tEE:FF");
     surface_network_prefs_app.tick(st, 5600000);
-    /* Click Join... (x=18+90+40=148, y=382-68+14=328). */
-    click(st, 148, 328, 5900000);
+    /* Click Join... (bottom-right: x=406..508, y=352..386). */
+    click(st, 457, 369, 5900000);
     assert(text_focus_state == 1); /* touch keyboard requested */
     /* Click Connect immediately -> must NOT join EvilTwin because stale selection cleared! */
     reset_counts();
-    click(st, 560 - 10 - 8 - 45, 376 - 22, 6200000);
+    click(st, 457, 369, 6200000);
     assert(net_write_count == 0);
     /* Wrong password error on WPA2 join + retry with Open auth. */
     type_text(st, "CafeOpen", 6300000);
-    click(st, 18 + 90 + 74 + 34, 116 + 8 + 60 + 13, 6400000); /* WPA2 auth -> focuses PASS */
+    click(st, 226, 117, 6400000); /* WPA2 radio -> focuses PASS */
     type_text(st, "badpw", 6450000);
     reset_counts();
     force_write_rc = -EINVAL;
-    click(st, 560 - 10 - 8 - 45, 376 - 22, 6500000); /* Connect fails -> password wiped */
+    click(st, 457, 369, 6500000); /* Connect fails -> password wiped */
     force_write_rc = 0;
-    /* Switch to Open auth and connect cleanly -> no password written. */
-    click(st, 18 + 90 + 34, 116 + 8 + 60 + 13, 6800000); /* Open auth button */
+    /* Switch to Open radio and connect cleanly -> no password written. */
+    click(st, 148, 117, 6800000); /* Open radio */
     reset_counts();
-    click(st, 560 - 10 - 8 - 45, 376 - 22, 7100000); /* Connect */
+    click(st, 457, 369, 7100000); /* Connect */
     assert(log_contains("/sys/net/wifi/profiles/0/ssid=CafeOpen"));
     assert(log_contains("/sys/net/wifi/profiles/0/auth=open"));
     assert(log_contains("/sys/net/wifi/profiles/0/connect=connect"));
     assert(!strcmp(fx.state, "joining"));
     assert(text_focus_state == 0);
 
-    /* Vault Save modal: reject <12 chars, accept >=12 chars, wipe secret. */
-    click(st, 560 - 10 - 8 - 260 + 40, 376 - 68 + 34 + 14, 7400000); /* Save... */
+    /* Vault modal: open via Vault... (x=12..104, y=369), reject <12 chars, save >=12 chars. */
+    click(st, 58, 369, 7400000); /* Vault... */
     assert(text_focus_state == 1);
     type_text(st, "short", 7450000);
     reset_counts();
-    click(st, 560 - 10 - 8 - 45, 376 - 22, 7700000); /* Save fails local length check */
+    click(st, 462, 369, 7700000); /* Save fails local length check */
     assert(net_write_count == 0);
     /* Cancel and reopen cleanly to type a 12-char vault passphrase. */
-    click(st, 560 - 10 - 8 - 184 + 40, 376 - 22, 7750000); /* Cancel */
-    click(st, 560 - 10 - 8 - 260 + 40, 376 - 68 + 34 + 14, 8000000); /* Save... */
+    click(st, 268, 369, 7750000); /* Cancel */
+    click(st, 58, 369, 8000000); /* Vault... */
     type_text(st, "vault-secret-12", 8050000);
     reset_counts();
-    click(st, 560 - 10 - 8 - 45, 376 - 22, 8300000); /* Save */
+    click(st, 462, 369, 8300000); /* Save */
     assert(log_contains("/sys/net/wifi/vault/save=vault-secret-12"));
     assert(text_focus_state == 0);
 
@@ -515,9 +528,9 @@ int main(void)
     snprintf(fx.last_error, sizeof fx.last_error, "dhcp timeout");
     surface_net_snapshot_invalidate();
     assert(surface_network_prefs_app.start(&st, &svcs) == 0);
-    /* Retry button on failed status strip (x=560-10-38=512, y=60) works! */
+    /* Retry button in header (x=420..508, y=8..42 -> center 464, 25) works! */
     reset_counts();
-    click(st, 512, 60, 8600000);
+    click(st, 464, 25, 8600000);
     assert(log_contains("/sys/net/active=wifi"));
     /* Passive ticks perform zero network writes and zero POSIX write opens. */
     reset_counts();
@@ -546,7 +559,96 @@ int main(void)
     assert(!strcmp(snap.wifi_scans[2].ssid, "CorpS3") &&
            !strcmp(snap.wifi_scans[2].auth, "wpa3"));
 
+    /* 6. Kernel key=value capabilities format (services/net/tiku_net_vfs.c). */
+    memset(&fx, 0, sizeof fx);
+    fx.enabled = 1;
+    fx.generation = 20u;
+    snprintf(fx.transports, sizeof fx.transports, "wifi\nslip\n");
+    snprintf(fx.caps_wifi, sizeof fx.caps_wifi,
+             "kind=wifi static=1 dhcp=1 dhcp_renew=1 scan=1 open=1 wpa2=1 wpa3=1 vault=1 ap=0 counters=0\n");
+    snprintf(fx.caps_slip, sizeof fx.caps_slip,
+             "kind=slip static=1 dhcp=0 dhcp_renew=0 scan=0 open=0 wpa2=0 wpa3=0 vault=0 ap=0 counters=1\n");
+    snprintf(fx.active, sizeof fx.active, "none");
+    snprintf(fx.state, sizeof fx.state, "offline");
+    fx.has_wifi = 1;
+    fx.has_vault = 1;
+    fx.has_dhcp = 1;
+    fx.has_slip = 1;
+    surface_net_snapshot_invalidate();
+    assert(surface_net_snapshot_read(&snap) == 0);
+    assert(snap.transport_count == 2u);
+    assert((snap.transports[0].caps & SURFACE_NET_CAP_STATIC) != 0u);
+    assert((snap.transports[0].caps & SURFACE_NET_CAP_DHCP) != 0u);
+    assert((snap.transports[0].caps & SURFACE_NET_CAP_DHCP_RENEW) != 0u);
+    assert((snap.transports[0].caps & SURFACE_NET_CAP_WIFI_SCAN) != 0u);
+    assert((snap.transports[0].caps & SURFACE_NET_CAP_WIFI_OPEN) != 0u);
+    assert((snap.transports[0].caps & SURFACE_NET_CAP_WIFI_WPA2) != 0u);
+    assert((snap.transports[0].caps & SURFACE_NET_CAP_WIFI_WPA3) != 0u);
+    assert((snap.transports[0].caps & SURFACE_NET_CAP_WIFI_VAULT) != 0u);
+    assert((snap.transports[0].caps & SURFACE_NET_CAP_WIFI_AP) == 0u);
+    assert((snap.transports[0].caps & SURFACE_NET_CAP_LINK_COUNTERS) == 0u);
+    assert((snap.transports[1].caps & SURFACE_NET_CAP_STATIC) != 0u);
+    assert((snap.transports[1].caps & SURFACE_NET_CAP_LINK_COUNTERS) != 0u);
+    assert((snap.transports[1].caps & SURFACE_NET_CAP_DHCP) == 0u);
+    assert((snap.transports[1].caps & SURFACE_NET_CAP_WIFI_SCAN) == 0u);
+
+    /* HVIF Wi-Fi icons registered and icon-only Deskbar tray reports state. */
+    surface_net_tray_status_at(10000000, &avail, icon, sizeof icon, tip, sizeof tip);
+    assert(avail == 1 && strcmp(icon, "wifi_off") == 0 && strstr(tip, "Wi-Fi") != NULL);
+    assert(icon_add_count == 3);
+    assert(strcmp(icon_add_names[0], "wifi_connected") == 0 &&
+           strcmp(icon_add_names[1], "wifi_idle") == 0 &&
+           strcmp(icon_add_names[2], "wifi_off") == 0);
+
+    /* One-tap Scan in header (x=457, y=25) activates Wi-Fi and starts scanning. */
+    reset_counts();
+    assert(surface_network_prefs_app.start(&st, &svcs) == 0);
+    click(st, 457, 25, 10500000);
+    assert(log_contains("/sys/net/active=wifi"));
+    assert(log_contains("/sys/net/wifi/scan=start"));
+    /* Scan timeout guard re-enables Scan after 15s when scan_gen stalls. */
+    surface_network_prefs_app.tick(st, 26000000);
+    reset_counts();
+    click(st, 457, 25, 26500000);
+    assert(log_contains("/sys/net/wifi/scan=start"));
+
+    /* Unsorted scan results are sorted strongest RSSI first; double-tap opens Join. */
+    fx.scan_gen = 5u;
+    fx.scan_count = 2u;
+    snprintf(fx.scan_rows[0], sizeof fx.scan_rows[0],
+             "aa:bb:cc:01:02:03 channel=11 rssi_dbm=-82 auth=wpa3 ssid=FarAP\n");
+    snprintf(fx.scan_rows[1], sizeof fx.scan_rows[1],
+             "aa:bb:cc:04:05:06 channel=6 rssi_dbm=-51 auth=wpa2 ssid=NearAP\n");
+    surface_network_prefs_app.tick(st, 27000000);
+    assert(surface_net_snapshot_read(&snap) == 0);
+    assert(strcmp(snap.wifi_scans[0].ssid, "NearAP") == 0 && snap.wifi_scans[0].rssi == -51);
+    assert(strcmp(snap.wifi_scans[1].ssid, "FarAP") == 0 && snap.wifi_scans[1].rssi == -82);
+    /* Double-tap row 0 ("NearAP": y=79..111, center y=95) opens Join modal. */
+    click(st, 100, 95, 27200000);
+    click(st, 100, 95, 27350000);
+    assert(text_focus_state == 1);
+    /* Toggle Show password checkbox (x=160, y=191), type password, and Connect. */
+    click(st, 160, 191, 27380000);
+    type_text(st, "supersecret", 27400000);
+    reset_counts();
+    click(st, 457, 369, 27600000);
+    assert(log_contains("/sys/net/wifi/profiles/0/ssid=NearAP"));
+    assert(log_contains("/sys/net/wifi/profiles/0/auth=wpa2"));
+    assert(log_contains("/sys/net/wifi/profiles/0/password=supersecret"));
+    assert(log_contains("/sys/net/wifi/profiles/0/connect=connect"));
+    surface_network_prefs_app.stop(st);
+
+    /* Connected Wi-Fi tray shows wifi_connected icon and SSID/IP in tooltip. */
+    snprintf(fx.state, sizeof fx.state, "ready");
+    snprintf(fx.wifi_state, sizeof fx.wifi_state, "connected");
+    snprintf(fx.wifi_ssid, sizeof fx.wifi_ssid, "NearAP");
+    snprintf(fx.ip_addr, sizeof fx.ip_addr, "192.168.1.42");
+    surface_net_snapshot_invalidate();
+    surface_net_tray_status_at(28500000, &avail, icon, sizeof icon, tip, sizeof tip);
+    assert(avail == 1 && strcmp(icon, "wifi_connected") == 0 &&
+           strstr(tip, "NearAP") != NULL && strstr(tip, "192.168.1.42") != NULL);
+
     free(surf_px);
-    puts("network_preferences: all 5 fixtures, VFS scan rows, stale-scan guard, generation retry, and passive-read checks passed");
+    puts("network_preferences: all 6 fixtures, kernel caps, Wi-Fi icons, one-tap scan, double-tap join, and passive-read checks passed");
     return 0;
 }

@@ -111,6 +111,10 @@ int surface_net_snapshot_read(surface_net_snapshot_t *out);
 /** @brief Force the next tray/window check to refresh from /sys/net. */
 void surface_net_snapshot_invalidate(void);
 
+/** @brief Register the built-in HVIF Wi-Fi icons (wifi_connected, wifi_idle,
+ *         wifi_off) once with the desktop icon cache. */
+void surface_net_icons_init(void);
+
 /** @brief Query the Deskbar network tray icon state using the shared snapshot.
  *  Sets *@p available to 0 when /sys/net/enabled is absent or 0. */
 void surface_net_tray_status(int *available, char *icon, size_t icon_cap,

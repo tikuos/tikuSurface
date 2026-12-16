@@ -10,11 +10,13 @@
  */
 #include "network_preferences.h"
 #include "bridge_os.h"
+#include "wifi_icons.h"
 #include "tiku_dialog.h"
 #include "tiku_field.h"
 #include "tiku_field_event.h"
 #include "tiku_font.h"
 #include "tiku_gfx.h"
+#include "tiku_icons.h"
 #include "tiku_iconpaint.h"
 #include "tiku_list.h"
 #include "tiku_msg.h"
@@ -31,22 +33,40 @@
 #include <string.h>
 #include <time.h>
 
-#define NET_WIN_W          560
-#define NET_WIN_H          410
-#define NET_PAD            10
-#define NET_ROW_H          26
-#define NET_BAR_W          16
+#define NET_WIN_W          520
+#define NET_WIN_H          396
+#define NET_PAD            12
+#define NET_ROW_H          32
+#define NET_BAR_W          18
+#define NET_BTN_H          34
+#define NET_TAB_H          26
 #define NET_POLL_US        250000
 #define NET_TRAY_POLL_US   500000
 #define NET_DEBOUNCE_US    200000
+#define NET_SCAN_TMO_US    15000000LL
+#define NET_DBLTAP_US      500000LL
+
+static int wifi_icons_ready;
+
+void surface_net_icons_init(void)
+{
+    if (wifi_icons_ready) return;
+    wifi_icons_ready = 1;
+    (void)tiku_icons_add("wifi_connected", surface_icon_wifi_connected,
+                         sizeof surface_icon_wifi_connected);
+    (void)tiku_icons_add("wifi_idle", surface_icon_wifi_idle,
+                         sizeof surface_icon_wifi_idle);
+    (void)tiku_icons_add("wifi_off", surface_icon_wifi_off,
+                         sizeof surface_icon_wifi_off);
+}
 
 /*---------------------------------------------------------------------------*/
 /* SHARED SNAPSHOT AND PASSIVE VFS READER                                    */
 /*---------------------------------------------------------------------------*/
 
 static surface_net_snapshot_t shared_snap;
-static int                    shared_valid;
-static int64_t                shared_stamp_us;
+static int shared_valid;
+static int64_t shared_stamp_us;
 
 static void secure_zero(void *ptr, size_t len)
 {
@@ -103,7 +123,7 @@ static uint32_t parse_caps(const char *text)
     const char *p = text;
 
     while (*p != '\0') {
-        char tok[24];
+        char tok[32];
         size_t n = 0u;
         while (*p == ' ' || *p == '\t' || *p == ',' || *p == '\n' || *p == '\r') p++;
         while (*p != '\0' && *p != ' ' && *p != '\t' && *p != ',' &&
@@ -113,6 +133,30 @@ static uint32_t parse_caps(const char *text)
         }
         tok[n] = '\0';
         if (n == 0u) continue;
+        char *eq = strchr(tok, '=');
+        if (eq != NULL) {
+            *eq = '\0';
+            if (strcmp(eq + 1, "1") != 0) continue;
+            if (!strcmp(tok, "static")) caps |= SURFACE_NET_CAP_STATIC;
+            else if (!strcmp(tok, "dhcp")) caps |= SURFACE_NET_CAP_DHCP;
+            else if (!strcmp(tok, "dhcp_renew")) caps |= SURFACE_NET_CAP_DHCP_RENEW;
+            else if (!strcmp(tok, "scan") || !strcmp(tok, "wifi_scan")) {
+                caps |= SURFACE_NET_CAP_WIFI_SCAN;
+            } else if (!strcmp(tok, "open") || !strcmp(tok, "wifi_open")) {
+                caps |= SURFACE_NET_CAP_WIFI_OPEN;
+            } else if (!strcmp(tok, "wpa2") || !strcmp(tok, "wifi_wpa2")) {
+                caps |= SURFACE_NET_CAP_WIFI_WPA2;
+            } else if (!strcmp(tok, "wpa3") || !strcmp(tok, "wifi_wpa3")) {
+                caps |= SURFACE_NET_CAP_WIFI_WPA3;
+            } else if (!strcmp(tok, "vault") || !strcmp(tok, "wifi_vault")) {
+                caps |= SURFACE_NET_CAP_WIFI_VAULT;
+            } else if (!strcmp(tok, "ap") || !strcmp(tok, "wifi_ap")) {
+                caps |= SURFACE_NET_CAP_WIFI_AP;
+            } else if (!strcmp(tok, "counters") || !strcmp(tok, "link_counters")) {
+                caps |= SURFACE_NET_CAP_LINK_COUNTERS;
+            }
+            continue;
+        }
         if (!strcmp(tok, "static")) caps |= SURFACE_NET_CAP_STATIC;
         else if (!strcmp(tok, "dhcp")) caps |= SURFACE_NET_CAP_DHCP;
         else if (!strcmp(tok, "wifi_scan")) caps |= SURFACE_NET_CAP_WIFI_SCAN;
@@ -150,7 +194,6 @@ static void parse_scan_row(const char *line, surface_net_scan_entry_t *e)
         if (nf >= 4u) snprintf(e->auth, sizeof e->auth, "%s", fields[3]);
         if (nf >= 5u) snprintf(e->bssid, sizeof e->bssid, "%s", fields[4]);
     } else if (strstr(copy, "ssid=") != NULL && strstr(copy, "channel=") != NULL) {
-        /* Kernel VFS format: "<bssid> channel=N rssi_dbm=M [auth=X] ssid=..." */
         char *sp = strchr(copy, ' ');
         if (sp != NULL) {
             *sp = '\0';
@@ -178,7 +221,6 @@ static void parse_scan_row(const char *line, surface_net_scan_entry_t *e)
                      (int)(sizeof e->ssid - 1u), ss + 5);
         }
     } else {
-        /* Fallback format: "SSID rssi ch auth" or plain SSID. */
         while (nf < 4u && *p != '\0') {
             while (*p == ' ') p++;
             if (*p == '\0') break;
@@ -290,6 +332,16 @@ static int snapshot_read_once(surface_net_snapshot_t *out)
                     parse_scan_row(buf, &out->wifi_scans[out->wifi_scan_count++]);
                 }
             }
+            /* Sort scanned networks by strongest signal first (stable). */
+            for (unsigned i = 1u; i < out->wifi_scan_count; i++) {
+                surface_net_scan_entry_t key = out->wifi_scans[i];
+                unsigned j = i;
+                while (j > 0u && out->wifi_scans[j - 1u].rssi < key.rssi) {
+                    out->wifi_scans[j] = out->wifi_scans[j - 1u];
+                    j--;
+                }
+                out->wifi_scans[j] = key;
+            }
         }
         if (vfs_read_str("/sys/net/wifi/vault/state", out->vault_state,
                          sizeof out->vault_state) >= 0) {
@@ -318,7 +370,7 @@ static int snapshot_read_once(surface_net_snapshot_t *out)
     }
 
     if (has_gen && vfs_read_u32("/sys/net/generation", &g1) == 0 && g1 != g0) {
-        return 1; /* changed mid-read: retry */
+        return 1;
     }
     return 0;
 }
@@ -349,9 +401,35 @@ static int64_t monotonic_us(void)
     return (int64_t)ts.tv_sec * 1000000LL + (int64_t)ts.tv_nsec / 1000LL;
 }
 
+static int snap_has_wifi(const surface_net_snapshot_t *s)
+{
+    if (s->has_wifi) return 1;
+    for (unsigned i = 0u; i < s->transport_count; i++) {
+        if ((s->transports[i].caps & (SURFACE_NET_CAP_WIFI_SCAN |
+                                      SURFACE_NET_CAP_WIFI_OPEN |
+                                      SURFACE_NET_CAP_WIFI_WPA2 |
+                                      SURFACE_NET_CAP_WIFI_WPA3)) != 0u) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static const char *snap_wifi_icon(const surface_net_snapshot_t *s)
+{
+    if (!snap_has_wifi(s)) return "section_radio";
+    if (!strcmp(s->state, "ready")) return "wifi_connected";
+    if (!strcmp(s->state, "idle") || !strcmp(s->state, "starting") ||
+        !strcmp(s->state, "joining") || !strcmp(s->state, "acquiring")) {
+        return "wifi_idle";
+    }
+    return "wifi_off";
+}
+
 void surface_net_tray_status_at(int64_t now_us, int *available, char *icon,
                                 size_t icon_cap, char *tip, size_t tip_cap)
 {
+    surface_net_icons_init();
     if (!shared_valid || now_us - shared_stamp_us >= NET_TRAY_POLL_US ||
         now_us < shared_stamp_us) {
         surface_net_snapshot_t tmp;
@@ -366,24 +444,31 @@ void surface_net_tray_status_at(int64_t now_us, int *available, char *icon,
         return;
     }
     if (available) *available = 1;
-    if (icon && icon_cap) snprintf(icon, icon_cap, "section_radio");
+    int wifi = snap_has_wifi(&shared_snap);
+    if (icon && icon_cap) snprintf(icon, icon_cap, "%s", snap_wifi_icon(&shared_snap));
     if (tip && tip_cap) {
         if (!strcmp(shared_snap.state, "ready")) {
-            snprintf(tip, tip_cap, "Network: %s %s",
-                     shared_snap.active[0] ? shared_snap.active : "online",
-                     shared_snap.ip_addr);
+            if (wifi && shared_snap.wifi_ssid[0] != '\0') {
+                snprintf(tip, tip_cap, "Wi-Fi: %s (%s)",
+                         shared_snap.wifi_ssid, shared_snap.ip_addr);
+            } else {
+                snprintf(tip, tip_cap, "Network: %s %s",
+                         shared_snap.active[0] ? shared_snap.active : "online",
+                         shared_snap.ip_addr);
+            }
         } else if (!strcmp(shared_snap.state, "failed")) {
-            snprintf(tip, tip_cap, "Network: Failed");
+            snprintf(tip, tip_cap, wifi ? "Wi-Fi: Failed" : "Network: Failed");
         } else if (!strcmp(shared_snap.state, "starting") ||
                    !strcmp(shared_snap.state, "joining") ||
                    !strcmp(shared_snap.state, "acquiring")) {
-            snprintf(tip, tip_cap, "Network: Connecting");
+            snprintf(tip, tip_cap, wifi ? "Wi-Fi: Connecting" : "Network: Connecting");
         } else if (!strcmp(shared_snap.state, "stopping")) {
-            snprintf(tip, tip_cap, "Network: Stopping");
+            snprintf(tip, tip_cap, wifi ? "Wi-Fi: Stopping" : "Network: Stopping");
         } else if (!strcmp(shared_snap.state, "idle")) {
-            snprintf(tip, tip_cap, "Network: %s idle", shared_snap.active);
+            snprintf(tip, tip_cap, wifi ? "Wi-Fi: Ready" : "Network: %s idle",
+                     shared_snap.active);
         } else {
-            snprintf(tip, tip_cap, "Network: Offline");
+            snprintf(tip, tip_cap, wifi ? "Wi-Fi: Off" : "Network: Offline");
         }
     }
 }
@@ -409,8 +494,7 @@ enum {
 enum {
     MODAL_NONE = 0,
     MODAL_JOIN,
-    MODAL_VAULT_SAVE,
-    MODAL_VAULT_UNLOCK
+    MODAL_VAULT
 };
 
 enum {
@@ -439,16 +523,19 @@ enum {
     CTL_TAB_IPV4,
     CTL_TAB_NTP,
     /* Wi-Fi controls */
+    CTL_WIFI_LIST,
     CTL_WIFI_SCAN,
     CTL_WIFI_JOIN,
     CTL_WIFI_DISC,
-    CTL_VAULT_SAVE,
-    CTL_VAULT_UNLOCK,
-    CTL_WIFI_FORGET,
+    CTL_WIFI_VAULT,
     /* Modal controls */
     CTL_AUTH_OPEN,
     CTL_AUTH_WPA2,
     CTL_AUTH_WPA3,
+    CTL_MODAL_SHOW,
+    CTL_VAULT_SAVE,
+    CTL_VAULT_UNLOCK,
+    CTL_WIFI_FORGET,
     CTL_MODAL_OK,
     CTL_MODAL_CANCEL,
     /* IPv4 & DNS controls */
@@ -463,8 +550,7 @@ enum {
     CTL_DNS_FLUSH,
     /* NTP controls */
     CTL_NTP_SET,
-    CTL_NTP_SYNC,
-    CTL_MAX
+    CTL_NTP_SYNC
 };
 
 typedef struct {
@@ -505,27 +591,34 @@ typedef struct {
     int64_t                    last_poll_us;
     int64_t                    last_action_us;
     int                        scan_pending;
+    int                        auto_scan;
+    int64_t                    scan_started_us;
+    int                        show_secret;
+    int                        ap_last_row;
+    int64_t                    ap_last_tap_us;
 } net_prefs_t;
 
 typedef struct {
     tiku_rect_t header;
-    tiku_rect_t tr_btn[SURFACE_NET_TRANSPORTS_MAX];
-    tiku_rect_t enable_btn;
-    tiku_rect_t status_box;
+    tiku_rect_t enable_sw;
     tiku_rect_t retry_btn;
+    tiku_rect_t wifi_scan;
     tiku_rect_t tab_btn[4];
-    tiku_rect_t body;
-    tiku_rect_t footer;
+    tiku_rect_t tr_btn[SURFACE_NET_TRANSPORTS_MAX];
+    tiku_rect_t well;
+    tiku_rect_t grp1, grp2;
+    tiku_rect_t status;
     /* Wi-Fi sub-rects */
     tiku_rect_t ap_well, ap_rows, ap_bar;
-    tiku_rect_t wifi_scan, wifi_join, wifi_disc;
-    tiku_rect_t vault_bar, vault_save, vault_unlock, wifi_forget;
+    tiku_rect_t wifi_join, wifi_disc, wifi_vault;
     /* Modal sub-rects */
     tiku_rect_t field_rect[FIELD_COUNT];
     tiku_rect_t auth_open, auth_wpa2, auth_wpa3;
+    tiku_rect_t modal_show;
+    tiku_rect_t vault_save, vault_unlock, wifi_forget;
     tiku_rect_t modal_ok, modal_cancel;
     /* IPv4 & DNS sub-rects */
-    tiku_rect_t mode_static, mode_dhcp, cfg_apply;
+    tiku_rect_t mode_dhcp, mode_static, cfg_apply;
     tiku_rect_t dhcp_renew, dhcp_reconn, dhcp_rel;
     tiku_rect_t dns_set, dns_auto, dns_flush;
     /* NTP sub-rects */
@@ -573,6 +666,7 @@ static void wipe_secret_fields(net_prefs_t *st)
     tiku_field_start(&st->fields[FIELD_VAULT], "");
     tiku_field_input_init(&st->finputs[FIELD_PASS]);
     tiku_field_input_init(&st->finputs[FIELD_VAULT]);
+    st->show_secret = 0;
 }
 
 static void set_notice(net_prefs_t *st, const char *msg, int is_err)
@@ -660,7 +754,6 @@ static void reconcile_ap_selection(net_prefs_t *st)
         tiku_list_select_none(&st->ap_list);
         return;
     }
-    /* Match by SSID + auth (+ BSSID when present) across scan updates. */
     for (unsigned i = 0u; i < st->snap.wifi_scan_count; i++) {
         const surface_net_scan_entry_t *e = &st->snap.wifi_scans[i];
         if (strcmp(e->ssid, st->ap_ssid) == 0 &&
@@ -691,11 +784,20 @@ static void refresh_snapshot(net_prefs_t *st, int force_cfg)
     st->snap = next;
     if (st->scan_pending && next.wifi_scan_gen != prev_scan_gen) {
         st->scan_pending = 0;
+        st->auto_scan = 0;
+        st->scan_started_us = 0;
         if (next.wifi_scan_count == 0u) {
-            set_notice(st, "Scan complete: no networks found.", 0);
+            set_notice(st, "No Wi-Fi networks found.", 0);
         } else {
-            set_notice(st, "Scan complete.", 0);
+            set_notice(st, "", 0);
         }
+    }
+    if (st->scan_pending &&
+        (strcmp(next.state, "failed") == 0 ||
+         (!st->auto_scan && strcmp(next.state, "offline") == 0))) {
+        st->scan_pending = 0;
+        st->auto_scan = 0;
+        st->scan_started_us = 0;
     }
     if (st->selected_tr >= (int)st->snap.transport_count) {
         st->selected_tr = 0;
@@ -728,17 +830,46 @@ static int net_write_and_refresh(net_prefs_t *st, const char *path,
     return 0;
 }
 
-static const char *human_state(const surface_net_snapshot_t *s)
+static void format_subtitle(const net_prefs_t *st, char *out, size_t cap)
 {
-    if (!strcmp(s->state, "offline")) return "Offline";
-    if (!strcmp(s->state, "starting")) return "Starting...";
-    if (!strcmp(s->state, "idle")) return "Idle (not connected)";
-    if (!strcmp(s->state, "joining")) return "Joining network...";
-    if (!strcmp(s->state, "acquiring")) return "Getting address...";
-    if (!strcmp(s->state, "ready")) return "Connected";
-    if (!strcmp(s->state, "stopping")) return "Stopping...";
-    if (!strcmp(s->state, "failed")) return "Failed";
-    return s->state[0] ? s->state : "Offline";
+    const surface_net_transport_view_t *tv = cur_transport(st);
+    if (!st->snap.available) {
+        snprintf(out, cap, "Networking disabled");
+    } else if (tv == NULL) {
+        snprintf(out, cap, "No interfaces available");
+    } else if (!strcmp(st->snap.state, "ready")) {
+        int has_ip = (st->snap.ip_addr[0] != '\0' &&
+                      strcmp(st->snap.ip_addr, "0.0.0.0") != 0);
+        if (st->snap.wifi_ssid[0] != '\0' && has_ip) {
+            snprintf(out, cap, "Connected to %s  (%s)",
+                     st->snap.wifi_ssid, st->snap.ip_addr);
+        } else if (st->snap.wifi_ssid[0] != '\0') {
+            snprintf(out, cap, "Connected to %s", st->snap.wifi_ssid);
+        } else if (has_ip) {
+            snprintf(out, cap, "Connected  (%s)", st->snap.ip_addr);
+        } else {
+            snprintf(out, cap, "Connected");
+        }
+    } else if (!strcmp(st->snap.state, "failed")) {
+        snprintf(out, cap, "Failed: %s",
+                 st->snap.last_error[0] ? st->snap.last_error : "connection error");
+    } else if (!strcmp(st->snap.state, "joining")) {
+        snprintf(out, cap, "Joining network...");
+    } else if (!strcmp(st->snap.state, "acquiring")) {
+        snprintf(out, cap, "Obtaining IP address...");
+    } else if (!strcmp(st->snap.state, "starting")) {
+        snprintf(out, cap, "Starting interface...");
+    } else if (!strcmp(st->snap.state, "stopping")) {
+        snprintf(out, cap, "Stopping interface...");
+    } else if (!strcmp(st->snap.state, "idle")) {
+        if (st->snap.wifi_mac[0] != '\0' && strcmp(st->snap.wifi_mac, "00:00:00:00:00:00") != 0) {
+            snprintf(out, cap, "Ready  (%s)", st->snap.wifi_mac);
+        } else {
+            snprintf(out, cap, "Ready to connect");
+        }
+    } else {
+        snprintf(out, cap, "Off");
+    }
 }
 
 /*---------------------------------------------------------------------------*/
@@ -751,119 +882,159 @@ static void compute_layout(net_prefs_t *st, net_layout_t *L)
     uint32_t caps = tv ? tv->caps : 0u;
     int x = NET_PAD;
     int w = st->w - 2 * NET_PAD;
-    int y = NET_PAD;
+    int bottom = st->h - 10;
+    int action_y = bottom - NET_BTN_H;
+    int has_notice = (st->notice[0] != '\0');
+    int well_top;
+    int well_bottom;
 
     memset(L, 0, sizeof *L);
     tiku_dialog_begin(&st->dialog, TIKU_DIALOG_NONE,
                       st->modal ? CTL_MODAL_CANCEL : TIKU_DIALOG_NONE);
 
-    /* Header row: icon + title + transport buttons + Enable/Disable switch. */
-    L->header = (tiku_rect_t){ x, y, w, 30 };
-    L->enable_btn = (tiku_rect_t){ x + w - 92, y + 1, 92, 28 };
-    int tx = x + 114;
-    for (unsigned i = 0u; i < st->snap.transport_count; i++) {
-        L->tr_btn[i] = (tiku_rect_t){ tx, y + 2, 68, 26 };
-        tx += 72;
-        tiku_dialog_add(&st->dialog, (int)(CTL_TR0 + i), L->tr_btn[i],
-                        TIKU_DIALOG_BUTTON, st->modal == MODAL_NONE);
-    }
-    tiku_dialog_add(&st->dialog, CTL_ENABLE, L->enable_btn, TIKU_DIALOG_BUTTON,
-                    st->snap.available && tv != NULL &&
-                    !is_transitioning(&st->snap) && st->modal == MODAL_NONE);
-
-    /* Status strip. */
-    y += 36;
-    L->status_box = (tiku_rect_t){ x, y, w, 34 };
-    if (strcmp(st->snap.state, "failed") == 0 && tv != NULL) {
-        L->retry_btn = (tiku_rect_t){ x + w - 76, y + 4, 70, 26 };
-        tiku_dialog_add(&st->dialog, CTL_RETRY, L->retry_btn,
-                        TIKU_DIALOG_BUTTON, st->modal == MODAL_NONE);
-    }
-
-    /* Capability-driven tabs. */
-    y += 40;
-    int tab_x = x;
-    if (st->snap.available && is_wifi_caps(caps)) {
-        L->tab_btn[TAB_WIFI] = (tiku_rect_t){ tab_x, y, 76, 26 };
-        tab_x += 80;
-        tiku_dialog_add(&st->dialog, CTL_TAB_WIFI, L->tab_btn[TAB_WIFI],
-                        TIKU_DIALOG_BUTTON, st->modal == MODAL_NONE);
-    }
-    if (st->snap.available && (caps & SURFACE_NET_CAP_LINK_COUNTERS)) {
-        L->tab_btn[TAB_SLIP] = (tiku_rect_t){ tab_x, y, 76, 26 };
-        tab_x += 80;
-        tiku_dialog_add(&st->dialog, CTL_TAB_SLIP, L->tab_btn[TAB_SLIP],
-                        TIKU_DIALOG_BUTTON, st->modal == MODAL_NONE);
-    }
-    if (st->snap.available && tv != NULL) {
-        L->tab_btn[TAB_IPV4] = (tiku_rect_t){ tab_x, y, 88, 26 };
-        tab_x += 92;
-        tiku_dialog_add(&st->dialog, CTL_TAB_IPV4, L->tab_btn[TAB_IPV4],
-                        TIKU_DIALOG_BUTTON, st->modal == MODAL_NONE);
-    }
-    if (st->snap.available && st->snap.has_ntp) {
-        L->tab_btn[TAB_NTP] = (tiku_rect_t){ tab_x, y, 76, 26 };
-        tiku_dialog_add(&st->dialog, CTL_TAB_NTP, L->tab_btn[TAB_NTP],
-                        TIKU_DIALOG_BUTTON, st->modal == MODAL_NONE);
+    /* Top header matches Bluetooth Preferences (32px icon + title + right controls). */
+    L->header = (tiku_rect_t){ x, 8, w, 34 };
+    if (st->modal == MODAL_NONE && st->snap.available && tv != NULL) {
+        int rx = x + w;
+        if (strcmp(st->snap.state, "failed") == 0) {
+            L->retry_btn = (tiku_rect_t){ rx - 88, L->header.y, 88, NET_BTN_H };
+            tiku_dialog_add(&st->dialog, CTL_RETRY, L->retry_btn,
+                            TIKU_DIALOG_BUTTON, 1);
+            rx = L->retry_btn.x - 8;
+        } else if (st->tab == TAB_WIFI && (caps & SURFACE_NET_CAP_WIFI_SCAN)) {
+            L->wifi_scan = (tiku_rect_t){ rx - 102, L->header.y, 102, NET_BTN_H };
+            tiku_dialog_add(&st->dialog, CTL_WIFI_SCAN, L->wifi_scan,
+                            TIKU_DIALOG_BUTTON,
+                            !is_transitioning(&st->snap) && !st->scan_pending);
+            rx = L->wifi_scan.x - 10;
+        }
+        int sw_w = tiku_ui_switch_w("");
+        if (sw_w < 44) sw_w = 44;
+        L->enable_sw = (tiku_rect_t){ rx - sw_w, L->header.y + 4, sw_w, 26 };
+        tiku_dialog_add(&st->dialog, CTL_ENABLE, L->enable_sw,
+                        TIKU_DIALOG_TOGGLE, !is_transitioning(&st->snap));
     }
 
-    y += 30;
-    L->footer = (tiku_rect_t){ x, st->h - 28, w, 20 };
-    L->body = (tiku_rect_t){ x, y, w, L->footer.y - y - 6 };
+    /* Integrated BeOS tab strip sits flush above the sunken document well. */
+    if (st->modal == MODAL_NONE && st->snap.available) {
+        int ty = L->header.y + L->header.h + 10;
+        int tx = x;
+        if (is_wifi_caps(caps)) {
+            L->tab_btn[TAB_WIFI] = (tiku_rect_t){ tx, ty, 76, NET_TAB_H };
+            tx += 76;
+            tiku_dialog_add(&st->dialog, CTL_TAB_WIFI, L->tab_btn[TAB_WIFI],
+                            TIKU_DIALOG_BUTTON, 1);
+        }
+        if (caps & SURFACE_NET_CAP_LINK_COUNTERS) {
+            L->tab_btn[TAB_SLIP] = (tiku_rect_t){ tx, ty, 76, NET_TAB_H };
+            tx += 76;
+            tiku_dialog_add(&st->dialog, CTL_TAB_SLIP, L->tab_btn[TAB_SLIP],
+                            TIKU_DIALOG_BUTTON, 1);
+        }
+        if (tv != NULL) {
+            L->tab_btn[TAB_IPV4] = (tiku_rect_t){ tx, ty, 88, NET_TAB_H };
+            tx += 88;
+            tiku_dialog_add(&st->dialog, CTL_TAB_IPV4, L->tab_btn[TAB_IPV4],
+                            TIKU_DIALOG_BUTTON, 1);
+        }
+        if (st->snap.has_ntp) {
+            L->tab_btn[TAB_NTP] = (tiku_rect_t){ tx, ty, 68, NET_TAB_H };
+            tx += 68;
+            tiku_dialog_add(&st->dialog, CTL_TAB_NTP, L->tab_btn[TAB_NTP],
+                            TIKU_DIALOG_BUTTON, 1);
+        }
+        /* Transport selector pills on the far right only when >1 transport exists. */
+        if (st->snap.transport_count > 1u) {
+            int rtx = x + w;
+            for (int i = (int)st->snap.transport_count - 1; i >= 0; i--) {
+                rtx -= 56;
+                L->tr_btn[i] = (tiku_rect_t){ rtx, ty + 2, 54, NET_TAB_H - 4 };
+                tiku_dialog_add(&st->dialog, CTL_TR0 + i, L->tr_btn[i],
+                                TIKU_DIALOG_BUTTON, 1);
+                rtx -= 4;
+            }
+        }
+        well_top = ty + NET_TAB_H - 1;
+    } else {
+        well_top = L->header.y + L->header.h + 10;
+    }
+
+    L->status = (tiku_rect_t){ x, action_y - 24, w, 20 };
+    well_bottom = has_notice ? L->status.y - 4 : action_y - 10;
+    if (well_bottom < well_top + 80) well_bottom = well_top + 80;
+    L->well = (tiku_rect_t){ x, well_top, w, well_bottom - well_top };
 
     if (!st->snap.available || tv == NULL) {
         tiku_dialog_end(&st->dialog);
         return;
     }
 
-    int bx = L->body.x + 8;
-    int by = L->body.y + 8;
-    int bw = L->body.w - 16;
-
     if (st->modal == MODAL_JOIN) {
-        L->field_rect[FIELD_SSID] = (tiku_rect_t){ bx + 90, by + 26, bw - 90, 26 };
-        int ax = bx + 90;
+        L->grp1 = L->well;
+        int gx = L->grp1.x + 14;
+        int gy = L->grp1.y + 26;
+        int gw = L->grp1.w - 28;
+        L->field_rect[FIELD_SSID] = (tiku_rect_t){ gx + 82, gy, gw - 82, 26 };
+        int ry = gy + 38;
+        int ax = gx + 82;
         if (caps & SURFACE_NET_CAP_WIFI_OPEN) {
-            L->auth_open = (tiku_rect_t){ ax, by + 60, 68, 26 };
-            ax += 74;
+            L->auth_open = (tiku_rect_t){ ax, ry, 72, 22 };
+            ax += 78;
             tiku_dialog_add(&st->dialog, CTL_AUTH_OPEN, L->auth_open,
-                            TIKU_DIALOG_BUTTON, 1);
+                            TIKU_DIALOG_TOGGLE, 1);
         }
         if (caps & SURFACE_NET_CAP_WIFI_WPA2) {
-            L->auth_wpa2 = (tiku_rect_t){ ax, by + 60, 68, 26 };
-            ax += 74;
+            L->auth_wpa2 = (tiku_rect_t){ ax, ry, 72, 22 };
+            ax += 78;
             tiku_dialog_add(&st->dialog, CTL_AUTH_WPA2, L->auth_wpa2,
-                            TIKU_DIALOG_BUTTON, 1);
+                            TIKU_DIALOG_TOGGLE, 1);
         }
         if (caps & SURFACE_NET_CAP_WIFI_WPA3) {
-            L->auth_wpa3 = (tiku_rect_t){ ax, by + 60, 68, 26 };
+            L->auth_wpa3 = (tiku_rect_t){ ax, ry, 72, 22 };
             tiku_dialog_add(&st->dialog, CTL_AUTH_WPA3, L->auth_wpa3,
-                            TIKU_DIALOG_BUTTON, 1);
+                            TIKU_DIALOG_TOGGLE, 1);
         }
         if (st->join_auth != 2) {
-            L->field_rect[FIELD_PASS] = (tiku_rect_t){ bx + 90, by + 94, bw - 90, 26 };
+            L->field_rect[FIELD_PASS] = (tiku_rect_t){ gx + 82, gy + 72, gw - 82, 26 };
+            L->modal_show = (tiku_rect_t){ gx + 82, gy + 108, 156, 22 };
+            tiku_dialog_add(&st->dialog, CTL_MODAL_SHOW, L->modal_show,
+                            TIKU_DIALOG_TOGGLE, 1);
         }
-        L->modal_cancel = (tiku_rect_t){ bx + bw - 184, L->body.y + L->body.h - 36, 86, 28 };
-        L->modal_ok = (tiku_rect_t){ bx + bw - 90, L->body.y + L->body.h - 36, 90, 28 };
+        L->modal_ok = (tiku_rect_t){ x + w - 102, action_y, 102, NET_BTN_H };
+        L->modal_cancel = (tiku_rect_t){ L->modal_ok.x - 102, action_y, 96, NET_BTN_H };
         tiku_dialog_add(&st->dialog, CTL_MODAL_CANCEL, L->modal_cancel, TIKU_DIALOG_BUTTON, 1);
         tiku_dialog_add(&st->dialog, CTL_MODAL_OK, L->modal_ok, TIKU_DIALOG_BUTTON, 1);
-    } else if (st->modal == MODAL_VAULT_SAVE || st->modal == MODAL_VAULT_UNLOCK) {
-        L->field_rect[FIELD_VAULT] = (tiku_rect_t){ bx + 100, by + 56, bw - 100, 26 };
-        L->modal_cancel = (tiku_rect_t){ bx + bw - 184, L->body.y + L->body.h - 36, 86, 28 };
-        L->modal_ok = (tiku_rect_t){ bx + bw - 90, L->body.y + L->body.h - 36, 90, 28 };
+    } else if (st->modal == MODAL_VAULT) {
+        int can_forget = (st->snap.vault_state[0] != '\0' &&
+                          strcmp(st->snap.vault_state, "absent") != 0);
+        int is_locked = (strcmp(st->snap.vault_state, "locked") == 0);
+        L->grp1 = L->well;
+        int gx = L->grp1.x + 14;
+        int gy = L->grp1.y + 26;
+        int gw = L->grp1.w - 28;
+        L->field_rect[FIELD_VAULT] = (tiku_rect_t){ gx + 92, gy + 50, gw - 92, 26 };
+        L->modal_show = (tiku_rect_t){ gx + 92, gy + 86, 168, 22 };
+        tiku_dialog_add(&st->dialog, CTL_MODAL_SHOW, L->modal_show,
+                        TIKU_DIALOG_TOGGLE, 1);
+        L->wifi_forget = (tiku_rect_t){ x, action_y, 88, NET_BTN_H };
+        tiku_dialog_add(&st->dialog, CTL_WIFI_FORGET, L->wifi_forget,
+                        TIKU_DIALOG_BUTTON, can_forget);
+        L->vault_save = (tiku_rect_t){ x + w - 92, action_y, 92, NET_BTN_H };
+        L->vault_unlock = (tiku_rect_t){ L->vault_save.x - 98, action_y, 92, NET_BTN_H };
+        L->modal_cancel = (tiku_rect_t){ L->vault_unlock.x - 94, action_y, 88, NET_BTN_H };
         tiku_dialog_add(&st->dialog, CTL_MODAL_CANCEL, L->modal_cancel, TIKU_DIALOG_BUTTON, 1);
-        tiku_dialog_add(&st->dialog, CTL_MODAL_OK, L->modal_ok, TIKU_DIALOG_BUTTON, 1);
+        tiku_dialog_add(&st->dialog, CTL_VAULT_UNLOCK, L->vault_unlock,
+                        TIKU_DIALOG_BUTTON, is_locked);
+        tiku_dialog_add(&st->dialog, CTL_VAULT_SAVE, L->vault_save, TIKU_DIALOG_BUTTON, 1);
     } else if (st->tab == TAB_WIFI) {
         int has_vault = (caps & SURFACE_NET_CAP_WIFI_VAULT) && st->snap.has_vault;
-        int bottom_h = has_vault ? 68 : 34;
-        int act_y = L->body.y + L->body.h - bottom_h;
         int wifi_on = is_transport_active(st, tv->id);
         int joined = wifi_on && (strcmp(st->snap.wifi_state, "connected") == 0 ||
                                  strcmp(st->snap.wifi_state, "joined") == 0 ||
                                  strcmp(st->snap.state, "ready") == 0 ||
                                  strcmp(st->snap.state, "acquiring") == 0);
 
-        L->ap_well = (tiku_rect_t){ bx, by + 20, bw, act_y - (by + 20) - 8 };
+        L->ap_well = tiku_inset(L->well, 8);
         L->ap_rows = tiku_inset(L->ap_well, 2);
         int visible = tiku_list_visible_rows(&st->ap_list, L->ap_rows);
         tiku_scroll_set_range(&st->ap_scroll, st->ap_list.count, visible);
@@ -873,27 +1044,19 @@ static void compute_layout(net_prefs_t *st, net_layout_t *L)
             L->ap_bar = (tiku_rect_t){ L->ap_rows.x + L->ap_rows.w, L->ap_rows.y,
                                        NET_BAR_W, L->ap_rows.h };
         }
-        L->wifi_scan = (tiku_rect_t){ bx, act_y, 84, 28 };
-        L->wifi_join = (tiku_rect_t){ bx + 90, act_y, 84, 28 };
-        L->wifi_disc = (tiku_rect_t){ bx + 180, act_y, 96, 28 };
-        tiku_dialog_add(&st->dialog, CTL_WIFI_SCAN, L->wifi_scan, TIKU_DIALOG_BUTTON,
-                        wifi_on && (caps & SURFACE_NET_CAP_WIFI_SCAN) &&
-                        !st->scan_pending);
-        tiku_dialog_add(&st->dialog, CTL_WIFI_JOIN, L->wifi_join, TIKU_DIALOG_BUTTON,
-                        wifi_on);
-        tiku_dialog_add(&st->dialog, CTL_WIFI_DISC, L->wifi_disc, TIKU_DIALOG_BUTTON,
-                        joined);
+        tiku_dialog_add(&st->dialog, CTL_WIFI_LIST, L->ap_rows,
+                        TIKU_DIALOG_INPUT, st->ap_list.count > 0);
         if (has_vault) {
-            int vy = act_y + 34;
-            L->vault_bar = (tiku_rect_t){ bx, vy, bw, 28 };
-            L->vault_save = (tiku_rect_t){ bx + bw - 260, vy, 82, 28 };
-            L->vault_unlock = (tiku_rect_t){ bx + bw - 172, vy, 82, 28 };
-            L->wifi_forget = (tiku_rect_t){ bx + bw - 84, vy, 84, 28 };
-            tiku_dialog_add(&st->dialog, CTL_VAULT_SAVE, L->vault_save,
+            L->wifi_vault = (tiku_rect_t){ x, action_y, 92, NET_BTN_H };
+            tiku_dialog_add(&st->dialog, CTL_WIFI_VAULT, L->wifi_vault,
                             TIKU_DIALOG_BUTTON, 1);
-            tiku_dialog_add(&st->dialog, CTL_VAULT_UNLOCK, L->vault_unlock,
-                            TIKU_DIALOG_BUTTON, 1);
-            tiku_dialog_add(&st->dialog, CTL_WIFI_FORGET, L->wifi_forget,
+        }
+        L->wifi_join = (tiku_rect_t){ x + w - 102, action_y, 102, NET_BTN_H };
+        tiku_dialog_add(&st->dialog, CTL_WIFI_JOIN, L->wifi_join,
+                        TIKU_DIALOG_BUTTON, wifi_on);
+        if (joined) {
+            L->wifi_disc = (tiku_rect_t){ L->wifi_join.x - 108, action_y, 102, NET_BTN_H };
+            tiku_dialog_add(&st->dialog, CTL_WIFI_DISC, L->wifi_disc,
                             TIKU_DIALOG_BUTTON, 1);
         }
     } else if (st->tab == TAB_IPV4) {
@@ -903,60 +1066,84 @@ static void compute_layout(net_prefs_t *st, net_layout_t *L)
         int dhcp_live = active_this && st->snap.has_dhcp &&
                         strcmp(tv->mode, "dhcp") == 0;
 
-        L->mode_static = (tiku_rect_t){ bx + 70, by, 78, 24 };
-        tiku_dialog_add(&st->dialog, CTL_MODE_STATIC, L->mode_static,
-                        TIKU_DIALOG_BUTTON, can_edit);
+        L->grp1 = (tiku_rect_t){ L->well.x + 10, L->well.y + 8, L->well.w - 20, 114 };
+        int g1x = L->grp1.x + 12;
+        int g1y = L->grp1.y + 22;
+        int g1w = L->grp1.w - 24;
+        int rx = g1x;
+
         if (has_dhcp) {
-            L->mode_dhcp = (tiku_rect_t){ bx + 154, by, 78, 24 };
+            L->mode_dhcp = (tiku_rect_t){ rx, g1y, 146, 20 };
             tiku_dialog_add(&st->dialog, CTL_MODE_DHCP, L->mode_dhcp,
-                            TIKU_DIALOG_BUTTON, can_edit);
+                            TIKU_DIALOG_TOGGLE, can_edit);
+            rx += 154;
         }
-        L->cfg_apply = (tiku_rect_t){ bx + bw - 82, by, 82, 24 };
+        L->mode_static = (tiku_rect_t){ rx, g1y, 130, 20 };
+        tiku_dialog_add(&st->dialog, CTL_MODE_STATIC, L->mode_static,
+                        TIKU_DIALOG_TOGGLE, can_edit);
+
+        int col2 = g1x + g1w / 2 + 8;
+        int fw = g1w / 2 - 72;
+        L->field_rect[FIELD_ADDR] = (tiku_rect_t){ g1x + 62, g1y + 26, fw, 24 };
+        L->field_rect[FIELD_MASK] = (tiku_rect_t){ col2 + 62, g1y + 26, fw, 24 };
+        L->field_rect[FIELD_GW]   = (tiku_rect_t){ g1x + 62, g1y + 56, fw, 24 };
+        L->field_rect[FIELD_DNS]  = (tiku_rect_t){ col2 + 62, g1y + 56, fw, 24 };
+
+        int g2top = L->grp1.y + L->grp1.h + 8;
+        int g2h = L->well.y + L->well.h - 8 - g2top;
+        if (g2h > 40 && ((has_dhcp && st->snap.has_dhcp) || st->snap.has_dns)) {
+            L->grp2 = (tiku_rect_t){ L->well.x + 10, g2top, L->well.w - 20, g2h };
+            int g2x = L->grp2.x + 12;
+            int g2y = L->grp2.y + 22;
+            int g2w = L->grp2.w - 24;
+            int dy = g2y;
+            if (has_dhcp && st->snap.has_dhcp) {
+                int bx = g2x + g2w;
+                L->dhcp_rel = (tiku_rect_t){ bx - 70, dy, 70, 24 };
+                bx -= 76;
+                L->dhcp_reconn = (tiku_rect_t){ bx - 84, dy, 84, 24 };
+                bx -= 90;
+                tiku_dialog_add(&st->dialog, CTL_DHCP_RECONN, L->dhcp_reconn,
+                                TIKU_DIALOG_BUTTON, dhcp_live);
+                tiku_dialog_add(&st->dialog, CTL_DHCP_REL, L->dhcp_rel,
+                                TIKU_DIALOG_BUTTON, dhcp_live);
+                if (caps & SURFACE_NET_CAP_DHCP_RENEW) {
+                    L->dhcp_renew = (tiku_rect_t){ bx - 66, dy, 66, 24 };
+                    tiku_dialog_add(&st->dialog, CTL_DHCP_RENEW, L->dhcp_renew,
+                                    TIKU_DIALOG_BUTTON,
+                                    dhcp_live && !strcmp(st->snap.dhcp_state, "bound"));
+                }
+                dy += 34;
+            }
+            if (st->snap.has_dns) {
+                int fy = dy + 22;
+                L->field_rect[FIELD_DNS_OVR] = (tiku_rect_t){ g2x + 62, fy, g2w - 266, 24 };
+                L->dns_set = (tiku_rect_t){ g2x + g2w - 196, fy, 60, 24 };
+                L->dns_auto = (tiku_rect_t){ g2x + g2w - 130, fy, 56, 24 };
+                L->dns_flush = (tiku_rect_t){ g2x + g2w - 68, fy, 68, 24 };
+                tiku_dialog_add(&st->dialog, CTL_DNS_SET, L->dns_set, TIKU_DIALOG_BUTTON, 1);
+                tiku_dialog_add(&st->dialog, CTL_DNS_AUTO, L->dns_auto, TIKU_DIALOG_BUTTON, 1);
+                tiku_dialog_add(&st->dialog, CTL_DNS_FLUSH, L->dns_flush, TIKU_DIALOG_BUTTON, 1);
+            }
+        }
+        L->cfg_apply = (tiku_rect_t){ x + w - 102, action_y, 102, NET_BTN_H };
         tiku_dialog_add(&st->dialog, CTL_CFG_APPLY, L->cfg_apply,
                         TIKU_DIALOG_BUTTON, can_edit);
-
-        int col2 = bx + bw / 2 + 6;
-        int fw = bw / 2 - 80;
-        L->field_rect[FIELD_ADDR] = (tiku_rect_t){ bx + 70, by + 32, fw, 24 };
-        L->field_rect[FIELD_MASK] = (tiku_rect_t){ col2 + 68, by + 32, fw, 24 };
-        L->field_rect[FIELD_GW]   = (tiku_rect_t){ bx + 70, by + 62, fw, 24 };
-        L->field_rect[FIELD_DNS]  = (tiku_rect_t){ col2 + 68, by + 62, fw, 24 };
-
-        int dy = by + 98;
-        if (has_dhcp && st->snap.has_dhcp) {
-            int rx = bx + bw - 252;
-            if (caps & SURFACE_NET_CAP_DHCP_RENEW) {
-                L->dhcp_renew = (tiku_rect_t){ rx, dy, 78, 24 };
-                tiku_dialog_add(&st->dialog, CTL_DHCP_RENEW, L->dhcp_renew,
-                                TIKU_DIALOG_BUTTON,
-                                dhcp_live && !strcmp(st->snap.dhcp_state, "bound"));
-            }
-            L->dhcp_reconn = (tiku_rect_t){ rx + 82, dy, 88, 24 };
-            L->dhcp_rel = (tiku_rect_t){ rx + 174, dy, 78, 24 };
-            tiku_dialog_add(&st->dialog, CTL_DHCP_RECONN, L->dhcp_reconn,
-                            TIKU_DIALOG_BUTTON, dhcp_live);
-            tiku_dialog_add(&st->dialog, CTL_DHCP_REL, L->dhcp_rel,
-                            TIKU_DIALOG_BUTTON, dhcp_live);
-            dy += 34;
-        }
-        if (st->snap.has_dns) {
-            L->field_rect[FIELD_DNS_OVR] = (tiku_rect_t){ bx + 70, dy + 22, 148, 24 };
-            L->dns_set = (tiku_rect_t){ bx + 224, dy + 22, 74, 24 };
-            L->dns_auto = (tiku_rect_t){ bx + 304, dy + 22, 66, 24 };
-            L->dns_flush = (tiku_rect_t){ bx + 376, dy + 22, 92, 24 };
-            tiku_dialog_add(&st->dialog, CTL_DNS_SET, L->dns_set, TIKU_DIALOG_BUTTON, 1);
-            tiku_dialog_add(&st->dialog, CTL_DNS_AUTO, L->dns_auto, TIKU_DIALOG_BUTTON, 1);
-            tiku_dialog_add(&st->dialog, CTL_DNS_FLUSH, L->dns_flush, TIKU_DIALOG_BUTTON, 1);
-        }
     } else if (st->tab == TAB_NTP) {
-        L->field_rect[FIELD_NTP_SRV] = (tiku_rect_t){ bx + 84, by + 26, bw - 178, 26 };
-        L->ntp_set = (tiku_rect_t){ bx + bw - 88, by + 26, 88, 26 };
-        L->ntp_sync = (tiku_rect_t){ bx, by + 66, 108, 28 };
+        L->grp1 = tiku_inset(L->well, 10);
+        int gx = L->grp1.x + 12;
+        int gy = L->grp1.y + 24;
+        int gw = L->grp1.w - 24;
+        L->field_rect[FIELD_NTP_SRV] = (tiku_rect_t){ gx + 76, gy, gw - 76, 26 };
+        L->ntp_sync = (tiku_rect_t){ x + w - 108, action_y, 108, NET_BTN_H };
+        L->ntp_set = (tiku_rect_t){ L->ntp_sync.x - 98, action_y, 92, NET_BTN_H };
         tiku_dialog_add(&st->dialog, CTL_NTP_SET, L->ntp_set, TIKU_DIALOG_BUTTON, 1);
         tiku_dialog_add(&st->dialog, CTL_NTP_SYNC, L->ntp_sync, TIKU_DIALOG_BUTTON,
                         strcmp(st->snap.state, "ready") == 0 &&
                         strcmp(st->snap.ntp_state, "resolving") != 0 &&
                         strcmp(st->snap.ntp_state, "querying") != 0);
+    } else if (st->tab == TAB_SLIP) {
+        L->grp1 = tiku_inset(L->well, 10);
     }
 
     tiku_dialog_end(&st->dialog);
@@ -974,16 +1161,93 @@ static const tiku_dialog_control_t *find_ctl(const tiku_dialog_t *d, int id)
     return NULL;
 }
 
-static void draw_btn(tiku_surface_t *s, const tiku_dialog_t *d, int id,
-                     const char *label, int active_highlight)
+static unsigned ctl_flags(const net_prefs_t *st, const tiku_dialog_control_t *c,
+                          int is_on, int is_default)
 {
-    const tiku_dialog_control_t *c = find_ctl(d, id);
+    int focused = (st->focus_field == FIELD_NONE) &&
+                  tiku_dialog_focused(&st->dialog, c->id);
+    return (c->enabled ? 0u : TIKU_S_DISABLED) |
+           (is_on ? TIKU_S_ON : 0u) |
+           (is_default && c->enabled ? TIKU_S_DEFAULT : 0u) |
+           (focused ? TIKU_S_FOCUS : 0u) |
+           (tiku_dialog_pressed(&st->dialog, c->id) ? TIKU_S_PRESSED : 0u);
+}
+
+static void draw_btn(tiku_surface_t *s, const net_prefs_t *st, int id,
+                     const char *label, int is_default)
+{
+    const tiku_dialog_control_t *c = find_ctl(&st->dialog, id);
     if (c == NULL || c->rect.w <= 0) return;
-    unsigned flags = (c->enabled ? 0u : TIKU_S_DISABLED) |
-                     (active_highlight ? TIKU_S_DEFAULT : 0u) |
-                     (tiku_dialog_focused(d, id) ? TIKU_S_FOCUS : 0u) |
-                     (tiku_dialog_pressed(d, id) ? TIKU_S_PRESSED : 0u);
-    tiku_ui_button(s, c->rect, label, flags);
+    tiku_ui_button(s, c->rect, label, ctl_flags(st, c, 0, is_default));
+}
+
+static void draw_radio(tiku_surface_t *s, const net_prefs_t *st, int id,
+                       const char *label, int on)
+{
+    const tiku_dialog_control_t *c = find_ctl(&st->dialog, id);
+    if (c == NULL || c->rect.w <= 0) return;
+    tiku_ui_radio(s, c->rect, label, ctl_flags(st, c, on, 0));
+}
+
+static void draw_checkbox(tiku_surface_t *s, const net_prefs_t *st, int id,
+                          const char *label, int on)
+{
+    const tiku_dialog_control_t *c = find_ctl(&st->dialog, id);
+    if (c == NULL || c->rect.w <= 0) return;
+    tiku_ui_checkbox(s, c->rect, label, ctl_flags(st, c, on, 0));
+}
+
+static void draw_tab_pane(tiku_surface_t *s, tiku_rect_t r)
+{
+    tiku_rgb_t border = tiku_tint(TIKU_C_PANEL, 1.32f);
+    tiku_rgb_t hi = tiku_tint(TIKU_C_PANEL, TIKU_LIGHTEN_MAX);
+    tiku_rgb_t sh = tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_2);
+
+    tiku_fill(s, r, TIKU_C_PANEL);
+    tiku_frame(s, r, border);
+    tiku_bevel(s, tiku_inset(r, 1), hi, sh);
+}
+
+static void draw_tab(tiku_surface_t *s, const net_prefs_t *st, int id,
+                     const char *label, int active)
+{
+    const tiku_dialog_control_t *c = find_ctl(&st->dialog, id);
+    const tiku_font_t *f = active ? tiku_font_bold() : tiku_font_plain();
+    tiku_rgb_t border = tiku_tint(TIKU_C_PANEL, 1.32f);
+    tiku_rgb_t hi = tiku_tint(TIKU_C_PANEL, TIKU_LIGHTEN_MAX);
+    tiku_rgb_t sh = tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_2);
+    tiku_rect_t r;
+
+    if (c == NULL || c->rect.w <= 0) return;
+    r = c->rect;
+    if (!active) {
+        r.y += 2;
+        r.h -= 2;
+        tiku_fill(s, r, tiku_tint(TIKU_C_PANEL, 1.07f));
+    } else {
+        tiku_fill(s, r, TIKU_C_PANEL);
+    }
+    tiku_hline(s, r.x + 1, r.y, r.w - 2, border);
+    tiku_vline(s, r.x, r.y + 1, r.h - 1, border);
+    tiku_vline(s, r.x + r.w - 1, r.y + 1, r.h - 1, border);
+    if (active) {
+        tiku_hline(s, r.x + 1, r.y + 1, r.w - 2, hi);
+        tiku_vline(s, r.x + 1, r.y + 1, r.h - 1, hi);
+        tiku_vline(s, r.x + r.w - 2, r.y + 2, r.h - 2, sh);
+        /* Open the active tab into the panel body directly below it. */
+        tiku_hline(s, r.x + 1, r.y + r.h - 1, r.w - 2, TIKU_C_PANEL);
+        tiku_hline(s, r.x + 1, r.y + r.h, r.w - 2, TIKU_C_PANEL);
+        tiku_pixel(s, r.x + 1, r.y + r.h, hi);
+    } else {
+        tiku_hline(s, r.x + 1, r.y + 1, r.w - 2,
+                   tiku_tint(TIKU_C_PANEL, TIKU_LIGHTEN_1));
+    }
+    if (st->focus_field == FIELD_NONE && tiku_dialog_focused(&st->dialog, id)) {
+        tiku_frame(s, tiku_inset(r, 2), TIKU_C_FOCUS);
+    }
+    (void)tiku_text_centered(s, f, r, label,
+                             active ? TIKU_C_TEXT
+                                    : tiku_dim(TIKU_C_TEXT, TIKU_C_PANEL));
 }
 
 static void draw_field(tiku_surface_t *s, const net_prefs_t *st,
@@ -1007,6 +1271,28 @@ static void draw_field(tiku_surface_t *s, const net_prefs_t *st,
     tiku_ui_textfield(s, r, text, caret, flags);
 }
 
+static void draw_signal_bars(tiku_surface_t *s, int x, int y_bottom,
+                             int rssi, int chosen)
+{
+    int level = (rssi >= -55) ? 4 : (rssi >= -67) ? 3 : (rssi >= -78) ? 2 : 1;
+    tiku_rgb_t lit = chosen ? TIKU_C_SELTEXT : TIKU_C_TEXT;
+    tiku_rgb_t dim = chosen ? tiku_dim(TIKU_C_SELTEXT, TIKU_C_SELECT)
+                            : tiku_dim(TIKU_C_PANEL, TIKU_C_DOC);
+    for (int b = 0; b < 4; b++) {
+        int bh = 4 + b * 3;
+        tiku_fill(s, (tiku_rect_t){ x + b * 5, y_bottom - bh, 3, bh },
+                  b < level ? lit : dim);
+    }
+}
+
+static const char *pretty_auth(const char *auth)
+{
+    if (!auth || !auth[0] || !strcmp(auth, "open")) return "Open";
+    if (!strcmp(auth, "wpa3")) return "WPA3";
+    if (!strcmp(auth, "wpa2")) return "WPA2";
+    return auth;
+}
+
 static void net_paint(void *app, uint32_t id, tiku_surface_t *s)
 {
     net_prefs_t *st = app;
@@ -1014,6 +1300,8 @@ static void net_paint(void *app, uint32_t id, tiku_surface_t *s)
     const tiku_font_t *font = tiku_font_plain();
     const tiku_font_t *bold = tiku_font_bold();
     const surface_net_transport_view_t *tv = cur_transport(st);
+    tiku_rgb_t muted_panel = tiku_dim(TIKU_C_TEXT, TIKU_C_PANEL);
+    tiku_rgb_t muted_doc = tiku_dim(TIKU_C_TEXT, TIKU_C_DOC);
     char line[128];
 
     (void)id;
@@ -1022,117 +1310,148 @@ static void net_paint(void *app, uint32_t id, tiku_surface_t *s)
     compute_layout(st, &L);
     tiku_ui_panel(s, (tiku_rect_t){ 0, 0, s->w, s->h });
 
-    /* Header */
-    (void)tiku_icon_paint(s, "section_radio", L.header.x, L.header.y, 28);
-    tiku_text(s, bold, L.header.x + 36,
-              L.header.y + (L.header.h - bold->height) / 2 + bold->ascent,
-              "Network", TIKU_C_TEXT);
-    for (unsigned i = 0u; i < st->snap.transport_count; i++) {
-        draw_btn(s, &st->dialog, (int)(CTL_TR0 + i), st->snap.transports[i].id,
-                 (int)i == st->selected_tr);
-    }
-    if (tv != NULL) {
-        int on = is_transport_active(st, tv->id);
-        draw_btn(s, &st->dialog, CTL_ENABLE, on ? "Disable" : "Enable", on);
+    /* Header (matches Bluetooth Preferences: 32px icon + title + controls). */
+    (void)tiku_icon_paint(s, snap_wifi_icon(&st->snap),
+                          L.header.x, L.header.y + 1, 32);
+    const char *title = (st->modal == MODAL_JOIN) ? "Join Wi-Fi Network"
+                      : (st->modal == MODAL_VAULT) ? "Wi-Fi Vault"
+                      : "Network";
+    tiku_text(s, bold, L.header.x + 42, L.header.y + bold->ascent + 1,
+              title, TIKU_C_TEXT);
+    format_subtitle(st, line, sizeof line);
+    int sub_w = L.header.w - 42;
+    if (L.enable_sw.w > 0) sub_w = L.enable_sw.x - (L.header.x + 42) - 8;
+    if (sub_w > 40) {
+        tiku_text_line_draw(s, (tiku_rect_t){ L.header.x + 42, L.header.y + 18,
+                                              sub_w, 16 },
+                            0, line, muted_panel);
     }
 
-    /* Status strip */
-    tiku_ui_sunken(s, L.status_box, TIKU_C_DOC);
-    if (!st->snap.available) {
-        snprintf(line, sizeof line, "Networking is not enabled in this build.");
-    } else if (tv == NULL) {
-        snprintf(line, sizeof line, "No network transports registered.");
-    } else if (!strcmp(st->snap.state, "ready")) {
-        snprintf(line, sizeof line, "%s (%s)  IP: %s  GW: %s",
-                 human_state(&st->snap), st->snap.active,
-                 st->snap.ip_addr, st->snap.ip_gateway);
-    } else if (!strcmp(st->snap.state, "failed") && st->snap.last_error[0]) {
-        snprintf(line, sizeof line, "Failed: %s", st->snap.last_error);
-    } else {
-        snprintf(line, sizeof line, "%s%s%s", human_state(&st->snap),
-                 st->snap.target[0] && strcmp(st->snap.target, "none") ? " -> " : "",
-                 st->snap.target[0] && strcmp(st->snap.target, "none") ? st->snap.target : "");
+    if (st->modal == MODAL_NONE && tv != NULL) {
+        const tiku_dialog_control_t *sw = find_ctl(&st->dialog, CTL_ENABLE);
+        if (sw != NULL) {
+            int on = is_transport_active(st, tv->id);
+            tiku_ui_switch(s, sw->rect, "", ctl_flags(st, sw, on, 0));
+        }
+        draw_btn(s, st, CTL_RETRY, "Retry", 0);
+        draw_btn(s, st, CTL_WIFI_SCAN,
+                 st->scan_pending ? "Scanning..." : "Scan", 0);
     }
-    tiku_text_line_draw(s, (tiku_rect_t){ L.status_box.x + 8, L.status_box.y + 4,
-                                          L.status_box.w - 92, 26 },
-                        0, line, TIKU_C_TEXT);
-    draw_btn(s, &st->dialog, CTL_RETRY, "Retry", 0);
 
-    /* Tabs */
-    draw_btn(s, &st->dialog, CTL_TAB_WIFI, "Wi-Fi", st->tab == TAB_WIFI);
-    draw_btn(s, &st->dialog, CTL_TAB_SLIP, "Serial", st->tab == TAB_SLIP);
-    draw_btn(s, &st->dialog, CTL_TAB_IPV4, "IP & DNS", st->tab == TAB_IPV4);
-    draw_btn(s, &st->dialog, CTL_TAB_NTP, "Time", st->tab == TAB_NTP);
-
-    /* Body container */
-    tiku_ui_sunken(s, L.body, TIKU_C_PANEL);
-    int bx = L.body.x + 8;
-    int by = L.body.y + 8;
+    if (st->modal == MODAL_NONE && st->snap.available) {
+        /* Tab pane drawn first, then active tab opens into its top border. */
+        draw_tab_pane(s, L.well);
+        draw_tab(s, st, CTL_TAB_WIFI, "Wi-Fi", st->tab == TAB_WIFI);
+        draw_tab(s, st, CTL_TAB_SLIP, "Serial", st->tab == TAB_SLIP);
+        draw_tab(s, st, CTL_TAB_IPV4, "IP & DNS", st->tab == TAB_IPV4);
+        draw_tab(s, st, CTL_TAB_NTP, "Time", st->tab == TAB_NTP);
+        if (st->snap.transport_count > 1u) {
+            for (unsigned i = 0u; i < st->snap.transport_count; i++) {
+                draw_btn(s, st, (int)(CTL_TR0 + i),
+                         st->snap.transports[i].id, (int)i == st->selected_tr);
+            }
+        }
+    }
 
     if (!st->snap.available || tv == NULL) {
-        tiku_text_line_draw(s, (tiku_rect_t){ bx, by + 12, L.body.w - 16, 24 }, 0,
+        tiku_ui_sunken(s, L.well, TIKU_C_DOC);
+        tiku_text_line_draw(s, tiku_inset(L.well, 14), 0,
                             !st->snap.available
-                                ? "No /sys/net service detected."
-                                : "Waiting for a network driver to register.",
+                                ? "Networking is not enabled in this build."
+                                : "No network interfaces registered.",
                             TIKU_C_TEXT);
     } else if (st->modal == MODAL_JOIN) {
-        tiku_text(s, bold, bx, by + bold->ascent, "Join Wi-Fi Network", TIKU_C_TEXT);
-        tiku_text(s, font, bx, by + 30 + font->ascent, "SSID:", TIKU_C_TEXT);
+        (void)tiku_ui_group(s, L.grp1, "Wi-Fi Credentials");
+        int gx = L.grp1.x + 14;
+        int gy = L.grp1.y + 26;
+        int gw = L.grp1.w - 28;
+        tiku_text(s, font, gx, gy + 5 + font->ascent, "Network:", TIKU_C_TEXT);
         draw_field(s, st, L.field_rect[FIELD_SSID], FIELD_SSID, 1, 0);
-        tiku_text(s, font, bx, by + 64 + font->ascent, "Security:", TIKU_C_TEXT);
-        draw_btn(s, &st->dialog, CTL_AUTH_OPEN, "Open", st->join_auth == 2);
-        draw_btn(s, &st->dialog, CTL_AUTH_WPA2, "WPA2", st->join_auth == 0);
-        draw_btn(s, &st->dialog, CTL_AUTH_WPA3, "WPA3", st->join_auth == 1);
+
+        tiku_text(s, font, gx, gy + 41 + font->ascent, "Security:", TIKU_C_TEXT);
+        draw_radio(s, st, CTL_AUTH_OPEN, "Open", st->join_auth == 2);
+        draw_radio(s, st, CTL_AUTH_WPA2, "WPA2", st->join_auth == 0);
+        draw_radio(s, st, CTL_AUTH_WPA3, "WPA3", st->join_auth == 1);
+
         if (st->join_auth != 2) {
-            tiku_text(s, font, bx, by + 98 + font->ascent, "Password:", TIKU_C_TEXT);
-            draw_field(s, st, L.field_rect[FIELD_PASS], FIELD_PASS, 1, 1);
+            tiku_text(s, font, gx, gy + 77 + font->ascent, "Password:", TIKU_C_TEXT);
+            draw_field(s, st, L.field_rect[FIELD_PASS], FIELD_PASS, 1, !st->show_secret);
+            draw_checkbox(s, st, CTL_MODAL_SHOW, "Show password", st->show_secret);
         } else {
-            tiku_text(s, font, bx, by + 98 + font->ascent,
-                      "Open network (no password).", TIKU_C_TEXT);
+            tiku_text(s, font, gx + 82, gy + 77 + font->ascent,
+                      "Open network (no password required).", muted_panel);
         }
-        draw_btn(s, &st->dialog, CTL_MODAL_CANCEL, "Cancel", 0);
-        draw_btn(s, &st->dialog, CTL_MODAL_OK, "Connect", 1);
-    } else if (st->modal == MODAL_VAULT_SAVE || st->modal == MODAL_VAULT_UNLOCK) {
-        tiku_text(s, bold, bx, by + bold->ascent,
-                  st->modal == MODAL_VAULT_SAVE ? "Save Encrypted Profile"
-                                                : "Unlock Saved Profile",
-                  TIKU_C_TEXT);
-        tiku_text(s, font, bx, by + 26 + font->ascent,
-                  st->modal == MODAL_VAULT_SAVE
-                      ? "Warning: Wi-Fi stops briefly while saving. Passphrase: 12-128 chars."
-                      : "Enter vault passphrase (12-128 chars) to restore saved profile.",
-                  TIKU_C_TEXT);
-        tiku_text(s, font, bx, by + 60 + font->ascent, "Passphrase:", TIKU_C_TEXT);
-        draw_field(s, st, L.field_rect[FIELD_VAULT], FIELD_VAULT, 1, 1);
-        draw_btn(s, &st->dialog, CTL_MODAL_CANCEL, "Cancel", 0);
-        draw_btn(s, &st->dialog, CTL_MODAL_OK,
-                 st->modal == MODAL_VAULT_SAVE ? "Save" : "Unlock", 1);
+        tiku_text_line_draw(s, (tiku_rect_t){ gx, L.grp1.y + L.grp1.h - 28, gw, 18 },
+                            0, "Use Vault on the Wi-Fi tab to save credentials across reboots.",
+                            muted_panel);
+        draw_btn(s, st, CTL_MODAL_CANCEL, "Cancel", 0);
+        draw_btn(s, st, CTL_MODAL_OK, "Connect", 1);
+    } else if (st->modal == MODAL_VAULT) {
+        const char *vs = st->snap.vault_state[0] ? st->snap.vault_state : "absent";
+        (void)tiku_ui_group(s, L.grp1, "Encrypted Profile Vault");
+        int gx = L.grp1.x + 14;
+        int gy = L.grp1.y + 26;
+        int gw = L.grp1.w - 28;
+        snprintf(line, sizeof line, "Status: %s", vs);
+        tiku_text(s, bold, gx, gy + bold->ascent, line, TIKU_C_TEXT);
+        tiku_text_line_draw(s, (tiku_rect_t){ gx, gy + 20, gw, 20 }, 0,
+                            !strcmp(vs, "locked")
+                                ? "Enter your passphrase (12-128 chars) to unlock."
+                                : "Enter a passphrase (12-128 chars) to save the active profile.",
+                            muted_panel);
+        tiku_text(s, font, gx, gy + 55 + font->ascent, "Passphrase:", TIKU_C_TEXT);
+        draw_field(s, st, L.field_rect[FIELD_VAULT], FIELD_VAULT, 1, !st->show_secret);
+        draw_checkbox(s, st, CTL_MODAL_SHOW, "Show passphrase", st->show_secret);
+        draw_btn(s, st, CTL_WIFI_FORGET, "Forget", 0);
+        draw_btn(s, st, CTL_MODAL_CANCEL, "Cancel", 0);
+        draw_btn(s, st, CTL_VAULT_UNLOCK, "Unlock", !strcmp(vs, "locked"));
+        draw_btn(s, st, CTL_VAULT_SAVE, "Save", strcmp(vs, "locked") != 0);
     } else if (st->tab == TAB_WIFI) {
-        snprintf(line, sizeof line, "Wi-Fi: %s%s%s  MAC: %s",
-                 st->snap.wifi_state[0] ? st->snap.wifi_state : "off",
-                 st->snap.wifi_ssid[0] ? "  SSID: " : "",
-                 st->snap.wifi_ssid, st->snap.wifi_mac);
-        tiku_text_line_draw(s, (tiku_rect_t){ bx, by, L.body.w - 16, 18 }, 0,
-                            line, TIKU_C_TEXT);
+        int wifi_on = is_transport_active(st, tv->id);
         tiku_ui_sunken(s, L.ap_well, TIKU_C_DOC);
         if (st->ap_list.count == 0) {
-            tiku_text_line_draw(s, tiku_inset(L.ap_rows, 8), 0,
-                                st->scan_pending ? "Scanning for networks..."
-                                                 : "No networks listed. Tap Scan.",
-                                TIKU_C_TEXT);
+            tiku_rect_t msg = tiku_inset(L.ap_rows, 10);
+            msg.h = 36;
+            const char *empty_msg = st->scan_pending
+                ? "Looking for nearby Wi-Fi networks..."
+                : (!wifi_on
+                    ? "Wi-Fi is off. Turn it on or tap Scan to find networks."
+                    : "No networks found. Tap Scan to search again.");
+            tiku_text_line_draw(s, msg, 0, empty_msg, muted_doc);
         }
         int end = st->ap_list.top + tiku_list_visible_rows(&st->ap_list, L.ap_rows);
         for (int i = st->ap_list.top; i < st->ap_list.count && i < end; i++) {
             const surface_net_scan_entry_t *e = &st->snap.wifi_scans[i];
             tiku_rect_t row = tiku_list_row_rect(&st->ap_list, L.ap_rows, i);
             int chosen = tiku_list_selected(&st->ap_list, i);
+            int is_cur = st->snap.wifi_ssid[0] != '\0' &&
+                         strcmp(st->snap.wifi_ssid, e->ssid) == 0 &&
+                         strcmp(st->snap.state, "ready") == 0;
             tiku_rgb_t col = chosen ? TIKU_C_SELTEXT : TIKU_C_TEXT;
-            if (chosen) tiku_fill(s, row, TIKU_C_SELECT);
-            snprintf(line, sizeof line, "%s   %s   %d dBm",
-                     e->ssid[0] ? e->ssid : "<hidden>",
-                     e->auth[0] ? e->auth : "open", e->rssi);
-            tiku_text_line_draw(s, (tiku_rect_t){ row.x + 6, row.y, row.w - 12, row.h },
-                                0, line, col);
+            if (chosen) {
+                tiku_fill(s, row, TIKU_C_SELECT);
+            } else if (i + 1 < st->ap_list.count && i + 1 < end) {
+                tiku_hline(s, row.x + 10, row.y + row.h - 1, row.w - 20,
+                           tiku_dim(TIKU_C_PANEL, TIKU_C_DOC));
+            }
+            const char *name = e->ssid[0] ? e->ssid : "Hidden network";
+            const char *tag = is_cur ? "Connected" : pretty_auth(e->auth);
+            int tag_w = tiku_text_width(font, tag);
+            int bars_x = row.x + row.w - 28;
+            int tag_x = bars_x - 12 - tag_w;
+            int name_w = tag_x - (row.x + 10) - 8;
+            if (name_w < 40) name_w = 40;
+            tiku_rect_t nr = { row.x + 10, row.y, name_w, row.h };
+            if (is_cur) {
+                tiku_text(s, bold, nr.x, nr.y + (nr.h - bold->height) / 2 + bold->ascent,
+                          name, col);
+            } else {
+                tiku_text_line_draw(s, nr, 0, name, col);
+            }
+            tiku_text(s, font, tag_x, row.y + (row.h - font->height) / 2 + font->ascent,
+                      tag, chosen ? TIKU_C_SELTEXT
+                                  : (is_cur ? TIKU_C_SUCCESS : muted_doc));
+            draw_signal_bars(s, bars_x, row.y + (row.h + 13) / 2, e->rssi, chosen);
         }
         if (L.ap_bar.w && tiku_scroll_max(&st->ap_scroll) > 0) {
             tiku_ui_scrollbar_held(s, L.ap_bar,
@@ -1140,101 +1459,123 @@ static void net_paint(void *app, uint32_t id, tiku_surface_t *s)
                                    (float)st->ap_scroll.visible / st->ap_scroll.total,
                                    0, st->ap_scroll.arrow_dir);
         }
-        draw_btn(s, &st->dialog, CTL_WIFI_SCAN,
-                 st->scan_pending ? "Scanning" : "Scan", 0);
-        draw_btn(s, &st->dialog, CTL_WIFI_JOIN, "Join...", 0);
-        draw_btn(s, &st->dialog, CTL_WIFI_DISC, "Disconnect", 0);
-        if (L.vault_bar.w > 0) {
-            snprintf(line, sizeof line, "Vault: %s",
-                     st->snap.vault_state[0] ? st->snap.vault_state : "absent");
-            tiku_text(s, font, L.vault_bar.x, L.vault_bar.y + 6 + font->ascent,
-                      line, TIKU_C_TEXT);
-            draw_btn(s, &st->dialog, CTL_VAULT_SAVE, "Save...", 0);
-            draw_btn(s, &st->dialog, CTL_VAULT_UNLOCK, "Unlock...", 0);
-            draw_btn(s, &st->dialog, CTL_WIFI_FORGET, "Forget", 0);
+        if (st->focus_field == FIELD_NONE && tiku_dialog_focused(&st->dialog, CTL_WIFI_LIST)) {
+            tiku_frame(s, L.ap_well, TIKU_C_FOCUS);
         }
+        draw_btn(s, st, CTL_WIFI_VAULT, "Vault...", 0);
+        draw_btn(s, st, CTL_WIFI_DISC, "Disconnect", 0);
+        draw_btn(s, st, CTL_WIFI_JOIN,
+                 st->ap_selected ? "Connect..." : "Join...", st->ap_selected);
     } else if (st->tab == TAB_SLIP) {
-        tiku_text(s, bold, bx, by + bold->ascent,
-                  "Serial IP (SLIP over Console)", TIKU_C_TEXT);
-        snprintf(line, sizeof line, "Local state: %s (serial link has no carrier signal)",
-                 st->snap.slip_active ? "Enabled" : "Disabled");
-        tiku_text(s, font, bx, by + 28 + font->ascent, line, TIKU_C_TEXT);
-        snprintf(line, sizeof line, "Baud: %lu    IPv4: %s    Gateway: %s",
-                 (unsigned long)st->snap.slip_baud,
-                 st->snap.ip_addr, st->snap.ip_gateway);
-        tiku_text(s, font, bx, by + 54 + font->ascent, line, TIKU_C_TEXT);
-        snprintf(line, sizeof line, "TX packets: %lu    RX packets: %lu",
+        (void)tiku_ui_group(s, L.grp1, "Serial IP (SLIP)");
+        int gx = L.grp1.x + 12;
+        int gy = L.grp1.y + 26;
+        tiku_text(s, font, gx, gy + font->ascent, "Link:", muted_panel);
+        snprintf(line, sizeof line, "%s  (baud %lu)",
+                 st->snap.slip_active ? "Enabled" : "Disabled",
+                 (unsigned long)st->snap.slip_baud);
+        tiku_text(s, bold, gx + 86, gy + bold->ascent, line, TIKU_C_TEXT);
+
+        tiku_text(s, font, gx, gy + 28 + font->ascent, "Address:", muted_panel);
+        tiku_text(s, font, gx + 86, gy + 28 + font->ascent, st->snap.ip_addr, TIKU_C_TEXT);
+
+        tiku_text(s, font, gx, gy + 56 + font->ascent, "Gateway:", muted_panel);
+        tiku_text(s, font, gx + 86, gy + 56 + font->ascent, st->snap.ip_gateway, TIKU_C_TEXT);
+
+        tiku_text(s, font, gx, gy + 84 + font->ascent, "Packets:", muted_panel);
+        snprintf(line, sizeof line, "%lu sent, %lu received",
                  (unsigned long)st->snap.slip_tx_pkts,
                  (unsigned long)st->snap.slip_rx_pkts);
-        tiku_text(s, font, bx, by + 80 + font->ascent, line, TIKU_C_TEXT);
-        snprintf(line, sizeof line, "RX errors: %lu    TX drops: %lu",
+        tiku_text(s, font, gx + 86, gy + 84 + font->ascent, line, TIKU_C_TEXT);
+
+        tiku_text(s, font, gx, gy + 112 + font->ascent, "Errors:", muted_panel);
+        snprintf(line, sizeof line, "%lu RX errors, %lu TX drops",
                  (unsigned long)st->snap.slip_rx_err,
                  (unsigned long)st->snap.slip_tx_drops);
-        tiku_text(s, font, bx, by + 106 + font->ascent, line, TIKU_C_TEXT);
+        tiku_text(s, font, gx + 86, gy + 112 + font->ascent, line, TIKU_C_TEXT);
     } else if (st->tab == TAB_IPV4) {
         int can_edit = !is_transport_active(st, tv->id) && !is_transitioning(&st->snap);
-        int col2 = bx + (L.body.w - 16) / 2 + 6;
+        int g1x = L.grp1.x + 12;
+        int g1y = L.grp1.y + 22;
+        int g1w = L.grp1.w - 24;
+        int col2 = g1x + g1w / 2 + 8;
 
-        tiku_text(s, font, bx, by + 4 + font->ascent, "Mode:", TIKU_C_TEXT);
-        draw_btn(s, &st->dialog, CTL_MODE_STATIC, "Static", !st->cfg_mode_dhcp);
-        draw_btn(s, &st->dialog, CTL_MODE_DHCP, "DHCP", st->cfg_mode_dhcp);
-        draw_btn(s, &st->dialog, CTL_CFG_APPLY, "Apply", 0);
+        (void)tiku_ui_group(s, L.grp1, "IPv4 Address");
+        draw_radio(s, st, CTL_MODE_DHCP, "Automatic (DHCP)", st->cfg_mode_dhcp);
+        draw_radio(s, st, CTL_MODE_STATIC, "Manual (Static)", !st->cfg_mode_dhcp);
+        if (!can_edit) {
+            const char *hint = "Turn off interface to edit";
+            int hw = tiku_text_width(font, hint);
+            tiku_text(s, font, g1x + g1w - hw, g1y + (20 - font->height) / 2 + font->ascent,
+                      hint, muted_panel);
+        }
 
-        tiku_text(s, font, bx, by + 36 + font->ascent, "Address:", TIKU_C_TEXT);
+        tiku_text(s, font, g1x, g1y + 30 + font->ascent, "Address:", TIKU_C_TEXT);
         draw_field(s, st, L.field_rect[FIELD_ADDR], FIELD_ADDR, can_edit, 0);
-        tiku_text(s, font, col2, by + 36 + font->ascent, "Netmask:", TIKU_C_TEXT);
+        tiku_text(s, font, col2, g1y + 30 + font->ascent, "Netmask:", TIKU_C_TEXT);
         draw_field(s, st, L.field_rect[FIELD_MASK], FIELD_MASK, can_edit, 0);
-        tiku_text(s, font, bx, by + 66 + font->ascent, "Gateway:", TIKU_C_TEXT);
+        tiku_text(s, font, g1x, g1y + 60 + font->ascent, "Gateway:", TIKU_C_TEXT);
         draw_field(s, st, L.field_rect[FIELD_GW], FIELD_GW, can_edit, 0);
-        tiku_text(s, font, col2, by + 66 + font->ascent, "DNS:", TIKU_C_TEXT);
+        tiku_text(s, font, col2, g1y + 60 + font->ascent, "DNS:", TIKU_C_TEXT);
         draw_field(s, st, L.field_rect[FIELD_DNS], FIELD_DNS, can_edit, 0);
 
-        int dy = by + 98;
-        if ((tv->caps & SURFACE_NET_CAP_DHCP) && st->snap.has_dhcp) {
-            snprintf(line, sizeof line, "DHCP: %s (%lus)",
-                     st->snap.dhcp_state, (unsigned long)st->snap.dhcp_lease_s);
-            tiku_text(s, font, bx, dy + 4 + font->ascent, line, TIKU_C_TEXT);
-            draw_btn(s, &st->dialog, CTL_DHCP_RENEW, "Renew", 0);
-            draw_btn(s, &st->dialog, CTL_DHCP_RECONN, "Reconnect", 0);
-            draw_btn(s, &st->dialog, CTL_DHCP_REL, "Release", 0);
-            dy += 34;
+        if (L.grp2.h > 40) {
+            int g2x = L.grp2.x + 12;
+            int dy = L.grp2.y + 22;
+            (void)tiku_ui_group(s, L.grp2, "Lease & DNS");
+            if ((tv->caps & SURFACE_NET_CAP_DHCP) && st->snap.has_dhcp) {
+                snprintf(line, sizeof line, "DHCP: %s (%lus)",
+                         st->snap.dhcp_state, (unsigned long)st->snap.dhcp_lease_s);
+                tiku_text(s, font, g2x, dy + 4 + font->ascent, line, TIKU_C_TEXT);
+                draw_btn(s, st, CTL_DHCP_RENEW, "Renew", 0);
+                draw_btn(s, st, CTL_DHCP_RECONN, "Reconnect", 0);
+                draw_btn(s, st, CTL_DHCP_REL, "Release", 0);
+                dy += 34;
+            }
+            if (st->snap.has_dns) {
+                snprintf(line, sizeof line, "Active DNS: %s  (override: %s)",
+                         st->snap.dns_default, st->snap.dns_override);
+                tiku_text(s, font, g2x, dy + font->ascent, line, TIKU_C_TEXT);
+                tiku_text(s, font, g2x, dy + 26 + font->ascent, "Override:", TIKU_C_TEXT);
+                draw_field(s, st, L.field_rect[FIELD_DNS_OVR], FIELD_DNS_OVR, 1, 0);
+                draw_btn(s, st, CTL_DNS_SET, "Set", 0);
+                draw_btn(s, st, CTL_DNS_AUTO, "Auto", 0);
+                draw_btn(s, st, CTL_DNS_FLUSH, "Flush", 0);
+            }
         }
-        if (st->snap.has_dns) {
-            snprintf(line, sizeof line, "Active DNS: %s  (override: %s, state: %s)",
-                     st->snap.dns_default, st->snap.dns_override, st->snap.dns_state);
-            tiku_text(s, font, bx, dy + font->ascent, line, TIKU_C_TEXT);
-            tiku_text(s, font, bx, dy + 26 + font->ascent, "Override:", TIKU_C_TEXT);
-            draw_field(s, st, L.field_rect[FIELD_DNS_OVR], FIELD_DNS_OVR, 1, 0);
-            draw_btn(s, &st->dialog, CTL_DNS_SET, "Set DNS", 0);
-            draw_btn(s, &st->dialog, CTL_DNS_AUTO, "Auto", 0);
-            draw_btn(s, &st->dialog, CTL_DNS_FLUSH, "Flush Cache", 0);
-        }
+        draw_btn(s, st, CTL_CFG_APPLY, "Apply", can_edit);
     } else if (st->tab == TAB_NTP) {
-        tiku_text(s, bold, bx, by + bold->ascent, "Network Time (SNTP)", TIKU_C_TEXT);
-        tiku_text(s, font, bx, by + 30 + font->ascent, "Server:", TIKU_C_TEXT);
+        (void)tiku_ui_group(s, L.grp1, "Network Time (NTP)");
+        int gx = L.grp1.x + 12;
+        int gy = L.grp1.y + 24;
+        tiku_text(s, font, gx, gy + 5 + font->ascent, "Server:", TIKU_C_TEXT);
         draw_field(s, st, L.field_rect[FIELD_NTP_SRV], FIELD_NTP_SRV, 1, 0);
-        draw_btn(s, &st->dialog, CTL_NTP_SET, "Save", 0);
-        draw_btn(s, &st->dialog, CTL_NTP_SYNC, "Sync Time", 1);
-        snprintf(line, sizeof line, "Status: %s",
-                 st->snap.ntp_state[0] ? st->snap.ntp_state : "idle");
-        tiku_text(s, font, bx, by + 106 + font->ascent, line, TIKU_C_TEXT);
+
+        tiku_text(s, font, gx, gy + 44 + font->ascent, "Status:", muted_panel);
+        tiku_text(s, bold, gx + 76, gy + 44 + bold->ascent,
+                  st->snap.ntp_state[0] ? st->snap.ntp_state : "idle", TIKU_C_TEXT);
+
+        tiku_text(s, font, gx, gy + 70 + font->ascent, "Last sync:", muted_panel);
         if (st->snap.ntp_last_sync != 0u) {
-            snprintf(line, sizeof line, "Last successful sync (UTC): %lu",
+            snprintf(line, sizeof line, "%lu (UTC)",
                      (unsigned long)st->snap.ntp_last_sync);
         } else {
-            snprintf(line, sizeof line, "Last successful sync: Never");
+            snprintf(line, sizeof line, "Never");
         }
-        tiku_text(s, font, bx, by + 130 + font->ascent, line, TIKU_C_TEXT);
+        tiku_text(s, font, gx + 76, gy + 70 + font->ascent, line, TIKU_C_TEXT);
+
         if (st->snap.ntp_last_error[0] != '\0') {
-            snprintf(line, sizeof line, "Last time error: %s", st->snap.ntp_last_error);
-            tiku_text(s, font, bx, by + 154 + font->ascent, line, 0x8c2416u);
+            tiku_text(s, font, gx, gy + 96 + font->ascent, "Error:", muted_panel);
+            tiku_text(s, font, gx + 76, gy + 96 + font->ascent,
+                      st->snap.ntp_last_error, TIKU_C_DANGER);
         }
+        draw_btn(s, st, CTL_NTP_SET, "Save", 0);
+        draw_btn(s, st, CTL_NTP_SYNC, "Sync Time", 1);
     }
 
-    /* Footer notice */
     if (st->notice[0] != '\0') {
-        tiku_text_line_draw(s, L.footer, 0, st->notice,
-                            st->notice_err ? 0x8c2416u : TIKU_C_TEXT);
+        tiku_text_line_draw(s, L.status, 0, st->notice,
+                            st->notice_err ? TIKU_C_DANGER : TIKU_C_TEXT);
     }
 }
 
@@ -1278,7 +1619,7 @@ static void submit_join(net_prefs_t *st)
     int rc;
 
     if (ssid[0] == '\0') {
-        set_notice(st, "SSID is required.", 1);
+        set_notice(st, "Network name (SSID) is required.", 1);
         sync_text_focus(st, FIELD_SSID);
         return;
     }
@@ -1303,18 +1644,17 @@ static void submit_join(net_prefs_t *st)
     refresh_snapshot(st, 0);
 }
 
-static void submit_vault(net_prefs_t *st)
+static void submit_vault(net_prefs_t *st, int save_op)
 {
     const char *pass = st->fields[FIELD_VAULT].text;
     size_t len = strlen(pass);
-    const char *path = (st->modal == MODAL_VAULT_SAVE)
-                       ? "/sys/net/wifi/vault/save"
-                       : "/sys/net/wifi/vault/unlock";
-    const char *label = (st->modal == MODAL_VAULT_SAVE) ? "Vault save" : "Vault unlock";
+    const char *path = save_op ? "/sys/net/wifi/vault/save"
+                               : "/sys/net/wifi/vault/unlock";
+    const char *label = save_op ? "Vault save" : "Vault unlock";
     int rc;
 
     if (len < 12u || len > 128u) {
-        set_notice(st, "Vault passphrase must be 12 to 128 characters.", 1);
+        set_notice(st, "Passphrase must be 12 to 128 characters.", 1);
         return;
     }
     rc = surface_os_net_write(path, pass, len);
@@ -1325,8 +1665,7 @@ static void submit_vault(net_prefs_t *st)
     } else {
         st->modal = MODAL_NONE;
         sync_text_focus(st, FIELD_NONE);
-        set_notice(st, strcmp(path, "/sys/net/wifi/vault/save") == 0
-                       ? "Profile saved to vault." : "Vault unlocked.", 0);
+        set_notice(st, save_op ? "Profile saved to vault." : "Vault unlocked.", 0);
     }
     refresh_snapshot(st, 0);
 }
@@ -1412,6 +1751,10 @@ static void handle_activation(net_prefs_t *st, int id, int64_t now_us)
         sync_text_focus(st, st->fields[FIELD_SSID].text[0] ? FIELD_PASS : FIELD_SSID);
         return;
     }
+    if (id == CTL_MODAL_SHOW) {
+        st->show_secret = !st->show_secret;
+        return;
+    }
     if (id == CTL_MODAL_CANCEL) {
         wipe_secret_fields(st);
         st->modal = MODAL_NONE;
@@ -1421,6 +1764,17 @@ static void handle_activation(net_prefs_t *st, int id, int64_t now_us)
     }
     if (id == CTL_MODE_STATIC) { st->cfg_mode_dhcp = 0; st->cfg_dirty = 1; return; }
     if (id == CTL_MODE_DHCP)   { st->cfg_mode_dhcp = 1; st->cfg_dirty = 1; return; }
+    if (id == CTL_WIFI_JOIN) {
+        open_join_modal(st);
+        return;
+    }
+    if (id == CTL_WIFI_VAULT) {
+        wipe_secret_fields(st);
+        st->modal = MODAL_VAULT;
+        sync_text_focus(st, FIELD_VAULT);
+        set_notice(st, "", 0);
+        return;
+    }
 
     /* Debounce mutating network requests to absorb double-taps. */
     if (now_us > 0 && st->last_action_us > 0 &&
@@ -1434,41 +1788,57 @@ static void handle_activation(net_prefs_t *st, int id, int64_t now_us)
         if (net_write_and_refresh(st, "/sys/net/active",
                                   on ? "none" : tv->id,
                                   on ? "Disable" : "Enable") == 0) {
-            set_notice(st, on ? "Disabling link..." : "Enabling link...", 0);
+            set_notice(st, on ? "Interface turned off." : "Starting interface...", 0);
         }
     } else if (id == CTL_RETRY && tv != NULL) {
         if (net_write_and_refresh(st, "/sys/net/active", tv->id, "Retry") == 0) {
             set_notice(st, "Retrying activation...", 0);
         }
     } else if (id == CTL_WIFI_SCAN) {
-        if (net_write_and_refresh(st, "/sys/net/wifi/scan", "start", "Scan") == 0) {
+        if (tv != NULL && !is_transport_active(st, tv->id)) {
+            if (net_write_and_refresh(st, "/sys/net/active", tv->id, "Enable") == 0) {
+                st->scan_pending = 1;
+                st->scan_started_us = now_us > 0 ? now_us : monotonic_us();
+                if (is_transport_active(st, tv->id) &&
+                    (strcmp(st->snap.state, "idle") == 0 ||
+                     strcmp(st->snap.state, "ready") == 0)) {
+                    if (net_write_and_refresh(st, "/sys/net/wifi/scan",
+                                              "start", "Scan") == 0) {
+                        st->auto_scan = 0;
+                        set_notice(st, "Scanning for networks...", 0);
+                    } else {
+                        st->scan_pending = 0;
+                    }
+                } else {
+                    st->auto_scan = 1;
+                    set_notice(st, "Turning on Wi-Fi to scan...", 0);
+                }
+            }
+        } else if (net_write_and_refresh(st, "/sys/net/wifi/scan",
+                                         "start", "Scan") == 0) {
             st->scan_pending = 1;
-            set_notice(st, "Scanning for Wi-Fi networks...", 0);
+            st->auto_scan = 0;
+            st->scan_started_us = now_us > 0 ? now_us : monotonic_us();
+            set_notice(st, "Scanning for networks...", 0);
         }
-    } else if (id == CTL_WIFI_JOIN) {
-        open_join_modal(st);
     } else if (id == CTL_WIFI_DISC) {
         if (net_write_and_refresh(st, "/sys/net/wifi/disconnect",
                                   "disconnect", "Disconnect") == 0) {
-            set_notice(st, "Disconnected (radio remains on).", 0);
+            set_notice(st, "Disconnected.", 0);
         }
     } else if (id == CTL_VAULT_SAVE) {
-        wipe_secret_fields(st);
-        st->modal = MODAL_VAULT_SAVE;
-        sync_text_focus(st, FIELD_VAULT);
+        submit_vault(st, 1);
     } else if (id == CTL_VAULT_UNLOCK) {
-        wipe_secret_fields(st);
-        st->modal = MODAL_VAULT_UNLOCK;
-        sync_text_focus(st, FIELD_VAULT);
+        submit_vault(st, 0);
     } else if (id == CTL_WIFI_FORGET) {
         if (net_write_and_refresh(st, "/sys/net/wifi/saved", "forget", "Forget") == 0) {
+            wipe_secret_fields(st);
+            st->modal = MODAL_NONE;
+            sync_text_focus(st, FIELD_NONE);
             set_notice(st, "Saved profile erased.", 0);
         }
     } else if (id == CTL_MODAL_OK) {
         if (st->modal == MODAL_JOIN) submit_join(st);
-        else if (st->modal == MODAL_VAULT_SAVE || st->modal == MODAL_VAULT_UNLOCK) {
-            submit_vault(st);
-        }
     } else if (id == CTL_CFG_APPLY) {
         submit_config_apply(st);
     } else if (id == CTL_DHCP_RENEW) {
@@ -1486,7 +1856,7 @@ static void handle_activation(net_prefs_t *st, int id, int64_t now_us)
     } else if (id == CTL_DNS_SET) {
         const char *v = st->fields[FIELD_DNS_OVR].text;
         if (net_write_and_refresh(st, "/sys/net/dns/override", v, "Set DNS") == 0) {
-            set_notice(st, "DNS server updated.", 0);
+            set_notice(st, "DNS override saved.", 0);
         }
     } else if (id == CTL_DNS_AUTO) {
         if (net_write_and_refresh(st, "/sys/net/dns/override", "auto", "Auto DNS") == 0) {
@@ -1499,7 +1869,7 @@ static void handle_activation(net_prefs_t *st, int id, int64_t now_us)
     } else if (id == CTL_NTP_SET) {
         const char *v = st->fields[FIELD_NTP_SRV].text;
         if (net_write_and_refresh(st, "/sys/net/ntp/server", v, "Set NTP server") == 0) {
-            set_notice(st, "NTP server saved.", 0);
+            set_notice(st, "Time server saved.", 0);
         }
     } else if (id == CTL_NTP_SYNC) {
         if (net_write_and_refresh(st, "/sys/net/ntp/sync", "sync", "Sync Time") == 0) {
@@ -1519,6 +1889,8 @@ static int handle_ap_list(net_prefs_t *st, const tiku_event_t *ev, const net_lay
     if (ev->type == TIKU_EVENT_POINTER_DOWN && ev->button == 1 &&
         rect_has(L->ap_well, ev->x, ev->y)) {
         sync_text_focus(st, FIELD_NONE);
+        st->dialog.focus = CTL_WIFI_LIST;
+        st->dialog.keyboard = 0;
         if (rect_has(L->ap_bar, ev->x, ev->y)) {
             int track = L->ap_bar.h - 2 * NET_BAR_W;
             int at = ev->y - L->ap_bar.y;
@@ -1551,12 +1923,23 @@ static int handle_ap_list(net_prefs_t *st, const tiku_event_t *ev, const net_lay
             if (row >= 0 && row == st->ap_press_row &&
                 (unsigned)row < st->snap.wifi_scan_count) {
                 const surface_net_scan_entry_t *e = &st->snap.wifi_scans[row];
+                const surface_net_transport_view_t *tv = cur_transport(st);
+                int dbl = (st->ap_last_row == row && st->ap_last_tap_us > 0 &&
+                           ev->time_us > st->ap_last_tap_us &&
+                           ev->time_us - st->ap_last_tap_us <= NET_DBLTAP_US);
                 tiku_list_select_only(&st->ap_list, row);
                 st->ap_selected = 1;
                 st->ap_scan_gen = st->snap.wifi_scan_gen;
                 snprintf(st->ap_ssid, sizeof st->ap_ssid, "%s", e->ssid);
                 snprintf(st->ap_auth, sizeof st->ap_auth, "%s", e->auth);
                 snprintf(st->ap_bssid, sizeof st->ap_bssid, "%s", e->bssid);
+                st->ap_last_row = row;
+                st->ap_last_tap_us = ev->time_us;
+                if (dbl && tv != NULL && is_transport_active(st, tv->id)) {
+                    st->ap_last_row = -1;
+                    st->ap_last_tap_us = 0;
+                    open_join_modal(st);
+                }
             }
         }
         st->ap_drag = 0;
@@ -1594,7 +1977,6 @@ static int net_event(void *state, const tiku_event_t *ev)
 
     compute_layout(st, &L);
 
-    /* Focus a text field on pointer press inside its bounds. */
     if (ev->type == TIKU_EVENT_POINTER_DOWN && ev->button == 1) {
         int hit_field = FIELD_NONE;
         const surface_net_transport_view_t *tv = cur_transport(st);
@@ -1619,7 +2001,6 @@ static int net_event(void *state, const tiku_event_t *ev)
         }
     }
 
-    /* Feed keyboard and text input events to the focused text field. */
     if (st->focus_field != FIELD_NONE &&
         (ev->type == TIKU_EVENT_KEY_DOWN || ev->type == TIKU_EVENT_TEXT_INPUT)) {
         int f = st->focus_field;
@@ -1633,10 +2014,19 @@ static int net_event(void *state, const tiku_event_t *ev)
             return 0;
         }
         if (r == TIKU_FIELD_COMMITTED) {
-            if (st->modal != MODAL_NONE) handle_activation(st, CTL_MODAL_OK, ev->time_us);
-            else if (f == FIELD_DNS_OVR) handle_activation(st, CTL_DNS_SET, ev->time_us);
-            else if (f == FIELD_NTP_SRV) handle_activation(st, CTL_NTP_SET, ev->time_us);
-            else if (f >= FIELD_ADDR && f <= FIELD_DNS) handle_activation(st, CTL_CFG_APPLY, ev->time_us);
+            if (st->modal == MODAL_JOIN) {
+                handle_activation(st, CTL_MODAL_OK, ev->time_us);
+            } else if (st->modal == MODAL_VAULT) {
+                int locked = (strcmp(st->snap.vault_state, "locked") == 0);
+                handle_activation(st, locked ? CTL_VAULT_UNLOCK : CTL_VAULT_SAVE,
+                                  ev->time_us);
+            } else if (f == FIELD_DNS_OVR) {
+                handle_activation(st, CTL_DNS_SET, ev->time_us);
+            } else if (f == FIELD_NTP_SRV) {
+                handle_activation(st, CTL_NTP_SET, ev->time_us);
+            } else {
+                handle_activation(st, CTL_CFG_APPLY, ev->time_us);
+            }
             request_redraw(st);
             return 0;
         }
@@ -1669,6 +2059,7 @@ static int net_event(void *state, const tiku_event_t *ev)
 static void net_tick(void *state, int64_t now_us)
 {
     net_prefs_t *st = state;
+    int changed = 0;
 
     if (now_us - st->last_poll_us < NET_POLL_US && now_us >= st->last_poll_us) {
         return;
@@ -1676,7 +2067,33 @@ static void net_tick(void *state, int64_t now_us)
     st->last_poll_us = now_us;
     surface_net_snapshot_t before = st->snap;
     refresh_snapshot(st, 0);
-    if (memcmp(&before, &st->snap, sizeof before) != 0) {
+    if (st->auto_scan) {
+        const surface_net_transport_view_t *tv = cur_transport(st);
+        if (tv != NULL && is_transport_active(st, tv->id) &&
+            (strcmp(st->snap.state, "idle") == 0 ||
+             strcmp(st->snap.state, "ready") == 0)) {
+            st->auto_scan = 0;
+            if (net_write_and_refresh(st, "/sys/net/wifi/scan",
+                                      "start", "Scan") == 0) {
+                st->scan_pending = 1;
+                st->scan_started_us = now_us;
+                set_notice(st, "Scanning for networks...", 0);
+            } else {
+                st->scan_pending = 0;
+            }
+            changed = 1;
+        }
+    }
+    if (st->scan_pending && st->scan_started_us > 0 &&
+        now_us > st->scan_started_us &&
+        now_us - st->scan_started_us >= NET_SCAN_TMO_US) {
+        st->scan_pending = 0;
+        st->auto_scan = 0;
+        st->scan_started_us = 0;
+        set_notice(st, "Scan timed out. Tap Scan to retry.", 1);
+        changed = 1;
+    }
+    if (changed || memcmp(&before, &st->snap, sizeof before) != 0) {
         request_redraw(st);
     }
 }
@@ -1686,10 +2103,12 @@ static int net_start(void **state, const tiku_app_services_t *services)
     net_prefs_t *st = calloc(1u, sizeof *st);
     if (st == NULL) return -1;
 
+    surface_net_icons_init();
     st->services = services;
     st->w = NET_WIN_W;
     st->h = NET_WIN_H;
     st->focus_field = FIELD_NONE;
+    st->ap_last_row = -1;
     tiku_dialog_init(&st->dialog);
     tiku_list_init(&st->ap_list, 1);
     tiku_list_set_row_h(&st->ap_list, NET_ROW_H);

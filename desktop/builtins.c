@@ -446,7 +446,7 @@ const tiku_trk_builtin_t *tiku_trk_builtins(int *count)
 #if SURFACE_NET_PREFS
         {.id = "network-prefs",
          .name = "Network",
-         .icon = "section_radio",
+         .icon = "wifi_connected",
          .category = "settings",
          .descriptor = &surface_network_prefs_app},
         {.id = "data-sources-prefs",
@@ -496,6 +496,9 @@ const tiku_trk_builtin_t *tiku_trk_builtins(int *count)
          .descriptor = &surface_magnify_app},
 #endif
     };
+#if SURFACE_NET_PREFS
+    surface_net_icons_init();
+#endif
     *count = (int)(sizeof list / sizeof list[0]);
     return list;
 }

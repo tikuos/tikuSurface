@@ -593,7 +593,7 @@ bluetooth-settings-test: $(BUILD)/test-bluetooth-settings
 	$(BUILD)/test-bluetooth-settings
 test: bluetooth-settings-test
 
-$(BUILD)/test-network-preferences: tests/test_network_preferences.c desktop/network_preferences.c desktop/network_preferences.h desktop/bridge_os.h \
+$(BUILD)/test-network-preferences: tests/test_network_preferences.c desktop/network_preferences.c desktop/network_preferences.h desktop/wifi_icons.h desktop/bridge_os.h \
         foundation/kits/interface/tiku_text_layout_paint.c foundation/kits/application/tiku_app_cursor.c foundation/kits/support/tiku_msg.c $(LIBS) | $(BUILD)
 	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) $(CFLAGS) -std=gnu11 -Wall -Wextra -Werror \
 	    -fsanitize=address,undefined -fno-omit-frame-pointer \
