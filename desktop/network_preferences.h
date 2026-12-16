@@ -24,6 +24,7 @@
 
 #define SURFACE_NET_TRANSPORTS_MAX 4u
 #define SURFACE_NET_SCAN_MAX       16u
+#define SURFACE_NET_SAVED_MAX      4u
 
 /** Per-transport staged/committed view read from /sys/net/config/<id>. */
 typedef struct {
@@ -84,6 +85,10 @@ typedef struct {
 
     int                          has_vault;
     char                         vault_state[16];
+
+    int                          has_saved_store;
+    unsigned                     wifi_saved_count;
+    char                         wifi_saved_ssids[SURFACE_NET_SAVED_MAX][33];
 
     int                          has_slip;
     int                          slip_active;

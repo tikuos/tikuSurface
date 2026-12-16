@@ -63,6 +63,8 @@ typedef struct {
     uint32_t ntp_last_sync;
     char ntp_last_error[48];
     char cfg_mode[12], cfg_addr[20], cfg_mask[20], cfg_gw[20], cfg_dns[20];
+    int  has_saved_store;
+    char saved_wifi[128];
 } fixture_t;
 
 static fixture_t fx;
@@ -143,6 +145,9 @@ static const char *lookup_file(const char *path, char *tmp, size_t tmp_cap)
         }
         if (fx.has_vault && !strcmp(path, "/sys/net/wifi/vault/state")) {
             return fx.vault_state;
+        }
+        if (fx.has_saved_store && !strcmp(path, "/surface/net/saved_wifi")) {
+            return fx.saved_wifi;
         }
     }
     if (fx.has_slip) {
@@ -648,7 +653,40 @@ int main(void)
     assert(avail == 1 && strcmp(icon, "wifi_connected") == 0 &&
            strstr(tip, "NearAP") != NULL && strstr(tip, "192.168.1.42") != NULL);
 
+    /* 7. Remembered Wi-Fi networks: one-tap connect without password, stage on join, forget. */
+    fx.has_saved_store = 1;
+    snprintf(fx.state, sizeof fx.state, "idle");
+    snprintf(fx.wifi_state, sizeof fx.wifi_state, "idle");
+    fx.wifi_ssid[0] = '\0';
+    snprintf(fx.saved_wifi, sizeof fx.saved_wifi, "NearAP\twpa2\n");
+    surface_net_snapshot_invalidate();
+    assert(surface_net_snapshot_read(&snap) == 0);
+    assert(snap.has_saved_store == 1 && snap.wifi_saved_count == 1u &&
+           strcmp(snap.wifi_saved_ssids[0], "NearAP") == 0);
+    assert(surface_network_prefs_app.start(&st, &svcs) == 0);
+    /* Double-tapping saved "NearAP" connects via /surface/net/connect_saved with no modal! */
+    reset_counts();
+    click(st, 100, 95, 29000000);
+    click(st, 100, 95, 29150000);
+    assert(text_focus_state == 0);
+    assert(log_contains("/surface/net/connect_saved=NearAP"));
+    /* Clicking Forget button (x=110..192, y=369) forgets "NearAP". */
+    reset_counts();
+    click(st, 150, 369, 29500000);
+    assert(log_contains("/surface/net/forget_wifi=NearAP"));
+    /* Double-tapping unsaved row 1 ("FarAP", y=111..143, center y=127) opens Join and stages! */
+    reset_counts();
+    click(st, 100, 127, 29800000);
+    click(st, 100, 127, 29950000);
+    assert(text_focus_state == 1);
+    type_text(st, "rememberme1", 30000000);
+    reset_counts();
+    click(st, 457, 369, 30300000);
+    assert(log_contains("/surface/net/stage_wifi=FarAP\twpa3\trememberme1"));
+    assert(log_contains("/sys/net/wifi/profiles/0/connect=connect"));
+    surface_network_prefs_app.stop(st);
+
     free(surf_px);
-    puts("network_preferences: all 6 fixtures, kernel caps, Wi-Fi icons, one-tap scan, double-tap join, and passive-read checks passed");
+    puts("network_preferences: all 7 fixtures, saved Wi-Fi, kernel caps, Wi-Fi icons, one-tap scan, double-tap join, and passive-read checks passed");
     return 0;
 }

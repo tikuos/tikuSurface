@@ -194,4 +194,7 @@ int surface_stocks_widget_apply_quote(const char *cmd);
 /** @brief Close the Stock Market widget if open. */
 void surface_stocks_widget_close(void);
 
+/** @brief Refresh time-bearing desktop widgets after a timezone change. */
+void surface_widgets_on_timezone_changed(void);
+
 #endif /* SURFACE_WIDGETS_H_ */

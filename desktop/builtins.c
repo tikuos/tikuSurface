@@ -14,12 +14,14 @@
 #include "magnify.h"
 #endif
 #include "notes.h"
+#include "datetime_preferences.h"
 #if SURFACE_NET_PREFS
 #include "data_sources_preferences.h"
 #include "network_preferences.h"
 #endif
 #include "recorder.h"
 #include "orbit.h"
+#include "timezone.h"
 #include "widgets.h"
 #include "widgets_more.h"
 #include "task_manager.h"
@@ -177,6 +179,9 @@ void surface_builtins_tray_sync(const tiku_trk_builtin_shell_snapshot_t *shell)
                             net_tip, sizeof net_tip);
     sync_tray_utility("network-prefs", net_icon, net_tip, net_avail);
 #endif
+    if (surface_tz_sync_desktop()) {
+        surface_widgets_on_timezone_changed();
+    }
     (void)tiku_trk_builtin_shell_trayicon_set("recorder", "sound_recorder",
                                               "", "Sound Recorder");
     (void)tiku_trk_builtin_shell_trayicon_set("terminal", "terminal",
@@ -299,6 +304,10 @@ int tiku_trk_builtin_tray_hit(const char *id)
     if (strcmp(id, "notes") == 0) {
         return tiku_trk_builtin_shell_embed_raise(surface_notes_app.id) ||
                tiku_trk_builtin_shell_launch("notes");
+    }
+    if (strcmp(id, "datetime-prefs") == 0) {
+        return tiku_trk_builtin_shell_embed_raise(surface_datetime_prefs_app.id) ||
+               tiku_trk_builtin_shell_launch("datetime-prefs");
     }
 #if SURFACE_NET_PREFS
     if (strcmp(id, "network-prefs") == 0) {
@@ -455,6 +464,11 @@ const tiku_trk_builtin_t *tiku_trk_builtins(int *count)
          .category = "settings",
          .descriptor = &surface_data_sources_prefs_app},
 #endif
+        {.id = "datetime-prefs",
+         .name = "Date & Time",
+         .icon = "app_clock",
+         .category = "settings",
+         .descriptor = &surface_datetime_prefs_app},
         {.id = "mouse-prefs", .name = "Mouse", .icon = "folder_prefs",
          .category = "settings", .open = surface_mouse_preferences_open},
 #if SURFACE_TOUCH_MODE

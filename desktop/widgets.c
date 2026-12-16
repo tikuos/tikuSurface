@@ -4,6 +4,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "widgets.h"
+#if SURFACE_NET_PREFS
+#include "data_sources.h"
+#endif
 #include "tiku_font.h"
 #include "tiku_gfx.h"
 #include "tiku_image.h"
@@ -2110,14 +2113,49 @@ static void weather_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
 
     /* City name, updated badge, Hourly toggle pill, and unit pill. */
     tiku_rect_t saved = s->clip;
+    int cw = tiku_text_width(bold, weather_city);
+    int upd_x = hero.x + 16 + cw;
+    int upd_avail = hourly_pill.x - upd_x - 6;
+    char upd_badge[32];
+    uint32_t w_epoch = 0u;
+#if SURFACE_NET_PREFS
+    {
+        surface_sync_feed_status_t fst;
+        surface_sync_get_feed_status(SURFACE_SYNC_FEED_WEATHER, &fst);
+        if (fst.last_success_epoch != 0u) w_epoch = fst.last_success_epoch;
+    }
+#endif
+    if (w_epoch != 0u) {
+        time_t t = (time_t)w_epoch;
+        struct tm tmv;
+        char hm[8];
+        (void)localtime_r(&t, &tmv);
+        snprintf(hm, sizeof hm, "%02d:%02d", tmv.tm_hour, tmv.tm_min);
+        snprintf(upd_badge, sizeof upd_badge, "Updated %s", hm);
+        if (tiku_text_width(sf, upd_badge) > upd_avail) {
+            snprintf(upd_badge, sizeof upd_badge, "Upd %s", hm);
+        }
+        if (tiku_text_width(sf, upd_badge) > upd_avail) {
+            snprintf(upd_badge, sizeof upd_badge, "%s", hm);
+        }
+    } else if (strlen(weather_updated) == 5u && weather_updated[2] == ':') {
+        snprintf(upd_badge, sizeof upd_badge, "Updated %s", weather_updated);
+        if (tiku_text_width(sf, upd_badge) > upd_avail) {
+            snprintf(upd_badge, sizeof upd_badge, "Upd %s", weather_updated);
+        }
+        if (tiku_text_width(sf, upd_badge) > upd_avail) {
+            snprintf(upd_badge, sizeof upd_badge, "%s", weather_updated);
+        }
+    } else {
+        snprintf(upd_badge, sizeof upd_badge, "%s", weather_updated);
+    }
     tiku_clip_set(s, clip_intersect(saved,
         (tiku_rect_t){ hero.x + 8, banner.y,
                        hourly_pill.x - hero.x - 12, banner.h }));
     tiku_text(s, bold, hero.x + 10, banner.y + 6 + bold->ascent,
               weather_city, TIKU_C_TEXT);
-    int cw = tiku_text_width(bold, weather_city);
-    tiku_text(s, sf, hero.x + 16 + cw, banner.y + 8 + sf->ascent,
-              weather_updated, quiet);
+    tiku_text(s, sf, upd_x, banner.y + 8 + sf->ascent,
+              upd_badge, quiet);
     tiku_clip_set(s, saved);
     paint_pill(s, hourly_pill, "Hourly", weather_hourly_open, accent);
     paint_pill(s, unit_pill, weather_fahrenheit ? "\xC2\xB0" "F" : "\xC2\xB0" "C",
@@ -2921,18 +2959,45 @@ static void stocks_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
     stocks_ensure_loaded();
     tiku_ui_panel(s, r);
 
-    /* Top header banner with Markets title, status badge, and toggle pills. */
+    /* Top header banner with Markets title, updated timestamp, and toggle pills. */
     tiku_fill_round(s, banner, 5, TIKU_CORNER_ALL, banner_bg);
     tiku_frame_round(s, banner, 5, TIKU_CORNER_ALL, border);
     tiku_rect_t saved = s->clip;
+    int tw = tiku_text_width(bold, stocks_title);
+    int st_x = banner.x + 16 + tw;
+    int st_avail = more_pill.x - st_x - 6;
+    char st_badge[32];
+    uint32_t s_epoch = 0u;
+#if SURFACE_NET_PREFS
+    {
+        surface_sync_feed_status_t fst;
+        surface_sync_get_feed_status(SURFACE_SYNC_FEED_STOCKS, &fst);
+        if (fst.last_success_epoch != 0u) s_epoch = fst.last_success_epoch;
+    }
+#endif
+    if (s_epoch != 0u) {
+        time_t t = (time_t)s_epoch;
+        struct tm tmv;
+        char hm[8];
+        (void)localtime_r(&t, &tmv);
+        snprintf(hm, sizeof hm, "%02d:%02d", tmv.tm_hour, tmv.tm_min);
+        snprintf(st_badge, sizeof st_badge, "Updated %s", hm);
+        if (tiku_text_width(sf, st_badge) > st_avail) {
+            snprintf(st_badge, sizeof st_badge, "Upd %s", hm);
+        }
+        if (tiku_text_width(sf, st_badge) > st_avail) {
+            snprintf(st_badge, sizeof st_badge, "%s", hm);
+        }
+    } else {
+        snprintf(st_badge, sizeof st_badge, "%s", stocks_status_text);
+    }
     tiku_clip_set(s, clip_intersect(saved,
         (tiku_rect_t){ banner.x + 8, banner.y,
                        more_pill.x - banner.x - 12, banner.h }));
     tiku_text(s, bold, banner.x + 10, banner.y + 6 + bold->ascent,
               stocks_title, TIKU_C_TEXT);
-    int tw = tiku_text_width(bold, stocks_title);
-    tiku_text(s, sf, banner.x + 16 + tw, banner.y + 8 + sf->ascent,
-              stocks_status_text, quiet);
+    tiku_text(s, sf, st_x, banner.y + 8 + sf->ascent,
+              st_badge, quiet);
     tiku_clip_set(s, saved);
     paint_pill(s, more_pill, "More", stocks_expanded, accent);
     paint_pill(s, mode_pill, stocks_show_points ? "Pts" : "%", 1, accent);
@@ -3259,4 +3324,19 @@ void surface_stocks_widget_close(void)
         tiku_workspace_close(widget_ws, stocks_win);
         if (stocks_dirty) *stocks_dirty = 1;
     }
+}
+
+void surface_widgets_on_timezone_changed(void)
+{
+    if (clock_win && clock_win->open) {
+        tiku_trk_builtin_damage(clock_win, tiku_window_content(clock_win));
+        if (clock_dirty) *clock_dirty = 1;
+    }
+    if (cal_win && cal_win->open) {
+        (void)cal_sync_today(1);
+        tiku_trk_builtin_damage(cal_win, tiku_window_content(cal_win));
+        if (cal_dirty) *cal_dirty = 1;
+    }
+    weather_redraw();
+    stocks_redraw();
 }

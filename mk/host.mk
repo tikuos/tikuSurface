@@ -613,6 +613,31 @@ data-sources-test: $(BUILD)/test-data-sources
 	$(BUILD)/test-data-sources
 test: data-sources-test
 
+WIFI_CRYPTO_SRCS := $(addprefix $(TIKUOS_ROOT)/tikukits/crypto/, \
+    aes128/tiku_kits_crypto_aes128.c gcm/tiku_kits_crypto_gcm.c \
+    hmac/tiku_kits_crypto_hmac.c sha256/tiku_kits_crypto_sha256.c)
+$(BUILD)/test-timezone-wifi-store: tests/test_timezone_wifi_store.c desktop/timezone.c desktop/timezone.h \
+        platform/tikuos/wifi_store.c platform/tikuos/wifi_store.h $(WIFI_CRYPTO_SRCS) | $(BUILD)
+	$(CC) -std=gnu11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
+	    -DTIKU_KIT_CRYPTO_ENABLE=1 -I$(TIKUOS_ROOT) -Idesktop -Iplatform/tikuos $(filter %.c,$^) -o $@
+.PHONY: timezone-wifi-store-test
+timezone-wifi-store-test: $(BUILD)/test-timezone-wifi-store
+	$(BUILD)/test-timezone-wifi-store
+test: timezone-wifi-store-test
+
+$(BUILD)/test-datetime-preferences: tests/test_datetime_preferences.c desktop/datetime_preferences.c \
+        desktop/datetime_preferences.h desktop/timezone.c desktop/timezone.h desktop/world_map_data.h \
+        desktop/bridge_os.h desktop/widgets.h foundation/kits/interface/tiku_text_layout_paint.c $(LIBS) | $(BUILD)
+	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) $(CFLAGS) -std=gnu11 -Wall -Wextra -Werror \
+	    -fsanitize=address,undefined -fno-omit-frame-pointer \
+	    -Itests/posix_host -Idesktop -Ifoundation/kits/application -Ifoundation/packages/shell/system/desktop \
+	    $(addprefix -Ifoundation/kits/,interface support translation storage) -ffunction-sections -fdata-sections \
+	    $(filter %.c,$^) $(SDK_LIBRARIES) -Wl,--gc-sections -lm -o $@
+.PHONY: datetime-preferences-test
+datetime-preferences-test: $(BUILD)/test-datetime-preferences
+	$(BUILD)/test-datetime-preferences
+test: datetime-preferences-test
+
 $(BUILD)/test-task-manager-packages: private TASK_MANAGER_CFLAGS := -DSURFACE_APP_PROCESSES=1
 $(BUILD)/test-task-manager $(BUILD)/test-task-manager-packages: tests/test_task_manager.c desktop/task_manager.c desktop/task_manager.h desktop/task_snapshot.h $(LIBS) | $(BUILD)
 	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) $(CFLAGS) $(TASK_MANAGER_CFLAGS) -std=gnu11 -Wall -Wextra -Werror \

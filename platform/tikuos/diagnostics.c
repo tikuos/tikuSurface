@@ -7,13 +7,19 @@
 #include "runtime.h"
 #if SURFACE_NATIVE_DESKTOP
 #include "../../desktop/local_programs.h"
+#include "../../desktop/timezone.h"
 #include "../../desktop/ui_vfs.h"
 #if SURFACE_NET_PREFS
 #include "../../desktop/data_sources.h"
+#include "wifi_store.h"
+#include <interfaces/wireless/tiku_wireless.h>
+#include <kernel/cpu/tiku_common.h>
 #include <kernel/timers/tiku_clock.h>
 #include <kernel/cpu/tiku_rtc.h>
 #include <kernel/fs/tiku_tfs.h>
 #include <kernel/vfs/tree/tiku_vfs_tree_data.h>
+#include <services/net/tiku_net_mgr.h>
+#include TIKU_VFS_TRNG_HEADER
 #if TIKU_MCP_ENABLE
 #include <services/tinymcp/tiku_mcp.h>
 #endif
@@ -318,6 +324,72 @@ static int ui_write(int (*fn)(const char *, size_t), const char *buf, size_t len
     return map_ui_rc(fn(buf, len));
 }
 
+static uint8_t tz_vfs_ready;
+
+#if SURFACE_NET_PREFS
+static int tz_persist_save_cb(const char *id, size_t len)
+{
+    tiku_tfs_t *fs = tiku_vfs_tree_data_store();
+    return (fs != NULL &&
+            tiku_tfs_write(fs, "tikusurface-tz-v1", id, len) == TFS_OK) ? 0 : -1;
+}
+
+static int tz_persist_load_cb(char *out, size_t cap)
+{
+    tiku_tfs_t *fs = tiku_vfs_tree_data_store();
+    size_t got = 0u;
+    if (fs == NULL || cap < 2u ||
+        tiku_tfs_read(fs, "tikusurface-tz-v1", out, cap - 1u, &got) != TFS_OK) {
+        return -1;
+    }
+    out[got] = '\0';
+    return 0;
+}
+#endif
+
+static void tz_vfs_notify_cb(void)
+{
+    const tiku_vfs_node_t *n = tiku_vfs_resolve("/surface/settings/timezone");
+    if (n != NULL) tiku_vfs_notify(n);
+}
+
+void surface_tz_vfs_ensure_init(void)
+{
+    if (tz_vfs_ready && surface_tz_is_inited()) return;
+    static const surface_tz_hooks_t hooks = {
+#if SURFACE_NET_PREFS
+        .persist_save = tz_persist_save_cb,
+        .persist_load = tz_persist_load_cb,
+#endif
+        .notify_vfs   = tz_vfs_notify_cb
+    };
+    surface_tz_init(&hooks);
+    tz_vfs_ready = 1u;
+}
+
+static int tz_vfs_read(char *buf, size_t cap)
+{
+    if (!surface_os_in_owner()) return TIKU_VFS_EACCES;
+    surface_tz_vfs_ensure_init();
+    return snprintf(buf, cap, "%s\n", surface_tz_current()->id);
+}
+
+static int tz_vfs_write(const char *buf, size_t len)
+{
+    char tmp[48];
+    if (!surface_os_in_owner()) return TIKU_VFS_EACCES;
+    surface_tz_vfs_ensure_init();
+    if (buf == NULL || len == 0u || len >= sizeof tmp) return TIKU_VFS_EINVAL;
+    memcpy(tmp, buf, len);
+    tmp[len] = '\0';
+    return surface_tz_set(tmp) == 0 ? TIKU_VFS_OK : TIKU_VFS_EINVAL;
+}
+
+static const tiku_vfs_node_t settings_children[] = {
+    {.name = "timezone", .type = TIKU_VFS_FILE, .read = tz_vfs_read,
+     .write = tz_vfs_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS}
+};
+
 #if SURFACE_NET_PREFS
 static uint8_t sync_ready;
 static uint8_t sync_prod_override; /* 0 = auto, else surface_sync_source_t */
@@ -431,8 +503,174 @@ static void sync_ensure_init(void)
     sync_ready = 1u;
 }
 
+static uint8_t wifi_store_ready;
+
+static int wifi_store_save_cb(const uint8_t *buf, size_t len)
+{
+    tiku_tfs_t *fs = tiku_vfs_tree_data_store();
+    return (fs != NULL &&
+            tiku_tfs_write(fs, "tikusurface-wifi-v1", buf, len) == TFS_OK) ? 0 : -1;
+}
+
+static int wifi_store_load_cb(uint8_t *buf, size_t cap, size_t *out_len)
+{
+    tiku_tfs_t *fs = tiku_vfs_tree_data_store();
+    size_t got = 0u;
+    if (fs == NULL ||
+        tiku_tfs_read(fs, "tikusurface-wifi-v1", buf, cap, &got) != TFS_OK) {
+        return -1;
+    }
+    if (out_len != NULL) *out_len = got;
+    return 0;
+}
+
+static int wifi_store_dev_id_cb(uint8_t *out, size_t len)
+{
+    static const char tag[] = "TSW1-P4X";
+    uint8_t uid[8];
+    uint8_t n;
+
+    memset(out, 0, len);
+    memset(uid, 0, sizeof uid);
+    n = tiku_common_unique_id(uid, (uint8_t)sizeof uid);
+    if (n > len) n = (uint8_t)len;
+    memcpy(out, uid, n);
+    if (len > n) {
+        size_t rem = len - n;
+        size_t tlen = sizeof tag - 1u;
+        if (rem > tlen) rem = tlen;
+        memcpy(out + n, tag, rem);
+    }
+    return 0;
+}
+
+static int wifi_store_rand_cb(uint8_t *out, size_t len)
+{
+    if (tiku_trng_arch_read_bytes(out, len) == TIKU_TRNG_OK) return 0;
+    uint32_t t = (uint32_t)tiku_clock_time();
+    for (size_t i = 0u; i < len; i++) {
+        out[i] = (uint8_t)((t >> ((i & 3u) * 8u)) ^ (i * 0x5du));
+    }
+    return 0;
+}
+
+static void wifi_store_ensure_init(void)
+{
+    if (wifi_store_ready) return;
+    static const surface_wifi_store_hooks_t hooks = {
+        .persist_save = wifi_store_save_cb,
+        .persist_load = wifi_store_load_cb,
+        .device_id    = wifi_store_dev_id_cb,
+        .random_bytes = wifi_store_rand_cb
+    };
+    surface_wifi_store_init(&hooks);
+    wifi_store_ready = 1u;
+}
+
+static uint8_t wifi_store_auth_to_drv(uint8_t auth)
+{
+    if (auth == SURFACE_WIFI_AUTH_OPEN) return TIKU_WIRELESS_AUTH_OPEN;
+    if (auth == SURFACE_WIFI_AUTH_WPA3) return TIKU_WIRELESS_AUTH_WPA3_SAE;
+    return TIKU_WIRELESS_AUTH_WPA2_PSK;
+}
+
+static int net_saved_wifi_read(char *buf, size_t cap)
+{
+    if (!surface_os_in_owner()) return TIKU_VFS_EACCES;
+    wifi_store_ensure_init();
+    return surface_wifi_store_list(buf, cap);
+}
+
+static int net_stage_wifi_write(const char *buf, size_t len)
+{
+    char tmp[128];
+    char *t1, *t2;
+    uint8_t auth = SURFACE_WIFI_AUTH_WPA2;
+    int rc;
+
+    if (!surface_os_in_owner()) return TIKU_VFS_EACCES;
+    wifi_store_ensure_init();
+    if (buf == NULL || len == 0u || len >= sizeof tmp) return TIKU_VFS_EINVAL;
+    memcpy(tmp, buf, len);
+    tmp[len] = '\0';
+    while (len > 0u && (tmp[len - 1u] == '\n' || tmp[len - 1u] == '\r')) {
+        tmp[--len] = '\0';
+    }
+    if (len == 0u || strcmp(tmp, "clear") == 0) {
+        surface_wifi_store_clear_staged();
+        return TIKU_VFS_OK;
+    }
+    t1 = strchr(tmp, '\t');
+    t2 = t1 ? strchr(t1 + 1, '\t') : NULL;
+    if (t1 == NULL || t2 == NULL) {
+        surface_wifi_store_wipe(tmp, sizeof tmp);
+        return TIKU_VFS_EINVAL;
+    }
+    *t1 = '\0';
+    *t2 = '\0';
+    rc = (surface_wifi_auth_parse(t1 + 1, &auth) == 0 &&
+          surface_wifi_store_stage(tmp, auth, t2 + 1) == 0)
+             ? TIKU_VFS_OK : TIKU_VFS_EINVAL;
+    surface_wifi_store_wipe(tmp, sizeof tmp);
+    return rc;
+}
+
+static int net_forget_wifi_write(const char *buf, size_t len)
+{
+    char ssid[SURFACE_WIFI_SSID_MAX + 1u];
+
+    if (!surface_os_in_owner()) return TIKU_VFS_EACCES;
+    wifi_store_ensure_init();
+    if (buf == NULL || len == 0u) return TIKU_VFS_EINVAL;
+    while (len > 0u && (buf[len - 1u] == '\n' || buf[len - 1u] == '\r')) len--;
+    if (len == 0u || len >= sizeof ssid) return TIKU_VFS_EINVAL;
+    memcpy(ssid, buf, len);
+    ssid[len] = '\0';
+    return surface_wifi_store_forget(ssid) == 0 ? TIKU_VFS_OK : TIKU_VFS_EIO;
+}
+
+static int net_connect_saved_write(const char *buf, size_t len)
+{
+    char ssid[SURFACE_WIFI_SSID_MAX + 1u];
+    surface_wifi_profile_t prof;
+    int rc;
+
+    if (!surface_os_in_owner()) return TIKU_VFS_EACCES;
+    wifi_store_ensure_init();
+    if (buf == NULL || len == 0u) return TIKU_VFS_EINVAL;
+    while (len > 0u && (buf[len - 1u] == '\n' || buf[len - 1u] == '\r')) len--;
+    if (len == 0u || len >= sizeof ssid) return TIKU_VFS_EINVAL;
+    memcpy(ssid, buf, len);
+    ssid[len] = '\0';
+    if (surface_wifi_store_lookup(ssid, &prof) != 0) {
+        return TIKU_VFS_ENOENT;
+    }
+    /* Promote to MRU once connected; wipe stack copy immediately after connect. */
+    (void)surface_wifi_store_stage(prof.ssid, prof.auth, prof.psk);
+    rc = tiku_net_mgr_wifi_connect(prof.ssid, prof.psk,
+                                   wifi_store_auth_to_drv(prof.auth));
+    surface_wifi_store_wipe(&prof, sizeof prof);
+    if (rc != TIKU_VFS_OK) {
+        surface_wifi_store_clear_staged();
+    }
+    return rc;
+}
+
+static const tiku_vfs_node_t surface_net_children[] = {
+    {.name = "saved_wifi", .type = TIKU_VFS_FILE, .read = net_saved_wifi_read,
+     .desc = &desc_str},
+    {.name = "stage_wifi", .type = TIKU_VFS_FILE, .write = net_stage_wifi_write,
+     .desc = &desc_str, .req_cap = (tiku_vfs_cap_t)(TIKU_VFS_CAP_NET | TIKU_VFS_CAP_FS)},
+    {.name = "forget_wifi", .type = TIKU_VFS_FILE, .write = net_forget_wifi_write,
+     .desc = &desc_str, .req_cap = (tiku_vfs_cap_t)(TIKU_VFS_CAP_NET | TIKU_VFS_CAP_FS)},
+    {.name = "connect_saved", .type = TIKU_VFS_FILE, .write = net_connect_saved_write,
+     .desc = &desc_str, .req_cap = (tiku_vfs_cap_t)(TIKU_VFS_CAP_NET | TIKU_VFS_CAP_FS)}
+};
+
 void surface_sync_vfs_ensure_init(void)
 {
+    surface_tz_vfs_ensure_init();
+    wifi_store_ensure_init();
     sync_ensure_init();
 }
 
@@ -1346,6 +1584,9 @@ static const tiku_vfs_node_t children[] = {
     {.name = "prefs", .type = TIKU_VFS_DIR,
      .children = prefs_children,
      .child_count = sizeof prefs_children / sizeof prefs_children[0]},
+    {.name = "settings", .type = TIKU_VFS_DIR,
+     .children = settings_children,
+     .child_count = sizeof settings_children / sizeof settings_children[0]},
     {.name = "windows", .type = TIKU_VFS_DIR,
      .children = windows_children,
      .child_count = sizeof windows_children / sizeof windows_children[0],
@@ -1354,6 +1595,9 @@ static const tiku_vfs_node_t children[] = {
      .children = widgets_children,
      .child_count = sizeof widgets_children / sizeof widgets_children[0]},
 #if SURFACE_NET_PREFS
+    {.name = "net", .type = TIKU_VFS_DIR,
+     .children = surface_net_children,
+     .child_count = sizeof surface_net_children / sizeof surface_net_children[0]},
     {.name = "sync", .type = TIKU_VFS_DIR,
      .children = sync_children,
      .child_count = sizeof sync_children / sizeof sync_children[0]},

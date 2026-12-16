@@ -33,6 +33,8 @@ def main():
     .text : ALIGN(32)''')
     text = replace_once(text, '    .bss (NOLOAD) : ALIGN(32)', '''    .surface_zero (NOLOAD) : ALIGN(64)
     {
+        *data_sources.o(.bss* COMMON)
+        *timezone.o(.bss* COMMON)
         __surface_psram_bss_start = .;
         *libsurface_desktop.a:*(.bss* COMMON)
         . = ALIGN(64);

@@ -20,8 +20,11 @@
 
 #include "data_sources.h"
 #include "sync_roots.h"
+#include "timezone.h"
+#include "wifi_store.h"
 #include <tiku.h>
 #include <hal/tiku_cpu.h>
+#include <interfaces/wireless/tiku_wireless.h>
 #include <kernel/cpu/tiku_rtc.h>
 #include <kernel/process/tiku_process.h>
 #include <kernel/threads/tiku_thread.h>
@@ -106,6 +109,8 @@ static uint32_t    sync_ready_link_gen;
 static uint32_t    sync_ntp_attempted_gen;
 static uint32_t    sync_ntp_synced_gen;
 static uint8_t     sync_ntp_in_flight;
+static uint8_t     wifi_auto_state; /* 0=pending, 1=activating, 2=done */
+static uint32_t    wifi_auto_deadline_s;
 
 /* CPU0 network state machine */
 static sync_net_state_t          net_state = NET_IDLE;
@@ -601,6 +606,12 @@ static int start_next_stock_job(char *err_out, size_t err_cap)
 static void finish_stocks_batch(uint32_t current_link_gen, const char *err_msg)
 {
     if (sync_stock_ok > 0u) {
+        char hm[8];
+        surface_tz_format_hm(tiku_rtc_get_seconds(), hm, sizeof hm);
+        if (hm[0] != '\0') {
+            snprintf(sync_stocks_snap.status, sizeof sync_stocks_snap.status,
+                     "Updated %s", hm);
+        }
         sync_stocks_snap.valid = 1u;
         (void)surface_sync_commit_stocks(&sync_stocks_snap,
                                          sync_ticket.req_id,
@@ -726,6 +737,70 @@ static void pump_tcp_periodic(tiku_clock_time_t now)
     }
 }
 
+static uint8_t wifi_auth_to_drv(uint8_t auth)
+{
+    if (auth == SURFACE_WIFI_AUTH_OPEN) return TIKU_WIRELESS_AUTH_OPEN;
+    if (auth == SURFACE_WIFI_AUTH_WPA3) return TIKU_WIRELESS_AUTH_WPA3_SAE;
+    return TIKU_WIRELESS_AUTH_WPA2_PSK;
+}
+
+static void step_wifi_autoconnect(const tiku_net_snapshot_t *ns, uint32_t now_s)
+{
+    surface_wifi_profile_t prof;
+
+    if (ns->state == TIKU_NET_STATE_FAILED) {
+        surface_wifi_store_clear_staged();
+    } else if (ns->state == TIKU_NET_STATE_READY &&
+               surface_wifi_store_has_staged()) {
+        tiku_wireless_status_t ws;
+        if (tiku_wireless_status(&ws) == 0 && ws.joined_ssid_len > 0u) {
+            char joined[SURFACE_WIFI_SSID_MAX + 1u];
+            size_t n = ws.joined_ssid_len;
+            if (n > SURFACE_WIFI_SSID_MAX) n = SURFACE_WIFI_SSID_MAX;
+            memcpy(joined, ws.joined_ssid, n);
+            joined[n] = '\0';
+            (void)surface_wifi_store_commit_staged(joined);
+        }
+    }
+
+    if (wifi_auto_state >= 2u || now_s < 1u) return;
+
+    if (wifi_auto_state == 0u) {
+        if (surface_wifi_store_first_auto(&prof) != 0) {
+            wifi_auto_state = 2u;
+            return;
+        }
+        if (ns->state == TIKU_NET_STATE_OFFLINE) {
+            (void)tiku_net_mgr_activate("wifi");
+            wifi_auto_state = 1u;
+            wifi_auto_deadline_s = now_s + 15u;
+        } else if (ns->state == TIKU_NET_STATE_IDLE) {
+            (void)tiku_net_mgr_wifi_connect(prof.ssid, prof.psk,
+                                            wifi_auth_to_drv(prof.auth));
+            wifi_auto_state = 2u;
+        } else {
+            wifi_auto_state = 2u;
+        }
+        surface_wifi_store_wipe(&prof, sizeof prof);
+        return;
+    }
+
+    /* wifi_auto_state == 1u: waiting for Wi-Fi activation to reach IDLE. */
+    if (ns->state == TIKU_NET_STATE_IDLE) {
+        if (surface_wifi_store_first_auto(&prof) == 0) {
+            (void)tiku_net_mgr_wifi_connect(prof.ssid, prof.psk,
+                                            wifi_auth_to_drv(prof.auth));
+            surface_wifi_store_wipe(&prof, sizeof prof);
+        }
+        wifi_auto_state = 2u;
+    } else if (ns->state == TIKU_NET_STATE_JOINING ||
+               ns->state == TIKU_NET_STATE_READY ||
+               ns->state == TIKU_NET_STATE_FAILED ||
+               now_s >= wifi_auto_deadline_s) {
+        wifi_auto_state = 2u;
+    }
+}
+
 static void sync_step_once(void)
 {
     tiku_net_snapshot_t ns;
@@ -757,6 +832,7 @@ static void sync_step_once(void)
     }
 
     tiku_net_mgr_snapshot(&ns);
+    step_wifi_autoconnect(&ns, now_s);
     if (ns.state != TIKU_NET_STATE_READY || ns.link_gen == 0u) {
         abort_active("network offline");
         sync_ready_link_gen = 0u;

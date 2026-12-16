@@ -31,6 +31,7 @@
 #include "hid_keyboard.h"
 #endif
 #include "mouse.h"
+#include "timezone.h"
 #include "tiku_event.h"
 #include "tiku_trk_deskbar.h"
 #include <pthread.h>
@@ -1439,6 +1440,7 @@ static void desktop_thread(void *arg)
 
     (void)arg;
     surface_mouse_load();
+    (void)surface_tz_sync_desktop();
     surface_desktop_selftest();
     surface_board_selftest();
     code = surface_desktop_main(1, argv);

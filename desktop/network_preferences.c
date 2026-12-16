@@ -347,6 +347,28 @@ static int snapshot_read_once(surface_net_snapshot_t *out)
                          sizeof out->vault_state) >= 0) {
             out->has_vault = 1;
         }
+        if (vfs_read_str("/surface/net/saved_wifi", buf, sizeof buf) >= 0) {
+            const char *p = buf;
+            out->has_saved_store = 1;
+            while (*p != '\0' && out->wifi_saved_count < SURFACE_NET_SAVED_MAX) {
+                char row[48];
+                size_t n = 0u;
+                char *tab;
+                while (*p == '\n' || *p == '\r') p++;
+                while (*p != '\0' && *p != '\n' && *p != '\r') {
+                    if (n + 1u < sizeof row) row[n++] = *p;
+                    p++;
+                }
+                row[n] = '\0';
+                tab = strchr(row, '\t');
+                if (tab != NULL) *tab = '\0';
+                if (row[0] != '\0') {
+                    snprintf(out->wifi_saved_ssids[out->wifi_saved_count++],
+                             sizeof out->wifi_saved_ssids[0], "%.*s",
+                             (int)(sizeof out->wifi_saved_ssids[0] - 1u), row);
+                }
+            }
+        }
     }
 
     if (vfs_read_u32("/sys/net/slip/active", &v) == 0) {
@@ -528,11 +550,13 @@ enum {
     CTL_WIFI_JOIN,
     CTL_WIFI_DISC,
     CTL_WIFI_VAULT,
+    CTL_WIFI_FORGET_SAVED,
     /* Modal controls */
     CTL_AUTH_OPEN,
     CTL_AUTH_WPA2,
     CTL_AUTH_WPA3,
     CTL_MODAL_SHOW,
+    CTL_MODAL_REMEMBER,
     CTL_VAULT_SAVE,
     CTL_VAULT_UNLOCK,
     CTL_WIFI_FORGET,
@@ -562,6 +586,7 @@ typedef struct {
     int                        tab;
     int                        modal;
     int                        join_auth; /* 0=wpa2, 1=wpa3, 2=open */
+    int                        join_remember;
     int                        cfg_mode_dhcp;
     int                        cfg_dirty;
     char                       cfg_loaded_id[16];
@@ -610,11 +635,11 @@ typedef struct {
     tiku_rect_t status;
     /* Wi-Fi sub-rects */
     tiku_rect_t ap_well, ap_rows, ap_bar;
-    tiku_rect_t wifi_join, wifi_disc, wifi_vault;
+    tiku_rect_t wifi_join, wifi_disc, wifi_vault, wifi_forget_saved;
     /* Modal sub-rects */
     tiku_rect_t field_rect[FIELD_COUNT];
     tiku_rect_t auth_open, auth_wpa2, auth_wpa3;
-    tiku_rect_t modal_show;
+    tiku_rect_t modal_show, modal_remember;
     tiku_rect_t vault_save, vault_unlock, wifi_forget;
     tiku_rect_t modal_ok, modal_cancel;
     /* IPv4 & DNS sub-rects */
@@ -654,6 +679,24 @@ static int is_transitioning(const surface_net_snapshot_t *s)
 static int is_transport_active(const net_prefs_t *st, const char *id)
 {
     return id != NULL && id[0] != '\0' && strcmp(st->snap.active, id) == 0;
+}
+
+static int is_saved_ssid(const net_prefs_t *st, const char *ssid)
+{
+    if (ssid == NULL || ssid[0] == '\0') return 0;
+    for (unsigned i = 0u; i < st->snap.wifi_saved_count; i++) {
+        if (strcmp(st->snap.wifi_saved_ssids[i], ssid) == 0) return 1;
+    }
+    return 0;
+}
+
+static const char *forget_target_ssid(const net_prefs_t *st)
+{
+    if (st->ap_selected && is_saved_ssid(st, st->ap_ssid)) return st->ap_ssid;
+    if (st->snap.wifi_ssid[0] != '\0' && is_saved_ssid(st, st->snap.wifi_ssid)) {
+        return st->snap.wifi_ssid;
+    }
+    return NULL;
 }
 
 static void wipe_secret_fields(net_prefs_t *st)
@@ -1016,6 +1059,15 @@ static void compute_layout(net_prefs_t *st, net_layout_t *L)
             L->modal_show = (tiku_rect_t){ gx + 82, gy + 108, 156, 22 };
             tiku_dialog_add(&st->dialog, CTL_MODAL_SHOW, L->modal_show,
                             TIKU_DIALOG_TOGGLE, 1);
+            if (st->snap.has_saved_store) {
+                L->modal_remember = (tiku_rect_t){ gx + 244, gy + 108, 168, 22 };
+                tiku_dialog_add(&st->dialog, CTL_MODAL_REMEMBER, L->modal_remember,
+                                TIKU_DIALOG_TOGGLE, 1);
+            }
+        } else if (st->snap.has_saved_store) {
+            L->modal_remember = (tiku_rect_t){ gx + 82, gy + 108, 168, 22 };
+            tiku_dialog_add(&st->dialog, CTL_MODAL_REMEMBER, L->modal_remember,
+                            TIKU_DIALOG_TOGGLE, 1);
         }
         L->modal_ok = (tiku_rect_t){ x + w - 102, action_y, 102, NET_BTN_H };
         L->modal_cancel = (tiku_rect_t){ L->modal_ok.x - 102, action_y, 96, NET_BTN_H };
@@ -1067,6 +1119,12 @@ static void compute_layout(net_prefs_t *st, net_layout_t *L)
             L->wifi_vault = (tiku_rect_t){ x, action_y, 92, NET_BTN_H };
             tiku_dialog_add(&st->dialog, CTL_WIFI_VAULT, L->wifi_vault,
                             TIKU_DIALOG_BUTTON, 1);
+        }
+        if (st->snap.has_saved_store && forget_target_ssid(st) != NULL) {
+            int fx = has_vault ? (L->wifi_vault.x + L->wifi_vault.w + 6) : x;
+            L->wifi_forget_saved = (tiku_rect_t){ fx, action_y, 82, NET_BTN_H };
+            tiku_dialog_add(&st->dialog, CTL_WIFI_FORGET_SAVED,
+                            L->wifi_forget_saved, TIKU_DIALOG_BUTTON, 1);
         }
         L->wifi_join = (tiku_rect_t){ x + w - 102, action_y, 102, NET_BTN_H };
         tiku_dialog_add(&st->dialog, CTL_WIFI_JOIN, L->wifi_join,
@@ -1398,8 +1456,14 @@ static void net_paint(void *app, uint32_t id, tiku_surface_t *s)
             tiku_text(s, font, gx + 82, gy + 77 + font->ascent,
                       "Open network (no password required).", muted_panel);
         }
+        if (st->snap.has_saved_store) {
+            draw_checkbox(s, st, CTL_MODAL_REMEMBER, "Remember network",
+                          st->join_remember);
+        }
         tiku_text_line_draw(s, (tiku_rect_t){ gx, L.grp1.y + L.grp1.h - 28, gw, 18 },
-                            0, "Use Vault on the Wi-Fi tab to save credentials across reboots.",
+                            0, st->snap.has_saved_store
+                                ? "Remembered networks are encrypted in flash and auto-connect."
+                                : "Use Vault on the Wi-Fi tab to save credentials across reboots.",
                             muted_panel);
         draw_btn(s, st, CTL_MODAL_CANCEL, "Cancel", 0);
         draw_btn(s, st, CTL_MODAL_OK, "Connect", 1);
@@ -1452,7 +1516,9 @@ static void net_paint(void *app, uint32_t id, tiku_surface_t *s)
                            tiku_dim(TIKU_C_PANEL, TIKU_C_DOC));
             }
             const char *name = e->ssid[0] ? e->ssid : "Hidden network";
-            const char *tag = is_cur ? "Connected" : pretty_auth(e->auth);
+            int is_saved = is_saved_ssid(st, e->ssid);
+            const char *tag = is_cur ? "Connected"
+                            : (is_saved ? "Saved" : pretty_auth(e->auth));
             int tag_w = tiku_text_width(font, tag);
             int bars_x = row.x + row.w - 28;
             int tag_x = bars_x - 12 - tag_w;
@@ -1467,7 +1533,8 @@ static void net_paint(void *app, uint32_t id, tiku_surface_t *s)
             }
             tiku_text(s, font, tag_x, row.y + (row.h - font->height) / 2 + font->ascent,
                       tag, chosen ? TIKU_C_SELTEXT
-                                  : (is_cur ? TIKU_C_SUCCESS : muted_doc));
+                                  : (is_cur ? TIKU_C_SUCCESS
+                                            : (is_saved ? TIKU_C_SELECT : muted_doc)));
             draw_signal_bars(s, bars_x, row.y + (row.h + 13) / 2, e->rssi, chosen);
         }
         if (L.ap_bar.w && tiku_scroll_max(&st->ap_scroll) > 0) {
@@ -1480,9 +1547,15 @@ static void net_paint(void *app, uint32_t id, tiku_surface_t *s)
             tiku_frame(s, L.ap_well, TIKU_C_FOCUS);
         }
         draw_btn(s, st, CTL_WIFI_VAULT, "Vault...", 0);
+        draw_btn(s, st, CTL_WIFI_FORGET_SAVED, "Forget", 0);
         draw_btn(s, st, CTL_WIFI_DISC, "Disconnect", 0);
-        draw_btn(s, st, CTL_WIFI_JOIN,
-                 st->ap_selected ? "Connect..." : "Join...", st->ap_selected);
+        {
+            int sel_saved = st->ap_selected && is_saved_ssid(st, st->ap_ssid);
+            draw_btn(s, st, CTL_WIFI_JOIN,
+                     sel_saved ? "Connect"
+                               : (st->ap_selected ? "Connect..." : "Join..."),
+                     st->ap_selected);
+        }
     } else if (st->tab == TAB_SLIP) {
         (void)tiku_ui_group(s, L.grp1, "Serial IP (SLIP)");
         int gx = L.grp1.x + 12;
@@ -1607,6 +1680,7 @@ static void open_join_modal(net_prefs_t *st)
     int chosen = tiku_list_chosen(&st->ap_list);
 
     wipe_secret_fields(st);
+    st->join_remember = 1;
     st->modal = MODAL_JOIN;
     if (chosen >= 0 && (unsigned)chosen < st->snap.wifi_scan_count &&
         st->ap_selected && st->ap_scan_gen == st->snap.wifi_scan_gen) {
@@ -1639,6 +1713,20 @@ static void submit_join(net_prefs_t *st)
         set_notice(st, "Network name (SSID) is required.", 1);
         sync_text_focus(st, FIELD_SSID);
         return;
+    }
+    if (st->snap.has_saved_store) {
+        if (st->join_remember) {
+            char staged[128];
+            int n = snprintf(staged, sizeof staged, "%s\t%s\t%s",
+                             ssid, auth, st->join_auth == 2 ? "" : pass);
+            if (n > 0 && (size_t)n < sizeof staged) {
+                (void)surface_os_net_write("/surface/net/stage_wifi",
+                                           staged, (size_t)n);
+            }
+            secure_zero(staged, sizeof staged);
+        } else {
+            (void)surface_os_net_write("/surface/net/stage_wifi", "clear", 5u);
+        }
     }
     rc = surface_os_net_write("/sys/net/wifi/profiles/0/clear", "clear", 5u);
     if (rc == 0) rc = surface_os_net_write("/sys/net/wifi/profiles/0/ssid", ssid, strlen(ssid));
@@ -1772,6 +1860,10 @@ static void handle_activation(net_prefs_t *st, int id, int64_t now_us)
         st->show_secret = !st->show_secret;
         return;
     }
+    if (id == CTL_MODAL_REMEMBER) {
+        st->join_remember = !st->join_remember;
+        return;
+    }
     if (id == CTL_MODAL_CANCEL) {
         wipe_secret_fields(st);
         st->modal = MODAL_NONE;
@@ -1782,6 +1874,14 @@ static void handle_activation(net_prefs_t *st, int id, int64_t now_us)
     if (id == CTL_MODE_STATIC) { st->cfg_mode_dhcp = 0; st->cfg_dirty = 1; return; }
     if (id == CTL_MODE_DHCP)   { st->cfg_mode_dhcp = 1; st->cfg_dirty = 1; return; }
     if (id == CTL_WIFI_JOIN) {
+        if (st->ap_selected && st->snap.has_saved_store &&
+            is_saved_ssid(st, st->ap_ssid)) {
+            if (net_write_and_refresh(st, "/surface/net/connect_saved",
+                                      st->ap_ssid, "Connect") == 0) {
+                set_notice(st, "Joining network...", 0);
+            }
+            return;
+        }
         open_join_modal(st);
         return;
     }
@@ -1842,6 +1942,13 @@ static void handle_activation(net_prefs_t *st, int id, int64_t now_us)
         if (net_write_and_refresh(st, "/sys/net/wifi/disconnect",
                                   "disconnect", "Disconnect") == 0) {
             set_notice(st, "Disconnected.", 0);
+        }
+    } else if (id == CTL_WIFI_FORGET_SAVED) {
+        const char *target = forget_target_ssid(st);
+        if (target != NULL &&
+            net_write_and_refresh(st, "/surface/net/forget_wifi",
+                                  target, "Forget") == 0) {
+            set_notice(st, "Network forgotten.", 0);
         }
     } else if (id == CTL_VAULT_SAVE) {
         submit_vault(st, 1);
@@ -1955,7 +2062,14 @@ static int handle_ap_list(net_prefs_t *st, const tiku_event_t *ev, const net_lay
                 if (dbl && tv != NULL && is_transport_active(st, tv->id)) {
                     st->ap_last_row = -1;
                     st->ap_last_tap_us = 0;
-                    open_join_modal(st);
+                    if (st->snap.has_saved_store && is_saved_ssid(st, st->ap_ssid)) {
+                        if (net_write_and_refresh(st, "/surface/net/connect_saved",
+                                                  st->ap_ssid, "Connect") == 0) {
+                            set_notice(st, "Joining network...", 0);
+                        }
+                    } else {
+                        open_join_modal(st);
+                    }
                 }
             }
         }

@@ -166,6 +166,9 @@ static int net_control_cap(const char *path, tiku_vfs_cap_t *out_cap)
         "/sys/net/wifi/saved",
         "/sys/net/wifi/vault/save",
         "/sys/net/wifi/vault/unlock",
+        "/surface/net/stage_wifi",
+        "/surface/net/forget_wifi",
+        "/surface/net/connect_saved",
     };
     static const char prof_pfx[] = "/sys/net/wifi/profiles/";
     static const char cfg_pfx[] = "/sys/net/config/";

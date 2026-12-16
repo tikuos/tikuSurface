@@ -139,7 +139,8 @@ surface_src += arch/esp32p4/tiku_hosted_wifi_arch.c arch/esp32p4/tiku_hosted_wif
     tikukits/crypto/rsa/tiku_kits_crypto_rsa.c tikukits/crypto/p384/tiku_kits_crypto_p384.c \
     tikukits/crypto/sha384/tiku_kits_crypto_sha384.c \
     tikukits/crypto/pbkdf2/tiku_kits_crypto_pbkdf2_sha256.c \
-    $(surface)/platform/tikuos/sync_service.c
+    $(surface)/platform/tikuos/sync_service.c \
+    $(surface)/platform/tikuos/wifi_store.c
 endif
 surface_objs := $(patsubst %.c,$(BUILD_DIR)/%.o,$(surface_src))
 P4_OBJS := $(filter-out $(surface_objs),$(P4_OBJS))

@@ -1260,7 +1260,14 @@ static void seed(const char *path, const char *text, mode_t mode)
  * heap hook and no allocator lock. */
 
 extern char **environ;
-static char *desktop_environment[] = { "HOME=/home", "XDG_DOCUMENTS_DIR=/home/Documents", "USER=tiku", "LANG=en_US.UTF-8", NULL };
+static char tz_env_slot[48] = "TZ=UTC0";
+static char *desktop_environment[] = { "HOME=/home", "XDG_DOCUMENTS_DIR=/home/Documents", "USER=tiku", "LANG=en_US.UTF-8", tz_env_slot, NULL };
+
+void surface_desktop_set_tz_env(const char *posix_tz)
+{
+    if (posix_tz == NULL || posix_tz[0] == '\0') posix_tz = "UTC0";
+    snprintf(tz_env_slot, sizeof tz_env_slot, "TZ=%s", posix_tz);
+}
 static const char tracker_settings_path[] = "/home/.config/TrackerSettings";
 static const char touch_keyboard_path[] = "/home/.config/TouchKeyboard";
 static const char tracker_settings_defaults[] = "GenerateImageThumbnails off\n";

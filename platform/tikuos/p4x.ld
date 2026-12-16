@@ -71,6 +71,7 @@ SECTIONS
         *tiku_kits_crypto_x509*.o(.text* .rodata* .srodata*)
         *tiku_kits_crypto_pbkdf2_sha256.o(.text* .rodata* .srodata*)
         *sync_service.o(.text* .rodata* .srodata*)
+        *wifi_store.o(.text* .rodata* .srodata*)
         *tiku_kits_net_*.o(.text* .rodata* .srodata*)
         *tiku_kits_time*.o(.text* .rodata* .srodata*)
         *tiku_net_*.o(.text* .rodata* .srodata*)
@@ -113,6 +114,8 @@ SECTIONS
         *tiku_vfs_tree_wifi.o(.bss* .sbss* COMMON)
         *data_sources.o(.bss* .sbss* COMMON)
         *sync_service.o(.bss* .sbss* COMMON)
+        *wifi_store.o(.bss* .sbss* COMMON)
+        *timezone.o(.bss* .sbss* COMMON)
         __surface_psram_bss_start = .;
         *libsurface_desktop.a:*(.bss .bss.* .sbss .sbss.* COMMON)
         __surface_psram_bss_end = .;
