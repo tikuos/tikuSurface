@@ -1,0 +1,1075 @@
+/*
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ * sync_service.c - Background HTTPS poller for Weather and Stocks widgets.
+ *
+ * Drives auto-NTP on link ready, then resolves DNS and manages TCP sockets
+ * non-blockingly on the kernel core while offloading X.509 certificate
+ * verification and TLS/HTTP framing to a dedicated worker thread via a
+ * bounded static mailbox.  Uses zero heap and keeps UI and Wi-Fi polling
+ * responsive across handshakes.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+#include "sync_service.h"
+
+#if defined(SURFACE_NET_PREFS) && SURFACE_NET_PREFS && \
+    defined(TIKU_NET_MGR_ENABLE) && TIKU_NET_MGR_ENABLE && \
+    defined(TIKU_KITS_NET_HTTP_ENABLE) && TIKU_KITS_NET_HTTP_ENABLE && \
+    defined(TIKU_KITS_NET_HTTP_CERT_ENABLE) && TIKU_KITS_NET_HTTP_CERT_ENABLE && \
+    defined(TIKU_THREADS_ENABLE) && TIKU_THREADS_ENABLE
+
+#include "data_sources.h"
+#include "sync_roots.h"
+#include <tiku.h>
+#include <hal/tiku_cpu.h>
+#include <kernel/cpu/tiku_rtc.h>
+#include <kernel/process/tiku_process.h>
+#include <kernel/threads/tiku_thread.h>
+#include <kernel/timers/tiku_clock.h>
+#include <kernel/timers/tiku_timer.h>
+#include <kernel/vfs/tiku_vfs.h>
+#include <services/net/tiku_net_mgr.h>
+#include <services/net/tiku_net_ntp.h>
+#include <tikukits/crypto/hmac/tiku_kits_crypto_hmac.h>
+#include <tikukits/net/http/tiku_kits_net_http.h>
+#include <tikukits/net/ipv4/tiku_kits_net_dns.h>
+#include <tikukits/net/ipv4/tiku_kits_net_tcp.h>
+#include TIKU_VFS_TRNG_HEADER
+#include <stdio.h>
+#include <string.h>
+
+#define SYNC_POLL_IDLE_TICKS   ((tiku_clock_time_t)TIKU_CLOCK_SECOND)
+#define SYNC_POLL_BUSY_TICKS   ((tiku_clock_time_t)(TIKU_CLOCK_SECOND / 20u))
+#define SYNC_TCP_PERIOD_TICKS  ((tiku_clock_time_t)(TIKU_CLOCK_SECOND / 8u))
+#define SYNC_STOCK_GAP_TICKS   ((tiku_clock_time_t)(TIKU_CLOCK_SECOND / 10u))
+#define SYNC_REQ_TIMEOUT_TICKS ((tiku_clock_time_t)(20u * TIKU_CLOCK_SECOND))
+#define SYNC_NTP_RETRY_SEC     30u
+#define SYNC_NTP_GRACE_SEC     15u
+#define SYNC_STOCK_JOBS_MAX    9u
+#define SYNC_MB_BUF_SIZE       1024u
+#define SYNC_REQ_BUF_SIZE      512u
+#define SYNC_WORKER_STACK_SIZE 16384u
+
+typedef struct {
+    char query[16];
+    char label[12];
+    uint8_t is_index;
+} stock_job_t;
+
+typedef enum {
+    NET_IDLE = 0,
+    NET_DNS,
+    NET_TCP_CONNECT,
+    NET_TLS_RUN,
+    NET_ABORTING,
+    NET_COOLDOWN
+} sync_net_state_t;
+
+typedef enum {
+    TLS_IDLE = 0,
+    TLS_RUNNING,
+    TLS_DONE
+} sync_tls_state_t;
+
+typedef enum {
+    MB_IDLE = 0,
+    MB_SEND,
+    MB_RECV,
+    MB_RECONNECT,
+    MB_RECONNECT_WAIT,
+    MB_DONE
+} sync_mb_op_t;
+
+TIKU_PROCESS(surface_sync_process, "surface_sync");
+TIKU_THREAD(sync_tls_worker, SYNC_WORKER_STACK_SIZE);
+
+/*---------------------------------------------------------------------------*/
+/* STATIC PSRAM-PLACED STATE (ZERO HEAP, MINIMAL SRAM)                       */
+/*---------------------------------------------------------------------------*/
+
+static uint8_t                     sync_rx_buf[SURFACE_SYNC_BODY_MAX];
+static tiku_kits_net_http_parser_t sync_parser;
+static surface_sync_fetch_ticket_t sync_ticket;
+static surface_weather_snapshot_t  sync_weather_snap;
+static surface_stocks_snapshot_t   sync_stocks_snap;
+static surface_sync_config_t       sync_cfg_snap;
+
+static stock_job_t sync_stock_jobs[SYNC_STOCK_JOBS_MAX];
+static unsigned    sync_stock_count;
+static unsigned    sync_stock_idx;
+static unsigned    sync_stock_ok;
+static int         sync_active_feed = -1;
+
+static uint32_t    sync_ready_since_s;
+static uint32_t    sync_last_ntp_try_s;
+static uint32_t    sync_ready_link_gen;
+static uint32_t    sync_ntp_attempted_gen;
+static uint32_t    sync_ntp_synced_gen;
+static uint8_t     sync_ntp_in_flight;
+
+/* CPU0 network state machine */
+static sync_net_state_t          net_state = NET_IDLE;
+static uint8_t                   net_ip[4];
+static tiku_kits_net_tcp_conn_t *sync_tcp;
+static uint8_t                   sync_tcp_evt;
+static uint16_t                  next_local_port = TIKU_KITS_NET_HTTP_LOCAL_PORT;
+static tiku_clock_time_t         net_deadline;
+static tiku_clock_time_t         dns_last_poll;
+static tiku_clock_time_t         tcp_last_periodic;
+static tiku_clock_time_t         cooldown_until;
+static uint8_t                   net_abort_is_cancel;
+static char                      net_abort_err[48];
+static uint8_t                   sync_worker_started;
+
+/* Job descriptor read by worker only while tls_state == TLS_RUNNING */
+static char                      job_host[64];
+static uint8_t                   job_req_buf[SYNC_REQ_BUF_SIZE];
+static uint16_t                  job_req_len;
+static tiku_kits_net_http_tls_t  job_tls;
+
+/* Cross-core mailbox synchronized under tiku_atomic_enter()/exit() */
+static tiku_waitq_t              sync_job_wq;
+static tiku_waitq_t              sync_io_wq;
+static volatile sync_tls_state_t tls_state = TLS_IDLE;
+static volatile int8_t           tls_rc;
+static volatile sync_mb_op_t     mb_op = MB_IDLE;
+static volatile uint8_t          mb_abort;
+static volatile int              mb_res;
+static uint8_t                   mb_tx_buf[SYNC_MB_BUF_SIZE];
+static uint16_t                  mb_tx_len;
+static uint16_t                  mb_tx_off;
+static uint8_t                   mb_rx_buf[SYNC_MB_BUF_SIZE];
+static uint16_t                  mb_rx_want;
+
+/*---------------------------------------------------------------------------*/
+/* HMAC-DRBG SEEDED FROM HARDWARE TRNG BEFORE EACH HANDSHAKE                 */
+/*---------------------------------------------------------------------------*/
+
+static uint8_t  drbg_K[32];
+static uint8_t  drbg_V[32];
+static uint8_t  drbg_ready;
+static uint32_t drbg_ctr;
+
+static void drbg_hmac(const uint8_t *key, const uint8_t *data,
+                      uint16_t dlen, uint8_t out[32])
+{
+    uint8_t tmp[32];
+    (void)tiku_kits_crypto_hmac_sha256(key, 32u, data, dlen, tmp);
+    memcpy(out, tmp, 32u);
+}
+
+static void drbg_update(const uint8_t *pd, uint16_t pd_len)
+{
+    uint8_t buf[32u + 1u + 48u];
+    memcpy(buf, drbg_V, 32u);
+    buf[32] = 0x00u;
+    if (pd_len > 0u) memcpy(buf + 33u, pd, pd_len);
+    drbg_hmac(drbg_K, buf, (uint16_t)(33u + pd_len), drbg_K);
+    drbg_hmac(drbg_K, drbg_V, 32u, drbg_V);
+    if (pd_len > 0u) {
+        memcpy(buf, drbg_V, 32u);
+        buf[32] = 0x01u;
+        memcpy(buf + 33u, pd, pd_len);
+        drbg_hmac(drbg_K, buf, (uint16_t)(33u + pd_len), drbg_K);
+        drbg_hmac(drbg_K, drbg_V, 32u, drbg_V);
+    }
+}
+
+/* Called on CPU0 before waking sync_tls_worker so TRNG runs on the kernel core. */
+static void sync_rng_prepare(void)
+{
+    uint8_t seed[48];
+    if (!drbg_ready) {
+        memset(drbg_K, 0x00, sizeof drbg_K);
+        memset(drbg_V, 0x01, sizeof drbg_V);
+        drbg_ready = 1u;
+        drbg_ctr = 4096u;
+    }
+    if (drbg_ctr < 4096u) return;
+    if (tiku_trng_arch_read_bytes(seed, sizeof seed) != TIKU_TRNG_OK) {
+        uint32_t t = (uint32_t)tiku_clock_time();
+        for (size_t i = 0; i < sizeof seed; i++) {
+            seed[i] ^= (uint8_t)(t >> ((i & 3u) * 8u));
+        }
+    }
+    drbg_update(seed, (uint16_t)sizeof seed);
+    memset(seed, 0, sizeof seed);
+    drbg_ctr = 0u;
+}
+
+/* Called on the TLS worker thread during handshake and record encryption. */
+static void sync_rng_fill(uint8_t *out, size_t len)
+{
+    size_t off = 0u;
+    while (off < len) {
+        size_t take = len - off;
+        drbg_hmac(drbg_K, drbg_V, 32u, drbg_V);
+        if (take > 32u) take = 32u;
+        memcpy(out + off, drbg_V, take);
+        off += take;
+    }
+    drbg_update(NULL, 0u);
+    drbg_ctr++;
+}
+
+/*---------------------------------------------------------------------------*/
+/* WORKER-SIDE MAILBOX TRANSPORT (RUNS ON CPU1 WORKER THREAD)                */
+/*---------------------------------------------------------------------------*/
+
+static int worker_tls_send(void *ctx, const uint8_t *buf, size_t len)
+{
+    size_t sent = 0u;
+    (void)ctx;
+
+    while (sent < len) {
+        uint16_t chunk = (uint16_t)((len - sent) > SYNC_MB_BUF_SIZE
+                                        ? SYNC_MB_BUF_SIZE
+                                        : (len - sent));
+        int r;
+
+        memcpy(mb_tx_buf, buf + sent, chunk);
+        tiku_atomic_enter();
+        if (mb_abort) {
+            tiku_atomic_exit();
+            return -1;
+        }
+        mb_tx_len = chunk;
+        mb_tx_off = 0u;
+        mb_res = 0;
+        mb_op = MB_SEND;
+        tiku_atomic_exit();
+
+        tiku_process_poll(&surface_sync_process);
+
+        tiku_atomic_enter();
+        while (mb_op != MB_DONE && !mb_abort) {
+            (void)tiku_thread_wait(&sync_io_wq, 0u);
+        }
+        r = mb_abort ? -1 : mb_res;
+        mb_op = MB_IDLE;
+        tiku_atomic_exit();
+
+        if (r <= 0) return -1;
+        sent += (size_t)r;
+    }
+    return (int)len;
+}
+
+static int worker_tls_recv(void *ctx, uint8_t *buf, size_t len)
+{
+    uint16_t want = (uint16_t)(len > SYNC_MB_BUF_SIZE ? SYNC_MB_BUF_SIZE : len);
+    int r;
+    (void)ctx;
+
+    if (want == 0u) return 0;
+
+    tiku_atomic_enter();
+    if (mb_abort) {
+        tiku_atomic_exit();
+        return -1;
+    }
+    mb_rx_want = want;
+    mb_res = 0;
+    mb_op = MB_RECV;
+    tiku_atomic_exit();
+
+    tiku_process_poll(&surface_sync_process);
+
+    tiku_atomic_enter();
+    while (mb_op != MB_DONE && !mb_abort) {
+        (void)tiku_thread_wait(&sync_io_wq, 0u);
+    }
+    r = mb_abort ? -1 : mb_res;
+    tiku_atomic_exit();
+
+    if (r > 0) {
+        memcpy(buf, mb_rx_buf, (size_t)r);
+    }
+
+    tiku_atomic_enter();
+    mb_op = MB_IDLE;
+    tiku_atomic_exit();
+    return r;
+}
+
+static void *worker_tls_reconnect(void *rc_ctx, void *old_ctx)
+{
+    int r;
+    (void)rc_ctx;
+    (void)old_ctx;
+
+    tiku_atomic_enter();
+    if (mb_abort) {
+        tiku_atomic_exit();
+        return NULL;
+    }
+    mb_res = 0;
+    mb_op = MB_RECONNECT;
+    tiku_atomic_exit();
+
+    tiku_process_poll(&surface_sync_process);
+
+    tiku_atomic_enter();
+    while (mb_op != MB_DONE && !mb_abort) {
+        (void)tiku_thread_wait(&sync_io_wq, 0u);
+    }
+    r = mb_abort ? -1 : mb_res;
+    mb_op = MB_IDLE;
+    tiku_atomic_exit();
+
+    return (r > 0) ? (void *)1 : NULL;
+}
+
+static uint8_t worker_tls_sink(void *ctx, const uint8_t *data, uint16_t len)
+{
+    (void)ctx;
+    if (mb_abort) return 0u;
+    tiku_kits_net_http_parser_feed(&sync_parser, data, len);
+    return (sync_parser.body_len < sync_parser.body_max) ? 1u : 0u;
+}
+
+static void sync_tls_worker_entry(void *arg)
+{
+    (void)arg;
+    for (;;) {
+        tiku_kits_crypto_tls13_io_t io;
+        int8_t rc;
+
+        tiku_atomic_enter();
+        while (tls_state != TLS_RUNNING) {
+            (void)tiku_thread_wait(&sync_job_wq, 0u);
+        }
+        tiku_atomic_exit();
+
+        memset(&io, 0, sizeof io);
+        io.send = worker_tls_send;
+        io.recv = worker_tls_recv;
+        io.ctx = (void *)1;
+
+        rc = tiku_kits_net_http_cert_exchange(
+            &io, worker_tls_reconnect, NULL,
+            &job_tls, job_host,
+            job_req_buf, job_req_len,
+            NULL, 0u,
+            worker_tls_sink, NULL);
+
+        tiku_atomic_enter();
+        tls_rc = rc;
+        mb_op = MB_IDLE;
+        tls_state = TLS_DONE;
+        tiku_atomic_exit();
+
+        tiku_process_poll(&surface_sync_process);
+    }
+}
+
+/*---------------------------------------------------------------------------*/
+/* CPU0 TCP CALLBACKS AND HELPERS                                            */
+/*---------------------------------------------------------------------------*/
+
+static uint32_t mono_sec(void)
+{
+    return (uint32_t)(tiku_clock_time() / (tiku_clock_time_t)TIKU_CLOCK_SECOND);
+}
+
+static int deadline_expired(tiku_clock_time_t now, tiku_clock_time_t dl)
+{
+    return !TIKU_CLOCK_LT(now, dl);
+}
+
+static uint16_t alloc_local_port(void)
+{
+    uint16_t p = next_local_port++;
+    if (next_local_port < 49152u || next_local_port > 65000u) {
+        next_local_port = TIKU_KITS_NET_HTTP_LOCAL_PORT;
+    }
+    return p;
+}
+
+static void sync_tcp_recv_cb(tiku_kits_net_tcp_conn_t *conn, uint16_t avail)
+{
+    (void)avail;
+    if (conn == sync_tcp) {
+        tiku_process_poll(&surface_sync_process);
+    }
+}
+
+static void sync_tcp_evt_cb(tiku_kits_net_tcp_conn_t *conn, uint8_t evt)
+{
+    if (conn != sync_tcp) return;
+    sync_tcp_evt = evt;
+    if (evt == TIKU_KITS_NET_TCP_EVT_ABORTED) {
+        sync_tcp = NULL;
+    }
+    tiku_process_poll(&surface_sync_process);
+}
+
+static void close_sync_tcp(void)
+{
+    tiku_kits_net_tcp_conn_t *c = sync_tcp;
+    sync_tcp = NULL;
+    sync_tcp_evt = 0u;
+    if (c != NULL) {
+        tiku_kits_net_tcp_abort(c);
+    }
+}
+
+static void finish_mb(int result)
+{
+    tiku_atomic_enter();
+    mb_res = result;
+    mb_op = MB_DONE;
+    tiku_atomic_exit();
+    tiku_thread_wake_one(&sync_io_wq);
+}
+
+static void append_token(char *dst, size_t cap, const char *tok)
+{
+    size_t cur = strlen(dst);
+    size_t add = strlen(tok);
+    size_t sep = cur > 0u ? 1u : 0u;
+    if (cur + sep + add >= cap) return;
+    if (sep) dst[cur++] = ' ';
+    memcpy(dst + cur, tok, add + 1u);
+}
+
+static void build_stock_jobs(const char *symbols)
+{
+    static const struct { const char *q; const char *lbl; } idxs[3] = {
+        { "^GSPC", "SPX" },
+        { "^IXIC", "NDX" },
+        { "^STI",  "STI" }
+    };
+    const char *p = symbols ? symbols : "";
+
+    sync_stock_count = 0u;
+    sync_stock_idx = 0u;
+    sync_stock_ok = 0u;
+    memset(&sync_stocks_snap, 0, sizeof sync_stocks_snap);
+    snprintf(sync_stocks_snap.title, sizeof sync_stocks_snap.title, "Markets");
+    snprintf(sync_stocks_snap.status, sizeof sync_stocks_snap.status, "Live");
+
+    for (unsigned i = 0; i < 3u && sync_stock_count < SYNC_STOCK_JOBS_MAX; i++) {
+        snprintf(sync_stock_jobs[sync_stock_count].query,
+                 sizeof sync_stock_jobs[0].query, "%s", idxs[i].q);
+        snprintf(sync_stock_jobs[sync_stock_count].label,
+                 sizeof sync_stock_jobs[0].label, "%s", idxs[i].lbl);
+        sync_stock_jobs[sync_stock_count].is_index = 1u;
+        sync_stock_count++;
+    }
+    while (*p != '\0' && sync_stock_count < SYNC_STOCK_JOBS_MAX) {
+        char tok[16];
+        size_t n = 0u;
+        while (*p == ' ' || *p == ',') p++;
+        while (*p != '\0' && *p != ' ' && *p != ',' && n + 1u < sizeof tok) {
+            tok[n++] = *p++;
+        }
+        tok[n] = '\0';
+        if (n == 0u) break;
+        snprintf(sync_stock_jobs[sync_stock_count].query,
+                 sizeof sync_stock_jobs[0].query, "%s", tok);
+        snprintf(sync_stock_jobs[sync_stock_count].label,
+                 sizeof sync_stock_jobs[0].label, "%s", tok);
+        sync_stock_jobs[sync_stock_count].is_index = 0u;
+        sync_stock_count++;
+    }
+}
+
+static int ensure_worker_started(void)
+{
+    if (sync_worker_started) return 1;
+    if (tiku_thread_start(&sync_tls_worker, sync_tls_worker_entry, NULL) != 0) {
+        return 0;
+    }
+    sync_worker_started = 1u;
+    return 1;
+}
+
+static int begin_tcp_connect(void)
+{
+    close_sync_tcp();
+    sync_tcp = tiku_kits_net_tcp_connect(net_ip, 443u, alloc_local_port(),
+                                         sync_tcp_recv_cb, sync_tcp_evt_cb);
+    if (sync_tcp == NULL) {
+        return 0;
+    }
+    tcp_last_periodic = tiku_clock_time();
+    net_state = NET_TCP_CONNECT;
+    return 1;
+}
+
+static int start_net_request(const char *host, const char *path,
+                             char *err_out, size_t err_cap)
+{
+    uint8_t dns_srv[4];
+    int n;
+    int8_t drc;
+
+    if (!ensure_worker_started()) {
+        snprintf(err_out, err_cap, "tls worker unavailable");
+        return 0;
+    }
+    if (strlen(host) >= sizeof job_host) {
+        snprintf(err_out, err_cap, "host too long");
+        return 0;
+    }
+    n = snprintf((char *)job_req_buf, sizeof job_req_buf,
+                 "GET %s HTTP/1.0\r\n"
+                 "Host: %s\r\n"
+                 "User-Agent: TikuOS/0.06\r\n"
+                 "Accept: application/json\r\n"
+                 "Connection: close\r\n\r\n",
+                 path, host);
+    if (n <= 0 || (size_t)n >= sizeof job_req_buf) {
+        snprintf(err_out, err_cap, "request too long");
+        return 0;
+    }
+    snprintf(job_host, sizeof job_host, "%s", host);
+    job_req_len = (uint16_t)n;
+
+    if (tiku_kits_net_dns_get_state() == TIKU_KITS_NET_DNS_STATE_SENT) {
+        snprintf(err_out, err_cap, "dns busy");
+        return 0;
+    }
+    tiku_kits_net_dns_default_server(dns_srv);
+    if ((dns_srv[0] | dns_srv[1] | dns_srv[2] | dns_srv[3]) != 0u) {
+        (void)tiku_kits_net_dns_set_server(dns_srv);
+    }
+    drc = tiku_kits_net_dns_resolve(job_host);
+    if (drc != TIKU_KITS_NET_OK) {
+        snprintf(err_out, err_cap, "dns start failed");
+        return 0;
+    }
+
+    net_deadline = (tiku_clock_time_t)(tiku_clock_time() + SYNC_REQ_TIMEOUT_TICKS);
+    dns_last_poll = tiku_clock_time();
+
+    if (tiku_kits_net_dns_get_state() == TIKU_KITS_NET_DNS_STATE_DONE) {
+        tiku_kits_net_dns_get_addr(net_ip);
+        if (!begin_tcp_connect()) {
+            snprintf(err_out, err_cap, "tcp connect failed");
+            return 0;
+        }
+        return 1;
+    }
+
+    net_state = NET_DNS;
+    return 1;
+}
+
+static void launch_tls_worker(void)
+{
+    sync_rng_prepare();
+    memset(&job_tls, 0, sizeof job_tls);
+    job_tls.trust    = TIKU_KITS_NET_HTTP_CERT;
+    job_tls.roots    = tiku_https_roots;
+    job_tls.nroots   = TIKU_HTTPS_NROOTS;
+    job_tls.rng      = sync_rng_fill;
+    job_tls.now_unix = tiku_rtc_is_set() ? (uint64_t)tiku_rtc_get_seconds() : 0u;
+
+    tiku_kits_net_http_parser_init(&sync_parser, sync_rx_buf,
+                                   (uint16_t)(sizeof sync_rx_buf - 1u));
+
+    tiku_atomic_enter();
+    mb_abort = 0u;
+    mb_op = MB_IDLE;
+    tls_rc = TIKU_KITS_NET_OK;
+    tls_state = TLS_RUNNING;
+    tiku_atomic_exit();
+
+    net_state = NET_TLS_RUN;
+    tiku_thread_wake_one(&sync_job_wq);
+}
+
+static int start_next_stock_job(char *err_out, size_t err_cap)
+{
+    char host[64];
+    char path[320];
+
+    while (sync_stock_idx < sync_stock_count) {
+        const stock_job_t *j = &sync_stock_jobs[sync_stock_idx];
+        if (surface_sync_build_stock_symbol_url(j->query, host, sizeof host,
+                                                path, sizeof path) == SURFACE_SYNC_OK &&
+            start_net_request(host, path, err_out, err_cap)) {
+            return 1;
+        }
+        sync_stock_idx++;
+    }
+    return 0;
+}
+
+static void finish_stocks_batch(uint32_t current_link_gen, const char *err_msg)
+{
+    if (sync_stock_ok > 0u) {
+        sync_stocks_snap.valid = 1u;
+        (void)surface_sync_commit_stocks(&sync_stocks_snap,
+                                         sync_ticket.req_id,
+                                         sync_ticket.cfg_rev,
+                                         sync_ticket.link_gen,
+                                         current_link_gen);
+    } else {
+        (void)surface_sync_fail_fetch(SURFACE_SYNC_FEED_STOCKS,
+                                      sync_ticket.req_id,
+                                      sync_ticket.cfg_rev,
+                                      sync_ticket.link_gen,
+                                      current_link_gen,
+                                      err_msg ? err_msg : "stocks fetch failed");
+    }
+    sync_active_feed = -1;
+    net_state = NET_IDLE;
+}
+
+static void on_request_finished(int ok, const char *err_msg,
+                                uint32_t current_link_gen)
+{
+    surface_sync_feed_t f = (surface_sync_feed_t)sync_active_feed;
+
+    close_sync_tcp();
+    net_state = NET_IDLE;
+
+    if (sync_active_feed < 0) return;
+
+    if (f == SURFACE_SYNC_FEED_WEATHER) {
+        if (ok) {
+            sync_rx_buf[sync_parser.body_len] = '\0';
+            surface_sync_mark_parsing(f, sync_ticket.req_id);
+            surface_sync_get_config(&sync_cfg_snap);
+            (void)surface_sync_parse_weather_json(
+                sync_rx_buf, sync_parser.body_len,
+                sync_cfg_snap.weather_location, &sync_weather_snap);
+            (void)surface_sync_commit_weather(
+                &sync_weather_snap, sync_ticket.req_id,
+                sync_ticket.cfg_rev, sync_ticket.link_gen, current_link_gen);
+        } else {
+            (void)surface_sync_fail_fetch(f, sync_ticket.req_id,
+                                          sync_ticket.cfg_rev,
+                                          sync_ticket.link_gen,
+                                          current_link_gen,
+                                          err_msg ? err_msg : "weather fetch failed");
+        }
+        sync_active_feed = -1;
+        return;
+    }
+
+    if (f == SURFACE_SYNC_FEED_STOCKS) {
+        if (ok && sync_stock_idx < sync_stock_count) {
+            char entry[48];
+            const stock_job_t *j = &sync_stock_jobs[sync_stock_idx];
+            sync_rx_buf[sync_parser.body_len] = '\0';
+            if (surface_sync_parse_yahoo_chart_json(
+                    sync_rx_buf, sync_parser.body_len, j->label,
+                    entry, sizeof entry) == SURFACE_SYNC_OK) {
+                if (j->is_index) {
+                    append_token(sync_stocks_snap.indices,
+                                 sizeof sync_stocks_snap.indices, entry);
+                } else {
+                    append_token(sync_stocks_snap.watchlist,
+                                 sizeof sync_stocks_snap.watchlist, entry);
+                }
+                sync_stock_ok++;
+            }
+        }
+        sync_stock_idx++;
+        if (sync_stock_idx < sync_stock_count) {
+            cooldown_until = (tiku_clock_time_t)(tiku_clock_time() + SYNC_STOCK_GAP_TICKS);
+            net_state = NET_COOLDOWN;
+        } else {
+            finish_stocks_batch(current_link_gen, err_msg);
+        }
+    }
+}
+
+static void abort_active(const char *reason)
+{
+    if (net_state == NET_DNS) {
+        tiku_kits_net_dns_abort();
+        net_state = NET_IDLE;
+    } else if (net_state == NET_TCP_CONNECT || net_state == NET_COOLDOWN) {
+        close_sync_tcp();
+        net_state = NET_IDLE;
+    } else if (net_state == NET_TLS_RUN || net_state == NET_ABORTING) {
+        tiku_atomic_enter();
+        mb_abort = 1u;
+        tiku_atomic_exit();
+        tiku_thread_wake_one(&sync_io_wq);
+        net_abort_is_cancel = 1u;
+        net_state = NET_ABORTING;
+    }
+    if (sync_active_feed >= 0) {
+        surface_sync_cancel_inflight((surface_sync_feed_t)sync_active_feed, reason);
+        sync_active_feed = -1;
+    }
+}
+
+static void begin_tls_abort_timeout(const char *err)
+{
+    snprintf(net_abort_err, sizeof net_abort_err, "%s", err);
+    net_abort_is_cancel = 0u;
+    tiku_atomic_enter();
+    mb_abort = 1u;
+    tiku_atomic_exit();
+    tiku_thread_wake_one(&sync_io_wq);
+    net_state = NET_ABORTING;
+}
+
+static int sync_is_busy(void)
+{
+    return (sync_active_feed >= 0 || net_state != NET_IDLE || sync_ntp_in_flight);
+}
+
+static void pump_tcp_periodic(tiku_clock_time_t now)
+{
+    if (sync_tcp == NULL) return;
+    if ((tiku_clock_time_t)(now - tcp_last_periodic) >= SYNC_TCP_PERIOD_TICKS) {
+        tcp_last_periodic = now;
+        tiku_kits_net_tcp_periodic();
+    }
+}
+
+static void sync_step_once(void)
+{
+    tiku_net_snapshot_t ns;
+    tiku_clock_time_t now = tiku_clock_time();
+    uint32_t now_s = mono_sec();
+
+    /* Complete worker unwind before starting any new request or teardown. */
+    if (net_state == NET_ABORTING) {
+        sync_tls_state_t ts;
+        tiku_atomic_enter();
+        ts = tls_state;
+        if (ts == TLS_DONE) {
+            tls_state = TLS_IDLE;
+            mb_abort = 0u;
+            mb_op = MB_IDLE;
+        }
+        tiku_atomic_exit();
+        if (ts != TLS_DONE) {
+            tiku_thread_wake_one(&sync_io_wq);
+            return;
+        }
+        close_sync_tcp();
+        net_state = NET_IDLE;
+        if (!net_abort_is_cancel && sync_active_feed >= 0) {
+            tiku_net_mgr_snapshot(&ns);
+            on_request_finished(0, net_abort_err, ns.link_gen);
+        }
+        return;
+    }
+
+    tiku_net_mgr_snapshot(&ns);
+    if (ns.state != TIKU_NET_STATE_READY || ns.link_gen == 0u) {
+        abort_active("network offline");
+        sync_ready_link_gen = 0u;
+        sync_ready_since_s = 0u;
+        sync_last_ntp_try_s = 0u;
+        sync_ntp_attempted_gen = 0u;
+        sync_ntp_in_flight = 0u;
+        return;
+    }
+
+    if (sync_ready_link_gen != ns.link_gen) {
+        abort_active("link changed");
+        sync_ready_link_gen = ns.link_gen;
+        sync_ready_since_s = now_s;
+        sync_last_ntp_try_s = 0u;
+        sync_ntp_attempted_gen = 0u;
+        sync_ntp_in_flight = 0u;
+    }
+
+    /* Auto-sync system date and time via SNTP on every new READY link and
+     * whenever the wall clock has not been set during this boot (including
+     * TIKU_RTC_RESUMED carried over from a previous boot). */
+    if (sync_ntp_synced_gen != ns.link_gen || tiku_rtc_state() != TIKU_RTC_SET) {
+        tiku_net_ntp_status_t ntp;
+        tiku_net_ntp_status(&ntp);
+        if (ntp.state == TIKU_NET_NTP_RESOLVING ||
+            ntp.state == TIKU_NET_NTP_QUERYING) {
+            sync_ntp_in_flight = 1u;
+        } else {
+            if (sync_ntp_in_flight &&
+                ntp.state == TIKU_NET_NTP_SYNCED &&
+                tiku_rtc_state() == TIKU_RTC_SET) {
+                sync_ntp_synced_gen = ns.link_gen;
+            }
+            sync_ntp_in_flight = 0u;
+            if ((sync_ntp_synced_gen != ns.link_gen ||
+                 tiku_rtc_state() != TIKU_RTC_SET) &&
+                sync_active_feed < 0 &&
+                (sync_ntp_attempted_gen != ns.link_gen ||
+                 now_s - sync_last_ntp_try_s >= SYNC_NTP_RETRY_SEC)) {
+                sync_ntp_attempted_gen = ns.link_gen;
+                sync_last_ntp_try_s = now_s;
+                if (tiku_net_mgr_ntp_sync() == TIKU_VFS_OK) {
+                    sync_ntp_in_flight = 1u;
+                }
+            }
+        }
+        if ((sync_ntp_synced_gen != ns.link_gen ||
+             tiku_rtc_state() != TIKU_RTC_SET) &&
+            now_s - sync_ready_since_s < SYNC_NTP_GRACE_SEC) {
+            return;
+        }
+    }
+
+    /* Advance an in-flight request if one is active. */
+    if (sync_active_feed >= 0) {
+        surface_sync_feed_t f = (surface_sync_feed_t)sync_active_feed;
+        if (surface_sync_effective_mode(f) != SURFACE_SYNC_SRC_INTERNET ||
+            surface_sync_config_rev() != sync_ticket.cfg_rev ||
+            ns.link_gen != sync_ticket.link_gen) {
+            abort_active("config changed");
+            return;
+        }
+
+        if (net_state == NET_COOLDOWN) {
+            if (!deadline_expired(now, cooldown_until)) return;
+            char err[48] = "stocks fetch failed";
+            if (!start_next_stock_job(err, sizeof err)) {
+                finish_stocks_batch(ns.link_gen, err);
+            }
+            return;
+        }
+
+        if (net_state == NET_DNS) {
+            tiku_kits_net_dns_state_t dst = tiku_kits_net_dns_get_state();
+            if (dst == TIKU_KITS_NET_DNS_STATE_SENT &&
+                (tiku_clock_time_t)(now - dns_last_poll) >=
+                (tiku_clock_time_t)TIKU_CLOCK_SECOND) {
+                dns_last_poll = now;
+                (void)tiku_kits_net_dns_poll();
+                dst = tiku_kits_net_dns_get_state();
+            }
+            if (dst == TIKU_KITS_NET_DNS_STATE_DONE) {
+                tiku_kits_net_dns_get_addr(net_ip);
+                if (!begin_tcp_connect()) {
+                    on_request_finished(0, "tcp connect failed", ns.link_gen);
+                }
+                return;
+            }
+            if (dst == TIKU_KITS_NET_DNS_STATE_ERROR) {
+                on_request_finished(0, "dns failed", ns.link_gen);
+                return;
+            }
+            if (deadline_expired(now, net_deadline)) {
+                tiku_kits_net_dns_abort();
+                on_request_finished(0, "dns timeout", ns.link_gen);
+            }
+            return;
+        }
+
+        if (net_state == NET_TCP_CONNECT) {
+            pump_tcp_periodic(now);
+            if (sync_tcp_evt == TIKU_KITS_NET_TCP_EVT_CONNECTED) {
+                launch_tls_worker();
+                return;
+            }
+            if (sync_tcp == NULL ||
+                sync_tcp_evt == TIKU_KITS_NET_TCP_EVT_ABORTED ||
+                sync_tcp_evt == TIKU_KITS_NET_TCP_EVT_CLOSED) {
+                on_request_finished(0, "tcp connect failed", ns.link_gen);
+                return;
+            }
+            if (deadline_expired(now, net_deadline)) {
+                on_request_finished(0, "tcp timeout", ns.link_gen);
+            }
+            return;
+        }
+
+        if (net_state == NET_TLS_RUN) {
+            sync_tls_state_t ts;
+            sync_mb_op_t op;
+            int8_t trc;
+
+            pump_tcp_periodic(now);
+
+            tiku_atomic_enter();
+            ts = tls_state;
+            op = mb_op;
+            trc = tls_rc;
+            if (ts == TLS_DONE) {
+                tls_state = TLS_IDLE;
+                mb_op = MB_IDLE;
+            }
+            tiku_atomic_exit();
+
+            if (ts == TLS_DONE) {
+                if (trc != TIKU_KITS_NET_OK) {
+                    char err[48];
+                    if (trc == TIKU_KITS_NET_ERR_HTTP_TLS) {
+                        snprintf(err, sizeof err, "tls verify failed");
+                    } else if (trc == TIKU_KITS_NET_ERR_HTTP_TCP) {
+                        snprintf(err, sizeof err, "tcp connect failed");
+                    } else {
+                        snprintf(err, sizeof err, "fetch error %d", (int)trc);
+                    }
+                    on_request_finished(0, err, ns.link_gen);
+                } else if (sync_parser.status_code == 200u) {
+                    on_request_finished(1, NULL, ns.link_gen);
+                } else {
+                    char err[48];
+                    if (sync_parser.status_code != 0u) {
+                        snprintf(err, sizeof err, "http %u",
+                                 (unsigned)sync_parser.status_code);
+                    } else {
+                        snprintf(err, sizeof err, "empty response");
+                    }
+                    on_request_finished(0, err, ns.link_gen);
+                }
+                return;
+            }
+
+            if (deadline_expired(now, net_deadline)) {
+                begin_tls_abort_timeout("request timeout");
+                return;
+            }
+
+            switch (op) {
+            case MB_SEND:
+                if (sync_tcp == NULL ||
+                    sync_tcp_evt == TIKU_KITS_NET_TCP_EVT_ABORTED) {
+                    finish_mb(-1);
+                } else {
+                    uint16_t mss = sync_tcp->snd_mss ? sync_tcp->snd_mss
+                                                     : TIKU_KITS_NET_TCP_MSS;
+                    uint16_t rem = (uint16_t)(mb_tx_len - mb_tx_off);
+                    uint16_t chunk = rem > mss ? mss : rem;
+                    if (tiku_kits_net_tcp_send(sync_tcp, mb_tx_buf + mb_tx_off,
+                                               chunk) == TIKU_KITS_NET_OK) {
+                        mb_tx_off = (uint16_t)(mb_tx_off + chunk);
+                        if (mb_tx_off >= mb_tx_len) {
+                            finish_mb((int)mb_tx_len);
+                        } else {
+                            tiku_process_poll(&surface_sync_process);
+                        }
+                    }
+                }
+                break;
+
+            case MB_RECV:
+                if (sync_tcp == NULL ||
+                    sync_tcp_evt == TIKU_KITS_NET_TCP_EVT_ABORTED) {
+                    finish_mb(-1);
+                } else {
+                    uint16_t got = tiku_kits_net_tcp_read(sync_tcp, mb_rx_buf,
+                                                          mb_rx_want);
+                    if (got > 0u) {
+                        finish_mb((int)got);
+                    } else if (sync_tcp_evt == TIKU_KITS_NET_TCP_EVT_CLOSED) {
+                        finish_mb(-1);
+                    }
+                }
+                break;
+
+            case MB_RECONNECT:
+                close_sync_tcp();
+                sync_tcp = tiku_kits_net_tcp_connect(net_ip, 443u,
+                                                     alloc_local_port(),
+                                                     sync_tcp_recv_cb,
+                                                     sync_tcp_evt_cb);
+                if (sync_tcp == NULL) {
+                    finish_mb(-1);
+                } else {
+                    tcp_last_periodic = now;
+                    tiku_atomic_enter();
+                    mb_op = MB_RECONNECT_WAIT;
+                    tiku_atomic_exit();
+                }
+                break;
+
+            case MB_RECONNECT_WAIT:
+                if (sync_tcp_evt == TIKU_KITS_NET_TCP_EVT_CONNECTED) {
+                    finish_mb(1);
+                } else if (sync_tcp == NULL ||
+                           sync_tcp_evt == TIKU_KITS_NET_TCP_EVT_ABORTED ||
+                           sync_tcp_evt == TIKU_KITS_NET_TCP_EVT_CLOSED) {
+                    close_sync_tcp();
+                    finish_mb(-1);
+                }
+                break;
+
+            default:
+                break;
+            }
+            return;
+        }
+    }
+
+    /* Defer while another caller (e.g. SNTP) owns the shared DNS resolver. */
+    if (tiku_kits_net_dns_get_state() == TIKU_KITS_NET_DNS_STATE_SENT) {
+        return;
+    }
+
+    /* Start the next due feed (Weather first, then Stocks). */
+    for (unsigned fi = 0u; fi < SURFACE_SYNC_FEED_COUNT; fi++) {
+        surface_sync_feed_t f = (surface_sync_feed_t)fi;
+        if (!surface_sync_refresh_due(f, now_s)) continue;
+
+        int rc = surface_sync_begin_fetch(f, ns.link_gen,
+                                          tiku_rtc_is_set(), &sync_ticket);
+        if (rc != SURFACE_SYNC_OK) {
+            break;
+        }
+        if (f == SURFACE_SYNC_FEED_WEATHER) {
+            char err[48] = "weather fetch failed";
+            if (start_net_request(sync_ticket.host, sync_ticket.path,
+                                  err, sizeof err)) {
+                sync_active_feed = (int)f;
+            } else {
+                (void)surface_sync_fail_fetch(f, sync_ticket.req_id,
+                                              sync_ticket.cfg_rev,
+                                              sync_ticket.link_gen,
+                                              ns.link_gen, err);
+            }
+            return;
+        }
+        if (f == SURFACE_SYNC_FEED_STOCKS) {
+            char err[48] = "no valid stock symbols";
+            surface_sync_get_config(&sync_cfg_snap);
+            build_stock_jobs(sync_cfg_snap.stocks_symbols);
+            if (start_next_stock_job(err, sizeof err)) {
+                sync_active_feed = (int)f;
+            } else {
+                finish_stocks_batch(ns.link_gen, err);
+            }
+            return;
+        }
+    }
+}
+
+TIKU_PROCESS_THREAD(surface_sync_process, ev, data)
+{
+    static struct tiku_timer tick_timer;
+
+    TIKU_PROCESS_BEGIN();
+    surface_sync_vfs_ensure_init();
+    tiku_timer_set_event(&tick_timer, SYNC_POLL_IDLE_TICKS);
+    for (;;) {
+        TIKU_PROCESS_WAIT_EVENT_UNTIL(
+            (ev == TIKU_EVENT_TIMER && data == &tick_timer) ||
+            ev == TIKU_EVENT_POLL);
+        sync_step_once();
+        if (ev == TIKU_EVENT_TIMER && data == &tick_timer) {
+            tiku_timer_set_event(&tick_timer,
+                                 sync_is_busy() ? SYNC_POLL_BUSY_TICKS
+                                                : SYNC_POLL_IDLE_TICKS);
+        }
+    }
+    TIKU_PROCESS_END();
+}
+
+void surface_sync_service_start(void)
+{
+    static uint8_t started;
+    if (started) return;
+    started = 1u;
+    surface_sync_vfs_ensure_init();
+    tiku_process_start(&surface_sync_process, NULL);
+}
+
+#else
+
+void surface_sync_service_start(void)
+{
+}
+
+#endif

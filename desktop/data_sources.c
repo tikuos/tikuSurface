@@ -575,6 +575,39 @@ int surface_sync_refresh_due(surface_sync_feed_t feed, uint32_t now_mono_s)
            ? 1 : 0;
 }
 
+int surface_sync_build_stock_symbol_url(const char *symbol,
+                                        char *host_out, size_t host_cap,
+                                        char *path_out, size_t path_cap)
+{
+    char enc[32];
+    size_t ei = 0u;
+
+    if (symbol == NULL || symbol[0] == '\0' ||
+        host_out == NULL || path_out == NULL ||
+        host_cap < 32u || path_cap < 48u) {
+        return SURFACE_SYNC_EINVAL;
+    }
+    for (size_t i = 0; symbol[i] != '\0'; i++) {
+        unsigned char c = (unsigned char)symbol[i];
+        if (c == '^') {
+            if (ei + 3u >= sizeof enc) return SURFACE_SYNC_EINVAL;
+            enc[ei++] = '%';
+            enc[ei++] = '5';
+            enc[ei++] = 'E';
+        } else if (isalnum(c) || c == '.' || c == '-' || c == '_') {
+            if (ei + 1u >= sizeof enc) return SURFACE_SYNC_EINVAL;
+            enc[ei++] = (char)c;
+        } else {
+            return SURFACE_SYNC_EINVAL;
+        }
+    }
+    if (ei == 0u) return SURFACE_SYNC_EINVAL;
+    enc[ei] = '\0';
+    snprintf(host_out, host_cap, "query1.finance.yahoo.com");
+    snprintf(path_out, path_cap, "/v8/finance/chart/%s?range=1d&interval=1d", enc);
+    return SURFACE_SYNC_OK;
+}
+
 int surface_sync_build_feed_url(surface_sync_feed_t feed,
                                 char *host_out, size_t host_cap,
                                 char *path_out, size_t path_cap)
@@ -601,21 +634,25 @@ int surface_sync_build_feed_url(surface_sync_feed_t feed,
         snprintf(path_out, path_cap,
                  "/v1/forecast?latitude=%s&longitude=%s"
                  "&current=temperature_2m,apparent_temperature,"
-                 "relative_humidity_2m,wind_speed_10m,weather_code",
+                 "relative_humidity_2m,wind_speed_10m,weather_code"
+                 "&daily=temperature_2m_max,temperature_2m_min,weather_code"
+                 "&hourly=temperature_2m,weather_code"
+                 "&forecast_days=4&forecast_hours=12&timezone=auto",
                  lat, lon);
         return SURFACE_SYNC_OK;
     }
     if (feed == SURFACE_SYNC_FEED_STOCKS) {
-        char syms_csv[SURFACE_SYNC_SYM_MAX];
-        size_t n = strlen(eng.cfg.stocks_symbols);
-        if (n >= sizeof syms_csv) n = sizeof syms_csv - 1u;
-        for (size_t i = 0; i < n; i++) {
-            syms_csv[i] = (eng.cfg.stocks_symbols[i] == ' ') ? ',' : eng.cfg.stocks_symbols[i];
+        char first_sym[16];
+        const char *p = eng.cfg.stocks_symbols;
+        size_t n = 0u;
+        while (*p == ' ') p++;
+        while (*p != '\0' && *p != ' ' && n + 1u < sizeof first_sym) {
+            first_sym[n++] = *p++;
         }
-        syms_csv[n] = '\0';
-        snprintf(host_out, host_cap, "query1.finance.yahoo.com");
-        snprintf(path_out, path_cap, "/v7/finance/quote?symbols=%s", syms_csv);
-        return SURFACE_SYNC_OK;
+        first_sym[n] = '\0';
+        if (n == 0u) snprintf(first_sym, sizeof first_sym, "AAPL");
+        return surface_sync_build_stock_symbol_url(first_sym, host_out, host_cap,
+                                                   path_out, path_cap);
     }
     return SURFACE_SYNC_EINVAL;
 }
@@ -950,13 +987,13 @@ static int json_parse_string(const char *val, const char *end,
 static const char *wmo_code_to_cond(int code)
 {
     if (code == 0) return "clear";
-    if (code <= 2) return "partly";
+    if (code <= 2) return "partly_cloudy";
     if (code == 3) return "cloudy";
     if (code == 45 || code == 48) return "fog";
     if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) return "rain";
     if ((code >= 71 && code <= 77) || code == 85 || code == 86) return "snow";
     if (code >= 95 && code <= 99) return "storm";
-    return "partly";
+    return "partly_cloudy";
 }
 
 static void canonicalize_condition(const char *raw, char out[20])
@@ -972,17 +1009,105 @@ static void canonicalize_condition(const char *raw, char out[20])
     else if (strstr(lc, "snow") || strstr(lc, "sleet")) snprintf(out, 20u, "snow");
     else if (strstr(lc, "rain") || strstr(lc, "drizzle") || strstr(lc, "shower")) snprintf(out, 20u, "rain");
     else if (strstr(lc, "fog") || strstr(lc, "mist") || strstr(lc, "haze")) snprintf(out, 20u, "fog");
-    else if (strstr(lc, "partly")) snprintf(out, 20u, "partly");
+    else if (strstr(lc, "partly")) snprintf(out, 20u, "partly_cloudy");
     else if (strstr(lc, "cloud") || strstr(lc, "overcast")) snprintf(out, 20u, "cloudy");
     else if (strstr(lc, "clear") || strstr(lc, "sun")) snprintf(out, 20u, "clear");
-    else snprintf(out, 20u, "partly");
+    else snprintf(out, 20u, "partly_cloudy");
+}
+
+/* Locate a balanced `{...}` or `[...]` container value for @p key. */
+static int json_find_container(const char *start, const char *end,
+                               const char *key, char open_ch,
+                               const char **out_s, const char **out_e)
+{
+    char close_ch = (open_ch == '{') ? '}' : ']';
+    const char *v = json_find_value(start, end, key);
+    int depth = 0, in_str = 0, esc = 0;
+
+    if (v == NULL || v >= end || *v != open_ch) return 0;
+    for (const char *p = v; p < end; p++) {
+        char c = *p;
+        if (in_str) {
+            if (esc) esc = 0;
+            else if (c == '\\') esc = 1;
+            else if (c == '"') in_str = 0;
+            continue;
+        }
+        if (c == '"') in_str = 1;
+        else if (c == open_ch) depth++;
+        else if (c == close_ch) {
+            depth--;
+            if (depth == 0) {
+                *out_s = v;
+                *out_e = p + 1;
+                return 1;
+            }
+        }
+    }
+    return 0;
+}
+
+static int json_array_elem(const char *arr_s, const char *arr_e, int idx,
+                           const char **elem_s)
+{
+    const char *p;
+    int cur = 0, depth = 0, in_str = 0, esc = 0;
+
+    if (arr_s == NULL || arr_e == NULL || arr_s >= arr_e || *arr_s != '[') return 0;
+    p = skip_ws(arr_s + 1, arr_e);
+    if (p >= arr_e || *p == ']') return 0;
+    if (idx == 0) { *elem_s = p; return 1; }
+    for (; p < arr_e; p++) {
+        char c = *p;
+        if (in_str) {
+            if (esc) esc = 0;
+            else if (c == '\\') esc = 1;
+            else if (c == '"') in_str = 0;
+            continue;
+        }
+        if (c == '"') in_str = 1;
+        else if (c == '[' || c == '{') depth++;
+        else if (c == ']' || c == '}') {
+            if (depth == 0) break;
+            depth--;
+        } else if (c == ',' && depth == 0) {
+            cur++;
+            p = skip_ws(p + 1, arr_e);
+            if (cur == idx) {
+                if (p < arr_e && *p != ']') { *elem_s = p; return 1; }
+                return 0;
+            }
+            p--;
+        }
+    }
+    return 0;
+}
+
+/* Sakamoto algorithm: return 3-letter weekday for YYYY-MM-DD, or "Day". */
+static const char *iso_date_weekday(const char *iso)
+{
+    static const char *const days[7] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
+    static const int t[12] = { 0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4 };
+    int y, m, d;
+
+    if (iso == NULL || strlen(iso) < 10u || iso[4] != '-' || iso[7] != '-') {
+        return "Day";
+    }
+    y = atoi(iso);
+    m = atoi(iso + 5);
+    d = atoi(iso + 8);
+    if (y < 1970 || m < 1 || m > 12 || d < 1 || d > 31) return "Day";
+    if (m < 3) y--;
+    return days[(y + y / 4 - y / 100 + y / 400 + t[m - 1] + d) % 7];
 }
 
 int surface_sync_parse_weather_json(const uint8_t *raw, size_t len,
                                     const char *default_location,
                                     surface_weather_snapshot_t *out)
 {
-    const char *buf, *end, *v;
+    const char *buf, *end, *cur_s, *cur_e, *v;
+    const char *day_s = NULL, *day_e = NULL;
+    const char *hr_s = NULL, *hr_e = NULL;
     int temp_c = 0, feels_c = 0, high_c = 0, low_c = 0;
     int hum = 50, wind = 0, wmo = -1;
     char cond_raw[24] = "";
@@ -1000,18 +1125,24 @@ int surface_sync_parse_weather_json(const uint8_t *raw, size_t len,
         return SURFACE_SYNC_BAD_DATA;
     }
 
-    /* Extract temperature (required): supports compact "temp" or Open-Meteo "temperature_2m". */
-    v = json_find_value(buf, end, "temperature_2m");
-    if (v == NULL) v = json_find_value(buf, end, "temp");
-    if (!json_parse_number_int(v, end, &temp_c) || temp_c < -60 || temp_c > 60) {
+    /* Search inside "current":{...} when present so Open-Meteo's "current_units"
+     * string entries never shadow the numeric values in "current". */
+    if (!json_find_container(buf, end, "current", '{', &cur_s, &cur_e)) {
+        cur_s = buf;
+        cur_e = end;
+    }
+
+    v = json_find_value(cur_s, cur_e, "temperature_2m");
+    if (v == NULL) v = json_find_value(cur_s, cur_e, "temp");
+    if (!json_parse_number_int(v, cur_e, &temp_c) || temp_c < -60 || temp_c > 60) {
         snprintf(out->err, sizeof out->err, "missing or invalid temp");
         return SURFACE_SYNC_BAD_DATA;
     }
 
     feels_c = temp_c;
-    v = json_find_value(buf, end, "apparent_temperature");
-    if (v == NULL) v = json_find_value(buf, end, "feels");
-    if (v != NULL && (!json_parse_number_int(v, end, &feels_c) ||
+    v = json_find_value(cur_s, cur_e, "apparent_temperature");
+    if (v == NULL) v = json_find_value(cur_s, cur_e, "feels");
+    if (v != NULL && (!json_parse_number_int(v, cur_e, &feels_c) ||
                       feels_c < -60 || feels_c > 60)) {
         snprintf(out->err, sizeof out->err, "invalid feels temp");
         return SURFACE_SYNC_BAD_DATA;
@@ -1019,8 +1150,8 @@ int surface_sync_parse_weather_json(const uint8_t *raw, size_t len,
 
     high_c = temp_c + 2;
     if (high_c > 60) high_c = 60;
-    v = json_find_value(buf, end, "high");
-    if (v != NULL && (!json_parse_number_int(v, end, &high_c) ||
+    v = json_find_value(cur_s, cur_e, "high");
+    if (v != NULL && (!json_parse_number_int(v, cur_e, &high_c) ||
                       high_c < -60 || high_c > 60)) {
         snprintf(out->err, sizeof out->err, "invalid high temp");
         return SURFACE_SYNC_BAD_DATA;
@@ -1028,35 +1159,35 @@ int surface_sync_parse_weather_json(const uint8_t *raw, size_t len,
 
     low_c = temp_c - 2;
     if (low_c < -60) low_c = -60;
-    v = json_find_value(buf, end, "low");
-    if (v != NULL && (!json_parse_number_int(v, end, &low_c) ||
+    v = json_find_value(cur_s, cur_e, "low");
+    if (v != NULL && (!json_parse_number_int(v, cur_e, &low_c) ||
                       low_c < -60 || low_c > 60)) {
         snprintf(out->err, sizeof out->err, "invalid low temp");
         return SURFACE_SYNC_BAD_DATA;
     }
 
-    v = json_find_value(buf, end, "relative_humidity_2m");
-    if (v == NULL) v = json_find_value(buf, end, "humidity");
-    if (v != NULL && (!json_parse_number_int(v, end, &hum) || hum < 0 || hum > 100)) {
+    v = json_find_value(cur_s, cur_e, "relative_humidity_2m");
+    if (v == NULL) v = json_find_value(cur_s, cur_e, "humidity");
+    if (v != NULL && (!json_parse_number_int(v, cur_e, &hum) || hum < 0 || hum > 100)) {
         snprintf(out->err, sizeof out->err, "invalid humidity");
         return SURFACE_SYNC_BAD_DATA;
     }
 
-    v = json_find_value(buf, end, "wind_speed_10m");
-    if (v == NULL) v = json_find_value(buf, end, "wind");
-    if (v != NULL && (!json_parse_number_int(v, end, &wind) || wind < 0 || wind > 300)) {
+    v = json_find_value(cur_s, cur_e, "wind_speed_10m");
+    if (v == NULL) v = json_find_value(cur_s, cur_e, "wind");
+    if (v != NULL && (!json_parse_number_int(v, cur_e, &wind) || wind < 0 || wind > 300)) {
         snprintf(out->err, sizeof out->err, "invalid wind speed");
         return SURFACE_SYNC_BAD_DATA;
     }
 
-    v = json_find_value(buf, end, "condition");
-    if (v != NULL && json_parse_string(v, end, cond_raw, sizeof cond_raw) && cond_raw[0]) {
+    v = json_find_value(cur_s, cur_e, "condition");
+    if (v != NULL && json_parse_string(v, cur_e, cond_raw, sizeof cond_raw) && cond_raw[0]) {
         canonicalize_condition(cond_raw, out->condition);
-    } else if ((v = json_find_value(buf, end, "weather_code")) != NULL &&
-               json_parse_number_int(v, end, &wmo)) {
+    } else if ((v = json_find_value(cur_s, cur_e, "weather_code")) != NULL &&
+               json_parse_number_int(v, cur_e, &wmo)) {
         snprintf(out->condition, sizeof out->condition, "%s", wmo_code_to_cond(wmo));
     } else {
-        snprintf(out->condition, sizeof out->condition, "partly");
+        snprintf(out->condition, sizeof out->condition, "partly_cloudy");
     }
 
     v = json_find_value(buf, end, "city");
@@ -1072,16 +1203,110 @@ int surface_sync_parse_weather_json(const uint8_t *raw, size_t len,
     }
 
     v = json_find_value(buf, end, "updated");
-    if (v == NULL || !json_parse_string(v, end, out->updated, sizeof out->updated)) {
-        snprintf(out->updated, sizeof out->updated, "live");
+    if (v != NULL && json_parse_string(v, end, out->updated, sizeof out->updated) &&
+        out->updated[0] != '\0') {
+        /* Explicit updated string provided. */
+    } else {
+        char iso[24];
+        v = json_find_value(cur_s, cur_e, "time");
+        if (v != NULL && json_parse_string(v, cur_e, iso, sizeof iso)) {
+            const char *tpos = strchr(iso, 'T');
+            if (tpos != NULL && strlen(tpos + 1) >= 5u) {
+                snprintf(out->updated, sizeof out->updated, "%.5s", tpos + 1);
+            } else {
+                snprintf(out->updated, sizeof out->updated, "live");
+            }
+        } else {
+            snprintf(out->updated, sizeof out->updated, "live");
+        }
     }
+
     v = json_find_value(buf, end, "forecast");
     if (v != NULL) {
         (void)json_parse_string(v, end, out->forecast, sizeof out->forecast);
     }
     v = json_find_value(buf, end, "hourly");
-    if (v != NULL) {
+    if (v != NULL && *v == '"') {
         (void)json_parse_string(v, end, out->hourly, sizeof out->hourly);
+    }
+
+    /* Parse Open-Meteo "daily":{time, temperature_2m_max, temperature_2m_min, weather_code}. */
+    if (json_find_container(buf, end, "daily", '{', &day_s, &day_e)) {
+        const char *dt_s, *dt_e, *hi_s, *hi_e, *lo_s, *lo_e, *wc_s, *wc_e;
+        if (json_find_container(day_s, day_e, "temperature_2m_max", '[', &hi_s, &hi_e) &&
+            json_find_container(day_s, day_e, "temperature_2m_min", '[', &lo_s, &lo_e)) {
+            const char *e0 = NULL;
+            int dhi = 0, dlo = 0;
+            if (json_array_elem(hi_s, hi_e, 0, &e0) &&
+                json_parse_number_int(e0, hi_e, &dhi) && dhi >= -60 && dhi <= 60) {
+                high_c = dhi;
+            }
+            if (json_array_elem(lo_s, lo_e, 0, &e0) &&
+                json_parse_number_int(e0, lo_e, &dlo) && dlo >= -60 && dlo <= 60) {
+                low_c = dlo;
+            }
+            if (out->forecast[0] == '\0' &&
+                json_find_container(day_s, day_e, "time", '[', &dt_s, &dt_e) &&
+                json_find_container(day_s, day_e, "weather_code", '[', &wc_s, &wc_e)) {
+                size_t pos = 0u;
+                for (int d = 1; d <= 3; d++) {
+                    const char *ed = NULL, *eh = NULL, *el = NULL, *ew = NULL;
+                    char dstr[16];
+                    int fv_hi = 0, fv_lo = 0, fv_wc = 2;
+                    if (!json_array_elem(dt_s, dt_e, d, &ed) ||
+                        !json_parse_string(ed, dt_e, dstr, sizeof dstr) ||
+                        !json_array_elem(hi_s, hi_e, d, &eh) ||
+                        !json_parse_number_int(eh, hi_e, &fv_hi) ||
+                        !json_array_elem(lo_s, lo_e, d, &el) ||
+                        !json_parse_number_int(el, lo_e, &fv_lo)) {
+                        break;
+                    }
+                    if (json_array_elem(wc_s, wc_e, d, &ew)) {
+                        (void)json_parse_number_int(ew, wc_e, &fv_wc);
+                    }
+                    int w = snprintf(out->forecast + pos, sizeof out->forecast - pos,
+                                     "%s%s:%s:%d/%d",
+                                     pos ? " " : "", iso_date_weekday(dstr),
+                                     wmo_code_to_cond(fv_wc), fv_hi, fv_lo);
+                    if (w <= 0 || (size_t)w >= sizeof out->forecast - pos) break;
+                    pos += (size_t)w;
+                }
+            }
+        }
+    }
+
+    /* Parse Open-Meteo "hourly":{time, temperature_2m, weather_code} (4 slots, 3h apart). */
+    if (out->hourly[0] == '\0' &&
+        json_find_container(buf, end, "hourly", '{', &hr_s, &hr_e)) {
+        const char *ht_s, *ht_e, *tp_s, *tp_e, *wc_s, *wc_e;
+        if (json_find_container(hr_s, hr_e, "time", '[', &ht_s, &ht_e) &&
+            json_find_container(hr_s, hr_e, "temperature_2m", '[', &tp_s, &tp_e) &&
+            json_find_container(hr_s, hr_e, "weather_code", '[', &wc_s, &wc_e)) {
+            size_t pos = 0u;
+            for (int k = 0; k < 4; k++) {
+                int idx = k * 3;
+                const char *et = NULL, *ep = NULL, *ew = NULL;
+                char tstr[24];
+                int hv_t = 0, hv_wc = 2;
+                if (!json_array_elem(ht_s, ht_e, idx, &et) ||
+                    !json_parse_string(et, ht_e, tstr, sizeof tstr) ||
+                    !json_array_elem(tp_s, tp_e, idx, &ep) ||
+                    !json_parse_number_int(ep, tp_e, &hv_t)) {
+                    break;
+                }
+                if (json_array_elem(wc_s, wc_e, idx, &ew)) {
+                    (void)json_parse_number_int(ew, wc_e, &hv_wc);
+                }
+                const char *tpos = strchr(tstr, 'T');
+                const char *hhmm = (tpos && strlen(tpos + 1) >= 5u) ? (tpos + 1) : "00:00";
+                int w = snprintf(out->hourly + pos, sizeof out->hourly - pos,
+                                 "%s%.5s:%s:%d",
+                                 pos ? " " : "", hhmm,
+                                 wmo_code_to_cond(hv_wc), hv_t);
+                if (w <= 0 || (size_t)w >= sizeof out->hourly - pos) break;
+                pos += (size_t)w;
+            }
+        }
     }
 
     out->temp_c = temp_c;
@@ -1171,5 +1396,117 @@ int surface_sync_parse_stocks_json(const uint8_t *raw, size_t len,
     }
 
     out->valid = 1u;
+    return SURFACE_SYNC_OK;
+}
+
+static int json_parse_fixed2(const char *val, const char *end, int64_t *out_cents)
+{
+    int neg = 0;
+    int64_t whole = 0, frac = 0;
+    int frac_digits = 0;
+    const char *p = val;
+
+    if (p == NULL || p >= end) return 0;
+    if (*p == '-') { neg = 1; p++; }
+    else if (*p == '+') { p++; }
+    if (p >= end || !isdigit((unsigned char)*p)) return 0;
+    while (p < end && isdigit((unsigned char)*p)) {
+        if (whole > 1000000000LL) return 0;
+        whole = whole * 10 + (*p - '0');
+        p++;
+    }
+    if (p < end && *p == '.') {
+        p++;
+        int round_up = 0;
+        while (p < end && isdigit((unsigned char)*p)) {
+            if (frac_digits < 2) {
+                frac = frac * 10 + (*p - '0');
+                frac_digits++;
+            } else if (frac_digits == 2) {
+                if (*p >= '5') round_up = 1;
+                frac_digits++;
+            }
+            p++;
+        }
+        while (frac_digits < 2) {
+            frac *= 10;
+            frac_digits++;
+        }
+        frac += round_up;
+    }
+    if (p < end && !(*p == ',' || *p == '}' || *p == ']' ||
+                     *p == ' ' || *p == '\t' || *p == '\r' || *p == '\n')) {
+        return 0;
+    }
+    int64_t v = whole * 100 + frac;
+    *out_cents = neg ? -v : v;
+    return 1;
+}
+
+static void fmt_fixed2(int64_t cents, int with_sign, char *out, size_t cap)
+{
+    int neg = cents < 0;
+    uint64_t mag = (uint64_t)(neg ? -cents : cents);
+    const char *sign = neg ? "-" : (with_sign ? "+" : "");
+    snprintf(out, cap, "%s%llu.%02llu", sign,
+             (unsigned long long)(mag / 100u),
+             (unsigned long long)(mag % 100u));
+}
+
+int surface_sync_parse_yahoo_chart_json(const uint8_t *raw, size_t len,
+                                        const char *display_sym,
+                                        char *entry_out, size_t entry_cap)
+{
+    const char *buf, *end, *meta_s, *meta_e, *v;
+    char sym[16] = "";
+    char pstr[16], cstr[16], kstr[16];
+    int64_t price_c = 0, prev_c = 0, chg_c = 0, pct_c = 0;
+    int has_chg = 0, has_pct = 0;
+
+    if (entry_out == NULL || entry_cap < 16u) return SURFACE_SYNC_EINVAL;
+    entry_out[0] = '\0';
+    if (raw == NULL || len < 2u || len > SURFACE_SYNC_BODY_MAX) {
+        return SURFACE_SYNC_BAD_DATA;
+    }
+    buf = (const char *)raw;
+    end = buf + len;
+    if (!json_find_container(buf, end, "meta", '{', &meta_s, &meta_e)) {
+        return SURFACE_SYNC_BAD_DATA;
+    }
+    if (display_sym != NULL && display_sym[0] != '\0') {
+        snprintf(sym, sizeof sym, "%s", display_sym);
+    } else {
+        v = json_find_value(meta_s, meta_e, "symbol");
+        if (v == NULL || !json_parse_string(v, meta_e, sym, sizeof sym) || sym[0] == '\0') {
+            return SURFACE_SYNC_BAD_DATA;
+        }
+    }
+    v = json_find_value(meta_s, meta_e, "regularMarketPrice");
+    if (!json_parse_fixed2(v, meta_e, &price_c) || price_c <= 0) {
+        return SURFACE_SYNC_BAD_DATA;
+    }
+    v = json_find_value(meta_s, meta_e, "fulldayChange");
+    if (v != NULL && json_parse_fixed2(v, meta_e, &chg_c)) {
+        has_chg = 1;
+    }
+    v = json_find_value(meta_s, meta_e, "regularMarketChangePercent");
+    if (v != NULL && json_parse_fixed2(v, meta_e, &pct_c)) {
+        has_pct = 1;
+    }
+    v = json_find_value(meta_s, meta_e, "chartPreviousClose");
+    if (v == NULL) v = json_find_value(meta_s, meta_e, "previousClose");
+    if (v != NULL && json_parse_fixed2(v, meta_e, &prev_c) && prev_c > 0) {
+        if (!has_chg) chg_c = price_c - prev_c;
+        if (!has_pct) {
+            int64_t num = chg_c * 10000LL;
+            num += (num >= 0) ? (prev_c / 2) : -(prev_c / 2);
+            pct_c = num / prev_c;
+        }
+    }
+    fmt_fixed2(price_c, 0, pstr, sizeof pstr);
+    fmt_fixed2(chg_c, 1, cstr, sizeof cstr);
+    fmt_fixed2(pct_c, 1, kstr, sizeof kstr);
+    int n = snprintf(entry_out, entry_cap, "%s:%s:%s:%s", sym, pstr, cstr, kstr);
+    if (n <= 0 || (size_t)n >= entry_cap) return SURFACE_SYNC_BAD_DATA;
     return SURFACE_SYNC_OK;
 }

@@ -799,6 +799,23 @@ static void refresh_snapshot(net_prefs_t *st, int force_cfg)
         st->auto_scan = 0;
         st->scan_started_us = 0;
     }
+    if (!st->notice_err && strcmp(next.state, "ready") == 0 &&
+        (strcmp(st->notice, "Joining network...") == 0 ||
+         strcmp(st->notice, "Starting interface...") == 0 ||
+         strcmp(st->notice, "Retrying activation...") == 0 ||
+         strcmp(st->notice, "Turning on Wi-Fi to scan...") == 0)) {
+        set_notice(st, "", 0);
+    }
+    if (!st->notice_err && strcmp(next.state, "failed") == 0 &&
+        (strcmp(st->notice, "Joining network...") == 0 ||
+         strcmp(st->notice, "Starting interface...") == 0 ||
+         strcmp(st->notice, "Retrying activation...") == 0)) {
+        set_notice(st, next.last_error[0] ? next.last_error : "Connection failed.", 1);
+    }
+    if (!st->notice_err && strcmp(st->notice, "Synchronizing clock...") == 0 &&
+        strcmp(next.ntp_state, "synced") == 0) {
+        set_notice(st, "Clock synchronized.", 0);
+    }
     if (st->selected_tr >= (int)st->snap.transport_count) {
         st->selected_tr = 0;
     }

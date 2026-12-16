@@ -1506,6 +1506,7 @@ static int weather_parse_cond_enum(const char *s, size_t n, weather_cond_t *out)
         { "sunny",         WCOND_CLEAR },
         { "sun",           WCOND_CLEAR },
         { "partly_cloudy", WCOND_PARTLY_CLOUDY },
+        { "partly",        WCOND_PARTLY_CLOUDY },
         { "scattered",     WCOND_PARTLY_CLOUDY },
         { "cloudy",        WCOND_CLOUDY },
         { "clouds",        WCOND_CLOUDY },

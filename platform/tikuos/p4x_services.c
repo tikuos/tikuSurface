@@ -4,6 +4,7 @@
  */
 #include "p4x_services.h"
 #include "boot.h"
+#include "sync_service.h"
 #include <tiku.h>
 #include "p4x_store.h"
 #include "terminal.h"
@@ -68,6 +69,7 @@ int surface_p4x_services_start(void)
 #if SURFACE_PACKAGES
     surface_p4x_packages_start();
 #endif
+    surface_sync_service_start();
     started = 1;
     return 1;
 }

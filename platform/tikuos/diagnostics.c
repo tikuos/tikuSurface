@@ -431,6 +431,11 @@ static void sync_ensure_init(void)
     sync_ready = 1u;
 }
 
+void surface_sync_vfs_ensure_init(void)
+{
+    sync_ensure_init();
+}
+
 static surface_sync_source_t current_write_producer(void)
 {
     if (sync_prod_override != 0u) {

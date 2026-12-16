@@ -77,8 +77,9 @@ P4_FLAGS += -DTIKU_NET_MGR_ENABLE=1 -DTIKU_NET_SLIP_DISABLE=1 \
     -DTIKU_KITS_NET_WIFI_ENABLE=1 -DTIKU_KITS_NET_DHCP_ENABLE=1 \
     -DTIKU_KITS_NET_DNS_ENABLE=1 -DTIKU_KITS_NET_TCP_ENABLE=1 \
     -DTIKU_KITS_NET_MTU=1500 -DTIKU_KITS_NET_TCP_MAX_CONNS=4 \
-    -DTIKU_KITS_NET_TCP_RX_BUF_SIZE=2048 -DTIKU_KITS_NET_TCP_TX_POOL_COUNT=24 \
+    -DTIKU_KITS_NET_TCP_RX_BUF_SIZE=8192 -DTIKU_KITS_NET_TCP_TX_POOL_COUNT=24 \
     -DTIKU_KITS_NET_TCP_BUF_PERSIST=0 -DTIKU_KIT_TIME_ENABLE=1 \
+    -DTIKU_KITS_NET_HTTP_ENABLE=1 -DTIKU_KITS_NET_HTTP_CERT_ENABLE=1 \
     -DTIKU_KIT_CRYPTO_ENABLE=1 -DSURFACE_NET_PREFS=1
 endif
 shell_flags := $(shell awk '$$1 == sprintf("%cifndef",35) && $$2 ~ /^TIKU_SHELL_CMD_/ {print $$2}' shell/tiku_shell_config.h)
@@ -126,10 +127,19 @@ surface_src += arch/esp32p4/tiku_hosted_wifi_arch.c arch/esp32p4/tiku_hosted_wif
     tikukits/net/ipv4/tiku_kits_net_ipv4.c tikukits/net/ipv4/tiku_kits_net_icmp.c \
     tikukits/net/ipv4/tiku_kits_net_udp.c tikukits/net/ipv4/tiku_kits_net_dhcp.c \
     tikukits/net/ipv4/tiku_kits_net_dns.c tikukits/net/ipv4/tiku_kits_net_tcp.c \
+    tikukits/net/http/tiku_kits_net_http.c tikukits/net/http/tiku_kits_net_http_coop.c \
+    tikukits/net/tls/tls13/tiku_kits_crypto_tls13.c \
+    tikukits/net/tls/tls12/tiku_kits_crypto_tls12.c \
+    tikukits/net/tls/x509/tiku_kits_crypto_x509.c \
+    tikukits/net/tls/x509/tiku_kits_crypto_x509_chain.c \
     tikukits/net/wifi/tiku_kits_net_wifi.c tikukits/time/tiku_kits_time.c \
     tikukits/time/ntp/tiku_kits_time_ntp.c \
     tikukits/crypto/gcm/tiku_kits_crypto_gcm.c tikukits/crypto/hmac/tiku_kits_crypto_hmac.c \
-    tikukits/crypto/pbkdf2/tiku_kits_crypto_pbkdf2_sha256.c
+    tikukits/crypto/hkdf/tiku_kits_crypto_hkdf.c tikukits/crypto/x25519/tiku_kits_crypto_x25519.c \
+    tikukits/crypto/rsa/tiku_kits_crypto_rsa.c tikukits/crypto/p384/tiku_kits_crypto_p384.c \
+    tikukits/crypto/sha384/tiku_kits_crypto_sha384.c \
+    tikukits/crypto/pbkdf2/tiku_kits_crypto_pbkdf2_sha256.c \
+    $(surface)/platform/tikuos/sync_service.c
 endif
 surface_objs := $(patsubst %.c,$(BUILD_DIR)/%.o,$(surface_src))
 P4_OBJS := $(filter-out $(surface_objs),$(P4_OBJS))

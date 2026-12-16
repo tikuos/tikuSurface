@@ -141,6 +141,7 @@ int main(void)
     CHECK(surface_sync_set_global_mode(SURFACE_SYNC_SRC_INTERNET) == SURFACE_SYNC_OK);
     CHECK(surface_sync_begin_fetch(SURFACE_SYNC_FEED_WEATHER, 10u, 1, &tkt) == SURFACE_SYNC_OK);
     CHECK(strstr(tkt.host, "open-meteo.com") != NULL);
+    CHECK(strstr(tkt.path, "&forecast_hours=12&timezone=auto") != NULL);
     const char *om_json =
         "{\"current\":{\"temperature_2m\":30.6,\"apparent_temperature\":34.2,"
         "\"relative_humidity_2m\":74,\"wind_speed_10m\":13.8,\"weather_code\":2}}";
@@ -148,7 +149,7 @@ int main(void)
                                           "Singapore,1.35,103.82", &wsnap) == SURFACE_SYNC_OK);
     CHECK(wsnap.valid == 1u && wsnap.temp_c == 31 && wsnap.feels_c == 34 &&
           wsnap.humidity == 74 && wsnap.wind_kmh == 14 &&
-          strcmp(wsnap.condition, "partly") == 0 &&
+          strcmp(wsnap.condition, "partly_cloudy") == 0 &&
           strcmp(wsnap.city, "Singapore") == 0);
     surface_sync_mark_parsing(SURFACE_SYNC_FEED_WEATHER, tkt.req_id);
     CHECK(surface_sync_commit_weather(&wsnap, tkt.req_id, tkt.cfg_rev,
@@ -246,6 +247,53 @@ int main(void)
     /* 8. Malformed stocks JSON rejected. */
     const char *bad_st = "{\"watchlist\":\"BADTOKEN\"}";
     CHECK(surface_sync_parse_stocks_json((const uint8_t *)bad_st, strlen(bad_st), &ssnap) == SURFACE_SYNC_BAD_DATA);
+
+    /* 7. Real Open-Meteo payload with current_units + daily + hourly (issue #25). */
+    const char *live_om =
+        "{\"latitude\":1.37,\"longitude\":103.80,"
+        "\"current_units\":{\"time\":\"iso8601\",\"temperature_2m\":\"C\","
+        "\"apparent_temperature\":\"C\",\"relative_humidity_2m\":\"%\","
+        "\"wind_speed_10m\":\"km/h\",\"weather_code\":\"wmo code\"},"
+        "\"current\":{\"time\":\"2026-12-16T12:45\",\"interval\":900,"
+        "\"temperature_2m\":27.8,\"apparent_temperature\":33.8,"
+        "\"relative_humidity_2m\":88,\"wind_speed_10m\":8.0,\"weather_code\":81},"
+        "\"daily\":{\"time\":[\"2026-12-16\",\"2026-12-17\",\"2026-12-18\",\"2026-12-19\"],"
+        "\"temperature_2m_max\":[31.4,32.1,30.2,31.9],"
+        "\"temperature_2m_min\":[25.2,25.8,24.9,25.5],"
+        "\"weather_code\":[81,3,0,2]},"
+        "\"hourly\":{\"time\":[\"2026-12-16T12:00\",\"2026-12-16T13:00\",\"2026-12-16T14:00\","
+        "\"2026-12-16T15:00\",\"2026-12-16T16:00\",\"2026-12-16T17:00\",\"2026-12-16T18:00\","
+        "\"2026-12-16T19:00\",\"2026-12-16T20:00\",\"2026-12-16T21:00\"],"
+        "\"temperature_2m\":[28.1,28.5,29.0,29.4,28.9,28.2,27.3,26.8,26.4,26.1],"
+        "\"weather_code\":[81,81,3,3,2,2,2,0,0,0]}}";
+    CHECK(surface_sync_parse_weather_json((const uint8_t *)live_om, strlen(live_om),
+                                          "Singapore,1.3521,103.8198", &wsnap) == SURFACE_SYNC_OK);
+    CHECK(wsnap.temp_c == 28 && wsnap.feels_c == 34 && wsnap.humidity == 88 && wsnap.wind_kmh == 8);
+    CHECK(wsnap.high_c == 31 && wsnap.low_c == 25);
+    CHECK(strcmp(wsnap.condition, "rain") == 0);
+    CHECK(strcmp(wsnap.updated, "12:45") == 0);
+    CHECK(strcmp(wsnap.forecast, "Thu:cloudy:32/26 Fri:clear:30/25 Sat:partly_cloudy:32/26") == 0);
+    CHECK(strcmp(wsnap.hourly, "12:00:rain:28 15:00:cloudy:29 18:00:partly_cloudy:27 21:00:clear:26") == 0);
+
+    /* 8. Real Yahoo Finance v8 chart payload & symbol URL builder. */
+    char yh_host[64], yh_path[256], entry[48];
+    CHECK(surface_sync_build_stock_symbol_url("^GSPC", yh_host, sizeof yh_host,
+                                              yh_path, sizeof yh_path) == SURFACE_SYNC_OK);
+    CHECK(strcmp(yh_host, "query1.finance.yahoo.com") == 0);
+    CHECK(strcmp(yh_path, "/v8/finance/chart/%5EGSPC?range=1d&interval=1d") == 0);
+    const char *live_yh =
+        "{\"chart\":{\"result\":[{\"meta\":{\"symbol\":\"^GSPC\","
+        "\"regularMarketPrice\":6893.46,\"regularMarketChangePercent\":-1.305,"
+        "\"fulldayChange\":-91.12,\"chartPreviousClose\":6984.58}}]}}";
+    CHECK(surface_sync_parse_yahoo_chart_json((const uint8_t *)live_yh, strlen(live_yh),
+                                              "SPX", entry, sizeof entry) == SURFACE_SYNC_OK);
+    CHECK(strcmp(entry, "SPX:6893.46:-91.12:-1.31") == 0);
+    const char *live_aapl =
+        "{\"chart\":{\"result\":[{\"meta\":{\"symbol\":\"AAPL\","
+        "\"regularMarketPrice\":327.68,\"chartPreviousClose\":332.67}}]}}";
+    CHECK(surface_sync_parse_yahoo_chart_json((const uint8_t *)live_aapl, strlen(live_aapl),
+                                              NULL, entry, sizeof entry) == SURFACE_SYNC_OK);
+    CHECK(strcmp(entry, "AAPL:327.68:-4.99:-1.50") == 0);
     CHECK(ssnap.valid == 0u);
 
     printf("test_data_sources: %u/%u checks passed\n",

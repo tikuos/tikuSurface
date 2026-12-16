@@ -18,7 +18,7 @@ extern "C" {
 #define SURFACE_SYNC_LOC_MAX      48u
 #define SURFACE_SYNC_SYM_MAX      64u
 #define SURFACE_SYNC_ERR_MAX      64u
-#define SURFACE_SYNC_BODY_MAX     2048u
+#define SURFACE_SYNC_BODY_MAX     4096u
 #define SURFACE_SYNC_INTERVAL_MIN 60u
 #define SURFACE_SYNC_INTERVAL_MAX 86400u
 #define SURFACE_SYNC_INTERVAL_DEF 900u
@@ -117,7 +117,7 @@ typedef struct {
     uint32_t link_gen;
     uint8_t  feed;
     char     host[64];
-    char     path[192];
+    char     path[320];
 } surface_sync_fetch_ticket_t;
 
 typedef struct {
@@ -193,11 +193,17 @@ int surface_sync_parse_weather_json(const uint8_t *raw, size_t len,
                                     surface_weather_snapshot_t *out);
 int surface_sync_parse_stocks_json(const uint8_t *raw, size_t len,
                                    surface_stocks_snapshot_t *out);
+int surface_sync_parse_yahoo_chart_json(const uint8_t *raw, size_t len,
+                                        const char *display_sym,
+                                        char *entry_out, size_t entry_cap);
 
 /* Build HTTPS host + path for a feed's configured location/symbols. */
 int surface_sync_build_feed_url(surface_sync_feed_t feed,
                                 char *host_out, size_t host_cap,
                                 char *path_out, size_t path_cap);
+int surface_sync_build_stock_symbol_url(const char *symbol,
+                                        char *host_out, size_t host_cap,
+                                        char *path_out, size_t path_cap);
 
 #ifdef __cplusplus
 }
