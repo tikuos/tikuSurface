@@ -605,6 +605,14 @@ network-preferences-test: $(BUILD)/test-network-preferences
 	$(BUILD)/test-network-preferences
 test: network-preferences-test
 
+$(BUILD)/test-data-sources: tests/test_data_sources.c desktop/data_sources.c desktop/data_sources.h | $(BUILD)
+	$(CC) -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
+	    -Idesktop $(filter %.c,$^) -o $@
+.PHONY: data-sources-test
+data-sources-test: $(BUILD)/test-data-sources
+	$(BUILD)/test-data-sources
+test: data-sources-test
+
 $(BUILD)/test-task-manager-packages: private TASK_MANAGER_CFLAGS := -DSURFACE_APP_PROCESSES=1
 $(BUILD)/test-task-manager $(BUILD)/test-task-manager-packages: tests/test_task_manager.c desktop/task_manager.c desktop/task_manager.h desktop/task_snapshot.h $(LIBS) | $(BUILD)
 	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) $(CFLAGS) $(TASK_MANAGER_CFLAGS) -std=gnu11 -Wall -Wextra -Werror \

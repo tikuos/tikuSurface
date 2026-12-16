@@ -8,6 +8,16 @@
 #if SURFACE_NATIVE_DESKTOP
 #include "../../desktop/local_programs.h"
 #include "../../desktop/ui_vfs.h"
+#if SURFACE_NET_PREFS
+#include "../../desktop/data_sources.h"
+#include <kernel/timers/tiku_clock.h>
+#include <kernel/cpu/tiku_rtc.h>
+#include <kernel/fs/tiku_tfs.h>
+#include <kernel/vfs/tree/tiku_vfs_tree_data.h>
+#if TIKU_MCP_ENABLE
+#include <services/tinymcp/tiku_mcp.h>
+#endif
+#endif
 #include <kernel/process/tiku_process.h>
 extern struct tiku_process terminal_process;
 extern struct tiku_process draw_program_process;
@@ -15,6 +25,7 @@ extern struct tiku_process gui_demo_process;
 #endif
 #include <kernel/vfs/tiku_vfs.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /** @brief Copy current counters without dispatching or completing runtime work. */
@@ -307,6 +318,354 @@ static int ui_write(int (*fn)(const char *, size_t), const char *buf, size_t len
     return map_ui_rc(fn(buf, len));
 }
 
+#if SURFACE_NET_PREFS
+static uint8_t sync_ready;
+static uint8_t sync_prod_override; /* 0 = auto, else surface_sync_source_t */
+
+static void sync_vfs_notify_cb(const char *path)
+{
+    const tiku_vfs_node_t *n = tiku_vfs_resolve(path);
+    if (n != NULL) {
+        tiku_vfs_notify(n);
+    }
+}
+
+static uint32_t sync_now_epoch_cb(void)
+{
+#if defined(TIKU_P4X_RTC_ENABLE) && TIKU_P4X_RTC_ENABLE
+    return tiku_rtc_get_seconds();
+#elif defined(TIKU_BOARD_EK_RA8P1)
+    return tiku_rtc_get_seconds();
+#else
+    return 0u;
+#endif
+}
+
+static uint32_t sync_now_mono_cb(void)
+{
+    return (uint32_t)tiku_clock_seconds();
+}
+
+static int sync_persist_save_cb(const uint8_t *buf, size_t len)
+{
+    tiku_tfs_t *fs = tiku_vfs_tree_data_store();
+    return (fs != NULL &&
+            tiku_tfs_write(fs, "tikusurface-sync-v1", buf, len) == TFS_OK) ? 0 : -1;
+}
+
+static int sync_persist_load_cb(uint8_t *buf, size_t cap, size_t *out_len)
+{
+    tiku_tfs_t *fs = tiku_vfs_tree_data_store();
+    size_t got = 0u;
+    if (fs == NULL ||
+        tiku_tfs_read(fs, "tikusurface-sync-v1", buf, cap, &got) != TFS_OK) {
+        return -1;
+    }
+    if (out_len != NULL) *out_len = got;
+    return 0;
+}
+
+static int sync_apply_weather_cb(const surface_weather_snapshot_t *snap)
+{
+    char num[16];
+    uint8_t prev = sync_prod_override;
+    int rc = 0;
+
+    sync_prod_override = SURFACE_SYNC_SRC_INTERNET;
+    if (snap->city[0] && surface_ui_write_weather_city(snap->city, strlen(snap->city)) < 0) rc = -1;
+    snprintf(num, sizeof num, "%d", snap->temp_c);
+    if (rc == 0 && surface_ui_write_weather_temp(num, strlen(num)) < 0) rc = -1;
+    snprintf(num, sizeof num, "%d", snap->feels_c);
+    if (rc == 0 && surface_ui_write_weather_feels(num, strlen(num)) < 0) rc = -1;
+    snprintf(num, sizeof num, "%d", snap->high_c);
+    if (rc == 0 && surface_ui_write_weather_high(num, strlen(num)) < 0) rc = -1;
+    snprintf(num, sizeof num, "%d", snap->low_c);
+    if (rc == 0 && surface_ui_write_weather_low(num, strlen(num)) < 0) rc = -1;
+    if (rc == 0 && snap->condition[0] &&
+        surface_ui_write_weather_condition(snap->condition, strlen(snap->condition)) < 0) rc = -1;
+    snprintf(num, sizeof num, "%d", snap->humidity);
+    if (rc == 0 && surface_ui_write_weather_humidity(num, strlen(num)) < 0) rc = -1;
+    snprintf(num, sizeof num, "%d", snap->wind_kmh);
+    if (rc == 0 && surface_ui_write_weather_wind(num, strlen(num)) < 0) rc = -1;
+    if (rc == 0 && snap->updated[0] &&
+        surface_ui_write_weather_updated(snap->updated, strlen(snap->updated)) < 0) rc = -1;
+    if (rc == 0 && snap->forecast[0] &&
+        surface_ui_write_weather_forecast(snap->forecast, strlen(snap->forecast)) < 0) rc = -1;
+    if (rc == 0 && snap->hourly[0] &&
+        surface_ui_write_weather_hourly(snap->hourly, strlen(snap->hourly)) < 0) rc = -1;
+    sync_prod_override = prev;
+    return rc;
+}
+
+static int sync_apply_stocks_cb(const surface_stocks_snapshot_t *snap)
+{
+    uint8_t prev = sync_prod_override;
+    int rc = 0;
+
+    sync_prod_override = SURFACE_SYNC_SRC_INTERNET;
+    if (snap->title[0] &&
+        surface_ui_write_stocks_title(snap->title, strlen(snap->title)) < 0) rc = -1;
+    if (rc == 0 && snap->status[0] &&
+        surface_ui_write_stocks_status(snap->status, strlen(snap->status)) < 0) rc = -1;
+    if (rc == 0 && snap->indices[0] &&
+        surface_ui_write_stocks_indices(snap->indices, strlen(snap->indices)) < 0) rc = -1;
+    if (rc == 0 && snap->watchlist[0] &&
+        surface_ui_write_stocks_watchlist(snap->watchlist, strlen(snap->watchlist)) < 0) rc = -1;
+    sync_prod_override = prev;
+    return rc;
+}
+
+static void sync_ensure_init(void)
+{
+    if (sync_ready) return;
+    static const surface_sync_hooks_t hooks = {
+        .notify_vfs    = sync_vfs_notify_cb,
+        .apply_weather = sync_apply_weather_cb,
+        .apply_stocks  = sync_apply_stocks_cb,
+        .persist_save  = sync_persist_save_cb,
+        .persist_load  = sync_persist_load_cb,
+        .now_epoch     = sync_now_epoch_cb,
+        .now_mono_s    = sync_now_mono_cb
+    };
+    surface_sync_init(&hooks);
+    sync_ready = 1u;
+}
+
+static surface_sync_source_t current_write_producer(void)
+{
+    if (sync_prod_override != 0u) {
+        return (surface_sync_source_t)sync_prod_override;
+    }
+#if TIKU_MCP_ENABLE
+    {
+        const char *actor = tiku_mcp_actor();
+        if (actor != NULL && strcmp(actor, "board") != 0) {
+            return SURFACE_SYNC_SRC_AGENT;
+        }
+    }
+#endif
+    return SURFACE_SYNC_SRC_MANUAL;
+}
+
+/** @brief Producer-gated wrapper for Weather and Stocks data writes. */
+static int ui_feed_write(surface_sync_feed_t feed,
+                         int (*fn)(const char *, size_t),
+                         const char *buf, size_t len)
+{
+    surface_sync_source_t prod;
+    int rc;
+
+    if (!surface_os_in_owner()) return TIKU_VFS_EACCES;
+    sync_ensure_init();
+    prod = current_write_producer();
+    if (!surface_sync_allow_producer(feed, prod)) {
+        return TIKU_VFS_EACCES;
+    }
+    rc = map_ui_rc(fn(buf, len));
+    if (rc >= 0 && prod != SURFACE_SYNC_SRC_INTERNET) {
+        surface_sync_note_direct_write(feed, prod);
+    }
+    return rc;
+}
+
+static int sync_mode_read(char *b, size_t c)
+{
+    surface_sync_config_t cfg;
+    if (!surface_os_in_owner()) return TIKU_VFS_EACCES;
+    sync_ensure_init();
+    surface_sync_get_config(&cfg);
+    return snprintf(b, c, "%s\n", surface_sync_source_name(cfg.global_mode));
+}
+
+static int sync_mode_write(const char *b, size_t l)
+{
+    uint8_t m = 0u;
+    if (!surface_os_in_owner()) return TIKU_VFS_EACCES;
+    sync_ensure_init();
+    if (surface_sync_parse_global_mode(b, l, &m) != SURFACE_SYNC_OK) return TIKU_VFS_EINVAL;
+    return surface_sync_set_global_mode(m) == SURFACE_SYNC_OK ? TIKU_VFS_OK : TIKU_VFS_EINVAL;
+}
+
+static int sync_interval_read(char *b, size_t c)
+{
+    surface_sync_config_t cfg;
+    if (!surface_os_in_owner()) return TIKU_VFS_EACCES;
+    sync_ensure_init();
+    surface_sync_get_config(&cfg);
+    return snprintf(b, c, "%lu\n", (unsigned long)cfg.interval_sec);
+}
+
+static int sync_interval_write(const char *b, size_t l)
+{
+    unsigned v = 0u;
+    size_t n = l;
+    while (n > 0u && (b[n - 1u] == '\n' || b[n - 1u] == '\r' || b[n - 1u] == ' ')) n--;
+    if (!surface_os_in_owner()) return TIKU_VFS_EACCES;
+    sync_ensure_init();
+    if (!number(b, n, SURFACE_SYNC_INTERVAL_MAX, &v)) return TIKU_VFS_EINVAL;
+    return surface_sync_set_interval((uint32_t)v) == SURFACE_SYNC_OK ? TIKU_VFS_OK : TIKU_VFS_EINVAL;
+}
+
+static int sync_rev_read(char *b, size_t c)
+{
+    if (!surface_os_in_owner()) return TIKU_VFS_EACCES;
+    sync_ensure_init();
+    return snprintf(b, c, "%lu\n", (unsigned long)surface_sync_config_rev());
+}
+
+static int sync_refresh_write(const char *b, size_t l)
+{
+    size_t n = l;
+    while (n > 0u && (b[n - 1u] == '\n' || b[n - 1u] == '\r' || b[n - 1u] == ' ')) n--;
+    if (!surface_os_in_owner()) return TIKU_VFS_EACCES;
+    sync_ensure_init();
+    if (n == 7u && memcmp(b, "weather", 7u) == 0) {
+        int rc = surface_sync_request_refresh(SURFACE_SYNC_FEED_WEATHER);
+        return rc == SURFACE_SYNC_OK ? TIKU_VFS_OK :
+               rc == SURFACE_SYNC_EBUSY ? TIKU_VFS_EBUSY : TIKU_VFS_EACCES;
+    }
+    if (n == 6u && memcmp(b, "stocks", 6u) == 0) {
+        int rc = surface_sync_request_refresh(SURFACE_SYNC_FEED_STOCKS);
+        return rc == SURFACE_SYNC_OK ? TIKU_VFS_OK :
+               rc == SURFACE_SYNC_EBUSY ? TIKU_VFS_EBUSY : TIKU_VFS_EACCES;
+    }
+    if (n == 3u && memcmp(b, "all", 3u) == 0) {
+        int r1 = surface_sync_request_refresh(SURFACE_SYNC_FEED_WEATHER);
+        int r2 = surface_sync_request_refresh(SURFACE_SYNC_FEED_STOCKS);
+        return (r1 == SURFACE_SYNC_OK || r2 == SURFACE_SYNC_OK) ? TIKU_VFS_OK : TIKU_VFS_EACCES;
+    }
+    return TIKU_VFS_EINVAL;
+}
+
+static int sync_feed_mode_read(surface_sync_feed_t f, char *b, size_t c)
+{
+    surface_sync_feed_status_t st;
+    if (!surface_os_in_owner()) return TIKU_VFS_EACCES;
+    sync_ensure_init();
+    surface_sync_get_feed_status(f, &st);
+    return snprintf(b, c, "%s\n", surface_sync_feed_mode_name(st.mode));
+}
+
+static int sync_feed_mode_write(surface_sync_feed_t f, const char *b, size_t l)
+{
+    uint8_t m = 0u;
+    if (!surface_os_in_owner()) return TIKU_VFS_EACCES;
+    sync_ensure_init();
+    if (surface_sync_parse_feed_mode(b, l, &m) != SURFACE_SYNC_OK) return TIKU_VFS_EINVAL;
+    return surface_sync_set_feed_mode(f, m) == SURFACE_SYNC_OK ? TIKU_VFS_OK : TIKU_VFS_EINVAL;
+}
+
+static int sync_feed_eff_read(surface_sync_feed_t f, char *b, size_t c)
+{
+    if (!surface_os_in_owner()) return TIKU_VFS_EACCES;
+    sync_ensure_init();
+    return snprintf(b, c, "%s\n", surface_sync_source_name(surface_sync_effective_mode(f)));
+}
+
+static int sync_feed_seq_read(surface_sync_feed_t f, char *b, size_t c)
+{
+    surface_sync_feed_status_t st;
+    if (!surface_os_in_owner()) return TIKU_VFS_EACCES;
+    sync_ensure_init();
+    surface_sync_get_feed_status(f, &st);
+    return snprintf(b, c, "%lu\n", (unsigned long)st.seq);
+}
+
+static int sync_feed_state_read(surface_sync_feed_t f, char *b, size_t c)
+{
+    surface_sync_feed_status_t st;
+    if (!surface_os_in_owner()) return TIKU_VFS_EACCES;
+    sync_ensure_init();
+    surface_sync_get_feed_status(f, &st);
+    return snprintf(b, c, "%s\n", surface_sync_state_name(st.state));
+}
+
+static int sync_feed_src_read(surface_sync_feed_t f, char *b, size_t c)
+{
+    surface_sync_feed_status_t st;
+    if (!surface_os_in_owner()) return TIKU_VFS_EACCES;
+    sync_ensure_init();
+    surface_sync_get_feed_status(f, &st);
+    return snprintf(b, c, "%s\n", surface_sync_source_name(st.last_source));
+}
+
+static int sync_feed_succ_read(surface_sync_feed_t f, char *b, size_t c)
+{
+    surface_sync_feed_status_t st;
+    if (!surface_os_in_owner()) return TIKU_VFS_EACCES;
+    sync_ensure_init();
+    surface_sync_get_feed_status(f, &st);
+    return snprintf(b, c, "%lu\n", (unsigned long)st.last_success_epoch);
+}
+
+static int sync_feed_age_read(surface_sync_feed_t f, char *b, size_t c)
+{
+    if (!surface_os_in_owner()) return TIKU_VFS_EACCES;
+    sync_ensure_init();
+    return snprintf(b, c, "%lu\n",
+                    (unsigned long)surface_sync_feed_age_sec(f, sync_now_mono_cb()));
+}
+
+static int sync_feed_err_read(surface_sync_feed_t f, char *b, size_t c)
+{
+    surface_sync_feed_status_t st;
+    if (!surface_os_in_owner()) return TIKU_VFS_EACCES;
+    sync_ensure_init();
+    surface_sync_get_feed_status(f, &st);
+    return snprintf(b, c, "%s\n", st.last_error);
+}
+
+static int sync_w_mode_read(char *b, size_t c) { return sync_feed_mode_read(SURFACE_SYNC_FEED_WEATHER, b, c); }
+static int sync_w_mode_write(const char *b, size_t l) { return sync_feed_mode_write(SURFACE_SYNC_FEED_WEATHER, b, l); }
+static int sync_w_eff_read(char *b, size_t c) { return sync_feed_eff_read(SURFACE_SYNC_FEED_WEATHER, b, c); }
+static int sync_w_loc_read(char *b, size_t c) {
+    surface_sync_config_t cfg;
+    if (!surface_os_in_owner()) return TIKU_VFS_EACCES;
+    sync_ensure_init();
+    surface_sync_get_config(&cfg);
+    return snprintf(b, c, "%s\n", cfg.weather_location);
+}
+static int sync_w_loc_write(const char *b, size_t l) {
+    if (!surface_os_in_owner()) return TIKU_VFS_EACCES;
+    sync_ensure_init();
+    return surface_sync_set_weather_location(b, l) == SURFACE_SYNC_OK ? TIKU_VFS_OK : TIKU_VFS_EINVAL;
+}
+static int sync_w_seq_read(char *b, size_t c) { return sync_feed_seq_read(SURFACE_SYNC_FEED_WEATHER, b, c); }
+static int sync_w_st_read(char *b, size_t c) { return sync_feed_state_read(SURFACE_SYNC_FEED_WEATHER, b, c); }
+static int sync_w_src_read(char *b, size_t c) { return sync_feed_src_read(SURFACE_SYNC_FEED_WEATHER, b, c); }
+static int sync_w_succ_read(char *b, size_t c) { return sync_feed_succ_read(SURFACE_SYNC_FEED_WEATHER, b, c); }
+static int sync_w_age_read(char *b, size_t c) { return sync_feed_age_read(SURFACE_SYNC_FEED_WEATHER, b, c); }
+static int sync_w_err_read(char *b, size_t c) { return sync_feed_err_read(SURFACE_SYNC_FEED_WEATHER, b, c); }
+
+static int sync_s_mode_read(char *b, size_t c) { return sync_feed_mode_read(SURFACE_SYNC_FEED_STOCKS, b, c); }
+static int sync_s_mode_write(const char *b, size_t l) { return sync_feed_mode_write(SURFACE_SYNC_FEED_STOCKS, b, l); }
+static int sync_s_eff_read(char *b, size_t c) { return sync_feed_eff_read(SURFACE_SYNC_FEED_STOCKS, b, c); }
+static int sync_s_sym_read(char *b, size_t c) {
+    surface_sync_config_t cfg;
+    if (!surface_os_in_owner()) return TIKU_VFS_EACCES;
+    sync_ensure_init();
+    surface_sync_get_config(&cfg);
+    return snprintf(b, c, "%s\n", cfg.stocks_symbols);
+}
+static int sync_s_sym_write(const char *b, size_t l) {
+    if (!surface_os_in_owner()) return TIKU_VFS_EACCES;
+    sync_ensure_init();
+    return surface_sync_set_stocks_symbols(b, l) == SURFACE_SYNC_OK ? TIKU_VFS_OK : TIKU_VFS_EINVAL;
+}
+static int sync_s_seq_read(char *b, size_t c) { return sync_feed_seq_read(SURFACE_SYNC_FEED_STOCKS, b, c); }
+static int sync_s_st_read(char *b, size_t c) { return sync_feed_state_read(SURFACE_SYNC_FEED_STOCKS, b, c); }
+static int sync_s_src_read(char *b, size_t c) { return sync_feed_src_read(SURFACE_SYNC_FEED_STOCKS, b, c); }
+static int sync_s_succ_read(char *b, size_t c) { return sync_feed_succ_read(SURFACE_SYNC_FEED_STOCKS, b, c); }
+static int sync_s_age_read(char *b, size_t c) { return sync_feed_age_read(SURFACE_SYNC_FEED_STOCKS, b, c); }
+static int sync_s_err_read(char *b, size_t c) { return sync_feed_err_read(SURFACE_SYNC_FEED_STOCKS, b, c); }
+
+#define UI_WEATHER_DATA_WRITE(fn, b, l) ui_feed_write(SURFACE_SYNC_FEED_WEATHER, (fn), (b), (l))
+#define UI_STOCKS_DATA_WRITE(fn, b, l)  ui_feed_write(SURFACE_SYNC_FEED_STOCKS,  (fn), (b), (l))
+#else
+#define UI_WEATHER_DATA_WRITE(fn, b, l) ui_write((fn), (b), (l))
+#define UI_STOCKS_DATA_WRITE(fn, b, l)  ui_write((fn), (b), (l))
+#endif
+
 static int theme_read(char *b, size_t c) { return ui_read(surface_ui_read_theme, b, c); }
 static int theme_write(const char *b, size_t l) { return ui_write(surface_ui_write_theme, b, l); }
 static int widget_mode_read(char *b, size_t c) { return ui_read(surface_ui_read_widget_mode, b, c); }
@@ -375,47 +734,47 @@ static int slide_cur_write(const char *b, size_t l) { return ui_write(surface_ui
 static int weather_open_read(char *b, size_t c) { return ui_read(surface_ui_read_weather_open, b, c); }
 static int weather_open_write(const char *b, size_t l) { return ui_write(surface_ui_write_weather_open, b, l); }
 static int weather_city_read(char *b, size_t c) { return ui_read(surface_ui_read_weather_city, b, c); }
-static int weather_city_write(const char *b, size_t l) { return ui_write(surface_ui_write_weather_city, b, l); }
+static int weather_city_write(const char *b, size_t l) { return UI_WEATHER_DATA_WRITE(surface_ui_write_weather_city, b, l); }
 static int weather_temp_read(char *b, size_t c) { return ui_read(surface_ui_read_weather_temp, b, c); }
-static int weather_temp_write(const char *b, size_t l) { return ui_write(surface_ui_write_weather_temp, b, l); }
+static int weather_temp_write(const char *b, size_t l) { return UI_WEATHER_DATA_WRITE(surface_ui_write_weather_temp, b, l); }
 static int weather_feels_read(char *b, size_t c) { return ui_read(surface_ui_read_weather_feels, b, c); }
-static int weather_feels_write(const char *b, size_t l) { return ui_write(surface_ui_write_weather_feels, b, l); }
+static int weather_feels_write(const char *b, size_t l) { return UI_WEATHER_DATA_WRITE(surface_ui_write_weather_feels, b, l); }
 static int weather_high_read(char *b, size_t c) { return ui_read(surface_ui_read_weather_high, b, c); }
-static int weather_high_write(const char *b, size_t l) { return ui_write(surface_ui_write_weather_high, b, l); }
+static int weather_high_write(const char *b, size_t l) { return UI_WEATHER_DATA_WRITE(surface_ui_write_weather_high, b, l); }
 static int weather_low_read(char *b, size_t c) { return ui_read(surface_ui_read_weather_low, b, c); }
-static int weather_low_write(const char *b, size_t l) { return ui_write(surface_ui_write_weather_low, b, l); }
+static int weather_low_write(const char *b, size_t l) { return UI_WEATHER_DATA_WRITE(surface_ui_write_weather_low, b, l); }
 static int weather_cond_read(char *b, size_t c) { return ui_read(surface_ui_read_weather_condition, b, c); }
-static int weather_cond_write(const char *b, size_t l) { return ui_write(surface_ui_write_weather_condition, b, l); }
+static int weather_cond_write(const char *b, size_t l) { return UI_WEATHER_DATA_WRITE(surface_ui_write_weather_condition, b, l); }
 static int weather_hum_read(char *b, size_t c) { return ui_read(surface_ui_read_weather_humidity, b, c); }
-static int weather_hum_write(const char *b, size_t l) { return ui_write(surface_ui_write_weather_humidity, b, l); }
+static int weather_hum_write(const char *b, size_t l) { return UI_WEATHER_DATA_WRITE(surface_ui_write_weather_humidity, b, l); }
 static int weather_wind_read(char *b, size_t c) { return ui_read(surface_ui_read_weather_wind, b, c); }
-static int weather_wind_write(const char *b, size_t l) { return ui_write(surface_ui_write_weather_wind, b, l); }
+static int weather_wind_write(const char *b, size_t l) { return UI_WEATHER_DATA_WRITE(surface_ui_write_weather_wind, b, l); }
 static int weather_unit_read(char *b, size_t c) { return ui_read(surface_ui_read_weather_unit, b, c); }
 static int weather_unit_write(const char *b, size_t l) { return ui_write(surface_ui_write_weather_unit, b, l); }
 static int weather_upd_read(char *b, size_t c) { return ui_read(surface_ui_read_weather_updated, b, c); }
-static int weather_upd_write(const char *b, size_t l) { return ui_write(surface_ui_write_weather_updated, b, l); }
+static int weather_upd_write(const char *b, size_t l) { return UI_WEATHER_DATA_WRITE(surface_ui_write_weather_updated, b, l); }
 static int weather_fc_read(char *b, size_t c) { return ui_read(surface_ui_read_weather_forecast, b, c); }
-static int weather_fc_write(const char *b, size_t l) { return ui_write(surface_ui_write_weather_forecast, b, l); }
+static int weather_fc_write(const char *b, size_t l) { return UI_WEATHER_DATA_WRITE(surface_ui_write_weather_forecast, b, l); }
 static int weather_hopen_read(char *b, size_t c) { return ui_read(surface_ui_read_weather_hourly_open, b, c); }
 static int weather_hopen_write(const char *b, size_t l) { return ui_write(surface_ui_write_weather_hourly_open, b, l); }
 static int weather_hr_read(char *b, size_t c) { return ui_read(surface_ui_read_weather_hourly, b, c); }
-static int weather_hr_write(const char *b, size_t l) { return ui_write(surface_ui_write_weather_hourly, b, l); }
+static int weather_hr_write(const char *b, size_t l) { return UI_WEATHER_DATA_WRITE(surface_ui_write_weather_hourly, b, l); }
 static int weather_sum_read(char *b, size_t c) { return ui_read(surface_ui_read_weather_summary, b, c); }
 static int stocks_open_read(char *b, size_t c) { return ui_read(surface_ui_read_stocks_open, b, c); }
 static int stocks_open_write(const char *b, size_t l) { return ui_write(surface_ui_write_stocks_open, b, l); }
 static int stocks_title_read(char *b, size_t c) { return ui_read(surface_ui_read_stocks_title, b, c); }
-static int stocks_title_write(const char *b, size_t l) { return ui_write(surface_ui_write_stocks_title, b, l); }
+static int stocks_title_write(const char *b, size_t l) { return UI_STOCKS_DATA_WRITE(surface_ui_write_stocks_title, b, l); }
 static int stocks_status_read(char *b, size_t c) { return ui_read(surface_ui_read_stocks_status, b, c); }
-static int stocks_status_write(const char *b, size_t l) { return ui_write(surface_ui_write_stocks_status, b, l); }
+static int stocks_status_write(const char *b, size_t l) { return UI_STOCKS_DATA_WRITE(surface_ui_write_stocks_status, b, l); }
 static int stocks_mode_read(char *b, size_t c) { return ui_read(surface_ui_read_stocks_mode, b, c); }
 static int stocks_mode_write(const char *b, size_t l) { return ui_write(surface_ui_write_stocks_mode, b, l); }
 static int stocks_exp_read(char *b, size_t c) { return ui_read(surface_ui_read_stocks_expanded, b, c); }
 static int stocks_exp_write(const char *b, size_t l) { return ui_write(surface_ui_write_stocks_expanded, b, l); }
 static int stocks_idx_read(char *b, size_t c) { return ui_read(surface_ui_read_stocks_indices, b, c); }
-static int stocks_idx_write(const char *b, size_t l) { return ui_write(surface_ui_write_stocks_indices, b, l); }
+static int stocks_idx_write(const char *b, size_t l) { return UI_STOCKS_DATA_WRITE(surface_ui_write_stocks_indices, b, l); }
 static int stocks_watch_read(char *b, size_t c) { return ui_read(surface_ui_read_stocks_watchlist, b, c); }
-static int stocks_watch_write(const char *b, size_t l) { return ui_write(surface_ui_write_stocks_watchlist, b, l); }
-static int stocks_quote_write(const char *b, size_t l) { return ui_write(surface_ui_write_stocks_quote, b, l); }
+static int stocks_watch_write(const char *b, size_t l) { return UI_STOCKS_DATA_WRITE(surface_ui_write_stocks_watchlist, b, l); }
+static int stocks_quote_write(const char *b, size_t l) { return UI_STOCKS_DATA_WRITE(surface_ui_write_stocks_quote, b, l); }
 static int stocks_sum_read(char *b, size_t c) { return ui_read(surface_ui_read_stocks_summary, b, c); }
 static int pomo_open_read(char *b, size_t c) { return ui_read(surface_ui_read_pomodoro_open, b, c); }
 static int pomo_open_write(const char *b, size_t l) { return ui_write(surface_ui_write_pomodoro_open, b, l); }
@@ -875,6 +1234,67 @@ static const tiku_vfs_node_t widgets_children[] = {
      .children = telemetry_children,
      .child_count = sizeof telemetry_children / sizeof telemetry_children[0]}
 };
+
+#if SURFACE_NET_PREFS
+static const tiku_vfs_node_t sync_weather_children[] = {
+    {.name = "mode", .type = TIKU_VFS_FILE, .read = sync_w_mode_read,
+     .write = sync_w_mode_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "effective_mode", .type = TIKU_VFS_FILE, .read = sync_w_eff_read,
+     .desc = &desc_str},
+    {.name = "location", .type = TIKU_VFS_FILE, .read = sync_w_loc_read,
+     .write = sync_w_loc_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "seq", .type = TIKU_VFS_FILE, .read = sync_w_seq_read,
+     .desc = &desc_id},
+    {.name = "state", .type = TIKU_VFS_FILE, .read = sync_w_st_read,
+     .desc = &desc_str},
+    {.name = "last_source", .type = TIKU_VFS_FILE, .read = sync_w_src_read,
+     .desc = &desc_str},
+    {.name = "last_success", .type = TIKU_VFS_FILE, .read = sync_w_succ_read,
+     .desc = &desc_id},
+    {.name = "age_sec", .type = TIKU_VFS_FILE, .read = sync_w_age_read,
+     .desc = &desc_id},
+    {.name = "last_error", .type = TIKU_VFS_FILE, .read = sync_w_err_read,
+     .desc = &desc_str}
+};
+
+static const tiku_vfs_node_t sync_stocks_children[] = {
+    {.name = "mode", .type = TIKU_VFS_FILE, .read = sync_s_mode_read,
+     .write = sync_s_mode_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "effective_mode", .type = TIKU_VFS_FILE, .read = sync_s_eff_read,
+     .desc = &desc_str},
+    {.name = "symbols", .type = TIKU_VFS_FILE, .read = sync_s_sym_read,
+     .write = sync_s_sym_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "seq", .type = TIKU_VFS_FILE, .read = sync_s_seq_read,
+     .desc = &desc_id},
+    {.name = "state", .type = TIKU_VFS_FILE, .read = sync_s_st_read,
+     .desc = &desc_str},
+    {.name = "last_source", .type = TIKU_VFS_FILE, .read = sync_s_src_read,
+     .desc = &desc_str},
+    {.name = "last_success", .type = TIKU_VFS_FILE, .read = sync_s_succ_read,
+     .desc = &desc_id},
+    {.name = "age_sec", .type = TIKU_VFS_FILE, .read = sync_s_age_read,
+     .desc = &desc_id},
+    {.name = "last_error", .type = TIKU_VFS_FILE, .read = sync_s_err_read,
+     .desc = &desc_str}
+};
+
+static const tiku_vfs_node_t sync_children[] = {
+    {.name = "mode", .type = TIKU_VFS_FILE, .read = sync_mode_read,
+     .write = sync_mode_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "interval", .type = TIKU_VFS_FILE, .read = sync_interval_read,
+     .write = sync_interval_write, .desc = &desc_id, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "config_rev", .type = TIKU_VFS_FILE, .read = sync_rev_read,
+     .desc = &desc_id},
+    {.name = "refresh", .type = TIKU_VFS_FILE, .write = sync_refresh_write,
+     .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "weather", .type = TIKU_VFS_DIR,
+     .children = sync_weather_children,
+     .child_count = sizeof sync_weather_children / sizeof sync_weather_children[0]},
+    {.name = "stocks", .type = TIKU_VFS_DIR,
+     .children = sync_stocks_children,
+     .child_count = sizeof sync_stocks_children / sizeof sync_stocks_children[0]}
+};
+#endif
 #endif
 
 static const tiku_vfs_node_t children[] = {
@@ -928,6 +1348,11 @@ static const tiku_vfs_node_t children[] = {
     {.name = "widgets", .type = TIKU_VFS_DIR,
      .children = widgets_children,
      .child_count = sizeof widgets_children / sizeof widgets_children[0]},
+#if SURFACE_NET_PREFS
+    {.name = "sync", .type = TIKU_VFS_DIR,
+     .children = sync_children,
+     .child_count = sizeof sync_children / sizeof sync_children[0]},
+#endif
 #if !defined(TIKU_BOARD_EK_RA8P1) && !defined(TIKU_P4X_PSRAM_BOOT)
     {.name = "queues", .type = TIKU_VFS_FILE, .read = surface_program_queue_status, .desc = &desc_str},
     {.name = "program", .type = TIKU_VFS_FILE, .read = surface_basic_window_status, .desc = &desc_str},

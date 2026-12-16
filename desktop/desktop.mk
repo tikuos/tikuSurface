@@ -27,7 +27,7 @@ ifeq ($(SURFACE_TASK_MANAGER),0)
 DESKTOP_PLATFORM_SRCS := $(filter-out %/task_manager.c,$(DESKTOP_PLATFORM_SRCS))
 endif
 ifeq ($(SURFACE_NET_PREFS),0)
-DESKTOP_PLATFORM_SRCS := $(filter-out %/network_preferences.c,$(DESKTOP_PLATFORM_SRCS))
+DESKTOP_PLATFORM_SRCS := $(filter-out %/network_preferences.c %/data_sources.c %/data_sources_preferences.c,$(DESKTOP_PLATFORM_SRCS))
 endif
 # The candidate's panel presentation and touch-settings codec, unchanged.
 DESKTOP_SURFACE_SRCS := platform/tikuos/presentation.c shell/settings.c desktop/heap_profile.c

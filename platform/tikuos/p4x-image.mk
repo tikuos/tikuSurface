@@ -79,7 +79,7 @@ P4_FLAGS += -DTIKU_NET_MGR_ENABLE=1 -DTIKU_NET_SLIP_DISABLE=1 \
     -DTIKU_KITS_NET_MTU=1500 -DTIKU_KITS_NET_TCP_MAX_CONNS=4 \
     -DTIKU_KITS_NET_TCP_RX_BUF_SIZE=2048 -DTIKU_KITS_NET_TCP_TX_POOL_COUNT=24 \
     -DTIKU_KITS_NET_TCP_BUF_PERSIST=0 -DTIKU_KIT_TIME_ENABLE=1 \
-    -DTIKU_KIT_CRYPTO_ENABLE=1
+    -DTIKU_KIT_CRYPTO_ENABLE=1 -DSURFACE_NET_PREFS=1
 endif
 shell_flags := $(shell awk '$$1 == sprintf("%cifndef",35) && $$2 ~ /^TIKU_SHELL_CMD_/ {print $$2}' shell/tiku_shell_config.h)
 shell_enabled := HELP $(shell echo $(shell_commands) | tr a-z A-Z)

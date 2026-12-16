@@ -15,6 +15,7 @@
 #endif
 #include "notes.h"
 #if SURFACE_NET_PREFS
+#include "data_sources_preferences.h"
 #include "network_preferences.h"
 #endif
 #include "recorder.h"
@@ -448,6 +449,11 @@ const tiku_trk_builtin_t *tiku_trk_builtins(int *count)
          .icon = "section_radio",
          .category = "settings",
          .descriptor = &surface_network_prefs_app},
+        {.id = "data-sources-prefs",
+         .name = "Data Sources",
+         .icon = "folder_prefs",
+         .category = "settings",
+         .descriptor = &surface_data_sources_prefs_app},
 #endif
         {.id = "mouse-prefs", .name = "Mouse", .icon = "folder_prefs",
          .category = "settings", .open = surface_mouse_preferences_open},

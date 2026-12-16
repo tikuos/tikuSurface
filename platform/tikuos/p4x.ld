@@ -100,6 +100,7 @@ SECTIONS
         *tiku_net_*.o(.bss* .sbss* COMMON)
         *tiku_vfs_tree_net.o(.bss* .sbss* COMMON)
         *tiku_vfs_tree_wifi.o(.bss* .sbss* COMMON)
+        *data_sources.o(.bss* .sbss* COMMON)
         __surface_psram_bss_start = .;
         *libsurface_desktop.a:*(.bss .bss.* .sbss .sbss.* COMMON)
         __surface_psram_bss_end = .;
