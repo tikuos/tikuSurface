@@ -218,46 +218,12 @@ static const calc_slot_t basic_slots[CALC_ROWS][4] = {
 /* HELPERS                                                                   */
 /*---------------------------------------------------------------------------*/
 
-/** @brief Blend @p fg over @p bg by alpha @p a in 0..255. */
-static tiku_rgb_t mix_rgb(tiku_rgb_t bg, tiku_rgb_t fg, unsigned a)
-{
-    unsigned r = ((((bg >> 16) & 0xffu) * (255u - a)) +
-                  (((fg >> 16) & 0xffu) * a)) / 255u;
-    unsigned g = ((((bg >> 8) & 0xffu) * (255u - a)) +
-                  (((fg >> 8) & 0xffu) * a)) / 255u;
-    unsigned b = (((bg & 0xffu) * (255u - a)) +
-                  ((fg & 0xffu) * a)) / 255u;
-
-    return (r << 16) | (g << 8) | b;
-}
-
-/** @brief Intersect two rectangles, returning empty when disjoint. */
-static tiku_rect_t clip_intersect(tiku_rect_t a, tiku_rect_t b)
-{
-    int x0 = a.x > b.x ? a.x : b.x;
-    int y0 = a.y > b.y ? a.y : b.y;
-    int x1 = (a.x + a.w < b.x + b.w) ? a.x + a.w : b.x + b.w;
-    int y1 = (a.y + a.h < b.y + b.h) ? a.y + a.h : b.y + b.h;
-
-    return (tiku_rect_t){ x0, y0, x1 > x0 ? x1 - x0 : 0,
-                          y1 > y0 ? y1 - y0 : 0 };
-}
-
 /** @brief Whether (@p x, @p y) falls inside @p r expanded by @p slop pixels. */
 static int pt_in_slop(tiku_rect_t r, int x, int y, int slop)
 {
-    return r.w > 0 && r.h > 0 &&
-           x >= r.x - slop && x < r.x + r.w + slop &&
-           y >= r.y - slop && y < r.y + r.h + slop;
-}
+    tiku_rect_t exp = { r.x - slop, r.y - slop, r.w + 2 * slop, r.h + 2 * slop };
 
-/** @brief Compact UI font for expression line and status badges. */
-static const tiku_font_t *small_font(void)
-{
-    int px = tiku_font_size() - 2;
-    const tiku_font_t *f = tiku_font_at(px < 10 ? 10 : px);
-
-    return f ? f : tiku_font_plain();
+    return !tiku_rect_empty(r) && tiku_rect_contains(exp, x, y);
 }
 
 static void calc_paint(void *app, uint32_t id, tiku_surface_t *s);
@@ -1231,7 +1197,7 @@ static const tiku_font_t *fit_readout_font(const char *text, int max_w)
             return f;
         }
     }
-    return small_font();
+    return tiku_font_small();
 }
 
 /** @brief Paint a compact status tag inside the display well and return width. */
@@ -1239,8 +1205,7 @@ static int paint_tag(tiku_surface_t *s, const tiku_font_t *f,
                      int x, int y, const char *txt,
                      tiku_rgb_t bg, tiku_rgb_t fg)
 {
-    int tw = tiku_text_width(f, txt);
-    int pw = tw + 8;
+    int pw = tiku_ui_chip_w(f, txt, 4);
     int ph = f->height + 2;
 
     tiku_fill_round(s, (tiku_rect_t){ x, y, pw, ph }, 3, TIKU_CORNER_ALL, bg);
@@ -1252,8 +1217,10 @@ static int paint_tag(tiku_surface_t *s, const tiku_font_t *f,
 static void paint_display(const calc_state_t *st, tiku_surface_t *s,
                           tiku_rect_t well)
 {
-    tiku_rgb_t lcd_bg = TIKU_RGB(238, 243, 234);
-    const tiku_font_t *sf = small_font();
+    tiku_rgb_t lcd_bg = tiku_theme_color(tiku_theme_is_dark()
+                                         ? TIKU_RGB(34, 44, 38)
+                                         : TIKU_RGB(238, 243, 234));
+    const tiku_font_t *sf = tiku_font_small();
     const tiku_font_t *rf;
     tiku_rect_t saved = s->clip;
     tiku_rect_t inner = tiku_inset(well, 6);
@@ -1261,26 +1228,26 @@ static void paint_display(const calc_state_t *st, tiku_surface_t *s,
     int parens = open_paren_count(st);
 
     tiku_ui_sunken(s, well, lcd_bg);
-    tiku_clip_set(s, clip_intersect(saved, inner));
+    tiku_clip_set(s, tiku_rect_intersect(saved, inner));
 
     /* Top-left status badges (DEG/RAD, 2nd, M, open parens). */
     if (st->scientific) {
         tx += paint_tag(s, sf, tx, inner.y,
                         st->deg_mode ? "DEG" : "RAD",
-                        mix_rgb(lcd_bg, TIKU_C_SELECT, 45), TIKU_C_TEXT) + 4;
+                        tiku_rgb_mix(lcd_bg, TIKU_C_SELECT, 45), TIKU_C_TEXT) + 4;
         if (st->second_fn) {
             tx += paint_tag(s, sf, tx, inner.y, "2nd",
-                            mix_rgb(lcd_bg, TIKU_C_TAB, 150), TIKU_C_TEXT) + 4;
+                            tiku_rgb_mix(lcd_bg, TIKU_C_TAB, 150), TIKU_C_TEXT) + 4;
         }
         if (st->has_memory) {
             tx += paint_tag(s, sf, tx, inner.y, "M",
-                            mix_rgb(lcd_bg, TIKU_C_PANEL, 160), TIKU_C_TEXT) + 4;
+                            tiku_rgb_mix(lcd_bg, TIKU_C_PANEL, 160), TIKU_C_TEXT) + 4;
         }
         if (parens > 0) {
             char pbuf[12];
             snprintf(pbuf, sizeof pbuf, "(%d", parens);
             tx += paint_tag(s, sf, tx, inner.y, pbuf,
-                            mix_rgb(lcd_bg, TIKU_C_PANEL, 160), TIKU_C_TEXT) + 4;
+                            tiku_rgb_mix(lcd_bg, TIKU_C_PANEL, 160), TIKU_C_TEXT) + 4;
         }
     }
 
@@ -1292,7 +1259,7 @@ static void paint_display(const calc_state_t *st, tiku_surface_t *s,
 
         if (eclip.w > 12) {
             tiku_rect_t prev = s->clip;
-            tiku_clip_set(s, clip_intersect(prev, eclip));
+            tiku_clip_set(s, tiku_rect_intersect(prev, eclip));
             tiku_text(s, sf, ex, inner.y + 1 + sf->ascent, st->expr,
                       tiku_dim(TIKU_C_TEXT, lcd_bg));
             tiku_clip_set(s, prev);
@@ -1305,7 +1272,7 @@ static void paint_display(const calc_state_t *st, tiku_surface_t *s,
         int rw = tiku_text_width(rf, st->entry);
         int rx = inner.x + inner.w - rw - 2;
         int ry = inner.y + inner.h - rf->height + rf->ascent - 1;
-        tiku_rgb_t ink = st->error ? 0x9a2618 : TIKU_C_TEXT;
+        tiku_rgb_t ink = st->error ? TIKU_C_DANGER : TIKU_C_TEXT;
 
         if (rx < inner.x) rx = inner.x;
         tiku_text(s, rf, rx, ry, st->entry, ink);
@@ -1329,8 +1296,8 @@ static void paint_keypad_button(const calc_state_t *st, tiku_surface_t *s,
     }
 
     if (st->press_row == row && st->press_col == col) flags |= TIKU_S_PRESSED;
-    if (k == KEY_2ND && st->second_fn) flags |= TIKU_S_PRESSED;
-    if (key_is_pending_op(st, k)) flags |= TIKU_S_PRESSED;
+    if (k == KEY_2ND && st->second_fn) flags |= TIKU_S_ON;
+    if (key_is_pending_op(st, k)) flags |= TIKU_S_ON;
     if (k == KEY_EQ) flags |= TIKU_S_DEFAULT;
 
     tiku_ui_button(s, r, lbl, flags);
@@ -1339,11 +1306,11 @@ static void paint_keypad_button(const calc_state_t *st, tiku_surface_t *s,
     if (!(flags & TIKU_S_PRESSED) && r.w > 12 && r.h > 12) {
         if (k == KEY_ADD || k == KEY_SUB || k == KEY_MUL || k == KEY_DIV) {
             tiku_hline(s, r.x + 4, r.y + 3, r.w - 8,
-                       mix_rgb(TIKU_C_PANEL, TIKU_C_TAB, 180));
+                       tiku_rgb_mix(TIKU_C_PANEL, TIKU_C_TAB, 180));
         } else if (k == KEY_EQ) {
             tiku_hline(s, r.x + 4, r.y + 3, r.w - 8, TIKU_C_SELECT);
         } else if (k == KEY_CLEAR) {
-            tiku_hline(s, r.x + 4, r.y + 3, r.w - 8, 0xb85240);
+            tiku_hline(s, r.x + 4, r.y + 3, r.w - 8, TIKU_C_DANGER);
         }
     }
 }
@@ -1363,11 +1330,13 @@ static void calc_paint(void *app, uint32_t id, tiku_surface_t *s)
 
     top_bar_rects(st, &r_basic, &r_sci, &r_copy);
     tiku_ui_button(s, r_basic, "Basic",
-                   (!st->scientific || st->press_top == 1) ? TIKU_S_PRESSED : 0);
+                   (!st->scientific ? TIKU_S_ON : 0u) |
+                   (st->press_top == 1 ? TIKU_S_PRESSED : 0u));
     tiku_ui_button(s, r_sci, "Scientific",
-                   (st->scientific || st->press_top == 2) ? TIKU_S_PRESSED : 0);
+                   (st->scientific ? TIKU_S_ON : 0u) |
+                   (st->press_top == 2 ? TIKU_S_PRESSED : 0u));
     tiku_ui_button(s, r_copy, "Copy",
-                   (st->press_top == 3) ? TIKU_S_PRESSED : 0);
+                   (st->press_top == 3) ? TIKU_S_PRESSED : 0u);
 
     well = display_rect(st);
     paint_display(st, s, well);

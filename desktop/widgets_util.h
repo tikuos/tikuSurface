@@ -11,6 +11,7 @@
 #include "tiku_gfx.h"
 #include "tiku_text_layout.h"
 #include "tiku_trk_builtin.h"
+#include "tiku_ui.h"
 #include "tiku_window.h"
 #include <math.h>
 #include <stdlib.h>
@@ -30,10 +31,7 @@ typedef struct {
 /** @brief Smaller plain face one step below the active UI font size. */
 static inline const tiku_font_t *wmore_small_font(void)
 {
-    int px = tiku_font_size() - 2;
-    const tiku_font_t *f = tiku_font_at(px < 10 ? 10 : px);
-
-    return f ? f : tiku_font_plain();
+    return tiku_font_small();
 }
 
 /** @brief Large bold face for primary numeric readouts. */
@@ -59,24 +57,19 @@ static inline const tiku_font_t *wmore_med_font(void)
 /** @brief Whether point (@p x, @p y) lies inside @p r. */
 static inline int wmore_pt_in(tiku_rect_t r, int x, int y)
 {
-    return x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h;
+    return tiku_rect_contains(r, x, y);
 }
 
 /** @brief Drain chromatic color @p c to luminance under monochrome theme. */
 static inline tiku_rgb_t wmore_color(tiku_rgb_t c)
 {
-    return tiku_theme_achromatic() ? tiku_grey(c) : c;
+    return tiku_theme_color(c);
 }
 
 /** @brief Whether the active theme panel surface is dark. */
 static inline int wmore_is_dark(void)
 {
-    tiku_rgb_t p = TIKU_C_PANEL;
-    unsigned r = (p >> 16) & 0xffu;
-    unsigned g = (p >> 8) & 0xffu;
-    unsigned b = p & 0xffu;
-
-    return (r + g + b) < 384u;
+    return tiku_theme_is_dark();
 }
 
 /** @brief Subtle inner card surface color adapted to light and dark themes. */
@@ -211,30 +204,14 @@ static inline void wmore_button(tiku_surface_t *s, tiku_rect_t r,
 static inline void wmore_bar(tiku_surface_t *s, tiku_rect_t r, float frac,
                              tiku_rgb_t track, tiku_rgb_t fill)
 {
-    int rad = r.h / 2;
-    int fw;
-
-    if (frac < 0.0f) frac = 0.0f;
-    if (frac > 1.0f) frac = 1.0f;
-    tiku_fill_round(s, r, rad, TIKU_CORNER_ALL, track);
-    fw = (int)((float)r.w * frac + 0.5f);
-    if (fw > 0) {
-        if (fw < r.h && fw < r.w) fw = r.h < r.w ? r.h : r.w;
-        tiku_fill_round(s, (tiku_rect_t){ r.x, r.y, fw, r.h },
-                        rad, TIKU_CORNER_ALL, wmore_color(fill));
-    }
+    tiku_ui_bar(s, r, frac, track, tiku_theme_color(fill));
 }
 
 /** @brief Draw a filled circle centered at (@p cx, @p cy) with radius @p rad. */
 static inline void wmore_fill_circle(tiku_surface_t *s, int cx, int cy,
                                      int rad, tiku_rgb_t c)
 {
-    int r2 = rad * rad;
-
-    for (int dy = -rad; dy <= rad; dy++) {
-        int span = (int)sqrtf((float)(r2 - dy * dy));
-        tiku_hline(s, cx - span, cy + dy, span * 2 + 1, c);
-    }
+    tiku_fill_circle(s, cx, cy, rad, c);
 }
 
 /** @brief Draw a crisp clockwise progress ring starting at 12 o'clock. */
@@ -242,21 +219,14 @@ static inline void wmore_ring_arc(tiku_surface_t *s, int cx, int cy,
                                   int r_out, int r_in, float frac,
                                   tiku_rgb_t track, tiku_rgb_t fill)
 {
-    int o2 = r_out * r_out;
-    int i2 = r_in * r_in;
-    tiku_rgb_t fc = wmore_color(fill);
-    float limit = frac * 2.0f * WMORE_PI;
+    int pm;
 
-    if (frac < 0.0f) limit = 0.0f;
-    if (frac > 1.0f) limit = 2.0f * WMORE_PI + 0.01f;
-    for (int dy = -r_out; dy <= r_out; dy++) {
-        for (int dx = -r_out; dx <= r_out; dx++) {
-            int d2 = dx * dx + dy * dy;
-            if (d2 > o2 || d2 < i2) continue;
-            float ang = atan2f((float)dx, (float)(-dy));
-            if (ang < 0.0f) ang += 2.0f * WMORE_PI;
-            tiku_pixel(s, cx + dx, cy + dy, ang <= limit ? fc : track);
-        }
+    if (frac < 0.0f) frac = 0.0f;
+    if (frac > 1.0f) frac = 1.0f;
+    pm = (int)(frac * 1000.0f + 0.5f);
+    tiku_ring_arc(s, cx, cy, r_out, r_in, 1000, track);
+    if (pm > 0) {
+        tiku_ring_arc(s, cx, cy, r_out, r_in, pm, tiku_theme_color(fill));
     }
 }
 
@@ -264,33 +234,7 @@ static inline void wmore_ring_arc(tiku_surface_t *s, int cx, int cy,
 static inline void wmore_line(tiku_surface_t *s, int x0, int y0,
                               int x1, int y1, int thick, tiku_rgb_t c)
 {
-    int dx = abs(x1 - x0);
-    int sx = x0 < x1 ? 1 : -1;
-    int dy = -abs(y1 - y0);
-    int sy = y0 < y1 ? 1 : -1;
-    int err = dx + dy;
-
-    for (;;) {
-        tiku_pixel(s, x0, y0, c);
-        if (thick > 1) {
-            tiku_pixel(s, x0 + 1, y0, c);
-            tiku_pixel(s, x0, y0 + 1, c);
-            if (thick > 2) {
-                tiku_pixel(s, x0 - 1, y0, c);
-                tiku_pixel(s, x0, y0 - 1, c);
-            }
-        }
-        if (x0 == x1 && y0 == y1) break;
-        int e2 = 2 * err;
-        if (e2 >= dy) {
-            err += dy;
-            x0 += sx;
-        }
-        if (e2 <= dx) {
-            err += dx;
-            y0 += sy;
-        }
-    }
+    tiku_line(s, x0, y0, x1, y1, thick, c);
 }
 
 /** @brief Draw a standard rounded floating widget outer panel frame. */

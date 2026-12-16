@@ -203,42 +203,25 @@ typedef struct {
 /** @brief Blend @p fg over @p bg by alpha @p a in 0..255. */
 static tiku_rgb_t mix_rgb(tiku_rgb_t bg, tiku_rgb_t fg, unsigned a)
 {
-    unsigned r = ((((bg >> 16) & 0xffu) * (255u - a)) +
-                  (((fg >> 16) & 0xffu) * a)) / 255u;
-    unsigned g = ((((bg >> 8) & 0xffu) * (255u - a)) +
-                  (((fg >> 8) & 0xffu) * a)) / 255u;
-    unsigned b = (((bg & 0xffu) * (255u - a)) +
-                  ((fg & 0xffu) * a)) / 255u;
-
-    return (r << 16) | (g << 8) | b;
+    return tiku_rgb_mix(bg, fg, a);
 }
 
 /** @brief Intersect two rectangles, returning an empty rect when disjoint. */
 static tiku_rect_t clip_intersect(tiku_rect_t a, tiku_rect_t b)
 {
-    int x0 = a.x > b.x ? a.x : b.x;
-    int y0 = a.y > b.y ? a.y : b.y;
-    int x1 = (a.x + a.w < b.x + b.w) ? a.x + a.w : b.x + b.w;
-    int y1 = (a.y + a.h < b.y + b.h) ? a.y + a.h : b.y + b.h;
-
-    return (tiku_rect_t){ x0, y0, x1 > x0 ? x1 - x0 : 0,
-                          y1 > y0 ? y1 - y0 : 0 };
+    return tiku_rect_intersect(a, b);
 }
 
 /** @brief Whether (@p x, @p y) falls inside @p r. */
 static int pt_in(tiku_rect_t r, int x, int y)
 {
-    return r.w > 0 && r.h > 0 &&
-           x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+    return tiku_rect_contains(r, x, y);
 }
 
 /** @brief Compact UI font slightly smaller than the main face. */
 static const tiku_font_t *small_font(void)
 {
-    int px = tiku_font_size() - 2;
-    const tiku_font_t *f = tiku_font_at(px < 10 ? 10 : px);
-
-    return f ? f : tiku_font_plain();
+    return tiku_font_small();
 }
 
 /** @brief Return the leaf component of @p path. */
@@ -1615,8 +1598,9 @@ static int render_meta_content(const vfs_explorer_t *st, tiku_surface_t *s,
         if (node->is_secret || node->read_effect || node->read_consumes) {
             const char *tag = node->is_secret ? "secret"
                             : node->read_consumes ? "consumes" : "effect";
-            tiku_rgb_t tbg = node->is_secret ? 0xf4c8c0 : 0xfae0b4;
-            tiku_rgb_t tfg = node->is_secret ? 0x7c1d12 : 0x6e4200;
+            tiku_rgb_t tone = node->is_secret ? TIKU_C_DANGER : TIKU_C_WARN;
+            tiku_rgb_t tbg = tiku_rgb_mix(TIKU_C_DOC, tone, 48u);
+            tiku_rgb_t tfg = tone;
 
             pw = tiku_text_width(sf, tag) + 10;
             if (px > inner.x && px + pw > inner.x + inner.w) {
@@ -1774,7 +1758,7 @@ static void paint_value_box(vfs_explorer_t *st, tiku_surface_t *s,
     int total_h;
     int y;
     const char *p = st->val_text;
-    tiku_rgb_t ink = st->val_error ? 0x9a2618
+    tiku_rgb_t ink = st->val_error ? TIKU_C_DANGER
                    : st->val_guarded ? tiku_dim(TIKU_C_TEXT, TIKU_C_DOC)
                    : TIKU_C_TEXT;
 
@@ -1944,12 +1928,8 @@ static void paint_detail(vfs_explorer_t *st, tiku_surface_t *s,
             tiku_ui_button(s, L->quick_left, "- 1", 0);
             tiku_ui_button(s, L->quick_right, "+ 1", 0);
         }
-        tiku_ui_textfield_scroll(s, L->edit_field, st->field.text,
-                                 st->editing ? st->field.caret : -1,
-                                 st->editing ? st->field.sel_a : 0,
-                                 st->editing ? st->field.sel_b : 0,
-                                 st->editing ? TIKU_S_FOCUS : 0,
-                                 st->field_input.scroll);
+        tiku_ui_textfield_field(s, L->edit_field, &st->field, &st->field_input,
+                                st->editing ? TIKU_S_FOCUS : 0u);
         tiku_ui_button(s, L->write_btn, "Write", TIKU_S_DEFAULT);
     }
 }
@@ -1977,9 +1957,9 @@ static void explorer_paint(void *app, uint32_t id, tiku_surface_t *s)
     tiku_ui_button(s, L.up_btn, "Up", can_up ? 0 : TIKU_S_DISABLED);
     paint_breadcrumbs(st, s, L.crumbs_box);
     tiku_ui_button(s, L.filter_btn, st->writable_only ? "Writable" : "All",
-                   st->writable_only ? TIKU_S_PRESSED : 0);
+                   st->writable_only ? TIKU_S_ON : 0);
     tiku_ui_button(s, L.live_btn, "Live",
-                   st->live_mode ? TIKU_S_PRESSED : 0);
+                   st->live_mode ? TIKU_S_ON : 0);
     tiku_ui_button(s, L.refresh_btn, "Refresh", 0);
 
     paint_tree(st, s, &L);
@@ -1990,8 +1970,8 @@ static void explorer_paint(void *app, uint32_t id, tiku_surface_t *s)
     tiku_fill(s, L.status, tiku_tint(TIKU_C_PANEL, 1.06f));
     tiku_hline(s, 0, L.status.y, s->w, tiku_tint(TIKU_C_PANEL, 1.35f));
     {
-        tiku_rgb_t sink = st->status_kind > 0 ? 0x166a2e
-                        : st->status_kind < 0 ? 0x9a2618
+        tiku_rgb_t sink = st->status_kind > 0 ? TIKU_C_SUCCESS
+                        : st->status_kind < 0 ? TIKU_C_DANGER
                         : tiku_dim(TIKU_C_TEXT, TIKU_C_PANEL);
         int sy = L.status.y + (L.status.h - sf->height) / 2 + sf->ascent;
 
@@ -1999,7 +1979,7 @@ static void explorer_paint(void *app, uint32_t id, tiku_surface_t *s)
         if (st->live_mode) {
             const char *tag = "Live 1s";
             int tw = tiku_text_width(sf, tag);
-            tiku_text(s, sf, s->w - PAD - tw, sy, tag, 0x166a2e);
+            tiku_text(s, sf, s->w - PAD - tw, sy, tag, TIKU_C_SUCCESS);
         }
     }
 }

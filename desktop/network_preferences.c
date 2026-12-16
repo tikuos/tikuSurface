@@ -18,11 +18,11 @@
 #include "tiku_gfx.h"
 #include "tiku_icons.h"
 #include "tiku_iconpaint.h"
-#include "tiku_list.h"
 #include "tiku_msg.h"
 #include "tiku_posix.h"
 #include "tiku_remote.h"
-#include "tiku_scroll.h"
+#include "tiku_scrollview.h"
+#include "tiku_scrollview_paint.h"
 #include "tiku_text_layout_paint.h"
 #include "tiku_ui.h"
 #include <ctype.h>
@@ -37,14 +37,12 @@
 #define NET_WIN_H          396
 #define NET_PAD            12
 #define NET_ROW_H          32
-#define NET_BAR_W          18
 #define NET_BTN_H          34
 #define NET_TAB_H          26
 #define NET_POLL_US        250000
 #define NET_TRAY_POLL_US   500000
 #define NET_DEBOUNCE_US    200000
 #define NET_SCAN_TMO_US    15000000LL
-#define NET_DBLTAP_US      500000LL
 
 static int wifi_icons_ready;
 
@@ -599,12 +597,8 @@ typedef struct {
     char                       ap_bssid[20];
 
     tiku_dialog_t              dialog;
-    tiku_list_t                ap_list;
-    tiku_scroll_t              ap_scroll;
-    int                        ap_drag;
-    int                        ap_press_y;
-    int                        ap_press_top;
-    int                        ap_press_row;
+    tiku_scrollview_t          ap_sv;
+    int64_t                    ap_arrow_tick;
 
     tiku_field_t               fields[FIELD_COUNT];
     tiku_field_input_t         finputs[FIELD_COUNT];
@@ -619,8 +613,6 @@ typedef struct {
     int                        auto_scan;
     int64_t                    scan_started_us;
     int                        show_secret;
-    int                        ap_last_row;
-    int64_t                    ap_last_tap_us;
 } net_prefs_t;
 
 typedef struct {
@@ -649,12 +641,6 @@ typedef struct {
     /* NTP sub-rects */
     tiku_rect_t ntp_set, ntp_sync;
 } net_layout_t;
-
-static int rect_has(tiku_rect_t r, int x, int y)
-{
-    return r.w > 0 && r.h > 0 &&
-           x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h;
-}
 
 static const surface_net_transport_view_t *cur_transport(const net_prefs_t *st)
 {
@@ -701,14 +687,14 @@ static const char *forget_target_ssid(const net_prefs_t *st)
 
 static void wipe_secret_fields(net_prefs_t *st)
 {
-    secure_zero(st->fields[FIELD_PASS].text, sizeof st->fields[FIELD_PASS].text);
-    secure_zero(st->fields[FIELD_VAULT].text, sizeof st->fields[FIELD_VAULT].text);
-    secure_zero(&st->finputs[FIELD_PASS], sizeof st->finputs[FIELD_PASS]);
-    secure_zero(&st->finputs[FIELD_VAULT], sizeof st->finputs[FIELD_VAULT]);
+    tiku_field_wipe(&st->fields[FIELD_PASS]);
+    tiku_field_wipe(&st->fields[FIELD_VAULT]);
+    tiku_field_input_wipe(&st->finputs[FIELD_PASS]);
+    tiku_field_input_wipe(&st->finputs[FIELD_VAULT]);
     tiku_field_start(&st->fields[FIELD_PASS], "");
     tiku_field_start(&st->fields[FIELD_VAULT], "");
-    tiku_field_input_init(&st->finputs[FIELD_PASS]);
-    tiku_field_input_init(&st->finputs[FIELD_VAULT]);
+    tiku_field_set_masked(&st->fields[FIELD_PASS], 1);
+    tiku_field_set_masked(&st->fields[FIELD_VAULT], 1);
     st->show_secret = 0;
 }
 
@@ -792,9 +778,9 @@ static void reconcile_ap_selection(net_prefs_t *st)
 {
     int found = -1;
 
-    tiku_list_set_count(&st->ap_list, (int)st->snap.wifi_scan_count);
+    tiku_list_set_count(&st->ap_sv.list, (int)st->snap.wifi_scan_count);
     if (!st->ap_selected) {
-        tiku_list_select_none(&st->ap_list);
+        tiku_list_select_none(&st->ap_sv.list);
         return;
     }
     for (unsigned i = 0u; i < st->snap.wifi_scan_count; i++) {
@@ -808,13 +794,13 @@ static void reconcile_ap_selection(net_prefs_t *st)
     }
     if (found >= 0) {
         st->ap_scan_gen = st->snap.wifi_scan_gen;
-        tiku_list_select_only(&st->ap_list, found);
+        tiku_list_select_only(&st->ap_sv.list, found);
     } else {
         st->ap_selected = 0;
         st->ap_ssid[0] = '\0';
         st->ap_auth[0] = '\0';
         st->ap_bssid[0] = '\0';
-        tiku_list_select_none(&st->ap_list);
+        tiku_list_select_none(&st->ap_sv.list);
     }
 }
 
@@ -824,6 +810,9 @@ static void refresh_snapshot(net_prefs_t *st, int force_cfg)
     uint32_t prev_scan_gen = st->snap.wifi_scan_gen;
 
     if (surface_net_snapshot_read(&next) != 0) return;
+    if (next.wifi_scan_gen != prev_scan_gen) {
+        st->ap_sv.drag_press_row = -1;
+    }
     st->snap = next;
     if (st->scan_pending && next.wifi_scan_gen != prev_scan_gen) {
         st->scan_pending = 0;
@@ -1104,17 +1093,10 @@ static void compute_layout(net_prefs_t *st, net_layout_t *L)
                                  strcmp(st->snap.state, "acquiring") == 0);
 
         L->ap_well = tiku_inset(L->well, 8);
-        L->ap_rows = tiku_inset(L->ap_well, 2);
-        int visible = tiku_list_visible_rows(&st->ap_list, L->ap_rows);
-        tiku_scroll_set_range(&st->ap_scroll, st->ap_list.count, visible);
-        tiku_list_scroll_to(&st->ap_list, st->ap_scroll.value, L->ap_rows);
-        if (st->ap_list.count > visible) {
-            L->ap_rows.w -= NET_BAR_W;
-            L->ap_bar = (tiku_rect_t){ L->ap_rows.x + L->ap_rows.w, L->ap_rows.y,
-                                       NET_BAR_W, L->ap_rows.h };
-        }
+        tiku_scrollview_sync(&st->ap_sv, L->ap_well);
+        tiku_scrollview_layout(&st->ap_sv, L->ap_well, &L->ap_rows, &L->ap_bar);
         tiku_dialog_add(&st->dialog, CTL_WIFI_LIST, L->ap_rows,
-                        TIKU_DIALOG_INPUT, st->ap_list.count > 0);
+                        TIKU_DIALOG_INPUT, st->ap_sv.list.count > 0);
         if (has_vault) {
             L->wifi_vault = (tiku_rect_t){ x, action_y, 92, NET_BTN_H };
             tiku_dialog_add(&st->dialog, CTL_WIFI_VAULT, L->wifi_vault,
@@ -1326,24 +1308,14 @@ static void draw_tab(tiku_surface_t *s, const net_prefs_t *st, int id,
 }
 
 static void draw_field(tiku_surface_t *s, const net_prefs_t *st,
-                       tiku_rect_t r, int fid, int enabled, int secret)
+                       tiku_rect_t r, int fid, int enabled)
 {
-    char masked[TIKU_FIELD_MAX];
-    const char *text = st->fields[fid].text;
     int focused = (st->focus_field == fid && enabled);
-    int caret = focused ? st->fields[fid].caret : -1;
     unsigned flags = (enabled ? 0u : TIKU_S_DISABLED) |
                      (focused ? TIKU_S_FOCUS : 0u);
 
-    if (r.w <= 0 || r.h <= 0) return;
-    if (secret) {
-        size_t n = strlen(text);
-        if (n >= sizeof masked) n = sizeof masked - 1u;
-        memset(masked, '*', n);
-        masked[n] = '\0';
-        text = masked;
-    }
-    tiku_ui_textfield(s, r, text, caret, flags);
+    if (tiku_rect_empty(r)) return;
+    tiku_ui_textfield_field(s, r, &st->fields[fid], &st->finputs[fid], flags);
 }
 
 static void draw_signal_bars(tiku_surface_t *s, int x, int y_bottom,
@@ -1368,6 +1340,42 @@ static const char *pretty_auth(const char *auth)
     return auth;
 }
 
+static void draw_ap_row(tiku_surface_t *s, tiku_rect_t row, int i,
+                        int chosen, void *ctx)
+{
+    const net_prefs_t *st = ctx;
+    const tiku_font_t *font = tiku_font_plain();
+    const tiku_font_t *bold = tiku_font_bold();
+    const surface_net_scan_entry_t *e = &st->snap.wifi_scans[i];
+    tiku_rgb_t muted_doc = tiku_dim(TIKU_C_TEXT, TIKU_C_DOC);
+    int is_cur = st->snap.wifi_ssid[0] != '\0' &&
+                 strcmp(st->snap.wifi_ssid, e->ssid) == 0 &&
+                 strcmp(st->snap.state, "ready") == 0;
+    tiku_rgb_t col = chosen ? TIKU_C_SELTEXT : TIKU_C_TEXT;
+    const char *name = e->ssid[0] ? e->ssid : "Hidden network";
+    int is_saved = is_saved_ssid(st, e->ssid);
+    const char *tag = is_cur ? "Connected"
+                    : (is_saved ? "Saved" : pretty_auth(e->auth));
+    int tag_w = tiku_text_width(font, tag);
+    int bars_x = row.x + row.w - 28;
+    int tag_x = bars_x - 12 - tag_w;
+    int name_w = tag_x - (row.x + 10) - 8;
+    if (name_w < 40) name_w = 40;
+    tiku_rect_t nr = { row.x + 10, row.y, name_w, row.h };
+
+    if (is_cur) {
+        tiku_text(s, bold, nr.x, nr.y + (nr.h - bold->height) / 2 + bold->ascent,
+                  name, col);
+    } else {
+        tiku_text_line_draw(s, nr, 0, name, col);
+    }
+    tiku_text(s, font, tag_x, row.y + (row.h - font->height) / 2 + font->ascent,
+              tag, chosen ? TIKU_C_SELTEXT
+                          : (is_cur ? TIKU_C_SUCCESS
+                                    : (is_saved ? TIKU_C_SELECT : muted_doc)));
+    draw_signal_bars(s, bars_x, row.y + (row.h + 13) / 2, e->rssi, chosen);
+}
+
 static void net_paint(void *app, uint32_t id, tiku_surface_t *s)
 {
     net_prefs_t *st = app;
@@ -1376,7 +1384,6 @@ static void net_paint(void *app, uint32_t id, tiku_surface_t *s)
     const tiku_font_t *bold = tiku_font_bold();
     const surface_net_transport_view_t *tv = cur_transport(st);
     tiku_rgb_t muted_panel = tiku_dim(TIKU_C_TEXT, TIKU_C_PANEL);
-    tiku_rgb_t muted_doc = tiku_dim(TIKU_C_TEXT, TIKU_C_DOC);
     char line[128];
 
     (void)id;
@@ -1441,7 +1448,7 @@ static void net_paint(void *app, uint32_t id, tiku_surface_t *s)
         int gy = L.grp1.y + 26;
         int gw = L.grp1.w - 28;
         tiku_text(s, font, gx, gy + 5 + font->ascent, "Network:", TIKU_C_TEXT);
-        draw_field(s, st, L.field_rect[FIELD_SSID], FIELD_SSID, 1, 0);
+        draw_field(s, st, L.field_rect[FIELD_SSID], FIELD_SSID, 1);
 
         tiku_text(s, font, gx, gy + 41 + font->ascent, "Security:", TIKU_C_TEXT);
         draw_radio(s, st, CTL_AUTH_OPEN, "Open", st->join_auth == 2);
@@ -1450,7 +1457,7 @@ static void net_paint(void *app, uint32_t id, tiku_surface_t *s)
 
         if (st->join_auth != 2) {
             tiku_text(s, font, gx, gy + 77 + font->ascent, "Password:", TIKU_C_TEXT);
-            draw_field(s, st, L.field_rect[FIELD_PASS], FIELD_PASS, 1, !st->show_secret);
+            draw_field(s, st, L.field_rect[FIELD_PASS], FIELD_PASS, 1);
             draw_checkbox(s, st, CTL_MODAL_SHOW, "Show password", st->show_secret);
         } else {
             tiku_text(s, font, gx + 82, gy + 77 + font->ascent,
@@ -1481,7 +1488,7 @@ static void net_paint(void *app, uint32_t id, tiku_surface_t *s)
                                 : "Enter a passphrase (12-128 chars) to save the active profile.",
                             muted_panel);
         tiku_text(s, font, gx, gy + 55 + font->ascent, "Passphrase:", TIKU_C_TEXT);
-        draw_field(s, st, L.field_rect[FIELD_VAULT], FIELD_VAULT, 1, !st->show_secret);
+        draw_field(s, st, L.field_rect[FIELD_VAULT], FIELD_VAULT, 1);
         draw_checkbox(s, st, CTL_MODAL_SHOW, "Show passphrase", st->show_secret);
         draw_btn(s, st, CTL_WIFI_FORGET, "Forget", 0);
         draw_btn(s, st, CTL_MODAL_CANCEL, "Cancel", 0);
@@ -1489,63 +1496,15 @@ static void net_paint(void *app, uint32_t id, tiku_surface_t *s)
         draw_btn(s, st, CTL_VAULT_SAVE, "Save", strcmp(vs, "locked") != 0);
     } else if (st->tab == TAB_WIFI) {
         int wifi_on = is_transport_active(st, tv->id);
-        tiku_ui_sunken(s, L.ap_well, TIKU_C_DOC);
-        if (st->ap_list.count == 0) {
-            tiku_rect_t msg = tiku_inset(L.ap_rows, 10);
-            msg.h = 36;
-            const char *empty_msg = st->scan_pending
-                ? "Looking for nearby Wi-Fi networks..."
-                : (!wifi_on
-                    ? "Wi-Fi is off. Turn it on or tap Scan to find networks."
-                    : "No networks found. Tap Scan to search again.");
-            tiku_text_line_draw(s, msg, 0, empty_msg, muted_doc);
-        }
-        int end = st->ap_list.top + tiku_list_visible_rows(&st->ap_list, L.ap_rows);
-        for (int i = st->ap_list.top; i < st->ap_list.count && i < end; i++) {
-            const surface_net_scan_entry_t *e = &st->snap.wifi_scans[i];
-            tiku_rect_t row = tiku_list_row_rect(&st->ap_list, L.ap_rows, i);
-            int chosen = tiku_list_selected(&st->ap_list, i);
-            int is_cur = st->snap.wifi_ssid[0] != '\0' &&
-                         strcmp(st->snap.wifi_ssid, e->ssid) == 0 &&
-                         strcmp(st->snap.state, "ready") == 0;
-            tiku_rgb_t col = chosen ? TIKU_C_SELTEXT : TIKU_C_TEXT;
-            if (chosen) {
-                tiku_fill(s, row, TIKU_C_SELECT);
-            } else if (i + 1 < st->ap_list.count && i + 1 < end) {
-                tiku_hline(s, row.x + 10, row.y + row.h - 1, row.w - 20,
-                           tiku_dim(TIKU_C_PANEL, TIKU_C_DOC));
-            }
-            const char *name = e->ssid[0] ? e->ssid : "Hidden network";
-            int is_saved = is_saved_ssid(st, e->ssid);
-            const char *tag = is_cur ? "Connected"
-                            : (is_saved ? "Saved" : pretty_auth(e->auth));
-            int tag_w = tiku_text_width(font, tag);
-            int bars_x = row.x + row.w - 28;
-            int tag_x = bars_x - 12 - tag_w;
-            int name_w = tag_x - (row.x + 10) - 8;
-            if (name_w < 40) name_w = 40;
-            tiku_rect_t nr = { row.x + 10, row.y, name_w, row.h };
-            if (is_cur) {
-                tiku_text(s, bold, nr.x, nr.y + (nr.h - bold->height) / 2 + bold->ascent,
-                          name, col);
-            } else {
-                tiku_text_line_draw(s, nr, 0, name, col);
-            }
-            tiku_text(s, font, tag_x, row.y + (row.h - font->height) / 2 + font->ascent,
-                      tag, chosen ? TIKU_C_SELTEXT
-                                  : (is_cur ? TIKU_C_SUCCESS
-                                            : (is_saved ? TIKU_C_SELECT : muted_doc)));
-            draw_signal_bars(s, bars_x, row.y + (row.h + 13) / 2, e->rssi, chosen);
-        }
-        if (L.ap_bar.w && tiku_scroll_max(&st->ap_scroll) > 0) {
-            tiku_ui_scrollbar_held(s, L.ap_bar,
-                                   (float)st->ap_scroll.value / tiku_scroll_max(&st->ap_scroll),
-                                   (float)st->ap_scroll.visible / st->ap_scroll.total,
-                                   0, st->ap_scroll.arrow_dir);
-        }
-        if (st->focus_field == FIELD_NONE && tiku_dialog_focused(&st->dialog, CTL_WIFI_LIST)) {
-            tiku_frame(s, L.ap_well, TIKU_C_FOCUS);
-        }
+        const char *empty_msg = st->scan_pending
+            ? "Looking for nearby Wi-Fi networks..."
+            : (!wifi_on
+                ? "Wi-Fi is off. Turn it on or tap Scan to find networks."
+                : "No networks found. Tap Scan to search again.");
+        tiku_scrollview_draw(&st->ap_sv, s, L.ap_well,
+                             st->focus_field == FIELD_NONE &&
+                             tiku_dialog_focused(&st->dialog, CTL_WIFI_LIST),
+                             draw_ap_row, st, empty_msg);
         draw_btn(s, st, CTL_WIFI_VAULT, "Vault...", 0);
         draw_btn(s, st, CTL_WIFI_FORGET_SAVED, "Forget", 0);
         draw_btn(s, st, CTL_WIFI_DISC, "Disconnect", 0);
@@ -1601,13 +1560,13 @@ static void net_paint(void *app, uint32_t id, tiku_surface_t *s)
         }
 
         tiku_text(s, font, g1x, g1y + 30 + font->ascent, "Address:", TIKU_C_TEXT);
-        draw_field(s, st, L.field_rect[FIELD_ADDR], FIELD_ADDR, can_edit, 0);
+        draw_field(s, st, L.field_rect[FIELD_ADDR], FIELD_ADDR, can_edit);
         tiku_text(s, font, col2, g1y + 30 + font->ascent, "Netmask:", TIKU_C_TEXT);
-        draw_field(s, st, L.field_rect[FIELD_MASK], FIELD_MASK, can_edit, 0);
+        draw_field(s, st, L.field_rect[FIELD_MASK], FIELD_MASK, can_edit);
         tiku_text(s, font, g1x, g1y + 60 + font->ascent, "Gateway:", TIKU_C_TEXT);
-        draw_field(s, st, L.field_rect[FIELD_GW], FIELD_GW, can_edit, 0);
+        draw_field(s, st, L.field_rect[FIELD_GW], FIELD_GW, can_edit);
         tiku_text(s, font, col2, g1y + 60 + font->ascent, "DNS:", TIKU_C_TEXT);
-        draw_field(s, st, L.field_rect[FIELD_DNS], FIELD_DNS, can_edit, 0);
+        draw_field(s, st, L.field_rect[FIELD_DNS], FIELD_DNS, can_edit);
 
         if (L.grp2.h > 40) {
             int g2x = L.grp2.x + 12;
@@ -1627,7 +1586,7 @@ static void net_paint(void *app, uint32_t id, tiku_surface_t *s)
                          st->snap.dns_default, st->snap.dns_override);
                 tiku_text(s, font, g2x, dy + font->ascent, line, TIKU_C_TEXT);
                 tiku_text(s, font, g2x, dy + 26 + font->ascent, "Override:", TIKU_C_TEXT);
-                draw_field(s, st, L.field_rect[FIELD_DNS_OVR], FIELD_DNS_OVR, 1, 0);
+                draw_field(s, st, L.field_rect[FIELD_DNS_OVR], FIELD_DNS_OVR, 1);
                 draw_btn(s, st, CTL_DNS_SET, "Set", 0);
                 draw_btn(s, st, CTL_DNS_AUTO, "Auto", 0);
                 draw_btn(s, st, CTL_DNS_FLUSH, "Flush", 0);
@@ -1639,7 +1598,7 @@ static void net_paint(void *app, uint32_t id, tiku_surface_t *s)
         int gx = L.grp1.x + 12;
         int gy = L.grp1.y + 24;
         tiku_text(s, font, gx, gy + 5 + font->ascent, "Server:", TIKU_C_TEXT);
-        draw_field(s, st, L.field_rect[FIELD_NTP_SRV], FIELD_NTP_SRV, 1, 0);
+        draw_field(s, st, L.field_rect[FIELD_NTP_SRV], FIELD_NTP_SRV, 1);
 
         tiku_text(s, font, gx, gy + 44 + font->ascent, "Status:", muted_panel);
         tiku_text(s, bold, gx + 76, gy + 44 + bold->ascent,
@@ -1677,7 +1636,7 @@ static void open_join_modal(net_prefs_t *st)
 {
     const surface_net_transport_view_t *tv = cur_transport(st);
     uint32_t caps = tv ? tv->caps : 0u;
-    int chosen = tiku_list_chosen(&st->ap_list);
+    int chosen = tiku_scrollview_chosen(&st->ap_sv);
 
     wipe_secret_fields(st);
     st->join_remember = 1;
@@ -1858,6 +1817,8 @@ static void handle_activation(net_prefs_t *st, int id, int64_t now_us)
     }
     if (id == CTL_MODAL_SHOW) {
         st->show_secret = !st->show_secret;
+        tiku_field_set_masked(&st->fields[FIELD_PASS], !st->show_secret);
+        tiku_field_set_masked(&st->fields[FIELD_VAULT], !st->show_secret);
         return;
     }
     if (id == CTL_MODAL_REMEMBER) {
@@ -2002,82 +1963,61 @@ static void handle_activation(net_prefs_t *st, int id, int64_t now_us)
     }
 }
 
+static void sync_selected_ap(net_prefs_t *st, int row)
+{
+    if (row >= 0 && (unsigned)row < st->snap.wifi_scan_count) {
+        const surface_net_scan_entry_t *e = &st->snap.wifi_scans[row];
+        st->ap_selected = 1;
+        st->ap_scan_gen = st->snap.wifi_scan_gen;
+        snprintf(st->ap_ssid, sizeof st->ap_ssid, "%s", e->ssid);
+        snprintf(st->ap_auth, sizeof st->ap_auth, "%s", e->auth);
+        snprintf(st->ap_bssid, sizeof st->ap_bssid, "%s", e->bssid);
+    } else {
+        st->ap_selected = 0;
+        st->ap_ssid[0] = '\0';
+        st->ap_auth[0] = '\0';
+        st->ap_bssid[0] = '\0';
+    }
+}
+
 static int handle_ap_list(net_prefs_t *st, const tiku_event_t *ev, const net_layout_t *L)
 {
     if (st->modal != MODAL_NONE || st->tab != TAB_WIFI) return 0;
-    if (ev->type == TIKU_EVENT_WHEEL && rect_has(L->ap_well, ev->x, ev->y) && ev->dy) {
-        int next = tiku_scroll_to(&st->ap_scroll, st->ap_list.top + ev->dy);
-        tiku_list_scroll_to(&st->ap_list, next, L->ap_rows);
-        return 1;
-    }
     if (ev->type == TIKU_EVENT_POINTER_DOWN && ev->button == 1 &&
-        rect_has(L->ap_well, ev->x, ev->y)) {
+        tiku_rect_contains(L->ap_well, ev->x, ev->y)) {
         sync_text_focus(st, FIELD_NONE);
         st->dialog.focus = CTL_WIFI_LIST;
         st->dialog.keyboard = 0;
-        if (rect_has(L->ap_bar, ev->x, ev->y)) {
-            int track = L->ap_bar.h - 2 * NET_BAR_W;
-            int at = ev->y - L->ap_bar.y;
-            st->ap_drag = 2;
-            int next = tiku_scroll_press(&st->ap_scroll, track, at - NET_BAR_W);
-            tiku_list_scroll_to(&st->ap_list, next, L->ap_rows);
-        } else {
-            st->ap_drag = 1;
-            st->ap_press_y = ev->y;
-            st->ap_press_top = st->ap_list.top;
-            st->ap_press_row = tiku_list_at(&st->ap_list, L->ap_rows, ev->x, ev->y);
+        if (tiku_rect_contains(L->ap_bar, ev->x, ev->y)) {
+            st->ap_arrow_tick = ev->time_us;
         }
-        return 1;
     }
-    if (st->ap_drag && ev->type == TIKU_EVENT_POINTER_MOVE) {
-        if (st->ap_drag == 2 && st->ap_scroll.tracking) {
-            int track = L->ap_bar.h - 2 * NET_BAR_W;
-            int next = tiku_scroll_drag(&st->ap_scroll, track, ev->y - L->ap_bar.y - NET_BAR_W);
-            tiku_list_scroll_to(&st->ap_list, next, L->ap_rows);
-        } else if (st->ap_drag == 1) {
-            int next = tiku_scroll_to(&st->ap_scroll,
-                                      st->ap_press_top + (st->ap_press_y - ev->y) / NET_ROW_H);
-            tiku_list_scroll_to(&st->ap_list, next, L->ap_rows);
-        }
-        return 1;
+    int focused = (st->focus_field == FIELD_NONE &&
+                   st->dialog.focus == CTL_WIFI_LIST);
+    tiku_scrollview_result_t r = tiku_scrollview_event(&st->ap_sv, ev,
+                                                       L->ap_well, focused);
+    if (!r.handled) return 0;
+    if (ev->type == TIKU_EVENT_KEY_DOWN && r.changed) {
+        st->dialog.keyboard = 1;
     }
-    if (st->ap_drag && ev->type == TIKU_EVENT_POINTER_UP && ev->button == 1) {
-        if (st->ap_drag == 1) {
-            int row = tiku_list_at(&st->ap_list, L->ap_rows, ev->x, ev->y);
-            if (row >= 0 && row == st->ap_press_row &&
-                (unsigned)row < st->snap.wifi_scan_count) {
-                const surface_net_scan_entry_t *e = &st->snap.wifi_scans[row];
-                const surface_net_transport_view_t *tv = cur_transport(st);
-                int dbl = (st->ap_last_row == row && st->ap_last_tap_us > 0 &&
-                           ev->time_us > st->ap_last_tap_us &&
-                           ev->time_us - st->ap_last_tap_us <= NET_DBLTAP_US);
-                tiku_list_select_only(&st->ap_list, row);
-                st->ap_selected = 1;
-                st->ap_scan_gen = st->snap.wifi_scan_gen;
-                snprintf(st->ap_ssid, sizeof st->ap_ssid, "%s", e->ssid);
-                snprintf(st->ap_auth, sizeof st->ap_auth, "%s", e->auth);
-                snprintf(st->ap_bssid, sizeof st->ap_bssid, "%s", e->bssid);
-                st->ap_last_row = row;
-                st->ap_last_tap_us = ev->time_us;
-                if (dbl && tv != NULL && is_transport_active(st, tv->id)) {
-                    st->ap_last_row = -1;
-                    st->ap_last_tap_us = 0;
-                    if (st->snap.has_saved_store && is_saved_ssid(st, st->ap_ssid)) {
-                        if (net_write_and_refresh(st, "/surface/net/connect_saved",
-                                                  st->ap_ssid, "Connect") == 0) {
-                            set_notice(st, "Joining network...", 0);
-                        }
-                    } else {
-                        open_join_modal(st);
-                    }
+    if (r.changed) {
+        sync_selected_ap(st, tiku_scrollview_chosen(&st->ap_sv));
+    }
+    if (r.activated >= 0) {
+        const surface_net_transport_view_t *tv = cur_transport(st);
+        sync_selected_ap(st, r.activated);
+        if (tv != NULL && is_transport_active(st, tv->id)) {
+            if (st->snap.has_saved_store && is_saved_ssid(st, st->ap_ssid)) {
+                if (net_write_and_refresh(st, "/surface/net/connect_saved",
+                                          st->ap_ssid, "Connect") == 0) {
+                    set_notice(st, "Joining network...", 0);
                 }
+            } else {
+                open_join_modal(st);
             }
         }
-        st->ap_drag = 0;
-        tiku_scroll_release(&st->ap_scroll);
-        return 1;
     }
-    return 0;
+    return 1;
 }
 
 static int net_event(void *state, const tiku_event_t *ev)
@@ -2100,7 +2040,9 @@ static int net_event(void *state, const tiku_event_t *ev)
         return 0;
     }
     if (ev->type == TIKU_EVENT_DEACTIVATED) {
-        st->ap_drag = 0;
+        st->ap_sv.drag_mode = 0;
+        st->ap_sv.drag_press_row = -1;
+        tiku_scroll_release(&st->ap_sv.scroll);
         sync_text_focus(st, FIELD_NONE);
         request_redraw(st);
         return 0;
@@ -2114,7 +2056,7 @@ static int net_event(void *state, const tiku_event_t *ev)
         int cfg_ok = tv != NULL && !is_transport_active(st, tv->id) &&
                      !is_transitioning(&st->snap);
         for (int f = 0; f < FIELD_COUNT; f++) {
-            if (rect_has(L.field_rect[f], ev->x, ev->y)) {
+            if (tiku_rect_contains(L.field_rect[f], ev->x, ev->y)) {
                 if ((f == FIELD_ADDR || f == FIELD_MASK ||
                      f == FIELD_GW || f == FIELD_DNS) && !cfg_ok) {
                     continue;
@@ -2192,6 +2134,14 @@ static void net_tick(void *state, int64_t now_us)
     net_prefs_t *st = state;
     int changed = 0;
 
+    if (st->ap_sv.scroll.arrow_dir && now_us - st->ap_arrow_tick >= 40000) {
+        net_layout_t L;
+        st->ap_arrow_tick = now_us;
+        compute_layout(st, &L);
+        if (tiku_scrollview_tick(&st->ap_sv, L.ap_well)) {
+            request_redraw(st);
+        }
+    }
     if (now_us - st->last_poll_us < NET_POLL_US && now_us >= st->last_poll_us) {
         return;
     }
@@ -2239,15 +2189,14 @@ static int net_start(void **state, const tiku_app_services_t *services)
     st->w = NET_WIN_W;
     st->h = NET_WIN_H;
     st->focus_field = FIELD_NONE;
-    st->ap_last_row = -1;
     tiku_dialog_init(&st->dialog);
-    tiku_list_init(&st->ap_list, 1);
-    tiku_list_set_row_h(&st->ap_list, NET_ROW_H);
-    tiku_scroll_init(&st->ap_scroll, 1);
+    tiku_scrollview_init(&st->ap_sv, NET_ROW_H, 1);
     for (int f = 0; f < FIELD_COUNT; f++) {
         tiku_field_start(&st->fields[f], "");
         tiku_field_input_init(&st->finputs[f]);
     }
+    tiku_field_set_masked(&st->fields[FIELD_PASS], 1);
+    tiku_field_set_masked(&st->fields[FIELD_VAULT], 1);
 
     refresh_snapshot(st, 1);
 

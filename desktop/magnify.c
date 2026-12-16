@@ -103,34 +103,6 @@ static int clamp_i(int v, int lo, int hi)
     return v;
 }
 
-/** @brief Whether (@p x, @p y) falls inside @p r. */
-static int pt_in(tiku_rect_t r, int x, int y)
-{
-    return r.w > 0 && r.h > 0 &&
-           x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
-}
-
-/** @brief Intersect two rectangles, returning empty when disjoint. */
-static tiku_rect_t clip_intersect(tiku_rect_t a, tiku_rect_t b)
-{
-    int x0 = a.x > b.x ? a.x : b.x;
-    int y0 = a.y > b.y ? a.y : b.y;
-    int x1 = (a.x + a.w < b.x + b.w) ? a.x + a.w : b.x + b.w;
-    int y1 = (a.y + a.h < b.y + b.h) ? a.y + a.h : b.y + b.h;
-
-    return (tiku_rect_t){ x0, y0, x1 > x0 ? x1 - x0 : 0,
-                          y1 > y0 ? y1 - y0 : 0 };
-}
-
-/** @brief Compact UI font for toolbar and coordinate metadata. */
-static const tiku_font_t *small_font(void)
-{
-    int px = tiku_font_size() - 2;
-    const tiku_font_t *f = tiku_font_at(px < 10 ? 10 : px);
-
-    return f ? f : tiku_font_plain();
-}
-
 static void magnify_paint(void *app, uint32_t id, tiku_surface_t *s);
 
 /** @brief Schedule a repaint of the Magnify window. */
@@ -350,10 +322,10 @@ static void paint_loupe(const mag_state_t *st, tiku_surface_t *s,
     int oy = L->grid_area.y;
 
     tiku_ui_sunken(s, L->loupe, 0x1a1e24);
-    tiku_clip_set(s, clip_intersect(saved, inner));
+    tiku_clip_set(s, tiku_rect_intersect(saved, inner));
 
     if (!st->has_patch || st->patch_cols <= 0 || st->patch_rows <= 0) {
-        const tiku_font_t *sf = small_font();
+        const tiku_font_t *sf = tiku_font_small();
         tiku_text(s, sf, inner.x + 10, inner.y + 18 + sf->ascent,
                   "Waiting for desktop frame...", 0xc0c8d0);
         tiku_clip_set(s, saved);
@@ -455,7 +427,7 @@ static void magnify_paint(void *app, uint32_t id, tiku_surface_t *s)
     mag_state_t *st = app;
     mag_layout_t L;
     const tiku_font_t *bf = tiku_font_bold();
-    const tiku_font_t *sf = small_font();
+    const tiku_font_t *sf = tiku_font_small();
     char buf[64];
     int px = 0, py = 0, ok;
     uint32_t rgb = 0u;
@@ -481,11 +453,11 @@ static void magnify_paint(void *app, uint32_t id, tiku_surface_t *s)
     tiku_ui_button(s, L.zoom_in, "+",
                    st->zoom_idx >= ZOOM_COUNT - 1 ? TIKU_S_DISABLED : 0);
     tiku_ui_button(s, L.grid_btn, "Grid",
-                   st->show_grid ? TIKU_S_PRESSED : 0);
+                   st->show_grid ? TIKU_S_ON : 0);
     tiku_ui_button(s, L.cross_btn, "Cross",
-                   st->show_cross ? TIKU_S_PRESSED : 0);
+                   st->show_cross ? TIKU_S_ON : 0);
     tiku_ui_button(s, L.freeze_btn, st->frozen ? "Live" : "Freeze",
-                   st->frozen ? TIKU_S_PRESSED : 0);
+                   st->frozen ? TIKU_S_ON : 0);
 
     paint_loupe(st, s, &L);
 
@@ -497,7 +469,7 @@ static void magnify_paint(void *app, uint32_t id, tiku_surface_t *s)
         int tw_avail = L.copy_btn.x - 6 - tx;
         tiku_rect_t saved = s->clip;
 
-        tiku_clip_set(s, clip_intersect(saved, (tiku_rect_t){
+        tiku_clip_set(s, tiku_rect_intersect(saved, (tiku_rect_t){
             tx, L.info.y, tw_avail > 0 ? tw_avail : 0, L.info.h
         }));
         if (ok) {
@@ -513,12 +485,12 @@ static void magnify_paint(void *app, uint32_t id, tiku_surface_t *s)
 
         if (st->copy_note[0] != '\0' && st->last_poll_us <= st->copy_until_us) {
             tiku_text(s, sf, tx, L.info.y + 4 + bf->height + 4 + sf->ascent,
-                      st->copy_note, 0x166a2e);
+                      st->copy_note, TIKU_C_SUCCESS);
         } else if (st->frozen) {
             snprintf(buf, sizeof buf, "x:%d, y:%d  \xC2\xB7  %dx%d  \xC2\xB7  FROZEN",
                      px, py, L.cols, L.rows);
             tiku_text(s, sf, tx, L.info.y + 4 + bf->height + 4 + sf->ascent,
-                      buf, 0x9a4a12);
+                      buf, TIKU_C_WARN);
         } else {
             snprintf(buf, sizeof buf, "x:%d, y:%d  \xC2\xB7  %dx%d  \xC2\xB7  Drag to pan",
                      px, py, L.cols, L.rows);
@@ -660,36 +632,36 @@ static int magnify_event(void *state, const tiku_event_t *ev)
     compute_layout(st, &L);
 
     if (ev->type == TIKU_EVENT_POINTER_DOWN) {
-        if (pt_in(L.zoom_out, ev->x, ev->y)) {
+        if (tiku_rect_contains(L.zoom_out, ev->x, ev->y)) {
             step_zoom(st, -1);
             return 0;
         }
-        if (pt_in(L.zoom_in, ev->x, ev->y)) {
+        if (tiku_rect_contains(L.zoom_in, ev->x, ev->y)) {
             step_zoom(st, 1);
             return 0;
         }
-        if (pt_in(L.grid_btn, ev->x, ev->y)) {
+        if (tiku_rect_contains(L.grid_btn, ev->x, ev->y)) {
             st->show_grid = !st->show_grid;
             publish_menus(st);
             request_redraw(st);
             return 0;
         }
-        if (pt_in(L.cross_btn, ev->x, ev->y)) {
+        if (tiku_rect_contains(L.cross_btn, ev->x, ev->y)) {
             st->show_cross = !st->show_cross;
             publish_menus(st);
             request_redraw(st);
             return 0;
         }
-        if (pt_in(L.freeze_btn, ev->x, ev->y)) {
+        if (tiku_rect_contains(L.freeze_btn, ev->x, ev->y)) {
             toggle_freeze(st);
             return 0;
         }
-        if (pt_in(L.copy_btn, ev->x, ev->y)) {
+        if (tiku_rect_contains(L.copy_btn, ev->x, ev->y)) {
             copy_hex(st);
             request_redraw(st);
             return 0;
         }
-        if (pt_in(L.loupe, ev->x, ev->y)) {
+        if (tiku_rect_contains(L.loupe, ev->x, ev->y)) {
             st->panning = 1;
             st->pan_moved = 0;
             st->pan_x0 = ev->x;
@@ -722,7 +694,8 @@ static int magnify_event(void *state, const tiku_event_t *ev)
     }
 
     if (ev->type == TIKU_EVENT_POINTER_UP) {
-        if (st->panning && !st->pan_moved && pt_in(L.grid_area, ev->x, ev->y)) {
+        if (st->panning && !st->pan_moved &&
+            tiku_rect_contains(L.grid_area, ev->x, ev->y)) {
             int col = (ev->x - L.grid_area.x) / L.zoom;
             int row = (ev->y - L.grid_area.y) / L.zoom;
             int dcol = col - L.cols / 2;

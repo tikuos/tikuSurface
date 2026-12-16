@@ -106,12 +106,6 @@ static void trim_ws(char *s)
     }
 }
 
-static int rect_has(tiku_rect_t r, int x, int y)
-{
-    return r.w > 0 && r.h > 0 &&
-           x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h;
-}
-
 static int vfs_read_str(const char *path, char *out, size_t cap)
 {
     int fd;
@@ -297,21 +291,17 @@ static void draw_btn(tiku_surface_t *s, const tiku_dialog_t *d, int id,
 {
     const tiku_dialog_control_t *c = find_ctl(d, id);
     if (c == NULL || c->rect.w <= 0) return;
-    unsigned flags = (c->enabled ? 0u : TIKU_S_DISABLED) |
-                     (active_highlight ? TIKU_S_DEFAULT : 0u) |
-                     (tiku_dialog_focused(d, id) ? TIKU_S_FOCUS : 0u) |
-                     (tiku_dialog_pressed(d, id) ? TIKU_S_PRESSED : 0u);
+    unsigned flags = tiku_ui_dialog_flags(d, id, c->enabled) |
+                     (active_highlight ? TIKU_S_ON : 0u);
     tiku_ui_button(s, c->rect, label, flags);
 }
 
 static void draw_field(tiku_surface_t *s, const ds_prefs_t *st,
                        tiku_rect_t r, int fid)
 {
-    int focused = (st->focus_field == fid);
-    int caret = focused ? st->fields[fid].caret : -1;
-    unsigned flags = focused ? TIKU_S_FOCUS : 0u;
-    if (r.w <= 0 || r.h <= 0) return;
-    tiku_ui_textfield(s, r, st->fields[fid].text, caret, flags);
+    unsigned flags = (st->focus_field == fid) ? TIKU_S_FOCUS : 0u;
+    if (tiku_rect_empty(r)) return;
+    tiku_ui_textfield_field(s, r, &st->fields[fid], &st->finputs[fid], flags);
 }
 
 static void ds_paint(void *app, uint32_t id, tiku_surface_t *s)
@@ -352,7 +342,7 @@ static void ds_paint(void *app, uint32_t id, tiku_surface_t *s)
     }
 
     /* Weather section */
-    tiku_ui_sunken(s, L.wbox, TIKU_C_PANEL);
+    tiku_ui_card(s, L.wbox, 5, TIKU_C_PANEL);
     snprintf(line, sizeof line, "Weather (effective: %s)", st->snap.feed[0].effective);
     tiku_text(s, bold, L.wbox.x + 8, L.wbox.y + 18, line, TIKU_C_TEXT);
     for (int i = 0; i < 4; i++) {
@@ -374,7 +364,7 @@ static void ds_paint(void *app, uint32_t id, tiku_surface_t *s)
     }
 
     /* Stocks section */
-    tiku_ui_sunken(s, L.sbox, TIKU_C_PANEL);
+    tiku_ui_card(s, L.sbox, 5, TIKU_C_PANEL);
     snprintf(line, sizeof line, "Stocks (effective: %s)", st->snap.feed[1].effective);
     tiku_text(s, bold, L.sbox.x + 8, L.sbox.y + 18, line, TIKU_C_TEXT);
     for (int i = 0; i < 4; i++) {
@@ -466,7 +456,7 @@ static int ds_event(void *state, const tiku_event_t *ev)
 
     if (ev->type == TIKU_EVENT_POINTER_DOWN && ev->button == 1) {
         for (int f = 0; f < DS_FIELD_COUNT; f++) {
-            if (rect_has(L.field_rect[f], ev->x, ev->y)) {
+            if (tiku_rect_contains(L.field_rect[f], ev->x, ev->y)) {
                 sync_text_focus(st, f);
                 (void)tiku_field_event(&st->fields[f], &st->finputs[f],
                                        ev, L.field_rect[f], 1);

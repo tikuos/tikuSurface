@@ -93,17 +93,6 @@ static void layout(tiku_rect_t r)
     tiku_dialog_end(&dialog);
 }
 
-/** @brief Draw the selection border and pressed face of a choice tile. */
-static void draw_tile(tiku_surface_t *s, tiku_rect_t r, int selected,
-                      int focused, int held)
-{
-    tiku_fill(s, r, selected ? TIKU_C_SELECT : TIKU_C_PANEL);
-    tiku_frame(s, r, (selected || focused)
-                         ? TIKU_C_FOCUS
-                         : tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_2));
-    tiku_fill(s, tiku_inset(r, 3), held ? TIKU_C_PANEL : TIKU_C_DOC);
-}
-
 /** @brief Draw a magnifying lens enlarging a control target. */
 static void draw_magnifier_glyph(tiku_surface_t *s, tiku_rect_t art)
 {
@@ -156,7 +145,8 @@ static void paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r, void *ctx)
 {
     const tiku_font_t *bold = tiku_font_bold();
     const tiku_font_t *plain = tiku_font_plain();
-    tiku_rect_t c0, c1, in, art, text;
+    tiku_rect_t c0, c1, art;
+    unsigned s0, s1;
 
     (void)w;
     (void)ctx;
@@ -167,21 +157,16 @@ static void paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r, void *ctx)
     tiku_text(s, bold, c0.x, c0.y - 4 - bold->height + bold->ascent,
               "Touchscreen", TIKU_C_TEXT);
 
-    draw_tile(s, c0, magnifier, tiku_dialog_focused(&dialog, MAGNIFY),
-              tiku_dialog_pressed(&dialog, MAGNIFY));
-    in = tiku_inset(c0, 3);
-    art = (tiku_rect_t){ in.x, in.y + 1, in.w, 42 };
-    text = (tiku_rect_t){ in.x + 2, in.y + 44, in.w - 4, plain->height + 2 };
+    s0 = (magnifier ? TIKU_S_ON : 0u) |
+         (tiku_dialog_focused(&dialog, MAGNIFY) ? TIKU_S_FOCUS : 0u) |
+         (tiku_dialog_pressed(&dialog, MAGNIFY) ? TIKU_S_PRESSED : 0u);
+    tiku_ui_tile(s, c0, "Magnifier", s0, &art);
     draw_magnifier_glyph(s, art);
-    (void)tiku_text_centered(s, plain, text, "Magnifier", TIKU_C_TEXT);
 
-    draw_tile(s, c1, 0, tiku_dialog_focused(&dialog, CALIBRATE),
-              tiku_dialog_pressed(&dialog, CALIBRATE));
-    in = tiku_inset(c1, 3);
-    art = (tiku_rect_t){ in.x, in.y + 1, in.w, 42 };
-    text = (tiku_rect_t){ in.x + 2, in.y + 44, in.w - 4, plain->height + 2 };
+    s1 = (tiku_dialog_focused(&dialog, CALIBRATE) ? TIKU_S_FOCUS : 0u) |
+         (tiku_dialog_pressed(&dialog, CALIBRATE) ? TIKU_S_PRESSED : 0u);
+    tiku_ui_tile(s, c1, "Calibrate", s1, &art);
     draw_calibrate_glyph(s, art);
-    (void)tiku_text_centered(s, plain, text, "Calibrate", TIKU_C_TEXT);
 
     if (save_failed) {
         tiku_text_line_draw(

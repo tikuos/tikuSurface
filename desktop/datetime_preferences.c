@@ -4,7 +4,7 @@
  *
  * Displays live local and UTC time, an interactive world timezone map with
  * solar day/night shading and clickable city pins synchronized with a
- * scrollable timezone dropdown picker, and SNTP sync controls.
+ * scrollable tiku_choice_t dropdown picker, and SNTP sync controls.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -13,13 +13,13 @@
 #include "timezone.h"
 #include "widgets.h"
 #include "world_map_data.h"
+#include "tiku_choice.h"
+#include "tiku_choice_paint.h"
 #include "tiku_dialog.h"
 #include "tiku_font.h"
 #include "tiku_gfx.h"
-#include "tiku_list.h"
 #include "tiku_posix.h"
 #include "tiku_remote.h"
-#include "tiku_scroll.h"
 #include "tiku_ui.h"
 #include <fcntl.h>
 #include <math.h>
@@ -32,21 +32,17 @@
 #define DT_WIN_H        420
 #define DT_PAD          12
 #define DT_ROW_H        30
-#define DT_BAR_W        18
 #define DT_BTN_H        32
 #define DT_PICK_H       34
 #define DT_STEP_W       32
-#define DT_POPUP_ROWS   7
 #define DT_PIN_HIT_R    16
 #define DT_POLL_US      500000LL
 #define DT_DBLTAP_US    500000LL
 
 enum {
-    DT_CTL_MAP = 1,
-    DT_CTL_DROPDOWN,
+    DT_CTL_DROPDOWN = 1,
     DT_CTL_PREV,
     DT_CTL_NEXT,
-    DT_CTL_POPUP,
     DT_CTL_SYNC,
     DT_CTL_APPLY
 };
@@ -56,15 +52,8 @@ typedef struct {
     uint32_t                   id;
     int                        w, h;
     tiku_dialog_t              dialog;
-    int                        pressed_ctl;
-    int                        hover_ctl;
-    int                        dropdown_open;
-    tiku_list_t                tz_list;
-    tiku_scroll_t              tz_scroll;
-    int                        drag_mode; /* 1=popup drag, 2=scrollbar, 3=map scrub */
-    int                        drag_press_y;
-    int                        drag_press_top;
-    int                        drag_press_row;
+    tiku_choice_t              tz_choice;
+    int                        map_dragging;
     int                        last_tap_idx;
     int64_t                    last_tap_us;
     int                        has_ntp;
@@ -78,6 +67,7 @@ typedef struct {
 } dt_prefs_t;
 
 typedef struct {
+    tiku_rect_t screen;
     tiku_rect_t header;
     tiku_rect_t sync_btn;
     tiku_rect_t map_frame;
@@ -86,9 +76,6 @@ typedef struct {
     tiku_rect_t dropdown;
     tiku_rect_t prev_btn;
     tiku_rect_t next_btn;
-    tiku_rect_t popup;
-    tiku_rect_t popup_rows;
-    tiku_rect_t popup_bar;
     tiku_rect_t status;
     tiku_rect_t apply_btn;
 } dt_layout_t;
@@ -110,12 +97,6 @@ typedef struct {
     tiku_rgb_t pin_sel;
     tiku_rgb_t pin_cur;
 } dt_map_palette_t;
-
-static int rect_has(tiku_rect_t r, int x, int y)
-{
-    return r.w > 0 && r.h > 0 &&
-           x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h;
-}
 
 static void trim_ws(char *s)
 {
@@ -315,6 +296,18 @@ static void short_city_name(const surface_tz_entry_t *e, char *out, size_t cap)
     }
 }
 
+static void update_choice_details(dt_prefs_t *st, time_t now, int clk_state)
+{
+    size_t cnt = surface_tz_count();
+    char prev[TIKU_CHOICE_DETAIL];
+
+    tiku_choice_set_marked(&st->tz_choice, (int)surface_tz_current_index());
+    for (size_t i = 0u; i < cnt && (int)i < st->tz_choice.count; i++) {
+        format_zone_preview(surface_tz_at(i), now, clk_state, prev, sizeof prev);
+        (void)tiku_choice_set_detail(&st->tz_choice, (int)i, prev);
+    }
+}
+
 static void dt_layout(const dt_prefs_t *st, dt_layout_t *L)
 {
     int w = st->w > 0 ? st->w : DT_WIN_W;
@@ -328,11 +321,11 @@ static void dt_layout(const dt_prefs_t *st, dt_layout_t *L)
     int step_gap = 6;
     int dd_x;
     int dd_w;
-    int pop_h;
 
     if (mh < 120) mh = 120;
     memset(L, 0, sizeof *L);
 
+    L->screen = (tiku_rect_t){ DT_PAD, DT_PAD, inner_w, h - 2 * DT_PAD };
     L->header = (tiku_rect_t){ DT_PAD, DT_PAD, inner_w, 66 };
     if (st->has_ntp) {
         L->sync_btn = (tiku_rect_t){
@@ -356,64 +349,48 @@ static void dt_layout(const dt_prefs_t *st, dt_layout_t *L)
     if (dd_w < 120) dd_w = 120;
     L->dropdown = (tiku_rect_t){ dd_x, py, dd_w, DT_PICK_H };
 
-    pop_h = DT_POPUP_ROWS * DT_ROW_H + 4;
-    if (pop_h > L->map_frame.h - 8) pop_h = L->map_frame.h - 8;
-    L->popup = (tiku_rect_t){
-        L->dropdown.x,
-        L->dropdown.y - pop_h - 4,
-        L->dropdown.w,
-        pop_h
-    };
-    L->popup_rows = (tiku_rect_t){
-        L->popup.x + 2, L->popup.y + 2,
-        L->popup.w - DT_BAR_W - 4, L->popup.h - 4
-    };
-    L->popup_bar = (tiku_rect_t){
-        L->popup.x + L->popup.w - DT_BAR_W - 2, L->popup.y + 2,
-        DT_BAR_W, L->popup.h - 4
-    };
-
     L->apply_btn = (tiku_rect_t){ w - DT_PAD - 96, fy, 96, DT_BTN_H };
     L->status = (tiku_rect_t){ DT_PAD, fy + 6, L->apply_btn.x - DT_PAD - 10, 20 };
 }
 
-static void sync_scroll_bounds(dt_prefs_t *st, const dt_layout_t *L)
+static void sync_dialog_controls(dt_prefs_t *st, const dt_layout_t *L)
 {
-    int visible = tiku_list_visible_rows(&st->tz_list, L->popup_rows);
-    tiku_scroll_set_range(&st->tz_scroll, st->tz_list.count, visible);
-    tiku_list_scroll_to(&st->tz_list, st->tz_scroll.value, L->popup_rows);
-}
+    int sel = st->tz_choice.selected;
+    size_t cur_idx = surface_tz_current_index();
+    int can_apply = (sel >= 0 && (size_t)sel != cur_idx);
 
-static void ensure_row_visible(dt_prefs_t *st, int row, const dt_layout_t *L)
-{
-    int visible = tiku_list_visible_rows(&st->tz_list, L->popup_rows);
-    int top = st->tz_list.top;
-
-    if (visible < 1) visible = 1;
-    if (row < top) {
-        top = row;
-    } else if (row >= top + visible) {
-        top = row - visible + 1;
+    tiku_dialog_begin(&st->dialog, can_apply ? DT_CTL_APPLY : TIKU_DIALOG_NONE,
+                      TIKU_DIALOG_NONE);
+    (void)tiku_dialog_add(&st->dialog, DT_CTL_DROPDOWN, L->dropdown,
+                          TIKU_DIALOG_INPUT, 1);
+    if (st->has_ntp) {
+        (void)tiku_dialog_add(&st->dialog, DT_CTL_SYNC, L->sync_btn,
+                              TIKU_DIALOG_BUTTON, st->net_ready);
     }
-    int next = tiku_scroll_to(&st->tz_scroll, top);
-    tiku_list_scroll_to(&st->tz_list, next, L->popup_rows);
+    (void)tiku_dialog_add(&st->dialog, DT_CTL_PREV, L->prev_btn,
+                          TIKU_DIALOG_BUTTON, sel > 0);
+    (void)tiku_dialog_add(&st->dialog, DT_CTL_NEXT, L->next_btn,
+                          TIKU_DIALOG_BUTTON,
+                          sel >= 0 && (size_t)(sel + 1) < surface_tz_count());
+    (void)tiku_dialog_add(&st->dialog, DT_CTL_APPLY, L->apply_btn,
+                          TIKU_DIALOG_BUTTON, can_apply);
+    tiku_dialog_end(&st->dialog);
 }
 
-static void select_tz_index(dt_prefs_t *st, int idx, const dt_layout_t *L)
+static void select_tz_index(dt_prefs_t *st, int idx)
 {
     int cnt = (int)surface_tz_count();
     if (cnt <= 0) return;
     if (idx < 0) idx = 0;
     if (idx >= cnt) idx = cnt - 1;
-    tiku_list_select_only(&st->tz_list, idx);
-    ensure_row_visible(st, idx, L);
+    (void)tiku_choice_select(&st->tz_choice, idx);
     st->notice[0] = '\0';
     st->notice_err = 0;
 }
 
 static void apply_selected_tz(dt_prefs_t *st)
 {
-    int sel = tiku_list_chosen(&st->tz_list);
+    int sel = st->tz_choice.selected;
     const surface_tz_entry_t *e;
     char msg[80];
 
@@ -428,56 +405,47 @@ static void apply_selected_tz(dt_prefs_t *st)
     if (surface_tz_sync_desktop()) {
         surface_widgets_on_timezone_changed();
     }
+    tiku_choice_set_marked(&st->tz_choice, sel);
     snprintf(msg, sizeof msg, "Timezone set to %s.", e->label);
     set_notice(st, msg, 0);
     request_redraw(st);
 }
 
-static tiku_rgb_t maybe_mono(tiku_rgb_t c, int mono)
-{
-    return mono ? tiku_grey(c) : c;
-}
-
 static void build_map_palette(dt_map_palette_t *p)
 {
-    tiku_rgb_t doc = TIKU_C_DOC;
-    unsigned r = (doc >> 16) & 0xFFu;
-    unsigned g = (doc >> 8) & 0xFFu;
-    unsigned b = doc & 0xFFu;
-    unsigned lum = (r * 77u + g * 150u + b * 29u) >> 8;
-    int dark = (lum < 128u);
+    int dark = tiku_theme_is_dark();
     int mono = tiku_theme_achromatic();
 
     if (dark) {
-        p->ocean_day   = maybe_mono(TIKU_RGB(30, 42, 58), mono);
-        p->ocean_night = maybe_mono(TIKU_RGB(20, 28, 40), mono);
-        p->ocean_band  = maybe_mono(TIKU_RGB(40, 64, 94), mono);
-        p->grid_day    = maybe_mono(TIKU_RGB(42, 56, 74), mono);
-        p->grid_night  = maybe_mono(TIKU_RGB(30, 40, 54), mono);
-        p->land_day    = maybe_mono(TIKU_RGB(72, 92, 82), mono);
-        p->land_night  = maybe_mono(TIKU_RGB(50, 64, 58), mono);
-        p->land_band   = maybe_mono(TIKU_RGB(82, 134, 184), mono);
-        p->coast_day   = maybe_mono(TIKU_RGB(106, 130, 118), mono);
-        p->coast_night = maybe_mono(TIKU_RGB(74, 92, 84), mono);
-        p->coast_band  = maybe_mono(TIKU_RGB(128, 182, 232), mono);
-        p->pin_dot     = maybe_mono(TIKU_RGB(186, 214, 246), mono);
-        p->pin_halo    = maybe_mono(TIKU_RGB(18, 24, 34), mono);
+        p->ocean_day   = tiku_theme_color(TIKU_RGB(30, 42, 58));
+        p->ocean_night = tiku_theme_color(TIKU_RGB(20, 28, 40));
+        p->ocean_band  = tiku_theme_color(TIKU_RGB(40, 64, 94));
+        p->grid_day    = tiku_theme_color(TIKU_RGB(42, 56, 74));
+        p->grid_night  = tiku_theme_color(TIKU_RGB(30, 40, 54));
+        p->land_day    = tiku_theme_color(TIKU_RGB(72, 92, 82));
+        p->land_night  = tiku_theme_color(TIKU_RGB(50, 64, 58));
+        p->land_band   = tiku_theme_color(TIKU_RGB(82, 134, 184));
+        p->coast_day   = tiku_theme_color(TIKU_RGB(106, 130, 118));
+        p->coast_night = tiku_theme_color(TIKU_RGB(74, 92, 84));
+        p->coast_band  = tiku_theme_color(TIKU_RGB(128, 182, 232));
+        p->pin_dot     = tiku_theme_color(TIKU_RGB(186, 214, 246));
+        p->pin_halo    = tiku_theme_color(TIKU_RGB(18, 24, 34));
         p->pin_sel     = mono ? TIKU_C_TEXT : TIKU_RGB(238, 92, 78);
         p->pin_cur     = mono ? TIKU_C_SELECT : TIKU_C_SUCCESS;
     } else {
-        p->ocean_day   = maybe_mono(TIKU_RGB(220, 234, 246), mono);
-        p->ocean_night = maybe_mono(TIKU_RGB(192, 208, 226), mono);
-        p->ocean_band  = maybe_mono(TIKU_RGB(192, 218, 244), mono);
-        p->grid_day    = maybe_mono(TIKU_RGB(202, 220, 238), mono);
-        p->grid_night  = maybe_mono(TIKU_RGB(178, 196, 216), mono);
-        p->land_day    = maybe_mono(TIKU_RGB(174, 198, 174), mono);
-        p->land_night  = maybe_mono(TIKU_RGB(142, 166, 148), mono);
-        p->land_band   = maybe_mono(TIKU_RGB(122, 174, 222), mono);
-        p->coast_day   = maybe_mono(TIKU_RGB(118, 144, 122), mono);
-        p->coast_night = maybe_mono(TIKU_RGB(96, 120, 104), mono);
-        p->coast_band  = maybe_mono(TIKU_RGB(66, 120, 178), mono);
-        p->pin_dot     = maybe_mono(TIKU_RGB(46, 82, 146), mono);
-        p->pin_halo    = maybe_mono(TIKU_RGB(252, 254, 255), mono);
+        p->ocean_day   = tiku_theme_color(TIKU_RGB(220, 234, 246));
+        p->ocean_night = tiku_theme_color(TIKU_RGB(192, 208, 226));
+        p->ocean_band  = tiku_theme_color(TIKU_RGB(192, 218, 244));
+        p->grid_day    = tiku_theme_color(TIKU_RGB(202, 220, 238));
+        p->grid_night  = tiku_theme_color(TIKU_RGB(178, 196, 216));
+        p->land_day    = tiku_theme_color(TIKU_RGB(174, 198, 174));
+        p->land_night  = tiku_theme_color(TIKU_RGB(142, 166, 148));
+        p->land_band   = tiku_theme_color(TIKU_RGB(122, 174, 222));
+        p->coast_day   = tiku_theme_color(TIKU_RGB(118, 144, 122));
+        p->coast_night = tiku_theme_color(TIKU_RGB(96, 120, 104));
+        p->coast_band  = tiku_theme_color(TIKU_RGB(66, 120, 178));
+        p->pin_dot     = tiku_theme_color(TIKU_RGB(46, 82, 146));
+        p->pin_halo    = tiku_theme_color(TIKU_RGB(252, 254, 255));
         p->pin_sel     = mono ? TIKU_C_TEXT : TIKU_RGB(218, 62, 52);
         p->pin_cur     = mono ? TIKU_C_SELECT : TIKU_C_SUCCESS;
     }
@@ -532,7 +500,9 @@ static void draw_world_map(tiku_surface_t *s, const dt_prefs_t *st,
         (sel >= 0 && (size_t)sel < surface_tz_count())
         ? surface_tz_at((size_t)sel) : NULL;
     tiku_rect_t map = L->map;
-    tiku_rgb_t frame_col = tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_2);
+    tiku_rgb_t frame_col = tiku_theme_is_dark()
+        ? tiku_rgb_mix(TIKU_C_PANEL, TIKU_C_TEXT, 54u)
+        : tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_2);
     int eq_y;
 
     build_map_palette(&pal);
@@ -656,15 +626,11 @@ static void draw_world_map(tiku_surface_t *s, const dt_prefs_t *st,
             if (e == NULL || (int)i == sel) continue;
             geo_to_map_xy(map, e->lat_deg10, e->lon_deg10, &px, &py);
             if (i == cur_idx) {
-                tiku_fill_round(s, (tiku_rect_t){ px - 4, py - 4, 9, 9 },
-                                4, TIKU_CORNER_ALL, pal.pin_halo);
-                tiku_fill_round(s, (tiku_rect_t){ px - 3, py - 3, 7, 7 },
-                                3, TIKU_CORNER_ALL, pal.pin_cur);
+                tiku_fill_circle(s, px, py, 4, pal.pin_halo);
+                tiku_fill_circle(s, px, py, 3, pal.pin_cur);
             } else {
-                tiku_fill_round(s, (tiku_rect_t){ px - 3, py - 3, 7, 7 },
-                                3, TIKU_CORNER_ALL, pal.pin_halo);
-                tiku_fill_round(s, (tiku_rect_t){ px - 2, py - 2, 5, 5 },
-                                2, TIKU_CORNER_ALL, pal.pin_dot);
+                tiku_fill_circle(s, px, py, 3, pal.pin_halo);
+                tiku_fill_circle(s, px, py, 2, pal.pin_dot);
             }
         }
     }
@@ -681,30 +647,23 @@ static void draw_world_map(tiku_surface_t *s, const dt_prefs_t *st,
 
         /* Offset tag tucked cleanly at the bottom of the highlighted band. */
         format_utc_offset(sel_e->offset_min, off_s, sizeof off_s);
-        ow = tiku_text_width(font, off_s) + 10;
+        ow = tiku_ui_chip_w(font, off_s, 5);
         {
             int bx = px - ow / 2;
             int by = map.y + map.h - font->height - 6;
-            tiku_rect_t tag;
             if (bx < map.x + 4) bx = map.x + 4;
             if (bx + ow > map.x + map.w - 4) bx = map.x + map.w - 4 - ow;
-            tag = (tiku_rect_t){ bx, by, ow, font->height + 3 };
-            tiku_fill_round(s, tag, 3, TIKU_CORNER_ALL, TIKU_C_DOC);
-            tiku_frame_round(s, tag, 3, TIKU_CORNER_ALL, pal.coast_band);
-            tiku_text(s, font, tag.x + 5, tag.y + 1 + font->ascent,
-                      off_s, TIKU_C_TEXT);
+            tiku_ui_chip(s, (tiku_rect_t){ bx, by, ow, font->height + 3 },
+                         off_s, TIKU_C_DOC, pal.coast_band, TIKU_C_TEXT);
         }
 
         /* Target pin marker. */
-        tiku_fill_round(s, (tiku_rect_t){ px - 6, py - 6, 13, 13 },
-                        6, TIKU_CORNER_ALL, pal.pin_halo);
-        tiku_fill_round(s, (tiku_rect_t){ px - 4, py - 4, 9, 9 },
-                        4, TIKU_CORNER_ALL, pal.pin_sel);
-        tiku_fill_round(s, (tiku_rect_t){ px - 1, py - 1, 3, 3 },
-                        1, TIKU_CORNER_ALL, pal.pin_halo);
+        tiku_fill_circle(s, px, py, 6, pal.pin_halo);
+        tiku_fill_circle(s, px, py, 4, pal.pin_sel);
+        tiku_fill_circle(s, px, py, 1, pal.pin_halo);
 
         /* Floating callout pill (hidden while dropdown popup is open). */
-        if (!st->dropdown_open) {
+        if (!st->tz_choice.open) {
             char city[32], prev[20], pill_txt[64];
             int pw, ph, cx, cy;
             tiku_rect_t pill;
@@ -712,7 +671,7 @@ static void draw_world_map(tiku_surface_t *s, const dt_prefs_t *st,
             short_city_name(sel_e, city, sizeof city);
             format_zone_preview(sel_e, now, clk_state, prev, sizeof prev);
             snprintf(pill_txt, sizeof pill_txt, "%s  %s", city, prev);
-            pw = tiku_text_width(bold, pill_txt) + 14;
+            pw = tiku_ui_chip_w(bold, pill_txt, 7);
             ph = bold->height + 8;
 
             cx = px + 11;
@@ -737,153 +696,6 @@ static void draw_world_map(tiku_surface_t *s, const dt_prefs_t *st,
     tiku_clip_reset(s);
 }
 
-static void draw_btn(tiku_surface_t *s, const dt_prefs_t *st, tiku_rect_t r,
-                     int ctl_id, const char *label, int enabled, int primary)
-{
-    unsigned flags = 0u;
-
-    if (r.w <= 0 || r.h <= 0) return;
-    if (!enabled) flags |= TIKU_S_DISABLED;
-    if (primary && enabled) flags |= TIKU_S_DEFAULT;
-    if (st->pressed_ctl == ctl_id && enabled) flags |= TIKU_S_PRESSED;
-    tiku_ui_button(s, r, label, flags);
-}
-
-static void draw_step_btn(tiku_surface_t *s, const dt_prefs_t *st, tiku_rect_t r,
-                          int ctl_id, int dir, int enabled)
-{
-    unsigned flags = 0u;
-
-    if (!enabled) flags |= TIKU_S_DISABLED;
-    if (st->pressed_ctl == ctl_id && enabled) flags |= TIKU_S_PRESSED;
-    tiku_ui_button(s, r, "", flags);
-    tiku_ui_arrow(s, r, dir, enabled);
-}
-
-static void draw_dropdown_bar(tiku_surface_t *s, const dt_prefs_t *st,
-                              const dt_layout_t *L, const surface_tz_entry_t *e,
-                              int is_cur, time_t now, int clk_state)
-{
-    const tiku_font_t *font = tiku_font_plain();
-    const tiku_font_t *bold = tiku_font_bold();
-    tiku_rgb_t border = st->dropdown_open
-        ? TIKU_C_SELECT
-        : tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_2);
-    tiku_rgb_t face = (st->pressed_ctl == DT_CTL_DROPDOWN)
-        ? tiku_tint(TIKU_C_DOC, TIKU_DARKEN_1)
-        : TIKU_C_DOC;
-    tiku_rgb_t muted = tiku_dim(TIKU_C_TEXT, TIKU_C_DOC);
-    tiku_rect_t r = L->dropdown;
-    tiku_rect_t arrow_r = { r.x + r.w - 28, r.y, 26, r.h };
-    char prev[20];
-    int pw;
-    int text_right;
-
-    tiku_fill_round(s, r, 4, TIKU_CORNER_ALL, face);
-    tiku_frame_round(s, r, 4, TIKU_CORNER_ALL, border);
-
-    /* Status indicator dot. */
-    if (is_cur) {
-        tiku_fill_round(s, (tiku_rect_t){ r.x + 10, r.y + r.h / 2 - 4, 8, 8 },
-                        4, TIKU_CORNER_ALL, TIKU_C_SELECT);
-    } else {
-        tiku_frame_round(s, (tiku_rect_t){ r.x + 10, r.y + r.h / 2 - 4, 8, 8 },
-                         4, TIKU_CORNER_ALL, TIKU_C_SELECT);
-    }
-
-    /* Right chevron + divider + preview time. */
-    tiku_vline(s, arrow_r.x - 1, r.y + 6, r.h - 12,
-               tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_1));
-    {
-        int cx = arrow_r.x + arrow_r.w / 2;
-        int cy = arrow_r.y + arrow_r.h / 2;
-        tiku_rgb_t ac = tiku_dim(TIKU_C_TEXT, face);
-        for (int row = 0; row < 4; row++) {
-            int half = st->dropdown_open ? row : (3 - row);
-            tiku_hline(s, cx - half, cy - 2 + row, half * 2 + 1, ac);
-        }
-    }
-
-    text_right = arrow_r.x - 8;
-    if (e != NULL) {
-        format_zone_preview(e, now, clk_state, prev, sizeof prev);
-        pw = tiku_text_width(font, prev);
-        if (text_right - pw > r.x + 140) {
-            tiku_text(s, font, text_right - pw,
-                      r.y + (r.h - font->height) / 2 + font->ascent,
-                      prev, muted);
-            text_right -= pw + 10;
-        }
-        tiku_clip_set(s, (tiku_rect_t){ r.x + 24, r.y + 1,
-                                        text_right - (r.x + 24), r.h - 2 });
-        tiku_text(s, is_cur ? bold : font, r.x + 24,
-                  r.y + (r.h - font->height) / 2 + font->ascent,
-                  e->label, TIKU_C_TEXT);
-        tiku_clip_reset(s);
-    }
-}
-
-static void draw_dropdown_popup(tiku_surface_t *s, dt_prefs_t *st,
-                                const dt_layout_t *L, time_t now,
-                                int clk_state, size_t cur_idx)
-{
-    const tiku_font_t *font = tiku_font_plain();
-    const tiku_font_t *bold = tiku_font_bold();
-    tiku_rgb_t doc_muted = tiku_dim(TIKU_C_TEXT, TIKU_C_DOC);
-    tiku_rgb_t row_sep = tiku_tint(TIKU_C_DOC, TIKU_DARKEN_1);
-    int end;
-
-    tiku_shadow(s, L->popup, 8, 3, 0.28f);
-    tiku_fill(s, L->popup, TIKU_C_DOC);
-    tiku_ui_popup_border(s, L->popup);
-
-    end = st->tz_list.top + tiku_list_visible_rows(&st->tz_list, L->popup_rows);
-    if (end > st->tz_list.count) end = st->tz_list.count;
-    for (int i = st->tz_list.top; i < end; i++) {
-        tiku_rect_t rr = tiku_list_row_rect(&st->tz_list, L->popup_rows, i);
-        const surface_tz_entry_t *e = surface_tz_at((size_t)i);
-        int is_sel = tiku_list_selected(&st->tz_list, i);
-        int is_cur = ((size_t)i == cur_idx);
-        tiku_rgb_t fg = is_sel ? TIKU_C_SELTEXT : TIKU_C_TEXT;
-        tiku_rgb_t sub = is_sel ? TIKU_C_SELTEXT : doc_muted;
-        char prev[20];
-        int pw;
-
-        if (is_sel) {
-            tiku_fill(s, rr, TIKU_C_SELECT);
-        } else if ((i & 1) != 0) {
-            tiku_fill(s, rr, tiku_tint(TIKU_C_DOC, TIKU_DARKEN_1));
-        }
-        if (is_cur) {
-            tiku_fill_round(s, (tiku_rect_t){ rr.x + 8, rr.y + rr.h / 2 - 4, 8, 8 },
-                            4, TIKU_CORNER_ALL,
-                            is_sel ? TIKU_C_SELTEXT : TIKU_C_SELECT);
-        }
-        format_zone_preview(e, now, clk_state, prev, sizeof prev);
-        pw = tiku_text_width(font, prev);
-        tiku_text(s, font, rr.x + rr.w - 10 - pw,
-                  rr.y + (rr.h - font->height) / 2 + font->ascent,
-                  prev, sub);
-
-        tiku_clip_set(s, (tiku_rect_t){ rr.x + 22, rr.y,
-                                        rr.w - 38 - pw, rr.h });
-        tiku_text(s, is_cur ? bold : font, rr.x + 22,
-                  rr.y + (rr.h - font->height) / 2 + font->ascent,
-                  e->label, fg);
-        tiku_clip_reset(s);
-
-        if (!is_sel) {
-            tiku_hline(s, rr.x, rr.y + rr.h - 1, rr.w, row_sep);
-        }
-    }
-    if (L->popup_bar.w && tiku_scroll_max(&st->tz_scroll) > 0) {
-        tiku_ui_scrollbar_held(s, L->popup_bar,
-                               (float)st->tz_scroll.value / tiku_scroll_max(&st->tz_scroll),
-                               (float)st->tz_scroll.visible / st->tz_scroll.total,
-                               0, st->tz_scroll.arrow_dir);
-    }
-}
-
 static void dt_draw(void *app, uint32_t win_id, tiku_surface_t *s)
 {
     dt_prefs_t *st = app;
@@ -893,10 +705,9 @@ static void dt_draw(void *app, uint32_t win_id, tiku_surface_t *s)
     const tiku_font_t *big = tiku_font_at(18);
     tiku_rgb_t muted = tiku_dim(TIKU_C_TEXT, TIKU_C_PANEL);
     tiku_rgb_t doc_muted = tiku_dim(TIKU_C_TEXT, TIKU_C_DOC);
-    tiku_rgb_t border = tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_2);
     const surface_tz_entry_t *cur = surface_tz_current();
     size_t cur_idx = surface_tz_current_index();
-    int sel = tiku_list_chosen(&st->tz_list);
+    int sel = st->tz_choice.selected;
     const surface_tz_entry_t *sel_e =
         (sel >= 0 && (size_t)sel < surface_tz_count())
         ? surface_tz_at((size_t)sel) : cur;
@@ -911,17 +722,17 @@ static void dt_draw(void *app, uint32_t win_id, tiku_surface_t *s)
     st->h = s->h;
     (void)surface_tz_sync_desktop();
     dt_layout(st, &L);
-    sync_scroll_bounds(st, &L);
+    sync_dialog_controls(st, &L);
 
     tiku_ui_panel(s, (tiku_rect_t){ 0, 0, s->w, s->h });
 
     /* Top summary card with live local clock, UTC reference, and NTP sync. */
-    tiku_fill_round(s, L.header, 5, TIKU_CORNER_ALL, TIKU_C_DOC);
-    tiku_frame_round(s, L.header, 5, TIKU_CORNER_ALL, border);
+    tiku_ui_card(s, L.header, 5, TIKU_C_DOC);
 
     (void)localtime_r(&now, &ltm);
     (void)gmtime_r(&now, &gtm);
     clk_state = surface_os_clock_state();
+    update_choice_details(st, now, clk_state);
     if (clk_state == SURFACE_CLOCK_UNSET) {
         snprintf(time_s, sizeof time_s, "--:--:-- %s", cur->abbr);
         snprintf(date_s, sizeof date_s, "Clock not set");
@@ -968,20 +779,25 @@ static void dt_draw(void *app, uint32_t win_id, tiku_surface_t *s)
     }
 
     if (st->has_ntp) {
-        draw_btn(s, st, L.sync_btn, DT_CTL_SYNC, "Sync Now", st->net_ready, 0);
+        tiku_ui_dialog_button(s, &st->dialog, DT_CTL_SYNC, L.sync_btn,
+                              "Sync Now", st->net_ready);
     }
 
     /* Interactive world map with day/night shading and city pins. */
     draw_world_map(s, st, &L, now, &gtm, clk_state, sel, cur_idx);
 
-    /* Synchronized Time Zone dropdown picker and west/east steppers. */
+    /* Synchronized toolkit dropdown picker and west/east steppers. */
     tiku_text(s, bold, L.pick_label.x,
               L.pick_label.y + (L.pick_label.h - bold->height) / 2 + bold->ascent,
               "Time Zone:", TIKU_C_TEXT);
-    draw_dropdown_bar(s, st, &L, sel_e, (size_t)sel == cur_idx, now, clk_state);
-    draw_step_btn(s, st, L.prev_btn, DT_CTL_PREV, 2, sel > 0);
-    draw_step_btn(s, st, L.next_btn, DT_CTL_NEXT, 3,
-                  sel >= 0 && (size_t)(sel + 1) < surface_tz_count());
+    tiku_choice_draw_rich(&st->tz_choice, s, L.dropdown,
+                          tiku_dialog_focused(&st->dialog, DT_CTL_DROPDOWN)
+                              ? TIKU_S_FOCUS : TIKU_S_NORMAL);
+    tiku_ui_step_button(s, L.prev_btn, 2,
+                        tiku_ui_dialog_flags(&st->dialog, DT_CTL_PREV, sel > 0));
+    tiku_ui_step_button(s, L.next_btn, 3,
+                        tiku_ui_dialog_flags(&st->dialog, DT_CTL_NEXT,
+                                             sel >= 0 && (size_t)(sel + 1) < surface_tz_count()));
 
     /* Footer: status / selected zone hint and Apply button. */
     if (st->notice[0] != '\0') {
@@ -998,47 +814,20 @@ static void dt_draw(void *app, uint32_t win_id, tiku_surface_t *s)
                  sel_e->id, sel_e->abbr);
         tiku_text(s, font, L.status.x, L.status.y + font->ascent, hint, muted);
     }
-    draw_btn(s, st, L.apply_btn, DT_CTL_APPLY, "Apply",
-             sel >= 0 && (size_t)sel != cur_idx, 1);
+    tiku_ui_dialog_button(s, &st->dialog, DT_CTL_APPLY, L.apply_btn, "Apply",
+                          sel >= 0 && (size_t)sel != cur_idx);
 
-    /* Dropdown popup overlays the map when opened. */
-    if (st->dropdown_open) {
-        draw_dropdown_popup(s, st, &L, now, clk_state, cur_idx);
+    /* Scrollable dropdown popup overlays the map when opened. */
+    if (st->tz_choice.open) {
+        tiku_choice_draw_rich_popup(&st->tz_choice, s, L.dropdown, L.screen);
     }
-}
-
-static int hit_ctl(const dt_prefs_t *st, const dt_layout_t *L, int x, int y)
-{
-    if (st->dropdown_open && rect_has(L->popup, x, y)) {
-        return DT_CTL_POPUP;
-    }
-    if (rect_has(L->dropdown, x, y)) return DT_CTL_DROPDOWN;
-    if (rect_has(L->prev_btn, x, y) && tiku_list_chosen(&st->tz_list) > 0) {
-        return DT_CTL_PREV;
-    }
-    if (rect_has(L->next_btn, x, y)) {
-        int sel = tiku_list_chosen(&st->tz_list);
-        if (sel >= 0 && (size_t)(sel + 1) < surface_tz_count()) {
-            return DT_CTL_NEXT;
-        }
-    }
-    if (st->has_ntp && st->net_ready && rect_has(L->sync_btn, x, y)) {
-        return DT_CTL_SYNC;
-    }
-    if (rect_has(L->apply_btn, x, y)) {
-        int sel = tiku_list_chosen(&st->tz_list);
-        if (sel >= 0 && (size_t)sel != surface_tz_current_index()) {
-            return DT_CTL_APPLY;
-        }
-    }
-    if (rect_has(L->map, x, y)) return DT_CTL_MAP;
-    return 0;
 }
 
 static int dt_start(void **state_out, const tiku_app_services_t *services)
 {
     dt_prefs_t *st = calloc(1, sizeof *st);
     dt_layout_t L;
+    size_t cnt = surface_tz_count();
     size_t cur_idx;
 
     if (st == NULL) return -1;
@@ -1046,19 +835,22 @@ static int dt_start(void **state_out, const tiku_app_services_t *services)
     st->w = DT_WIN_W;
     st->h = DT_WIN_H;
     st->last_tap_idx = -1;
-    st->drag_press_row = -1;
     tiku_dialog_init(&st->dialog);
-    tiku_list_init(&st->tz_list, 1);
-    tiku_list_set_row_h(&st->tz_list, DT_ROW_H);
-    tiku_list_set_count(&st->tz_list, (int)surface_tz_count());
-    tiku_scroll_init(&st->tz_scroll, 1);
+    tiku_choice_init(&st->tz_choice);
+    tiku_choice_set_row_h(&st->tz_choice, DT_ROW_H);
+    for (size_t i = 0u; i < cnt; i++) {
+        const surface_tz_entry_t *e = surface_tz_at(i);
+        if (e != NULL) {
+            (void)tiku_choice_add(&st->tz_choice, e->label, 1);
+        }
+    }
 
     cur_idx = surface_tz_current_index();
-    tiku_list_select_only(&st->tz_list, (int)cur_idx);
+    (void)tiku_choice_select(&st->tz_choice, (int)cur_idx);
+    tiku_choice_set_marked(&st->tz_choice, (int)cur_idx);
     refresh_state(st);
     dt_layout(st, &L);
-    sync_scroll_bounds(st, &L);
-    ensure_row_visible(st, (int)cur_idx, &L);
+    sync_dialog_controls(st, &L);
 
     st->id = services->open_drawn(services->ctx, "Date & Time",
                                   DT_WIN_W, DT_WIN_H, dt_draw, st);
@@ -1080,204 +872,131 @@ static int dt_event(void *state, const tiku_event_t *ev)
 {
     dt_prefs_t *st = state;
     dt_layout_t L;
+    tiku_choice_result_t cr;
+    tiku_dialog_result_t dr;
 
     if (st == NULL || ev == NULL) return 0;
     if (ev->type == TIKU_EVENT_CLOSE) return 1;
     dt_layout(st, &L);
-    sync_scroll_bounds(st, &L);
+    sync_dialog_controls(st, &L);
 
-    if (ev->type == TIKU_EVENT_KEY_DOWN) {
-        int sel = tiku_list_chosen(&st->tz_list);
-        int cnt = (int)surface_tz_count();
-        if (ev->key == TIKU_KEY_ESCAPE) {
-            if (st->dropdown_open) {
-                st->dropdown_open = 0;
-                request_redraw(st);
-                return 0;
-            }
-            return 1;
-        }
-        if ((ev->key == TIKU_KEY_UP || ev->key == TIKU_KEY_LEFT) && sel > 0) {
-            select_tz_index(st, sel - 1, &L);
-            request_redraw(st);
-        } else if ((ev->key == TIKU_KEY_DOWN || ev->key == TIKU_KEY_RIGHT) &&
-                   sel + 1 < cnt) {
-            select_tz_index(st, sel + 1, &L);
-            request_redraw(st);
-        } else if (ev->key == ' ') {
-            st->dropdown_open = !st->dropdown_open;
-            if (st->dropdown_open && sel >= 0) ensure_row_visible(st, sel, &L);
-            request_redraw(st);
-        } else if (ev->key == TIKU_KEY_RETURN) {
-            if (st->dropdown_open) {
-                st->dropdown_open = 0;
-                request_redraw(st);
-            } else {
-                apply_selected_tz(st);
-            }
-        }
-        return 0;
-    }
-
-    if (ev->type == TIKU_EVENT_WHEEL && st->dropdown_open &&
-        rect_has(L.popup, ev->x, ev->y) && ev->dy) {
-        int next = tiku_scroll_to(&st->tz_scroll, st->tz_list.top + ev->dy);
-        tiku_list_scroll_to(&st->tz_list, next, L.popup_rows);
+    if (ev->type == TIKU_EVENT_DEACTIVATED) {
+        st->map_dragging = 0;
+        tiku_choice_close(&st->tz_choice);
+        (void)tiku_dialog_event(&st->dialog, ev);
         request_redraw(st);
         return 0;
     }
 
-    if (ev->type == TIKU_EVENT_POINTER_DOWN && ev->button == 1) {
-        if (st->dropdown_open) {
-            if (rect_has(L.popup, ev->x, ev->y)) {
-                if (rect_has(L.popup_bar, ev->x, ev->y)) {
-                    int track = L.popup_bar.h - 2 * DT_BAR_W;
-                    int next = tiku_scroll_press(&st->tz_scroll, track,
-                                                 ev->y - L.popup_bar.y - DT_BAR_W);
-                    st->drag_mode = 2;
-                    tiku_list_scroll_to(&st->tz_list, next, L.popup_rows);
-                } else {
-                    st->drag_mode = 1;
-                    st->drag_press_y = ev->y;
-                    st->drag_press_top = st->tz_list.top;
-                    st->drag_press_row = tiku_list_at(&st->tz_list, L.popup_rows,
-                                                      ev->x, ev->y);
-                    if (st->drag_press_row >= 0 &&
-                        (size_t)st->drag_press_row < surface_tz_count()) {
-                        tiku_list_select_only(&st->tz_list, st->drag_press_row);
-                    }
-                }
-                request_redraw(st);
-                return 0;
-            }
-            if (rect_has(L.dropdown, ev->x, ev->y)) {
-                st->dropdown_open = 0;
-                st->pressed_ctl = 0;
-                request_redraw(st);
-                return 0;
-            }
-            /* Tapping outside closes the popup without losing the selection. */
-            st->dropdown_open = 0;
-            request_redraw(st);
-            if (!rect_has(L.apply_btn, ev->x, ev->y) &&
-                !rect_has(L.prev_btn, ev->x, ev->y) &&
-                !rect_has(L.next_btn, ev->x, ev->y) &&
-                !rect_has(L.sync_btn, ev->x, ev->y)) {
-                return 0;
-            }
-        }
-
-        if (rect_has(L.map, ev->x, ev->y)) {
-            int picked = (int)map_pick_tz(L.map, ev->x, ev->y);
-            st->drag_mode = 3;
-            select_tz_index(st, picked, &L);
+    /* Route events through the toolkit choice popup when open or clicked. */
+    if (st->tz_choice.open ||
+        (ev->type == TIKU_EVENT_POINTER_DOWN && ev->button == 1 &&
+         tiku_rect_contains(L.dropdown, ev->x, ev->y))) {
+        int was_open = st->tz_choice.open;
+        (void)tiku_dialog_focus(&st->dialog, DT_CTL_DROPDOWN);
+        cr = tiku_choice_event(&st->tz_choice, ev, L.dropdown, L.screen, 1);
+        if (cr == TIKU_CHOICE_CHANGED) {
+            st->notice[0] = '\0';
+            st->notice_err = 0;
             request_redraw(st);
             return 0;
         }
-        st->pressed_ctl = hit_ctl(st, &L, ev->x, ev->y);
+        if (cr == TIKU_CHOICE_HANDLED) {
+            /* If user tapped outside onto an action button, let it run too. */
+            if (was_open && !st->tz_choice.open &&
+                ev->type == TIKU_EVENT_POINTER_DOWN &&
+                (tiku_rect_contains(L.apply_btn, ev->x, ev->y) ||
+                 tiku_rect_contains(L.prev_btn, ev->x, ev->y) ||
+                 tiku_rect_contains(L.next_btn, ev->x, ev->y) ||
+                 tiku_rect_contains(L.sync_btn, ev->x, ev->y))) {
+                dr = tiku_dialog_event(&st->dialog, ev);
+                (void)dr;
+            }
+            request_redraw(st);
+            return 0;
+        }
+    }
+
+    /* Direct map tap/drag picking and double-tap apply. */
+    if (ev->type == TIKU_EVENT_POINTER_DOWN && ev->button == 1 &&
+        tiku_rect_contains(L.map, ev->x, ev->y)) {
+        (void)tiku_dialog_focus(&st->dialog, DT_CTL_DROPDOWN);
+        st->map_dragging = 1;
+        select_tz_index(st, (int)map_pick_tz(L.map, ev->x, ev->y));
         request_redraw(st);
         return 0;
     }
-
-    if (ev->type == TIKU_EVENT_POINTER_MOVE) {
-        if (st->drag_mode == 2 && st->tz_scroll.tracking) {
-            int track = L.popup_bar.h - 2 * DT_BAR_W;
-            int next = tiku_scroll_drag(&st->tz_scroll, track,
-                                        ev->y - L.popup_bar.y - DT_BAR_W);
-            tiku_list_scroll_to(&st->tz_list, next, L.popup_rows);
-            request_redraw(st);
-            return 0;
-        }
-        if (st->drag_mode == 1) {
-            int dy = st->drag_press_y - ev->y;
-            if (dy > 6 || dy < -6) {
-                int next = tiku_scroll_to(&st->tz_scroll,
-                                          st->drag_press_top + dy / DT_ROW_H);
-                st->drag_press_row = -1;
-                tiku_list_scroll_to(&st->tz_list, next, L.popup_rows);
-                request_redraw(st);
-            }
-            return 0;
-        }
-        if (st->drag_mode == 3) {
-            int picked = (int)map_pick_tz(L.map, ev->x, ev->y);
-            if (picked != tiku_list_chosen(&st->tz_list)) {
-                select_tz_index(st, picked, &L);
-                request_redraw(st);
-            }
-            return 0;
-        }
-        int h = hit_ctl(st, &L, ev->x, ev->y);
-        if (h != st->hover_ctl) {
-            st->hover_ctl = h;
+    if (ev->type == TIKU_EVENT_POINTER_MOVE && st->map_dragging) {
+        int picked = (int)map_pick_tz(L.map, ev->x, ev->y);
+        if (picked != st->tz_choice.selected) {
+            select_tz_index(st, picked);
             request_redraw(st);
         }
         return 0;
     }
-
-    if (ev->type == TIKU_EVENT_POINTER_UP && ev->button == 1) {
-        if (st->drag_mode != 0) {
-            if (st->drag_mode == 1) {
-                int row = tiku_list_at(&st->tz_list, L.popup_rows, ev->x, ev->y);
-                if (row >= 0 && row == st->drag_press_row &&
-                    (size_t)row < surface_tz_count()) {
-                    select_tz_index(st, row, &L);
-                    st->dropdown_open = 0;
-                }
-            } else if (st->drag_mode == 3) {
-                int picked = (int)map_pick_tz(L.map, ev->x, ev->y);
-                select_tz_index(st, picked, &L);
-                if (picked == st->last_tap_idx &&
-                    ev->time_us > st->last_tap_us &&
-                    ev->time_us - st->last_tap_us <= DT_DBLTAP_US) {
-                    st->last_tap_idx = -1;
-                    st->last_tap_us = 0;
-                    apply_selected_tz(st);
-                } else {
-                    st->last_tap_idx = picked;
-                    st->last_tap_us = ev->time_us;
-                }
-            }
-            st->drag_mode = 0;
-            st->drag_press_row = -1;
-            tiku_scroll_release(&st->tz_scroll);
-            request_redraw(st);
-            return 0;
-        }
-        int pressed = st->pressed_ctl;
-        int hit = hit_ctl(st, &L, ev->x, ev->y);
-        st->pressed_ctl = 0;
-        if (pressed != 0 && pressed == hit) {
-            int sel = tiku_list_chosen(&st->tz_list);
-            if (pressed == DT_CTL_DROPDOWN) {
-                st->dropdown_open = !st->dropdown_open;
-                if (st->dropdown_open && sel >= 0) {
-                    ensure_row_visible(st, sel, &L);
-                }
-                request_redraw(st);
-            } else if (pressed == DT_CTL_PREV && sel > 0) {
-                select_tz_index(st, sel - 1, &L);
-                request_redraw(st);
-            } else if (pressed == DT_CTL_NEXT &&
-                       sel >= 0 && (size_t)(sel + 1) < surface_tz_count()) {
-                select_tz_index(st, sel + 1, &L);
-                request_redraw(st);
-            } else if (pressed == DT_CTL_APPLY) {
-                apply_selected_tz(st);
-            } else if (pressed == DT_CTL_SYNC) {
-                int rc = surface_os_net_write("/sys/net/ntp/sync", "sync", 4u);
-                if (rc == 0) {
-                    set_notice(st, "Synchronizing clock...", 0);
-                } else {
-                    set_notice(st, "NTP sync unavailable.", 1);
-                }
-                refresh_state(st);
-                request_redraw(st);
-            }
+    if (ev->type == TIKU_EVENT_POINTER_UP && ev->button == 1 && st->map_dragging) {
+        int picked = (int)map_pick_tz(L.map, ev->x, ev->y);
+        st->map_dragging = 0;
+        select_tz_index(st, picked);
+        if (picked == st->last_tap_idx &&
+            ev->time_us > st->last_tap_us &&
+            ev->time_us - st->last_tap_us <= DT_DBLTAP_US) {
+            st->last_tap_idx = -1;
+            st->last_tap_us = 0;
+            apply_selected_tz(st);
         } else {
+            st->last_tap_idx = picked;
+            st->last_tap_us = ev->time_us;
             request_redraw(st);
         }
         return 0;
+    }
+
+    /* Keyboard shortcuts when dropdown is closed. */
+    if (ev->type == TIKU_EVENT_KEY_DOWN) {
+        int sel = st->tz_choice.selected;
+        int cnt = (int)surface_tz_count();
+        if (ev->key == TIKU_KEY_ESCAPE) return 1;
+        if ((ev->key == TIKU_KEY_UP || ev->key == TIKU_KEY_LEFT) && sel > 0) {
+            select_tz_index(st, sel - 1);
+            request_redraw(st);
+            return 0;
+        }
+        if ((ev->key == TIKU_KEY_DOWN || ev->key == TIKU_KEY_RIGHT) &&
+            sel + 1 < cnt) {
+            select_tz_index(st, sel + 1);
+            request_redraw(st);
+            return 0;
+        }
+        if (ev->key == ' ') {
+            (void)tiku_choice_event(&st->tz_choice, ev, L.dropdown, L.screen, 1);
+            request_redraw(st);
+            return 0;
+        }
+    }
+
+    /* Standard toolkit dialog button routing (Apply, Sync Now, <, >). */
+    dr = tiku_dialog_event(&st->dialog, ev);
+    if (dr.activated == DT_CTL_PREV && st->tz_choice.selected > 0) {
+        select_tz_index(st, st->tz_choice.selected - 1);
+    } else if (dr.activated == DT_CTL_NEXT &&
+               st->tz_choice.selected >= 0 &&
+               (size_t)(st->tz_choice.selected + 1) < surface_tz_count()) {
+        select_tz_index(st, st->tz_choice.selected + 1);
+    } else if (dr.activated == DT_CTL_APPLY) {
+        apply_selected_tz(st);
+        return 0;
+    } else if (dr.activated == DT_CTL_SYNC) {
+        int rc = surface_os_net_write("/sys/net/ntp/sync", "sync", 4u);
+        if (rc == 0) {
+            set_notice(st, "Synchronizing clock...", 0);
+        } else {
+            set_notice(st, "NTP sync unavailable.", 1);
+        }
+        refresh_state(st);
+    }
+    if (dr.taken || dr.activated != TIKU_DIALOG_NONE) {
+        request_redraw(st);
     }
     return 0;
 }

@@ -129,17 +129,6 @@ static void layout(tiku_rect_t r)
     tiku_dialog_end(&dialog);
 }
 
-/** @brief Draw the selection border and pressed face of a cursor tile. */
-static void draw_tile(tiku_surface_t *s, tiku_rect_t r, int selected,
-                      int focused, int held)
-{
-    tiku_fill(s, r, selected ? TIKU_C_SELECT : TIKU_C_PANEL);
-    tiku_frame(s, r, (selected || focused)
-                         ? TIKU_C_FOCUS
-                         : tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_2));
-    tiku_fill(s, tiku_inset(r, 3), held ? TIKU_C_PANEL : TIKU_C_DOC);
-}
-
 /** @brief Paint the speed bar, cursor-size tiles and any save error. */
 static void paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r, void *ctx)
 {
@@ -161,10 +150,10 @@ static void paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r, void *ctx)
              slider.value * SURFACE_MOUSE_STEP);
     tiku_text(s, bold, card.x, card.y - 4 - bold->height + bold->ascent,
               label, TIKU_C_TEXT);
-    tiku_fill(s, card, TIKU_C_DOC);
-    tiku_frame(s, card, tiku_dialog_focused(&dialog, SPEED)
-                            ? TIKU_C_FOCUS
-                            : tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_2));
+    tiku_ui_card(s, card, 4, TIKU_C_DOC);
+    if (tiku_dialog_focused(&dialog, SPEED)) {
+        tiku_frame_round(s, card, 4, TIKU_CORNER_ALL, TIKU_C_FOCUS);
+    }
     tiku_slider_draw(&slider, s, track);
 
     snprintf(label, sizeof label, "Cursor size (%u px)",
@@ -175,14 +164,14 @@ static void paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r, void *ctx)
     for (int i = 0; i < SURFACE_CURSOR_SIZES; i++) {
         int id = FIRST_SIZE + i, size = surface_cursor_size(i);
         tiku_rect_t cell = dialog.control[i + 1].rect;
-        tiku_rect_t in = tiku_inset(cell, 3);
-        tiku_rect_t art = { in.x, in.y + 1, in.w, 38 };
-        tiku_rect_t text = { in.x + 2, in.y + 40, in.w - 4, plain->height + 2 };
+        tiku_rect_t art;
+        unsigned state = (prefs.size == size ? TIKU_S_ON : 0u) |
+                         (tiku_dialog_focused(&dialog, id) ? TIKU_S_FOCUS : 0u) |
+                         (tiku_dialog_pressed(&dialog, id) ? TIKU_S_PRESSED : 0u);
         int left, top;
 
-        draw_tile(s, cell, prefs.size == size,
-                  tiku_dialog_focused(&dialog, id),
-                  tiku_dialog_pressed(&dialog, id));
+        snprintf(label, sizeof label, "%d px", size);
+        tiku_ui_tile(s, cell, label, state, &art);
         left = art.x + (art.w - size) / 2;
         top = art.y + (art.h - size) / 2;
         for (int y = 0; y < size; y++) {
@@ -192,8 +181,6 @@ static void paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r, void *ctx)
                                          ink ? 0xffffffu : 0u);
             }
         }
-        snprintf(label, sizeof label, "%d px", size);
-        (void)tiku_text_centered(s, plain, text, label, TIKU_C_TEXT);
     }
     if (save_failed) {
         tiku_rect_t last = dialog.control[1].rect;
