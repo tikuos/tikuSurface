@@ -60,6 +60,18 @@ SECTIONS
         *terminal_io.o(.text* .rodata* .srodata*)
         *tiku_kits_crypto_p256.o(.text* .rodata* .srodata*)
         *tiku_kits_crypto_aes128.o(.text* .rodata* .srodata*)
+        *tiku_kits_crypto_gcm.o(.text* .rodata* .srodata*)
+        *tiku_kits_crypto_hmac.o(.text* .rodata* .srodata*)
+        *tiku_kits_crypto_pbkdf2_sha256.o(.text* .rodata* .srodata*)
+        *tiku_kits_net_*.o(.text* .rodata* .srodata*)
+        *tiku_kits_time*.o(.text* .rodata* .srodata*)
+        *tiku_net_*.o(.text* .rodata* .srodata*)
+        *tiku_hosted_wifi_arch.o(.text* .rodata* .srodata*)
+        *tiku_hosted_wifi_vault.o(.text* .rodata* .srodata*)
+        *tiku_vfs_tree_net.o(.text* .rodata* .srodata*)
+        *tiku_vfs_tree_wifi.o(.text* .rodata* .srodata*)
+        *tiku_rtc.o(.text* .rodata* .srodata*)
+        *tiku_persist.o(.text* .rodata* .srodata*)
         *tiku_hog.o(.text* .rodata* .srodata*)
         *tiku_hid_report.o(.text* .rodata* .srodata*)
         *tiku_bt.o(.text* .rodata* .srodata* .data* .sdata*)
@@ -80,6 +92,14 @@ SECTIONS
         *p4x_store.o(.bss* .sbss* COMMON)
         *tiku_basic.o(.bss* .sbss* COMMON)
         *tiku_bt.o(.bss* .sbss* COMMON)
+        *tiku_hosted_sdio_arch.o(.bss.queues)
+        *tiku_hosted_wifi_arch.o(.bss* .sbss* COMMON)
+        *tiku_hosted_wifi_vault.o(.bss* .sbss* COMMON)
+        *tiku_kits_net_*.o(.bss* .sbss* COMMON)
+        *tiku_kits_time*.o(.bss* .sbss* COMMON)
+        *tiku_net_*.o(.bss* .sbss* COMMON)
+        *tiku_vfs_tree_net.o(.bss* .sbss* COMMON)
+        *tiku_vfs_tree_wifi.o(.bss* .sbss* COMMON)
         __surface_psram_bss_start = .;
         *libsurface_desktop.a:*(.bss .bss.* .sbss .sbss.* COMMON)
         __surface_psram_bss_end = .;
@@ -110,6 +130,8 @@ SECTIONS
         __uninit_start = .;
         *tiku_bt.o(.persistent .persistent.*)
         *tiku_hog_names.o(.persistent .persistent.*)
+        *tiku_rtc.o(.persistent .persistent.*)
+        *tiku_hosted_wifi_vault.o(.persistent .persistent.*)
         . = ALIGN(256);
         __uninit_end = .;
         *(.p4.ipc.sdmmc_descriptor .p4.ipc)

@@ -19,6 +19,7 @@ SURFACE_POSIX_THREADS ?= $(SURFACE_WORK_WORKERS)
 P4X_CPU_MHZ ?= 400
 P4X_MIC := 1
 SURFACE_PPA ?= 1
+SURFACE_P4X_NET ?= $(if $(P4X_FLASH_BOOT),1,0)
 BUILD_DIR := build/esp32p4/p4x/surface-ram
 ifdef P4X_FLASH_BOOT
 BUILD_DIR := build/esp32p4/p4x/surface-flash
@@ -68,6 +69,18 @@ P4_FLAGS += -DSURFACE_APP_JOBS=1 -I$(surface)/product/include
 endif
 
 shell_commands := ps timer queue echo calc clear ls cd read write tree
+ifeq ($(SURFACE_P4X_NET),1)
+shell_commands += wifi ping ip dns ntp
+P4_FLAGS += -DTIKU_NET_MGR_ENABLE=1 -DTIKU_NET_SLIP_DISABLE=1 \
+    -DTIKU_DRV_WIFI_HOSTED_ENABLE=1 -DTIKU_P4X_WIFI_VAULT_ENABLE=1 \
+    -DTIKU_P4X_RTC_ENABLE=1 -DTIKU_KIT_NET_ENABLE=1 \
+    -DTIKU_KITS_NET_WIFI_ENABLE=1 -DTIKU_KITS_NET_DHCP_ENABLE=1 \
+    -DTIKU_KITS_NET_DNS_ENABLE=1 -DTIKU_KITS_NET_TCP_ENABLE=1 \
+    -DTIKU_KITS_NET_MTU=1500 -DTIKU_KITS_NET_TCP_MAX_CONNS=4 \
+    -DTIKU_KITS_NET_TCP_RX_BUF_SIZE=2048 -DTIKU_KITS_NET_TCP_TX_POOL_COUNT=24 \
+    -DTIKU_KITS_NET_TCP_BUF_PERSIST=0 -DTIKU_KIT_TIME_ENABLE=1 \
+    -DTIKU_KIT_CRYPTO_ENABLE=1
+endif
 shell_flags := $(shell awk '$$1 == sprintf("%cifndef",35) && $$2 ~ /^TIKU_SHELL_CMD_/ {print $$2}' shell/tiku_shell_config.h)
 shell_enabled := HELP $(shell echo $(shell_commands) | tr a-z A-Z)
 P4_FLAGS += -DTIKU_SHELL_ENABLE=1 -DTIKU_SHELL_ALIASES_ENABLE=0 -DTIKU_CONSOLE_JTAG=1 \
@@ -92,7 +105,7 @@ surface_src := $(surface)/platform/tikuos/p4x_store.c $(surface)/platform/tikuos
     $(addprefix shell/commands/tiku_shell_cmd_,$(addsuffix .c,$(shell_commands))) \
     services/console/tiku_console.c services/console/tiku_serial_jtag_io.c \
     kernel/cpu/tiku_hang.c kernel/cpu/tiku_common.c kernel/cpu/tiku_watchdog.c arch/esp32p4/tiku_nvm_arch.c \
-    arch/esp32p4/tiku_hosted_ble_arch.c arch/esp32p4/tiku_sdmmc_arch.c \
+    arch/esp32p4/tiku_hosted_sdio_arch.c arch/esp32p4/tiku_hosted_ble_arch.c arch/esp32p4/tiku_sdmmc_arch.c \
     interfaces/bluetooth/tiku_hog.c interfaces/bluetooth/tiku_hog_names.c interfaces/input/tiku_hid_report.c tikukits/net/bluetooth/tiku_bt.c tikukits/crypto/aes128/tiku_kits_crypto_aes128.c \
     tikukits/crypto/p256/tiku_kits_crypto_p256.c kernel/memory/tiku_mpu.c arch/esp32p4/tiku_mpu_arch.c \
     kernel/memory/tiku_tier.c kernel/memory/tiku_region.c kernel/memory/tiku_mem.c kernel/memory/tiku_pool.c \
@@ -103,6 +116,21 @@ surface_src := $(surface)/platform/tikuos/p4x_store.c $(surface)/platform/tikuos
     services/link/tiku_link_local.c tikukits/crypto/sha256/tiku_kits_crypto_sha256.c \
     $(addprefix $(surface)/platform/tikuos/,bindings.c diagnostics.c desktop_bindings.c desktop_hash.c basic_loader.c input.c display.c terminal_io.c console_io.c) \
     $(addprefix compat/posix/tiku_posix_,thread.c pthread.c lock.c store.c media.c heap.c sbrk.c time.c)
+ifeq ($(SURFACE_P4X_NET),1)
+surface_src += arch/esp32p4/tiku_hosted_wifi_arch.c arch/esp32p4/tiku_hosted_wifi_vault.c \
+    kernel/cpu/tiku_rtc.c kernel/memory/tiku_persist.c \
+    kernel/vfs/tree/tiku_vfs_tree_net.c kernel/vfs/tree/tiku_vfs_tree_wifi.c \
+    services/net/tiku_net_mgr.c services/net/tiku_net_ntp.c \
+    services/net/tiku_net_vfs.c services/net/tiku_net_wifi.c \
+    shell/tiku_shell_pump.c \
+    tikukits/net/ipv4/tiku_kits_net_ipv4.c tikukits/net/ipv4/tiku_kits_net_icmp.c \
+    tikukits/net/ipv4/tiku_kits_net_udp.c tikukits/net/ipv4/tiku_kits_net_dhcp.c \
+    tikukits/net/ipv4/tiku_kits_net_dns.c tikukits/net/ipv4/tiku_kits_net_tcp.c \
+    tikukits/net/wifi/tiku_kits_net_wifi.c tikukits/time/tiku_kits_time.c \
+    tikukits/time/ntp/tiku_kits_time_ntp.c \
+    tikukits/crypto/gcm/tiku_kits_crypto_gcm.c tikukits/crypto/hmac/tiku_kits_crypto_hmac.c \
+    tikukits/crypto/pbkdf2/tiku_kits_crypto_pbkdf2_sha256.c
+endif
 surface_objs := $(patsubst %.c,$(BUILD_DIR)/%.o,$(surface_src))
 P4_OBJS := $(filter-out $(surface_objs),$(P4_OBJS))
 ifeq ($(SURFACE_APP_EXPORTS),1)
@@ -118,7 +146,7 @@ $(app_store_obj): kernel/fs/tiku_tfs.c $(BUILD_DIR)/.flags
 endif
 -include $(surface_objs:.o=.d)
 
-image_stamp := $(BUILD_DIR)/.surface-$(P4_PROFILE)-$(P4X_CPU_MHZ)-$(SURFACE_PPA)-c$(TIKU_CPU_CORES)-t$(TIKU_THREADS_MAX)-w$(SURFACE_WORK_WORKERS)$(if $(filter 1,$(SURFACE_APP_JOBS)),-app-jobs)$(if $(filter 1,$(SURFACE_APP_EXPORTS)),-app-exports)$(if $(filter 1,$(SURFACE_EXTERNAL_EDITOR)),-external-editor)$(if $(filter 1,$(SURFACE_EXTERNAL_TERMINAL)),-external-terminal)$(if $(filter 1,$(SURFACE_PACKAGES)),-packages)$(if $(filter 1,$(SURFACE_APP_PROCESSES)),-processes)
+image_stamp := $(BUILD_DIR)/.surface-$(P4_PROFILE)-$(P4X_CPU_MHZ)-$(SURFACE_PPA)-c$(TIKU_CPU_CORES)-t$(TIKU_THREADS_MAX)-w$(SURFACE_WORK_WORKERS)$(if $(filter 1,$(SURFACE_P4X_NET)),-net)$(if $(filter 1,$(SURFACE_APP_JOBS)),-app-jobs)$(if $(filter 1,$(SURFACE_APP_EXPORTS)),-app-exports)$(if $(filter 1,$(SURFACE_EXTERNAL_EDITOR)),-external-editor)$(if $(filter 1,$(SURFACE_EXTERNAL_TERMINAL)),-external-terminal)$(if $(filter 1,$(SURFACE_PACKAGES)),-packages)$(if $(filter 1,$(SURFACE_APP_PROCESSES)),-processes)
 $(image_stamp):
 	@mkdir -p $(BUILD_DIR)
 	@rm -f $(BUILD_DIR)/.surface-*
@@ -128,7 +156,7 @@ $(P4_OBJS) $(surface_objs): $(image_stamp) $(surface)/platform/tikuos/p4x-image.
 .PHONY: surface-p4x-ram desktop-ram-archive
 desktop-ram-archive:
 	$(MAKE) -f $(surface)/desktop/desktop.mk DESKTOP_BOARD=$(BOARD) SURFACE_TASK_MANAGER=$(if $(P4X_FLASH_BOOT),1,0) \
-	    SURFACE_WORK_WORKERS=$(SURFACE_WORK_WORKERS) \
+	    SURFACE_WORK_WORKERS=$(SURFACE_WORK_WORKERS) SURFACE_NET_PREFS=$(SURFACE_P4X_NET) \
 	    $(if $(filter 1,$(SURFACE_APP_EXPORTS)),SURFACE_APP_JOBS=1) $(if $(filter 1,$(SURFACE_EXTERNAL_EDITOR)),SURFACE_EXTERNAL_EDITOR=1) SURFACE_PACKAGES=$(SURFACE_PACKAGES) SURFACE_EXTERNAL_TERMINAL=$(SURFACE_EXTERNAL_TERMINAL) DESKTOP_BUILD=$(desktop_build) CROSS_COMPILE=$(P4_TOOL) desktop-archive
 $(desktop_archive): desktop-ram-archive
 	@test -s "$@"

@@ -37,7 +37,7 @@ int surface_program_read(int h, void *p, size_t n) { return -1; }
 int surface_program_send(int h, uint32_t type, const void *p, uint32_t n) { return -1; }
 void surface_program_pump(void) {}
 void surface_basic_window_poll(void) {}
-#if !defined(TIKU_BOARD_EK_RA8P1)
+#if !defined(TIKU_BOARD_EK_RA8P1) && !(TIKU_P4X_RTC_ENABLE + 0)
 tiku_rtc_state_t tiku_rtc_read(uint32_t *v) { if (v) *v = 0; return TIKU_RTC_UNSET; }
 tiku_rtc_state_t tiku_rtc_state(void) { return TIKU_RTC_UNSET; }
 #endif
