@@ -392,11 +392,11 @@ int main(int argc, char **argv)
     assert(slide_w && slide_w->auto_hide_tab && slide_w->resizable);
     assert(weather_w && weather_w->auto_hide_tab && !weather_w->resizable);
     /* Place Calendar, Weather and Slideshow cleanly below the notes for previews. */
-    cal_w->frame.x = 18;
-    cal_w->frame.y = 248;
-    weather_w->frame.x = 252;
-    weather_w->frame.y = 232;
-    slide_w->frame.x = 524;
+    cal_w->frame.x = 6;
+    cal_w->frame.y = 232;
+    weather_w->frame.x = 255;
+    weather_w->frame.y = 224;
+    slide_w->frame.x = 544;
     slide_w->frame.y = 248;
     surface_clock_widget_tick(1000000);
     surface_calendar_widget_tick(1000000);
@@ -508,24 +508,24 @@ int main(int argc, char **argv)
 
         /* Click More toggle pill to expand (6 rows) and collapse back (4 rows). */
         sc = tiku_window_content(stocks_w);
-        win_click(stocks_w, sc.x + sc.w - 72, sc.y + 20);
+        win_click(stocks_w, sc.x + sc.w - 100, sc.y + 26);
         surface_stocks_widget_status(&st);
         assert(st.expanded == 1 && stocks_w->frame.h > compact_h);
         tiku_workspace_cache_forget(ws, stocks_w);
         tiku_workspace_draw(ws);
         sc = tiku_window_content(stocks_w);
-        win_click(stocks_w, sc.x + sc.w - 72, sc.y + 20);
+        win_click(stocks_w, sc.x + sc.w - 100, sc.y + 26);
         surface_stocks_widget_status(&st);
         assert(st.expanded == 0 && stocks_w->frame.h == compact_h);
 
         /* Click %/Pts pill twice. */
         sc = tiku_window_content(stocks_w);
-        win_click(stocks_w, sc.x + sc.w - 30, sc.y + 20);
+        win_click(stocks_w, sc.x + sc.w - 36, sc.y + 26);
         surface_stocks_widget_status(&st);
         assert(st.show_points == 1);
         tiku_workspace_cache_forget(ws, stocks_w);
         tiku_workspace_draw(ws);
-        win_click(stocks_w, sc.x + sc.w - 30, sc.y + 20);
+        win_click(stocks_w, sc.x + sc.w - 36, sc.y + 26);
         surface_stocks_widget_status(&st);
         assert(st.show_points == 0);
 
@@ -622,52 +622,66 @@ int main(int argc, char **argv)
         {
             /* Press on Hourly, draw pressed state, release off-button -> no toggle. */
             tiku_event_t ev = { .type = TIKU_EVENT_POINTER_DOWN, .button = 1u,
-                                .x = wc.x + wc.w - 76, .y = wc.y + 20 };
+                                .x = wc.x + wc.w - 102, .y = wc.y + 26 };
             weather_w->event(weather_w, &ev, NULL);
             tiku_workspace_cache_forget(ws, weather_w);
             tiku_workspace_draw(ws);
             ev.type = TIKU_EVENT_POINTER_UP;
             ev.x = wc.x + 20;
-            ev.y = wc.y + 20;
+            ev.y = wc.y + 26;
             weather_w->event(weather_w, &ev, NULL);
             surface_weather_widget_status(&st);
             assert(st.hourly_open == 0);
         }
-        win_click(weather_w, wc.x + wc.w - 76, wc.y + 20);
+        win_click(weather_w, wc.x + wc.w - 102, wc.y + 26);
         surface_weather_widget_status(&st);
         assert(st.hourly_open == 1);
         assert(weather_w->frame.h > compact_h);
         tiku_workspace_cache_forget(ws, weather_w);
         tiku_workspace_draw(ws);
         wc = tiku_window_content(weather_w);
-        win_click(weather_w, wc.x + wc.w - 76, wc.y + 20);
+        win_click(weather_w, wc.x + wc.w - 102, wc.y + 26);
         surface_weather_widget_status(&st);
         assert(st.hourly_open == 0);
         assert(weather_w->frame.h == compact_h);
 
-        /* Verify timestamp does not bleed into the Hourly button gutter. */
+        /* Verify timestamp/city does not bleed into the Hourly button gutter,
+         * and that the Hourly button keeps clear padding inside its 3D bevel. */
         surface_weather_widget_set_city("San Francisco");
         surface_weather_widget_set_updated("00:09");
         tiku_workspace_cache_forget(ws, weather_w);
         tiku_workspace_draw(ws);
         {
-            tiku_rgb_t bg = tiku_peek(surf, wc.x + wc.w - 109, wc.y + 9);
-            for (int y = wc.y + 11; y < wc.y + 33; y++) {
-                assert(tiku_peek(surf, wc.x + wc.w - 109, y) == bg);
-                assert(tiku_peek(surf, wc.x + wc.w - 108, y) == bg);
+            int bx = wc.x + wc.w - 140;
+            int by = wc.y + 13;
+            tiku_rgb_t bg = tiku_peek(surf, bx - 3, wc.y + 10);
+            tiku_rgb_t cap = tiku_peek(surf, bx + 6, by + 13);
+            for (int y = by; y < by + 26; y++) {
+                assert(tiku_peek(surf, bx - 3, y) == bg);
+                assert(tiku_peek(surf, bx - 2, y) == bg);
             }
+            /* At least 12 px of clean cap padding on left/right of "Hourly". */
+            for (int dx = 4; dx <= 12; dx++) {
+                assert(tiku_peek(surf, bx + dx, by + 13) == cap);
+                assert(tiku_peek(surf, bx + 75 - dx, by + 13) == cap);
+            }
+            /* Raised 3D BeOS top highlight vs bottom bevel contrast. */
+            assert((tiku_peek(surf, bx + 10, by + 1) & 0xFFu) >=
+                   (cap & 0xFFu) + 20u);
+            assert((cap & 0xFFu) >=
+                   (tiku_peek(surf, bx + 10, by + 24) & 0xFFu) + 40u);
         }
         surface_weather_widget_set_city("Singapore");
         surface_weather_widget_set_updated("VFS");
 
         /* Tap °C/°F pill twice and verify live toggle + repaint. */
         wc = tiku_window_content(weather_w);
-        win_click(weather_w, wc.x + wc.w - 30, wc.y + 20);
+        win_click(weather_w, wc.x + wc.w - 36, wc.y + 26);
         surface_weather_widget_status(&st);
         assert(st.fahrenheit == 1);
         tiku_workspace_cache_forget(ws, weather_w);
         tiku_workspace_draw(ws);
-        win_click(weather_w, wc.x + wc.w - 30, wc.y + 22);
+        win_click(weather_w, wc.x + wc.w - 36, wc.y + 26);
         surface_weather_widget_status(&st);
         assert(st.fahrenheit == 0);
 

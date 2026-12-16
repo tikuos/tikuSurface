@@ -53,7 +53,7 @@ static void pomo_layout(tiku_rect_t r, tiku_rect_t modes[3],
     int bw_plus = r.w - 2 * pad - bw_main - bw_rst - 2 * gap;
 
     for (int i = 0; i < 3; i++) {
-        modes[i] = (tiku_rect_t){ r.x + pad + i * (mw + gap), r.y + pad, mw, 24 };
+        modes[i] = (tiku_rect_t){ r.x + pad + i * (mw + gap), r.y + pad, mw, 26 };
     }
     *btn_main = (tiku_rect_t){ r.x + pad, by, bw_main, 30 };
     *btn_rst = (tiku_rect_t){ btn_main->x + bw_main + gap, by, bw_rst, 30 };
@@ -395,7 +395,7 @@ int surface_worldclock_validate_cities(const char *raw, size_t len)
 
 static tiku_rect_t wclk_fmt_pill(tiku_rect_t r)
 {
-    return (tiku_rect_t){ r.x + r.w - 54, r.y + 8, 44, 20 };
+    return (tiku_rect_t){ r.x + r.w - 64, r.y + 6, 54, 24 };
 }
 
 static void wclk_draw_daynight(tiku_surface_t *s, int cx, int cy, int is_day)
@@ -646,8 +646,8 @@ static void tmr_slot_rects(tiku_rect_t r, int idx, tiku_rect_t *card,
     int y = r.y + 34 + idx * 64;
 
     *card = (tiku_rect_t){ r.x + 10, y, r.w - 20, 58 };
-    *btn_rst = (tiku_rect_t){ card->x + card->w - 44, card->y + 10, 38, 28 };
-    *btn_go = (tiku_rect_t){ btn_rst->x - 46, card->y + 10, 42, 28 };
+    *btn_rst = (tiku_rect_t){ card->x + card->w - 52, card->y + 10, 46, 28 };
+    *btn_go = (tiku_rect_t){ btn_rst->x - 52, card->y + 10, 46, 28 };
 }
 
 static tiku_rect_t tmr_preset_rect(tiku_rect_t r, int i)

@@ -382,10 +382,10 @@ static void home_footer_rects(tiku_rect_t r, tiku_rect_t *b_on,
 {
     int pad = 10, gap = 8;
     int bw = (r.w - 2 * pad - gap) / 2;
-    int y = r.y + r.h - 32;
+    int y = r.y + r.h - 34;
 
-    *b_on = (tiku_rect_t){ r.x + pad, y, bw, 24 };
-    *b_off = (tiku_rect_t){ r.x + pad + bw + gap, y, bw, 24 };
+    *b_on = (tiku_rect_t){ r.x + pad, y, bw, 26 };
+    *b_off = (tiku_rect_t){ r.x + pad + bw + gap, y, bw, 26 };
 }
 
 static void home_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
@@ -478,8 +478,8 @@ static void home_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
     }
 
     home_footer_rects(r, &b_on, &b_off);
-    wmore_pill(s, b_on, "All On", 0, on_c);
-    wmore_pill(s, b_off, "All Off", active > 0, TIKU_C_SELECT);
+    wmore_button(s, b_on, "All On", 0, on_c);
+    wmore_button(s, b_off, "All Off", active > 0, TIKU_C_SELECT);
 }
 
 static int home_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
@@ -824,9 +824,9 @@ static void tele_stats(const tele_series_t *ts, int *latest, int *mn, int *mx)
 static void tele_pills(tiku_rect_t r, tiku_rect_t *p_heap, tiku_rect_t *p_vfs,
                        tiku_rect_t *p_clr)
 {
-    *p_vfs = (tiku_rect_t){ r.x + r.w - 48, r.y + 8, 38, 22 };
-    *p_heap = (tiku_rect_t){ p_vfs->x - 48, r.y + 8, 44, 22 };
-    *p_clr = (tiku_rect_t){ r.x + r.w - 46, r.y + r.h - 28, 36, 20 };
+    *p_vfs = (tiku_rect_t){ r.x + r.w - 58, r.y + 6, 48, 25 };
+    *p_heap = (tiku_rect_t){ p_vfs->x - 62, r.y + 6, 56, 25 };
+    *p_clr = (tiku_rect_t){ r.x + r.w - 54, r.y + r.h - 30, 44, 24 };
 }
 
 static void tele_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,

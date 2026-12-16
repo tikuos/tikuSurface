@@ -160,44 +160,22 @@ static inline void wmore_text_right(tiku_surface_t *s, const tiku_font_t *f,
     tiku_text(s, f, tx, ty, text, c);
 }
 
-/** @brief Paint a rounded touch pill button with optional active fill. */
+/** @brief Paint a toggle widget button using the shared BeOS 3D toolkit chrome. */
 static inline void wmore_pill(tiku_surface_t *s, tiku_rect_t r,
                               const char *label, int active,
                               tiku_rgb_t accent)
 {
-    const tiku_font_t *sf = wmore_small_font();
-    tiku_rgb_t acc = wmore_color(accent);
-    tiku_rgb_t bg = active
-                        ? acc
-                        : (wmore_is_dark()
-                               ? tiku_tint(TIKU_C_PANEL, 1.18f)
-                               : tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_1));
-    tiku_rgb_t bd = active ? acc : wmore_border();
-    tiku_rgb_t ink = active ? TIKU_C_SELTEXT : TIKU_C_TEXT;
-
-    tiku_fill_round(s, r, 5, TIKU_CORNER_ALL, bg);
-    tiku_frame_round(s, r, 5, TIKU_CORNER_ALL, bd);
-    tiku_text_centered(s, sf, r, label, ink);
+    (void)accent;
+    tiku_ui_button(s, r, label, active ? TIKU_S_ON : 0u);
 }
 
-/** @brief Paint a larger bold primary touch button. */
+/** @brief Paint a primary action widget button using the shared toolkit chrome. */
 static inline void wmore_button(tiku_surface_t *s, tiku_rect_t r,
                                 const char *label, int active,
                                 tiku_rgb_t accent)
 {
-    const tiku_font_t *bf = tiku_font_bold();
-    tiku_rgb_t acc = wmore_color(accent);
-    tiku_rgb_t bg = active
-                        ? acc
-                        : (wmore_is_dark()
-                               ? tiku_tint(TIKU_C_PANEL, 1.22f)
-                               : tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_1));
-    tiku_rgb_t bd = active ? acc : wmore_border();
-    tiku_rgb_t ink = active ? TIKU_C_SELTEXT : TIKU_C_TEXT;
-
-    tiku_fill_round(s, r, 6, TIKU_CORNER_ALL, bg);
-    tiku_frame_round(s, r, 6, TIKU_CORNER_ALL, bd);
-    tiku_text_centered(s, bf, r, label, ink);
+    (void)accent;
+    tiku_ui_button(s, r, label, active ? TIKU_S_DEFAULT : 0u);
 }
 
 /** @brief Paint a rounded horizontal progress bar filled to @p frac (0..1). */

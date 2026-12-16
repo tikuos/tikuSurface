@@ -45,11 +45,11 @@ static tiku_rect_t todo_row_rect(tiku_rect_t r, int idx)
 static void todo_footer_rects(tiku_rect_t r, tiku_rect_t *btn_uncheck,
                               tiku_rect_t *btn_clear)
 {
-    int y = r.y + r.h - 32;
+    int y = r.y + r.h - 34;
     int bw = (r.w - 26) / 2;
 
-    *btn_uncheck = (tiku_rect_t){ r.x + 10, y, bw, 22 };
-    *btn_clear = (tiku_rect_t){ r.x + 16 + bw, y, bw, 22 };
+    *btn_uncheck = (tiku_rect_t){ r.x + 10, y, bw, 26 };
+    *btn_clear = (tiku_rect_t){ r.x + 16 + bw, y, bw, 26 };
 }
 
 static void todo_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
@@ -123,8 +123,8 @@ static void todo_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
     }
 
     todo_footer_rects(r, &b_uncheck, &b_clear);
-    wmore_pill(s, b_uncheck, "Uncheck all", 0, TIKU_C_SELECT);
-    wmore_pill(s, b_clear, "Clear done", done > 0, TIKU_C_SELECT);
+    wmore_button(s, b_uncheck, "Uncheck all", 0, TIKU_C_SELECT);
+    wmore_button(s, b_clear, "Clear done", done > 0, TIKU_C_SELECT);
 }
 
 static int todo_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
@@ -284,8 +284,8 @@ void surface_todo_widget_close(void)
 /* 6. Tally & Habit Counter                                                  */
 /* ========================================================================= */
 
-#define CNT_W     256
-#define CNT_H     252
+#define CNT_W     276
+#define CNT_H     254
 #define CNT_SLOTS 4
 
 typedef struct {
@@ -315,17 +315,17 @@ static void cnt_layout(tiku_rect_t r, tiku_rect_t tabs[4],
     int pad = 10, gap = 5;
     int tw = (r.w - 2 * pad - 3 * gap) / 4;
     int by = r.y + 150;
-    int sy = r.y + r.h - 32;
+    int sy = r.y + r.h - 34;
 
     for (int i = 0; i < 4; i++) {
-        tabs[i] = (tiku_rect_t){ r.x + pad + i * (tw + gap), r.y + 8, tw, 24 };
+        tabs[i] = (tiku_rect_t){ r.x + pad + i * (tw + gap), r.y + 8, tw, 26 };
     }
     *b_minus = (tiku_rect_t){ r.x + pad, by, 76, 46 };
     *b_plus = (tiku_rect_t){ b_minus->x + 76 + 8, by, r.w - 2 * pad - 84, 46 };
     for (int i = 0; i < 3; i++) {
-        steps[i] = (tiku_rect_t){ r.x + pad + i * 44, sy, 39, 24 };
+        steps[i] = (tiku_rect_t){ r.x + pad + i * 48, sy, 44, 26 };
     }
-    *b_rst = (tiku_rect_t){ r.x + r.w - pad - 56, sy, 56, 24 };
+    *b_rst = (tiku_rect_t){ r.x + r.w - pad - 64, sy, 64, 26 };
 }
 
 static void cnt_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
@@ -703,8 +703,8 @@ static void sketch_layout(tiku_rect_t r, tiku_rect_t swatches[SKETCH_COLORS],
     for (int i = 0; i < SKETCH_COLORS; i++) {
         swatches[i] = (tiku_rect_t){ r.x + 10 + i * 26, r.y + 8, 22, 22 };
     }
-    *b_clear = (tiku_rect_t){ r.x + r.w - 46, r.y + 8, 36, 22 };
-    *b_brush = (tiku_rect_t){ b_clear->x - 42, r.y + 8, 36, 22 };
+    *b_clear = (tiku_rect_t){ r.x + r.w - 54, r.y + 6, 44, 26 };
+    *b_brush = (tiku_rect_t){ b_clear->x - 52, r.y + 6, 46, 26 };
     *canvas = (tiku_rect_t){ r.x + (r.w - SKETCH_CW) / 2, r.y + 38,
                              SKETCH_CW, SKETCH_CH };
 }

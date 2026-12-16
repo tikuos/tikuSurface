@@ -159,8 +159,8 @@ static void render_sheets(const char *dir)
     tiku_window_t *w8 = surface_media_widget_open(ws, area, &dirty, NULL);
     tiku_window_t *w9 = surface_smarthome_widget_open(ws, area, &dirty, NULL);
     tiku_window_t *w10 = surface_telemetry_widget_open(ws, area, &dirty, NULL);
-    w6->frame.x = 20;  w6->frame.y = 14;
-    w7->frame.x = 296; w7->frame.y = 14;
+    w6->frame.x = 16;  w6->frame.y = 14;
+    w7->frame.x = 304; w7->frame.y = 14;
     w8->frame.x = 608; w8->frame.y = 14;
     w9->frame.x = 20;  w9->frame.y = 324;
     w10->frame.x = 324; w10->frame.y = 324;
