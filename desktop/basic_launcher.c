@@ -133,18 +133,13 @@ typedef struct {
 /** @brief Intersection of rectangles @p a and @p b (empty if disjoint). */
 static tiku_rect_t clip_intersect(tiku_rect_t a, tiku_rect_t b)
 {
-    int x0 = a.x > b.x ? a.x : b.x;
-    int y0 = a.y > b.y ? a.y : b.y;
-    int x1 = (a.x + a.w < b.x + b.w) ? a.x + a.w : b.x + b.w;
-    int y1 = (a.y + a.h < b.y + b.h) ? a.y + a.h : b.y + b.h;
-
-    return (tiku_rect_t){ x0, y0, x1 > x0 ? x1 - x0 : 0, y1 > y0 ? y1 - y0 : 0 };
+    return tiku_rect_intersect(a, b);
 }
 
 /** @brief Whether point (@p x, @p y) falls inside @p r. */
 static int pt_in(tiku_rect_t r, int x, int y)
 {
-    return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+    return tiku_rect_contains(r, x, y);
 }
 
 /** @brief Whether @p name ends with ".bas" (case-insensitive). */
@@ -460,9 +455,7 @@ static int small_font_px(void)
 /** @brief Smaller plain face for row subtitles and captions. */
 static const tiku_font_t *small_font(void)
 {
-    const tiku_font_t *f = tiku_font_at(small_font_px());
-
-    return f ? f : tiku_font_plain();
+    return tiku_font_small();
 }
 
 /** @brief Draw one elided line in @p font clipped to @p r. */
@@ -527,16 +520,6 @@ static void register_controls(launcher_layout_t l)
     tiku_dialog_add(&dialog, CTL_RUN, l.run_btn, TIKU_DIALOG_BUTTON,
                     selected >= 0 && selected < entry_count);
     tiku_dialog_end(&dialog);
-}
-
-/** @brief Button state flags for dialog control @p id. */
-static unsigned btn_flags(int id)
-{
-    unsigned f = 0u;
-
-    if (tiku_dialog_focused(&dialog, id)) f |= TIKU_S_FOCUS;
-    if (tiku_dialog_pressed(&dialog, id)) f |= TIKU_S_PRESSED;
-    return f;
 }
 
 /** @brief Fallback icon when the desktop icon sheet does not provide app_basic. */
@@ -647,11 +630,10 @@ static void paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r, void *ctx)
         draw_line(s, l.status, sub, sub_face, status_msg, quiet);
     }
 
-    tiku_ui_button(s, l.open_btn, "Open...", btn_flags(CTL_OPEN));
-    tiku_ui_button(s, l.repl_btn, "REPL", btn_flags(CTL_REPL));
-    tiku_ui_button(s, l.run_btn, "Run",
-                   TIKU_S_DEFAULT | btn_flags(CTL_RUN) |
-                   (selected >= 0 && selected < entry_count ? 0u : TIKU_S_DISABLED));
+    tiku_ui_dialog_button(s, &dialog, CTL_OPEN, l.open_btn, "Open...", 1);
+    tiku_ui_dialog_button(s, &dialog, CTL_REPL, l.repl_btn, "REPL", 1);
+    tiku_ui_dialog_button(s, &dialog, CTL_RUN, l.run_btn, "Run",
+                          selected >= 0 && selected < entry_count);
 }
 
 /** @brief Consume scrollbar drag/click and wheel events on the list. */

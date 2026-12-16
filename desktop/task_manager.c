@@ -61,11 +61,6 @@ static layout_t layout(tiku_rect_t r)
     return l;
 }
 
-static int inside(tiku_rect_t r, int x, int y)
-{
-    return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
-}
-
 static unsigned selected_pid(void)
 {
     if (list.cursor >= 0 && (unsigned)list.cursor < snapshot.count)
@@ -118,12 +113,13 @@ static void meter(tiku_surface_t *s, tiku_rect_t d, int y, const char *name,
     line(s, d, y, text, 0);
     if (y + 19 < 0 || y + 25 > d.h || d.w <= 0) return;
     tiku_rect_t track = {d.x, d.y + y + 19, d.w, 6};
-    tiku_fill(s, track, TIKU_C_DOC);
-    tiku_frame(s, track, tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_MAX));
-    if (reported && total && bytes && track.w > 2) {
-        int width = (int)((uint64_t)(bytes < total ? bytes : total) * (track.w - 2) / total);
-        tiku_fill(s, (tiku_rect_t){track.x + 1, track.y + 1, width ? width : 1, 4}, TIKU_C_FOCUS);
-    }
+    float frac = (reported && total && bytes)
+               ? (float)(bytes < total ? bytes : total) / (float)total : 0.0f;
+    tiku_ui_bar(s, track, frac,
+                tiku_theme_is_dark()
+                    ? tiku_rgb_mix(TIKU_C_PANEL, TIKU_C_DOC, 140u)
+                    : TIKU_C_DOC,
+                TIKU_C_FOCUS);
 }
 
 static void details(tiku_surface_t *s, tiku_rect_t d)
@@ -244,9 +240,9 @@ static int input(tiku_window_t *w, const tiku_event_t *e, void *ctx)
     tiku_rect_t r = tiku_window_content(w);
     layout_t l = layout(r);
     if (e->type == TIKU_EVENT_POINTER_DOWN && e->button == 1) {
-        if (inside(l.button, e->x, e->y)) pressed = 1;
-        else if (inside(l.row_bar, e->x, e->y)) bar_press(&row_scroll, l.row_bar, e->y);
-        else if (inside(l.detail_bar, e->x, e->y)) bar_press(&detail_scroll, l.detail_bar, e->y);
+        if (tiku_rect_contains(l.button, e->x, e->y)) pressed = 1;
+        else if (tiku_rect_contains(l.row_bar, e->x, e->y)) bar_press(&row_scroll, l.row_bar, e->y);
+        else if (tiku_rect_contains(l.detail_bar, e->x, e->y)) bar_press(&detail_scroll, l.detail_bar, e->y);
         else {
             int row = tiku_list_at(&list, l.rows, e->x, e->y);
             if (row < 0) return 0;
@@ -264,7 +260,7 @@ static int input(tiku_window_t *w, const tiku_event_t *e, void *ctx)
         drag = NULL;
     } else if (e->type == TIKU_EVENT_POINTER_UP && pressed) {
         pressed = 0;
-        if (inside(l.button, e->x, e->y)) {
+        if (tiku_rect_contains(l.button, e->x, e->y)) {
             paused = !paused;
             last_read = -1;
         }
@@ -274,9 +270,9 @@ static int input(tiku_window_t *w, const tiku_event_t *e, void *ctx)
     } else if (e->type == TIKU_EVENT_KEY_DOWN) {
         if (!tiku_list_key(&list, e->key, e->modifiers, l.rows)) return 0;
         tiku_scroll_to(&detail_scroll, 0);
-    } else if (e->type == TIKU_EVENT_WHEEL && inside(l.rows, e->x, e->y)) {
+    } else if (e->type == TIKU_EVENT_WHEEL && tiku_rect_contains(l.rows, e->x, e->y)) {
         tiku_list_scroll_to(&list, list.top + e->dy, l.rows);
-    } else if (e->type == TIKU_EVENT_WHEEL && inside(l.detail, e->x, e->y)) {
+    } else if (e->type == TIKU_EVENT_WHEEL && tiku_rect_contains(l.detail, e->x, e->y)) {
         tiku_scroll_to(&detail_scroll, detail_scroll.value + e->dy * detail_scroll.step);
     } else return 0;
     tiku_trk_builtin_damage(window, r);

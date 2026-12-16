@@ -33,10 +33,16 @@ surface/foundation/kits/interface/tiku_print_native.h
 surface/foundation/kits/interface/tiku_scroll.h
 surface/foundation/kits/interface/tiku_scrollview.h
 surface/foundation/kits/interface/tiku_scrollview_paint.h
+surface/foundation/kits/interface/tiku_split.h
+surface/foundation/kits/interface/tiku_split_paint.h
 surface/foundation/kits/interface/tiku_syntax.h
+surface/foundation/kits/interface/tiku_tabs.h
+surface/foundation/kits/interface/tiku_tabs_paint.h
 surface/foundation/kits/interface/tiku_text_input.h
 surface/foundation/kits/interface/tiku_ui.h
 surface/foundation/kits/interface/tiku_window.h
+surface/foundation/kits/interface/tiku_worldmap.h
+surface/foundation/kits/interface/tiku_worldmap_paint.h
 surface/foundation/kits/storage/tiku_atomic_file.h
 surface/foundation/kits/storage/tiku_ident.h
 surface/foundation/kits/storage/tiku_model.h

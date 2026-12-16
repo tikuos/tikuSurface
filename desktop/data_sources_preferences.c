@@ -38,6 +38,15 @@ enum {
 };
 
 enum {
+    DS_SEG_NONE     = -1,
+    DS_SEG_GLOBAL   = 0,
+    DS_SEG_INTERVAL = 1,
+    DS_SEG_WMODE    = 2,
+    DS_SEG_SMODE    = 3,
+    DS_SEG_COUNT    = 4
+};
+
+enum {
     CTL_GLOBAL_BASE   = 10, /* +0..2 */
     CTL_INTERVAL_BASE = 20, /* +0..4 */
     CTL_WMODE_BASE    = 30, /* +0..3 */
@@ -79,18 +88,17 @@ typedef struct {
     int                        focus_field;
     int                        text_focus_sent;
     int                        fields_seeded;
+    int                        press_seg;
+    int                        press_idx;
 } ds_prefs_t;
 
 typedef struct {
     tiku_rect_t header;
-    tiku_rect_t r_global[3];
-    tiku_rect_t r_interval[5];
+    tiku_rect_t seg[DS_SEG_COUNT];
     tiku_rect_t wbox;
-    tiku_rect_t r_wmode[4];
     tiku_rect_t r_w_refresh;
     tiku_rect_t r_loc_save;
     tiku_rect_t sbox;
-    tiku_rect_t r_smode[4];
     tiku_rect_t r_s_refresh;
     tiku_rect_t r_sym_save;
     tiku_rect_t field_rect[DS_FIELD_COUNT];
@@ -226,27 +234,15 @@ static void compute_layout(ds_prefs_t *st, ds_layout_t *L)
     L->header = (tiku_rect_t){ x, y, bw, 30 };
     y += 36;
 
-    for (int i = 0; i < 3; i++) {
-        L->r_global[i] = (tiku_rect_t){ x + 124 + i * 94, y, 88, 24 };
-        tiku_dialog_add(&st->dialog, CTL_GLOBAL_BASE + i, L->r_global[i],
-                        TIKU_DIALOG_BUTTON, 1);
-    }
+    L->seg[DS_SEG_GLOBAL] = (tiku_rect_t){ x + 124, y, 276, 24 };
     y += 30;
 
-    for (int i = 0; i < 5; i++) {
-        L->r_interval[i] = (tiku_rect_t){ x + 124 + i * 62, y, 56, 24 };
-        tiku_dialog_add(&st->dialog, CTL_INTERVAL_BASE + i, L->r_interval[i],
-                        TIKU_DIALOG_BUTTON, 1);
-    }
+    L->seg[DS_SEG_INTERVAL] = (tiku_rect_t){ x + 124, y, 304, 24 };
     y += 32;
 
     /* Weather group */
     L->wbox = (tiku_rect_t){ x, y, bw, 132 };
-    for (int i = 0; i < 4; i++) {
-        L->r_wmode[i] = (tiku_rect_t){ x + 8 + i * 82, y + 26, 76, 24 };
-        tiku_dialog_add(&st->dialog, CTL_WMODE_BASE + i, L->r_wmode[i],
-                        TIKU_DIALOG_BUTTON, 1);
-    }
+    L->seg[DS_SEG_WMODE] = (tiku_rect_t){ x + 8, y + 26, 322, 24 };
     L->r_w_refresh = (tiku_rect_t){ x + bw - 92, y + 26, 84, 24 };
     tiku_dialog_add(&st->dialog, CTL_W_REFRESH, L->r_w_refresh,
                     TIKU_DIALOG_BUTTON,
@@ -259,11 +255,7 @@ static void compute_layout(ds_prefs_t *st, ds_layout_t *L)
 
     /* Stocks group */
     L->sbox = (tiku_rect_t){ x, y, bw, 132 };
-    for (int i = 0; i < 4; i++) {
-        L->r_smode[i] = (tiku_rect_t){ x + 8 + i * 82, y + 26, 76, 24 };
-        tiku_dialog_add(&st->dialog, CTL_SMODE_BASE + i, L->r_smode[i],
-                        TIKU_DIALOG_BUTTON, 1);
-    }
+    L->seg[DS_SEG_SMODE] = (tiku_rect_t){ x + 8, y + 26, 322, 24 };
     L->r_s_refresh = (tiku_rect_t){ x + bw - 92, y + 26, 84, 24 };
     tiku_dialog_add(&st->dialog, CTL_S_REFRESH, L->r_s_refresh,
                     TIKU_DIALOG_BUTTON,
@@ -304,6 +296,14 @@ static void draw_field(tiku_surface_t *s, const ds_prefs_t *st,
     tiku_ui_textfield_field(s, r, &st->fields[fid], &st->finputs[fid], flags);
 }
 
+static int index_of_str(const char *const *keys, int count, const char *val)
+{
+    for (int i = 0; i < count; i++) {
+        if (strcmp(keys[i], val) == 0) return i;
+    }
+    return -1;
+}
+
 static void ds_paint(void *app, uint32_t id, tiku_surface_t *s)
 {
     ds_prefs_t *st = app;
@@ -317,6 +317,7 @@ static void ds_paint(void *app, uint32_t id, tiku_surface_t *s)
     static const char *const fm_labels[4] = { "Inherit", "Internet", "Agent", "Manual" };
     static const char *const fm_keys[4]   = { "inherit", "internet", "agent", "manual" };
     char line[128];
+    int iv_active = -1;
 
     (void)id;
     st->w = s->w;
@@ -329,26 +330,28 @@ static void ds_paint(void *app, uint32_t id, tiku_surface_t *s)
               L.header.y + (L.header.h - bold->height) / 2 + bold->ascent,
               "Data Sources", TIKU_C_TEXT);
 
-    tiku_text(s, font, DS_PAD, L.r_global[0].y + 16, "Global source:", TIKU_C_TEXT);
-    for (int i = 0; i < 3; i++) {
-        draw_btn(s, &st->dialog, CTL_GLOBAL_BASE + i, g_labels[i],
-                 strcmp(st->snap.global_mode, g_keys[i]) == 0);
-    }
+    tiku_text(s, font, DS_PAD, L.seg[DS_SEG_GLOBAL].y + 16, "Global source:", TIKU_C_TEXT);
+    tiku_ui_segmented(s, L.seg[DS_SEG_GLOBAL], g_labels, 3,
+                      index_of_str(g_keys, 3, st->snap.global_mode),
+                      st->press_seg == DS_SEG_GLOBAL ? st->press_idx : -1,
+                      TIKU_S_NORMAL);
 
-    tiku_text(s, font, DS_PAD, L.r_interval[0].y + 16, "Auto refresh:", TIKU_C_TEXT);
     for (int i = 0; i < 5; i++) {
-        draw_btn(s, &st->dialog, CTL_INTERVAL_BASE + i, iv_labels[i],
-                 st->snap.interval_sec == iv_vals[i]);
+        if (st->snap.interval_sec == iv_vals[i]) { iv_active = i; break; }
     }
+    tiku_text(s, font, DS_PAD, L.seg[DS_SEG_INTERVAL].y + 16, "Auto refresh:", TIKU_C_TEXT);
+    tiku_ui_segmented(s, L.seg[DS_SEG_INTERVAL], iv_labels, 5, iv_active,
+                      st->press_seg == DS_SEG_INTERVAL ? st->press_idx : -1,
+                      TIKU_S_NORMAL);
 
     /* Weather section */
     tiku_ui_card(s, L.wbox, 5, TIKU_C_PANEL);
     snprintf(line, sizeof line, "Weather (effective: %s)", st->snap.feed[0].effective);
     tiku_text(s, bold, L.wbox.x + 8, L.wbox.y + 18, line, TIKU_C_TEXT);
-    for (int i = 0; i < 4; i++) {
-        draw_btn(s, &st->dialog, CTL_WMODE_BASE + i, fm_labels[i],
-                 strcmp(st->snap.feed[0].mode, fm_keys[i]) == 0);
-    }
+    tiku_ui_segmented(s, L.seg[DS_SEG_WMODE], fm_labels, 4,
+                      index_of_str(fm_keys, 4, st->snap.feed[0].mode),
+                      st->press_seg == DS_SEG_WMODE ? st->press_idx : -1,
+                      TIKU_S_NORMAL);
     draw_btn(s, &st->dialog, CTL_W_REFRESH, "Refresh", 0);
     tiku_text(s, font, L.wbox.x + 8, L.field_rect[DS_FIELD_LOC].y + 17,
               "Location:", TIKU_C_TEXT);
@@ -360,17 +363,17 @@ static void ds_paint(void *app, uint32_t id, tiku_surface_t *s)
     tiku_text(s, font, L.wbox.x + 8, L.wbox.y + 104, line, TIKU_C_TEXT);
     if (st->snap.feed[0].last_error[0] != '\0') {
         snprintf(line, sizeof line, "Error: %s", st->snap.feed[0].last_error);
-        tiku_text(s, font, L.wbox.x + 8, L.wbox.y + 122, line, TIKU_C_TEXT);
+        tiku_text(s, font, L.wbox.x + 8, L.wbox.y + 122, line, TIKU_C_DANGER);
     }
 
     /* Stocks section */
     tiku_ui_card(s, L.sbox, 5, TIKU_C_PANEL);
     snprintf(line, sizeof line, "Stocks (effective: %s)", st->snap.feed[1].effective);
     tiku_text(s, bold, L.sbox.x + 8, L.sbox.y + 18, line, TIKU_C_TEXT);
-    for (int i = 0; i < 4; i++) {
-        draw_btn(s, &st->dialog, CTL_SMODE_BASE + i, fm_labels[i],
-                 strcmp(st->snap.feed[1].mode, fm_keys[i]) == 0);
-    }
+    tiku_ui_segmented(s, L.seg[DS_SEG_SMODE], fm_labels, 4,
+                      index_of_str(fm_keys, 4, st->snap.feed[1].mode),
+                      st->press_seg == DS_SEG_SMODE ? st->press_idx : -1,
+                      TIKU_S_NORMAL);
     draw_btn(s, &st->dialog, CTL_S_REFRESH, "Refresh", 0);
     tiku_text(s, font, L.sbox.x + 8, L.field_rect[DS_FIELD_SYM].y + 17,
               "Symbols:", TIKU_C_TEXT);
@@ -382,7 +385,7 @@ static void ds_paint(void *app, uint32_t id, tiku_surface_t *s)
     tiku_text(s, font, L.sbox.x + 8, L.sbox.y + 104, line, TIKU_C_TEXT);
     if (st->snap.feed[1].last_error[0] != '\0') {
         snprintf(line, sizeof line, "Error: %s", st->snap.feed[1].last_error);
-        tiku_text(s, font, L.sbox.x + 8, L.sbox.y + 122, line, TIKU_C_TEXT);
+        tiku_text(s, font, L.sbox.x + 8, L.sbox.y + 122, line, TIKU_C_DANGER);
     }
 
     tiku_text(s, font, L.footer.x, L.footer.y + 14,
@@ -447,12 +450,48 @@ static int ds_event(void *state, const tiku_event_t *ev)
         return 0;
     }
     if (ev->type == TIKU_EVENT_DEACTIVATED) {
+        st->press_seg = DS_SEG_NONE;
+        st->press_idx = -1;
         sync_text_focus(st, DS_FIELD_NONE);
         request_redraw(st);
         return 0;
     }
 
     compute_layout(st, &L);
+
+    {
+        static const int seg_counts[DS_SEG_COUNT] = { 3, 5, 4, 4 };
+        static const int seg_bases[DS_SEG_COUNT] = {
+            CTL_GLOBAL_BASE, CTL_INTERVAL_BASE, CTL_WMODE_BASE, CTL_SMODE_BASE
+        };
+        if (ev->type == TIKU_EVENT_POINTER_DOWN && ev->button == 1) {
+            for (int g = 0; g < DS_SEG_COUNT; g++) {
+                int idx = tiku_ui_segmented_hit(L.seg[g], seg_counts[g],
+                                                ev->x, ev->y);
+                if (idx >= 0) {
+                    sync_text_focus(st, DS_FIELD_NONE);
+                    st->press_seg = g;
+                    st->press_idx = idx;
+                    request_redraw(st);
+                    return 0;
+                }
+            }
+        }
+        if (st->press_seg != DS_SEG_NONE &&
+            ev->type == TIKU_EVENT_POINTER_UP && ev->button == 1) {
+            int g = st->press_seg;
+            int idx = tiku_ui_segmented_hit(L.seg[g], seg_counts[g],
+                                            ev->x, ev->y);
+            int want = st->press_idx;
+            st->press_seg = DS_SEG_NONE;
+            st->press_idx = -1;
+            if (idx == want && idx >= 0) {
+                handle_activation(st, seg_bases[g] + idx);
+            }
+            request_redraw(st);
+            return 0;
+        }
+    }
 
     if (ev->type == TIKU_EVENT_POINTER_DOWN && ev->button == 1) {
         for (int f = 0; f < DS_FIELD_COUNT; f++) {
@@ -526,6 +565,8 @@ static int ds_start(void **state, const tiku_app_services_t *services)
     st->w = DS_WIN_W;
     st->h = DS_WIN_H;
     st->focus_field = DS_FIELD_NONE;
+    st->press_seg = DS_SEG_NONE;
+    st->press_idx = -1;
     tiku_dialog_init(&st->dialog);
     for (int f = 0; f < DS_FIELD_COUNT; f++) {
         tiku_field_start(&st->fields[f], "");

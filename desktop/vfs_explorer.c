@@ -15,6 +15,8 @@
 #include "tiku_posix.h"
 #endif
 #include "tiku_scroll.h"
+#include "tiku_split.h"
+#include "tiku_split_paint.h"
 #include "tiku_ui.h"
 #include <ctype.h>
 #include <dirent.h>
@@ -100,11 +102,9 @@ typedef struct {
     int         tree_has_sb;
 
     tiku_rect_t vsplit;
-    tiku_rect_t vsplit_hit;
+    tiku_rect_t vsplit_bounds;
     tiku_rect_t hsplit;
-    tiku_rect_t hsplit_hit;
-    int         detail_split_y0;
-    int         detail_split_h;
+    tiku_rect_t hsplit_bounds;
 
     tiku_rect_t detail;
     tiku_rect_t header;
@@ -134,10 +134,8 @@ typedef struct {
     int                        w;
     int                        h;
 
-    int                        tree_ratio;
-    int                        meta_ratio;
-    int                        vsplit_drag;
-    int                        hsplit_drag;
+    tiku_split_t               vsplit_ctl;
+    tiku_split_t               hsplit_ctl;
 
     vfs_node_t                 nodes[VFS_MAX_NODES];
     int                        node_count;
@@ -1039,7 +1037,7 @@ static void compute_layout(vfs_explorer_t *st, explorer_layout_t *L)
     int h = st->h > 180 ? st->h : 180;
     int body_y = PAD + TOOLBAR_H + 6;
     int body_h = h - body_y - STATUS_H - PAD;
-    int avail_w, tree_w, detail_x, detail_w;
+    int avail_w, detail_x, detail_w;
     int y, right_x;
     const vfs_node_t *node = (st->selected >= 0 && st->selected < st->node_count)
                                  ? &st->nodes[st->selected] : NULL;
@@ -1070,16 +1068,14 @@ static void compute_layout(vfs_explorer_t *st, explorer_layout_t *L)
     /* Split panes: Left tree | vertical splitter | right inspector. */
     avail_w = w - 2 * PAD - SPLIT_THICK;
     if (avail_w < 160) avail_w = 160;
-    tree_w = avail_w * st->tree_ratio / 1000;
-    {
-        int min_tree = avail_w >= 360 ? 130 : avail_w / 4;
-        int min_det = avail_w >= 360 ? 210 : avail_w / 2;
+    st->vsplit_ctl.min_a = avail_w >= 360 ? 130 : avail_w / 4;
+    st->vsplit_ctl.min_b = avail_w >= 360 ? 210 : avail_w / 2;
+    L->vsplit_bounds = (tiku_rect_t){
+        PAD, body_y, avail_w + SPLIT_THICK, body_h
+    };
+    tiku_split_layout(&st->vsplit_ctl, L->vsplit_bounds,
+                      &L->tree_box, &L->vsplit, NULL, &L->detail);
 
-        if (tree_w < min_tree) tree_w = min_tree;
-        if (tree_w > avail_w - min_det) tree_w = avail_w - min_det;
-    }
-
-    L->tree_box = (tiku_rect_t){ PAD, body_y, tree_w, body_h };
     L->tree_has_sb = (st->visible_count * ROW_H > body_h - 4);
     L->tree_inner = (tiku_rect_t){
         L->tree_box.x + 2,
@@ -1094,15 +1090,8 @@ static void compute_layout(vfs_explorer_t *st, explorer_layout_t *L)
         L->tree_box.h - 4
     };
 
-    L->vsplit = (tiku_rect_t){ PAD + tree_w, body_y, SPLIT_THICK, body_h };
-    L->vsplit_hit = (tiku_rect_t){
-        L->vsplit.x - SPLIT_HIT_PAD, body_y,
-        SPLIT_THICK + 2 * SPLIT_HIT_PAD, body_h
-    };
-
-    detail_x = L->vsplit.x + SPLIT_THICK;
-    detail_w = w - PAD - detail_x;
-    L->detail = (tiku_rect_t){ detail_x, body_y, detail_w, body_h };
+    detail_x = L->detail.x;
+    detail_w = L->detail.w;
 
     y = body_y;
     L->header = (tiku_rect_t){ detail_x, y, detail_w, 24 };
@@ -1111,30 +1100,18 @@ static void compute_layout(vfs_explorer_t *st, explorer_layout_t *L)
     if (node != NULL && node->is_dir) {
         int bottom_y = body_y + body_h;
         int hdr_h = 30;
-        int split_h = bottom_y - y;
-        int both_h = split_h - SPLIT_THICK - hdr_h;
-        int meta_h, list_h;
+        int both_h = bottom_y - y - SPLIT_THICK - hdr_h;
+        int list_h;
 
-        L->detail_split_y0 = y;
-        L->detail_split_h = split_h;
         if (both_h < 60) both_h = 60;
-        meta_h = both_h * st->meta_ratio / 1000;
-        {
-            int min_meta = both_h >= 120 ? 54 : both_h / 3;
-            int min_list = both_h >= 120 ? 54 : both_h / 3;
-
-            if (meta_h < min_meta) meta_h = min_meta;
-            if (meta_h > both_h - min_list) meta_h = both_h - min_list;
-        }
-        L->meta_card = (tiku_rect_t){ detail_x, y, detail_w, meta_h };
-        y += meta_h;
-
-        L->hsplit = (tiku_rect_t){ detail_x, y, detail_w, SPLIT_THICK };
-        L->hsplit_hit = (tiku_rect_t){
-            detail_x, y - SPLIT_HIT_PAD, detail_w,
-            SPLIT_THICK + 2 * SPLIT_HIT_PAD
+        st->hsplit_ctl.min_a = both_h >= 120 ? 54 : both_h / 3;
+        st->hsplit_ctl.min_b = both_h >= 120 ? 54 : both_h / 3;
+        L->hsplit_bounds = (tiku_rect_t){
+            detail_x, y, detail_w, both_h + SPLIT_THICK
         };
-        y += SPLIT_THICK;
+        tiku_split_layout(&st->hsplit_ctl, L->hsplit_bounds,
+                          &L->meta_card, &L->hsplit, NULL, NULL);
+        y = L->hsplit.y + L->hsplit.h;
 
         L->dir_toggle_btn = (tiku_rect_t){ detail_x, y + 2, 132, 24 };
         y += hdr_h;
@@ -1160,7 +1137,7 @@ static void compute_layout(vfs_explorer_t *st, explorer_layout_t *L)
         int quick_h = 0;
         int bottom_y = body_y + body_h;
         int val_hdr_h = 26;
-        int split_h, both_h, meta_h, val_h;
+        int both_h, val_h;
 
         if (node->perm & VFS_PERM_W) {
             if (is_bool_node(node) || is_int_node(node)) {
@@ -1183,30 +1160,16 @@ static void compute_layout(vfs_explorer_t *st, explorer_layout_t *L)
             }
         }
 
-        split_h = bottom_y - write_zone - y;
-        L->detail_split_y0 = y;
-        L->detail_split_h = split_h;
-        both_h = split_h - SPLIT_THICK - val_hdr_h;
+        both_h = bottom_y - write_zone - y - SPLIT_THICK - val_hdr_h;
         if (both_h < 60) both_h = 60;
-
-        meta_h = both_h * st->meta_ratio / 1000;
-        {
-            int min_meta = both_h >= 120 ? 54 : both_h / 3;
-            int min_val = both_h >= 120 ? 44 : both_h / 3;
-
-            if (meta_h < min_meta) meta_h = min_meta;
-            if (meta_h > both_h - min_val) meta_h = both_h - min_val;
-        }
-
-        L->meta_card = (tiku_rect_t){ detail_x, y, detail_w, meta_h };
-        y += meta_h;
-
-        L->hsplit = (tiku_rect_t){ detail_x, y, detail_w, SPLIT_THICK };
-        L->hsplit_hit = (tiku_rect_t){
-            detail_x, y - SPLIT_HIT_PAD, detail_w,
-            SPLIT_THICK + 2 * SPLIT_HIT_PAD
+        st->hsplit_ctl.min_a = both_h >= 120 ? 54 : both_h / 3;
+        st->hsplit_ctl.min_b = both_h >= 120 ? 44 : both_h / 3;
+        L->hsplit_bounds = (tiku_rect_t){
+            detail_x, y, detail_w, both_h + SPLIT_THICK
         };
-        y += SPLIT_THICK;
+        tiku_split_layout(&st->hsplit_ctl, L->hsplit_bounds,
+                          &L->meta_card, &L->hsplit, NULL, NULL);
+        y = L->hsplit.y + L->hsplit.h;
 
         L->read_btn = (tiku_rect_t){ detail_x + detail_w - 86, y + 2, 86, 22 };
         y += val_hdr_h;
@@ -1446,42 +1409,6 @@ static void paint_tree(vfs_explorer_t *st, tiku_surface_t *s,
         float frac = total_h > 0 ? (float)L->tree_inner.h / (float)total_h : 1.0f;
 
         tiku_ui_scrollbar(s, L->tree_sb, pos, frac, 0);
-    }
-}
-
-/** @brief Paint a BeOS-style draggable splitter track with centered grip dots. */
-static void paint_splitter(tiku_surface_t *s, tiku_rect_t r,
-                           int vertical, int active)
-{
-    tiku_rgb_t bg = active ? mix_rgb(TIKU_C_PANEL, TIKU_C_SELECT, 70)
-                           : TIKU_C_PANEL;
-    tiku_rgb_t dark = active ? TIKU_C_SELECT : tiku_tint(TIKU_C_PANEL, 1.45f);
-    tiku_rgb_t light = tiku_tint(TIKU_C_PANEL, 0.85f);
-
-    if (r.w <= 0 || r.h <= 0) return;
-    tiku_fill(s, r, bg);
-    if (vertical) {
-        int cx = r.x + r.w / 2;
-        int cy = r.y + r.h / 2;
-
-        tiku_vline(s, cx - 2, r.y + 4, r.h - 8, light);
-        tiku_vline(s, cx + 2, r.y + 4, r.h - 8, dark);
-        for (int i = -2; i <= 2; i++) {
-            int dy = cy + i * 6;
-            tiku_fill(s, (tiku_rect_t){ cx - 1, dy - 1, 2, 2 }, dark);
-            tiku_fill(s, (tiku_rect_t){ cx, dy, 1, 1 }, light);
-        }
-    } else {
-        int cx = r.x + r.w / 2;
-        int cy = r.y + r.h / 2;
-
-        tiku_hline(s, r.x + 4, cy - 2, r.w - 8, light);
-        tiku_hline(s, r.x + 4, cy + 2, r.w - 8, dark);
-        for (int i = -2; i <= 2; i++) {
-            int dx = cx + i * 6;
-            tiku_fill(s, (tiku_rect_t){ dx - 1, cy - 1, 2, 2 }, dark);
-            tiku_fill(s, (tiku_rect_t){ dx, cy, 1, 1 }, light);
-        }
     }
 }
 
@@ -1843,7 +1770,7 @@ static void paint_detail(vfs_explorer_t *st, tiku_surface_t *s,
 
     /* Scrollable Descriptor card + draggable horizontal splitter */
     paint_meta_card(st, s, L->meta_card, node);
-    paint_splitter(s, L->hsplit, 0, st->hsplit_drag);
+    tiku_split_draw(&st->hsplit_ctl, s, L->hsplit);
 
     if (node->is_dir) {
         tiku_ui_button(s, L->dir_toggle_btn,
@@ -1963,7 +1890,7 @@ static void explorer_paint(void *app, uint32_t id, tiku_surface_t *s)
     tiku_ui_button(s, L.refresh_btn, "Refresh", 0);
 
     paint_tree(st, s, &L);
-    paint_splitter(s, L.vsplit, 1, st->vsplit_drag);
+    tiku_split_draw(&st->vsplit_ctl, s, L.vsplit);
     paint_detail(st, s, &L);
 
     /* Status strip */
@@ -2127,10 +2054,10 @@ static int explorer_event(void *state, const tiku_event_t *ev)
         return 0;
     }
     if (ev->type == TIKU_EVENT_DEACTIVATED) {
-        int had_split = st->vsplit_drag || st->hsplit_drag;
+        int had_split = st->vsplit_ctl.dragging || st->hsplit_ctl.dragging;
 
-        st->vsplit_drag = 0;
-        st->hsplit_drag = 0;
+        st->vsplit_ctl.dragging = 0;
+        st->hsplit_ctl.dragging = 0;
         st->sb_dragging = 0;
         st->list_dragging = 0;
         st->meta_dragging = 0;
@@ -2183,29 +2110,16 @@ static int explorer_event(void *state, const tiku_event_t *ev)
     }
 
     if (ev->type == TIKU_EVENT_POINTER_MOVE) {
-        if (st->vsplit_drag) {
-            int avail_w = st->w - 2 * PAD - SPLIT_THICK;
-            if (avail_w > 0) {
-                int desired = ev->x - PAD - SPLIT_THICK / 2;
-                int ratio = desired * 1000 / avail_w;
-                if (ratio < 180) ratio = 180;
-                if (ratio > 780) ratio = 780;
-                st->tree_ratio = ratio;
-                request_redraw(st);
-            }
+        if (st->vsplit_ctl.dragging) {
+            tiku_split_result_t sr = tiku_split_event(&st->vsplit_ctl, ev,
+                                                      L.vsplit_bounds);
+            if (sr.changed) request_redraw(st);
             return 0;
         }
-        if (st->hsplit_drag) {
-            int fixed_below = (node != NULL && node->is_dir) ? 30 : 26;
-            int both_h = L.detail_split_h - SPLIT_THICK - fixed_below;
-            if (both_h > 0) {
-                int desired = ev->y - L.detail_split_y0 - SPLIT_THICK / 2;
-                int ratio = desired * 1000 / both_h;
-                if (ratio < 150) ratio = 150;
-                if (ratio > 850) ratio = 850;
-                st->meta_ratio = ratio;
-                request_redraw(st);
-            }
+        if (st->hsplit_ctl.dragging) {
+            tiku_split_result_t sr = tiku_split_event(&st->hsplit_ctl, ev,
+                                                      L.hsplit_bounds);
+            if (sr.changed) request_redraw(st);
             return 0;
         }
         if (st->sb_dragging && L.tree_has_sb) {
@@ -2256,12 +2170,18 @@ static int explorer_event(void *state, const tiku_event_t *ev)
     }
 
     if (ev->type == TIKU_EVENT_POINTER_UP) {
-        int had_split = st->vsplit_drag || st->hsplit_drag;
+        int had_split = st->vsplit_ctl.dragging || st->hsplit_ctl.dragging;
         int tap_dir_row = (!st->val_drag_moved && st->dir_press_row >= 0)
                               ? st->dir_press_row : -1;
 
-        st->vsplit_drag = 0;
-        st->hsplit_drag = 0;
+        if (st->vsplit_ctl.dragging) {
+            (void)tiku_split_event(&st->vsplit_ctl, ev, L.vsplit_bounds);
+            st->vsplit_ctl.dragging = 0;
+        }
+        if (st->hsplit_ctl.dragging) {
+            (void)tiku_split_event(&st->hsplit_ctl, ev, L.hsplit_bounds);
+            st->hsplit_ctl.dragging = 0;
+        }
         st->sb_dragging = 0;
         st->list_dragging = 0;
         st->meta_dragging = 0;
@@ -2355,10 +2275,13 @@ static int explorer_event(void *state, const tiku_event_t *ev)
             return 0;
         }
 
-        if (pt_in(L.vsplit_hit, ev->x, ev->y)) {
-            st->vsplit_drag = 1;
-            request_redraw(st);
-            return 0;
+        {
+            tiku_split_result_t sr = tiku_split_event(&st->vsplit_ctl, ev,
+                                                      L.vsplit_bounds);
+            if (sr.handled) {
+                if (sr.changed) request_redraw(st);
+                return 0;
+            }
         }
 
         if (pt_in(L.tree_inner, ev->x, ev->y)) {
@@ -2397,10 +2320,13 @@ static int explorer_event(void *state, const tiku_event_t *ev)
                 request_redraw(st);
                 return 0;
             }
-            if (pt_in(L.hsplit_hit, ev->x, ev->y)) {
-                st->hsplit_drag = 1;
-                request_redraw(st);
-                return 0;
+            {
+                tiku_split_result_t sr = tiku_split_event(&st->hsplit_ctl, ev,
+                                                          L.hsplit_bounds);
+                if (sr.handled) {
+                    if (sr.changed) request_redraw(st);
+                    return 0;
+                }
             }
             if (pt_in(L.meta_card, ev->x, ev->y)) {
                 st->meta_dragging = 1;
@@ -2461,10 +2387,13 @@ static int explorer_event(void *state, const tiku_event_t *ev)
                     return 0;
                 }
             }
-            if (pt_in(L.hsplit_hit, ev->x, ev->y)) {
-                st->hsplit_drag = 1;
-                request_redraw(st);
-                return 0;
+            {
+                tiku_split_result_t sr = tiku_split_event(&st->hsplit_ctl, ev,
+                                                          L.hsplit_bounds);
+                if (sr.handled) {
+                    if (sr.changed) request_redraw(st);
+                    return 0;
+                }
             }
             if (pt_in(L.meta_card, ev->x, ev->y)) {
                 st->meta_dragging = 1;
@@ -2594,8 +2523,8 @@ static int explorer_pick(void *state, uint32_t window, int command)
         request_redraw(st);
         break;
     case CMD_RESET_LAYOUT:
-        st->tree_ratio = TREE_RATIO_DEF;
-        st->meta_ratio = META_RATIO_DEF;
+        st->vsplit_ctl.ratio_pm = TREE_RATIO_DEF;
+        st->hsplit_ctl.ratio_pm = META_RATIO_DEF;
         tiku_scroll_to(&st->meta_scroll, 0);
         tiku_scroll_to(&st->val_scroll, 0);
         request_redraw(st);
@@ -2640,8 +2569,10 @@ static int explorer_start(void **state, const tiku_app_services_t *services)
     st->services = services;
     st->w = EXPLORER_W;
     st->h = EXPLORER_H;
-    st->tree_ratio = TREE_RATIO_DEF;
-    st->meta_ratio = META_RATIO_DEF;
+    tiku_split_init(&st->vsplit_ctl, 1, TREE_RATIO_DEF,
+                    130, 210, SPLIT_THICK, SPLIT_HIT_PAD);
+    tiku_split_init(&st->hsplit_ctl, 0, META_RATIO_DEF,
+                    54, 44, SPLIT_THICK, SPLIT_HIT_PAD);
     st->selected = -1;
     st->last_click_node = -1;
     st->dir_press_row = -1;

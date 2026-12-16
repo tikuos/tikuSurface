@@ -626,7 +626,7 @@ timezone-wifi-store-test: $(BUILD)/test-timezone-wifi-store
 test: timezone-wifi-store-test
 
 $(BUILD)/test-datetime-preferences: tests/test_datetime_preferences.c desktop/datetime_preferences.c \
-        desktop/datetime_preferences.h desktop/timezone.c desktop/timezone.h desktop/world_map_data.h \
+        desktop/datetime_preferences.h desktop/timezone.c desktop/timezone.h \
         desktop/bridge_os.h desktop/widgets.h foundation/kits/interface/tiku_text_layout_paint.c $(LIBS) | $(BUILD)
 	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) $(CFLAGS) -std=gnu11 -Wall -Wextra -Werror \
 	    -fsanitize=address,undefined -fno-omit-frame-pointer \

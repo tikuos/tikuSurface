@@ -302,11 +302,7 @@ static void layout(tiku_rect_t r)
 /** @brief The overlap of @p a and @p b; empty when none. */
 static tiku_rect_t overlap(tiku_rect_t a, tiku_rect_t b)
 {
-    int x0 = a.x > b.x ? a.x : b.x, y0 = a.y > b.y ? a.y : b.y;
-    int x1 = a.x + a.w < b.x + b.w ? a.x + a.w : b.x + b.w;
-    int y1 = a.y + a.h < b.y + b.h ? a.y + a.h : b.y + b.h;
-
-    return x1 > x0 && y1 > y0 ? (tiku_rect_t){x0, y0, x1 - x0, y1 - y0} : (tiku_rect_t){0, 0, 0, 0};
+    return tiku_rect_intersect(a, b);
 }
 
 /** @brief Whether @p in lies inside @p out. */
@@ -396,10 +392,9 @@ static void draw(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r, void *ctx)
         tiku_ui_panel(s, r);
         for (int i = 0; i < cam.dialog.count; i++) {
             const tiku_dialog_control_t *d = &cam.dialog.control[i];
-            unsigned flags = d->enabled ? 0 : TIKU_S_DISABLED;
-
-            if (tiku_dialog_pressed(&cam.dialog, d->id)) flags |= TIKU_S_PRESSED;
-            tiku_ui_button(s, d->rect, d->id == CAM_SHOT ? "Take photo" : "Photos", flags);
+            tiku_ui_dialog_button(s, &cam.dialog, d->id, d->rect,
+                                  d->id == CAM_SHOT ? "Take photo" : "Photos",
+                                  d->enabled);
         }
         if (cam.status[0]) snprintf(info, sizeof info, "%s", cam.status);
         else snprintf(info, sizeof info, "1280 x 720, photos go to ~/Pictures.");

@@ -23,6 +23,7 @@
 #include "tiku_remote.h"
 #include "tiku_scrollview.h"
 #include "tiku_scrollview_paint.h"
+#include "tiku_tabs_paint.h"
 #include "tiku_text_layout_paint.h"
 #include "tiku_ui.h"
 #include <ctype.h>
@@ -1254,57 +1255,14 @@ static void draw_checkbox(tiku_surface_t *s, const net_prefs_t *st, int id,
     tiku_ui_checkbox(s, c->rect, label, ctl_flags(st, c, on, 0));
 }
 
-static void draw_tab_pane(tiku_surface_t *s, tiku_rect_t r)
-{
-    tiku_rgb_t border = tiku_tint(TIKU_C_PANEL, 1.32f);
-    tiku_rgb_t hi = tiku_tint(TIKU_C_PANEL, TIKU_LIGHTEN_MAX);
-    tiku_rgb_t sh = tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_2);
-
-    tiku_fill(s, r, TIKU_C_PANEL);
-    tiku_frame(s, r, border);
-    tiku_bevel(s, tiku_inset(r, 1), hi, sh);
-}
-
 static void draw_tab(tiku_surface_t *s, const net_prefs_t *st, int id,
                      const char *label, int active)
 {
     const tiku_dialog_control_t *c = find_ctl(&st->dialog, id);
-    const tiku_font_t *f = active ? tiku_font_bold() : tiku_font_plain();
-    tiku_rgb_t border = tiku_tint(TIKU_C_PANEL, 1.32f);
-    tiku_rgb_t hi = tiku_tint(TIKU_C_PANEL, TIKU_LIGHTEN_MAX);
-    tiku_rgb_t sh = tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_2);
-    tiku_rect_t r;
-
     if (c == NULL || c->rect.w <= 0) return;
-    r = c->rect;
-    if (!active) {
-        r.y += 2;
-        r.h -= 2;
-        tiku_fill(s, r, tiku_tint(TIKU_C_PANEL, 1.07f));
-    } else {
-        tiku_fill(s, r, TIKU_C_PANEL);
-    }
-    tiku_hline(s, r.x + 1, r.y, r.w - 2, border);
-    tiku_vline(s, r.x, r.y + 1, r.h - 1, border);
-    tiku_vline(s, r.x + r.w - 1, r.y + 1, r.h - 1, border);
-    if (active) {
-        tiku_hline(s, r.x + 1, r.y + 1, r.w - 2, hi);
-        tiku_vline(s, r.x + 1, r.y + 1, r.h - 1, hi);
-        tiku_vline(s, r.x + r.w - 2, r.y + 2, r.h - 2, sh);
-        /* Open the active tab into the panel body directly below it. */
-        tiku_hline(s, r.x + 1, r.y + r.h - 1, r.w - 2, TIKU_C_PANEL);
-        tiku_hline(s, r.x + 1, r.y + r.h, r.w - 2, TIKU_C_PANEL);
-        tiku_pixel(s, r.x + 1, r.y + r.h, hi);
-    } else {
-        tiku_hline(s, r.x + 1, r.y + 1, r.w - 2,
-                   tiku_tint(TIKU_C_PANEL, TIKU_LIGHTEN_1));
-    }
-    if (st->focus_field == FIELD_NONE && tiku_dialog_focused(&st->dialog, id)) {
-        tiku_frame(s, tiku_inset(r, 2), TIKU_C_FOCUS);
-    }
-    (void)tiku_text_centered(s, f, r, label,
-                             active ? TIKU_C_TEXT
-                                    : tiku_dim(TIKU_C_TEXT, TIKU_C_PANEL));
+    tiku_ui_tab_folder(s, c->rect, label, active,
+                       st->focus_field == FIELD_NONE &&
+                       tiku_dialog_focused(&st->dialog, id));
 }
 
 static void draw_field(tiku_surface_t *s, const net_prefs_t *st,
@@ -1422,7 +1380,7 @@ static void net_paint(void *app, uint32_t id, tiku_surface_t *s)
 
     if (st->modal == MODAL_NONE && st->snap.available) {
         /* Tab pane drawn first, then active tab opens into its top border. */
-        draw_tab_pane(s, L.well);
+        tiku_ui_tab_pane(s, L.well);
         draw_tab(s, st, CTL_TAB_WIFI, "Wi-Fi", st->tab == TAB_WIFI);
         draw_tab(s, st, CTL_TAB_SLIP, "Serial", st->tab == TAB_SLIP);
         draw_tab(s, st, CTL_TAB_IPV4, "IP & DNS", st->tab == TAB_IPV4);

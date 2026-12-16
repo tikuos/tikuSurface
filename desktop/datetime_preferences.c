@@ -12,7 +12,6 @@
 #include "bridge_os.h"
 #include "timezone.h"
 #include "widgets.h"
-#include "world_map_data.h"
 #include "tiku_choice.h"
 #include "tiku_choice_paint.h"
 #include "tiku_dialog.h"
@@ -21,8 +20,9 @@
 #include "tiku_posix.h"
 #include "tiku_remote.h"
 #include "tiku_ui.h"
+#include "tiku_worldmap.h"
+#include "tiku_worldmap_paint.h"
 #include <fcntl.h>
-#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -35,9 +35,8 @@
 #define DT_BTN_H        32
 #define DT_PICK_H       34
 #define DT_STEP_W       32
-#define DT_PIN_HIT_R    16
 #define DT_POLL_US      500000LL
-#define DT_DBLTAP_US    500000LL
+#define DT_ZONES_MAX    32
 
 enum {
     DT_CTL_DROPDOWN = 1,
@@ -53,9 +52,11 @@ typedef struct {
     int                        w, h;
     tiku_dialog_t              dialog;
     tiku_choice_t              tz_choice;
-    int                        map_dragging;
-    int                        last_tap_idx;
-    int64_t                    last_tap_us;
+    tiku_worldmap_t            worldmap;
+    tiku_worldmap_pin_t        pins[DT_ZONES_MAX];
+    char                       pin_callout[DT_ZONES_MAX][64];
+    char                       pin_band[DT_ZONES_MAX][16];
+    int                        pin_count;
     int                        has_ntp;
     int                        net_ready;
     char                       ntp_state[24];
@@ -79,24 +80,6 @@ typedef struct {
     tiku_rect_t status;
     tiku_rect_t apply_btn;
 } dt_layout_t;
-
-typedef struct {
-    tiku_rgb_t ocean_day;
-    tiku_rgb_t ocean_night;
-    tiku_rgb_t ocean_band;
-    tiku_rgb_t grid_day;
-    tiku_rgb_t grid_night;
-    tiku_rgb_t land_day;
-    tiku_rgb_t land_night;
-    tiku_rgb_t land_band;
-    tiku_rgb_t coast_day;
-    tiku_rgb_t coast_night;
-    tiku_rgb_t coast_band;
-    tiku_rgb_t pin_dot;
-    tiku_rgb_t pin_halo;
-    tiku_rgb_t pin_sel;
-    tiku_rgb_t pin_cur;
-} dt_map_palette_t;
 
 static void trim_ws(char *s)
 {
@@ -178,73 +161,6 @@ static void refresh_state(dt_prefs_t *st)
     }
 }
 
-static int map_bit(int mx, int my)
-{
-    if (mx < 0 || mx >= SURFACE_WORLD_MAP_W ||
-        my < 0 || my >= SURFACE_WORLD_MAP_H) {
-        return 0;
-    }
-    return (surface_world_map_bits[my * SURFACE_WORLD_MAP_ROW_B + (mx >> 3)] >>
-            (7 - (mx & 7))) & 1;
-}
-
-static void geo_to_map_xy(tiku_rect_t map, int lat_deg10, int lon_deg10,
-                          int *out_x, int *out_y)
-{
-    int lat_span = SURFACE_WORLD_MAP_LAT_MAX - SURFACE_WORLD_MAP_LAT_MIN;
-    int x = map.x + ((lon_deg10 + 1800) * map.w + 1800) / 3600;
-    int y = map.y + ((SURFACE_WORLD_MAP_LAT_MAX - lat_deg10) * map.h +
-                     lat_span / 2) / lat_span;
-
-    if (x < map.x) x = map.x;
-    if (x >= map.x + map.w) x = map.x + map.w - 1;
-    if (y < map.y) y = map.y;
-    if (y >= map.y + map.h) y = map.y + map.h - 1;
-    *out_x = x;
-    *out_y = y;
-}
-
-static size_t map_pick_tz(tiku_rect_t map, int x, int y)
-{
-    size_t cnt = surface_tz_count();
-    size_t best_pin = 0u;
-    int best_d2 = DT_PIN_HIT_R * DT_PIN_HIT_R + 1;
-    int found_pin = 0;
-
-    for (size_t i = 0u; i < cnt; i++) {
-        const surface_tz_entry_t *e = surface_tz_at(i);
-        int px, py, dx, dy, d2;
-        if (e == NULL) continue;
-        geo_to_map_xy(map, e->lat_deg10, e->lon_deg10, &px, &py);
-        dx = x - px;
-        dy = y - py;
-        d2 = dx * dx + dy * dy;
-        if (d2 < best_d2) {
-            best_d2 = d2;
-            best_pin = i;
-            found_pin = 1;
-        }
-    }
-    if (found_pin) return best_pin;
-
-    {
-        int rx = x - map.x;
-        int ry = y - map.y;
-        int lon_deg10;
-        int lat_deg10;
-
-        if (rx < 0) rx = 0;
-        if (rx > map.w) rx = map.w;
-        if (ry < 0) ry = 0;
-        if (ry > map.h) ry = map.h;
-        lon_deg10 = -1800 + (rx * 3600) / (map.w > 0 ? map.w : 1);
-        lat_deg10 = SURFACE_WORLD_MAP_LAT_MAX -
-                    (ry * (SURFACE_WORLD_MAP_LAT_MAX - SURFACE_WORLD_MAP_LAT_MIN)) /
-                    (map.h > 0 ? map.h : 1);
-        return surface_tz_nearest_geo(lat_deg10, lon_deg10);
-    }
-}
-
 static void format_utc_offset(int offset_min, char *out, size_t cap)
 {
     int abs_m = offset_min < 0 ? -offset_min : offset_min;
@@ -296,15 +212,32 @@ static void short_city_name(const surface_tz_entry_t *e, char *out, size_t cap)
     }
 }
 
-static void update_choice_details(dt_prefs_t *st, time_t now, int clk_state)
+static void update_zone_views(dt_prefs_t *st, time_t now, int clk_state)
 {
     size_t cnt = surface_tz_count();
     char prev[TIKU_CHOICE_DETAIL];
+    char city[32];
 
     tiku_choice_set_marked(&st->tz_choice, (int)surface_tz_current_index());
-    for (size_t i = 0u; i < cnt && (int)i < st->tz_choice.count; i++) {
-        format_zone_preview(surface_tz_at(i), now, clk_state, prev, sizeof prev);
+    st->worldmap.committed = (int)surface_tz_current_index();
+    st->worldmap.selected = st->tz_choice.selected;
+    st->pin_count = 0;
+    for (size_t i = 0u; i < cnt && (int)i < st->tz_choice.count &&
+         st->pin_count < DT_ZONES_MAX; i++) {
+        const surface_tz_entry_t *e = surface_tz_at(i);
+        if (e == NULL) continue;
+        format_zone_preview(e, now, clk_state, prev, sizeof prev);
         (void)tiku_choice_set_detail(&st->tz_choice, (int)i, prev);
+        short_city_name(e, city, sizeof city);
+        snprintf(st->pin_callout[st->pin_count],
+                 sizeof st->pin_callout[st->pin_count], "%s  %s", city, prev);
+        format_utc_offset(e->offset_min, st->pin_band[st->pin_count],
+                          sizeof st->pin_band[st->pin_count]);
+        st->pins[st->pin_count].lat_deg10 = e->lat_deg10;
+        st->pins[st->pin_count].lon_deg10 = e->lon_deg10;
+        st->pins[st->pin_count].callout = st->pin_callout[st->pin_count];
+        st->pins[st->pin_count].band_tag = st->pin_band[st->pin_count];
+        st->pin_count++;
     }
 }
 
@@ -384,6 +317,7 @@ static void select_tz_index(dt_prefs_t *st, int idx)
     if (idx < 0) idx = 0;
     if (idx >= cnt) idx = cnt - 1;
     (void)tiku_choice_select(&st->tz_choice, idx);
+    st->worldmap.selected = idx;
     st->notice[0] = '\0';
     st->notice_err = 0;
 }
@@ -406,294 +340,10 @@ static void apply_selected_tz(dt_prefs_t *st)
         surface_widgets_on_timezone_changed();
     }
     tiku_choice_set_marked(&st->tz_choice, sel);
+    st->worldmap.committed = sel;
     snprintf(msg, sizeof msg, "Timezone set to %s.", e->label);
     set_notice(st, msg, 0);
     request_redraw(st);
-}
-
-static void build_map_palette(dt_map_palette_t *p)
-{
-    int dark = tiku_theme_is_dark();
-    int mono = tiku_theme_achromatic();
-
-    if (dark) {
-        p->ocean_day   = tiku_theme_color(TIKU_RGB(30, 42, 58));
-        p->ocean_night = tiku_theme_color(TIKU_RGB(20, 28, 40));
-        p->ocean_band  = tiku_theme_color(TIKU_RGB(40, 64, 94));
-        p->grid_day    = tiku_theme_color(TIKU_RGB(42, 56, 74));
-        p->grid_night  = tiku_theme_color(TIKU_RGB(30, 40, 54));
-        p->land_day    = tiku_theme_color(TIKU_RGB(72, 92, 82));
-        p->land_night  = tiku_theme_color(TIKU_RGB(50, 64, 58));
-        p->land_band   = tiku_theme_color(TIKU_RGB(82, 134, 184));
-        p->coast_day   = tiku_theme_color(TIKU_RGB(106, 130, 118));
-        p->coast_night = tiku_theme_color(TIKU_RGB(74, 92, 84));
-        p->coast_band  = tiku_theme_color(TIKU_RGB(128, 182, 232));
-        p->pin_dot     = tiku_theme_color(TIKU_RGB(186, 214, 246));
-        p->pin_halo    = tiku_theme_color(TIKU_RGB(18, 24, 34));
-        p->pin_sel     = mono ? TIKU_C_TEXT : TIKU_RGB(238, 92, 78);
-        p->pin_cur     = mono ? TIKU_C_SELECT : TIKU_C_SUCCESS;
-    } else {
-        p->ocean_day   = tiku_theme_color(TIKU_RGB(220, 234, 246));
-        p->ocean_night = tiku_theme_color(TIKU_RGB(192, 208, 226));
-        p->ocean_band  = tiku_theme_color(TIKU_RGB(192, 218, 244));
-        p->grid_day    = tiku_theme_color(TIKU_RGB(202, 220, 238));
-        p->grid_night  = tiku_theme_color(TIKU_RGB(178, 196, 216));
-        p->land_day    = tiku_theme_color(TIKU_RGB(174, 198, 174));
-        p->land_night  = tiku_theme_color(TIKU_RGB(142, 166, 148));
-        p->land_band   = tiku_theme_color(TIKU_RGB(122, 174, 222));
-        p->coast_day   = tiku_theme_color(TIKU_RGB(118, 144, 122));
-        p->coast_night = tiku_theme_color(TIKU_RGB(96, 120, 104));
-        p->coast_band  = tiku_theme_color(TIKU_RGB(66, 120, 178));
-        p->pin_dot     = tiku_theme_color(TIKU_RGB(46, 82, 146));
-        p->pin_halo    = tiku_theme_color(TIKU_RGB(252, 254, 255));
-        p->pin_sel     = mono ? TIKU_C_TEXT : TIKU_RGB(218, 62, 52);
-        p->pin_cur     = mono ? TIKU_C_SELECT : TIKU_C_SUCCESS;
-    }
-}
-
-static void compute_terminator(const struct tm *gtm, int clk_state,
-                               int16_t term_y[SURFACE_WORLD_MAP_W],
-                               int *night_north)
-{
-    double utc_h;
-    double sun_lon;
-    double decl;
-    double tan_decl;
-
-    if (clk_state == SURFACE_CLOCK_UNSET || gtm == NULL) {
-        for (int x = 0; x < SURFACE_WORLD_MAP_W; x++) term_y[x] = -1;
-        *night_north = 1;
-        return;
-    }
-
-    utc_h = (double)gtm->tm_hour + (double)gtm->tm_min / 60.0;
-    sun_lon = (12.0 - utc_h) * 15.0 * (3.14159265 / 180.0);
-    decl = -0.4091 * cos(2.0 * 3.14159265 * (double)(gtm->tm_yday + 10) / 365.0);
-    tan_decl = tan(decl);
-    if (tan_decl > -0.01 && tan_decl < 0.01) {
-        tan_decl = tan_decl < 0.0 ? -0.01 : 0.01;
-    }
-    *night_north = (tan_decl < 0.0) ? 1 : 0;
-
-    for (int x = 0; x < SURFACE_WORLD_MAP_W; x += 2) {
-        double lon = (-180.0 + ((double)x + 0.5) * (360.0 / SURFACE_WORLD_MAP_W)) *
-                     (3.14159265 / 180.0);
-        double lat_deg = atan(-cos(lon - sun_lon) / tan_decl) * (180.0 / 3.14159265);
-        int y = (int)(((80.0 - lat_deg) / 140.0) * (double)SURFACE_WORLD_MAP_H + 0.5);
-        if (y < 0) y = 0;
-        if (y > SURFACE_WORLD_MAP_H) y = SURFACE_WORLD_MAP_H;
-        term_y[x] = (int16_t)y;
-        if (x + 1 < SURFACE_WORLD_MAP_W) term_y[x + 1] = (int16_t)y;
-    }
-}
-
-static void draw_world_map(tiku_surface_t *s, const dt_prefs_t *st,
-                           const dt_layout_t *L, time_t now,
-                           const struct tm *gtm, int clk_state,
-                           int sel, size_t cur_idx)
-{
-    dt_map_palette_t pal;
-    int16_t term_y[SURFACE_WORLD_MAP_W];
-    int night_north = 1;
-    int band_x0 = -1, band_x1 = -1;
-    const surface_tz_entry_t *sel_e =
-        (sel >= 0 && (size_t)sel < surface_tz_count())
-        ? surface_tz_at((size_t)sel) : NULL;
-    tiku_rect_t map = L->map;
-    tiku_rgb_t frame_col = tiku_theme_is_dark()
-        ? tiku_rgb_mix(TIKU_C_PANEL, TIKU_C_TEXT, 54u)
-        : tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_2);
-    int eq_y;
-
-    build_map_palette(&pal);
-    compute_terminator(gtm, clk_state, term_y, &night_north);
-
-    tiku_frame(s, L->map_frame, frame_col);
-    tiku_clip_set(s, map);
-
-    if (sel_e != NULL) {
-        int sel_mx = ((sel_e->lon_deg10 + 1800) * SURFACE_WORLD_MAP_W + 1800) / 3600;
-        band_x0 = sel_mx - 14;
-        band_x1 = sel_mx + 14;
-        if (band_x0 < 0) band_x0 = 0;
-        if (band_x1 > SURFACE_WORLD_MAP_W) band_x1 = SURFACE_WORLD_MAP_W;
-    }
-
-    /* 1. Ocean fill with subtle curved solar night shading and selected band. */
-    tiku_fill(s, map, pal.ocean_day);
-    for (int y = 0; y < map.h; y++) {
-        int my = (y * SURFACE_WORLD_MAP_H) / map.h;
-        int x = 0;
-        while (x < map.w) {
-            int mx = (x * SURFACE_WORLD_MAP_W) / map.w;
-            int is_band = (mx >= band_x0 && mx < band_x1);
-            int is_night = (!is_band && clk_state != SURFACE_CLOCK_UNSET)
-                ? (night_north ? (my < term_y[mx]) : (my >= term_y[mx]))
-                : 0;
-            if (!is_band && !is_night) {
-                x++;
-                continue;
-            }
-            tiku_rgb_t col = is_band ? pal.ocean_band : pal.ocean_night;
-            int x0 = x;
-            x++;
-            while (x < map.w) {
-                int mx2 = (x * SURFACE_WORLD_MAP_W) / map.w;
-                int b2 = (mx2 >= band_x0 && mx2 < band_x1);
-                int n2 = (!b2 && clk_state != SURFACE_CLOCK_UNSET)
-                    ? (night_north ? (my < term_y[mx2]) : (my >= term_y[mx2]))
-                    : 0;
-                if (b2 != is_band || n2 != is_night) break;
-                x++;
-            }
-            tiku_hline(s, map.x + x0, map.y + y, x - x0, col);
-        }
-    }
-
-    /* 2. Subtle meridian gridlines (every 15 deg / 1 hour) and equator on ocean. */
-    for (int h = 1; h < 24; h++) {
-        int gx = map.x + (h * map.w) / 24;
-        int mx = ((gx - map.x) * SURFACE_WORLD_MAP_W) / map.w;
-        if (mx >= band_x0 && mx < band_x1) continue;
-        if (clk_state == SURFACE_CLOCK_UNSET) {
-            tiku_vline(s, gx, map.y, map.h, pal.grid_day);
-        } else {
-            int cut_y = (term_y[mx] * map.h) / SURFACE_WORLD_MAP_H;
-            if (cut_y < 0) cut_y = 0;
-            if (cut_y > map.h) cut_y = map.h;
-            if (night_north) {
-                if (cut_y > 0) tiku_vline(s, gx, map.y, cut_y, pal.grid_night);
-                if (cut_y < map.h) tiku_vline(s, gx, map.y + cut_y, map.h - cut_y, pal.grid_day);
-            } else {
-                if (cut_y > 0) tiku_vline(s, gx, map.y, cut_y, pal.grid_day);
-                if (cut_y < map.h) tiku_vline(s, gx, map.y + cut_y, map.h - cut_y, pal.grid_night);
-            }
-        }
-    }
-    eq_y = map.y + (SURFACE_WORLD_MAP_LAT_MAX * map.h) /
-           (SURFACE_WORLD_MAP_LAT_MAX - SURFACE_WORLD_MAP_LAT_MIN);
-    tiku_hline(s, map.x, eq_y, map.w, pal.grid_day);
-
-    /* 3. Continents + 1-pixel coastline edge via horizontal span runs. */
-    for (int y = 0; y < map.h; y++) {
-        int my = (y * SURFACE_WORLD_MAP_H) / map.h;
-        int x = 0;
-        while (x < map.w) {
-            int mx = (x * SURFACE_WORLD_MAP_W) / map.w;
-            if (!map_bit(mx, my)) {
-                x++;
-                continue;
-            }
-            int is_band = (mx >= band_x0 && mx < band_x1);
-            int is_night = (!is_band && clk_state != SURFACE_CLOCK_UNSET)
-                ? (night_north ? (my < term_y[mx]) : (my >= term_y[mx]))
-                : 0;
-            int is_edge = !(map_bit(mx - 1, my) && map_bit(mx + 1, my) &&
-                            map_bit(mx, my - 1) && map_bit(mx, my + 1));
-            tiku_rgb_t col;
-            int x0 = x;
-
-            if (is_band) {
-                col = is_edge ? pal.coast_band : pal.land_band;
-            } else if (is_night) {
-                col = is_edge ? pal.coast_night : pal.land_night;
-            } else {
-                col = is_edge ? pal.coast_day : pal.land_day;
-            }
-            x++;
-            while (x < map.w) {
-                int mx2 = (x * SURFACE_WORLD_MAP_W) / map.w;
-                if (!map_bit(mx2, my)) break;
-                int b2 = (mx2 >= band_x0 && mx2 < band_x1);
-                int n2 = (!b2 && clk_state != SURFACE_CLOCK_UNSET)
-                    ? (night_north ? (my < term_y[mx2]) : (my >= term_y[mx2]))
-                    : 0;
-                int e2 = !(map_bit(mx2 - 1, my) && map_bit(mx2 + 1, my) &&
-                           map_bit(mx2, my - 1) && map_bit(mx2, my + 1));
-                if (b2 != is_band || n2 != is_night || e2 != is_edge) break;
-                x++;
-            }
-            tiku_hline(s, map.x + x0, map.y + y, x - x0, col);
-        }
-    }
-
-    /* 4. Unselected and currently-applied city pins. */
-    {
-        size_t cnt = surface_tz_count();
-        for (size_t i = 0u; i < cnt; i++) {
-            const surface_tz_entry_t *e = surface_tz_at(i);
-            int px, py;
-            if (e == NULL || (int)i == sel) continue;
-            geo_to_map_xy(map, e->lat_deg10, e->lon_deg10, &px, &py);
-            if (i == cur_idx) {
-                tiku_fill_circle(s, px, py, 4, pal.pin_halo);
-                tiku_fill_circle(s, px, py, 3, pal.pin_cur);
-            } else {
-                tiku_fill_circle(s, px, py, 3, pal.pin_halo);
-                tiku_fill_circle(s, px, py, 2, pal.pin_dot);
-            }
-        }
-    }
-
-    /* 5. Selected city target marker and floating callout badge. */
-    if (sel_e != NULL) {
-        const tiku_font_t *font = tiku_font_plain();
-        const tiku_font_t *bold = tiku_font_bold();
-        int px, py;
-        char off_s[16];
-        int ow;
-
-        geo_to_map_xy(map, sel_e->lat_deg10, sel_e->lon_deg10, &px, &py);
-
-        /* Offset tag tucked cleanly at the bottom of the highlighted band. */
-        format_utc_offset(sel_e->offset_min, off_s, sizeof off_s);
-        ow = tiku_ui_chip_w(font, off_s, 5);
-        {
-            int bx = px - ow / 2;
-            int by = map.y + map.h - font->height - 6;
-            if (bx < map.x + 4) bx = map.x + 4;
-            if (bx + ow > map.x + map.w - 4) bx = map.x + map.w - 4 - ow;
-            tiku_ui_chip(s, (tiku_rect_t){ bx, by, ow, font->height + 3 },
-                         off_s, TIKU_C_DOC, pal.coast_band, TIKU_C_TEXT);
-        }
-
-        /* Target pin marker. */
-        tiku_fill_circle(s, px, py, 6, pal.pin_halo);
-        tiku_fill_circle(s, px, py, 4, pal.pin_sel);
-        tiku_fill_circle(s, px, py, 1, pal.pin_halo);
-
-        /* Floating callout pill (hidden while dropdown popup is open). */
-        if (!st->tz_choice.open) {
-            char city[32], prev[20], pill_txt[64];
-            int pw, ph, cx, cy;
-            tiku_rect_t pill;
-
-            short_city_name(sel_e, city, sizeof city);
-            format_zone_preview(sel_e, now, clk_state, prev, sizeof prev);
-            snprintf(pill_txt, sizeof pill_txt, "%s  %s", city, prev);
-            pw = tiku_ui_chip_w(bold, pill_txt, 7);
-            ph = bold->height + 8;
-
-            cx = px + 11;
-            if (cx + pw > map.x + map.w - 6) {
-                cx = px - 11 - pw;
-            }
-            if (cx < map.x + 6) cx = map.x + 6;
-            cy = py - ph / 2;
-            if (cy < map.y + 6) cy = map.y + 6;
-            if (cy + ph > map.y + map.h - font->height - 10) {
-                cy = map.y + map.h - font->height - 10 - ph;
-            }
-            pill = (tiku_rect_t){ cx, cy, pw, ph };
-            tiku_fill_round(s, pill, 4, TIKU_CORNER_ALL, TIKU_C_DOC);
-            tiku_frame_round(s, pill, 4, TIKU_CORNER_ALL, pal.pin_sel);
-            tiku_text(s, bold, pill.x + 7,
-                      pill.y + (pill.h - bold->height) / 2 + bold->ascent,
-                      pill_txt, TIKU_C_TEXT);
-        }
-    }
-
-    tiku_clip_reset(s);
 }
 
 static void dt_draw(void *app, uint32_t win_id, tiku_surface_t *s)
@@ -732,7 +382,7 @@ static void dt_draw(void *app, uint32_t win_id, tiku_surface_t *s)
     (void)localtime_r(&now, &ltm);
     (void)gmtime_r(&now, &gtm);
     clk_state = surface_os_clock_state();
-    update_choice_details(st, now, clk_state);
+    update_zone_views(st, now, clk_state);
     if (clk_state == SURFACE_CLOCK_UNSET) {
         snprintf(time_s, sizeof time_s, "--:--:-- %s", cur->abbr);
         snprintf(date_s, sizeof date_s, "Clock not set");
@@ -783,8 +433,16 @@ static void dt_draw(void *app, uint32_t win_id, tiku_surface_t *s)
                               "Sync Now", st->net_ready);
     }
 
-    /* Interactive world map with day/night shading and city pins. */
-    draw_world_map(s, st, &L, now, &gtm, clk_state, sel, cur_idx);
+    /* Interactive toolkit world map with day/night shading and city pins. */
+    if (clk_state == SURFACE_CLOCK_UNSET) {
+        tiku_worldmap_set_solar(&st->worldmap, -1, 0);
+    } else {
+        tiku_worldmap_set_solar(&st->worldmap, gtm.tm_yday,
+                                gtm.tm_hour * 60 + gtm.tm_min);
+    }
+    st->worldmap.show_callout = !st->tz_choice.open;
+    tiku_worldmap_draw(&st->worldmap, &tiku_worldmap_earth, s, L.map_frame,
+                       st->pins, st->pin_count);
 
     /* Synchronized toolkit dropdown picker and west/east steppers. */
     tiku_text(s, bold, L.pick_label.x,
@@ -834,10 +492,11 @@ static int dt_start(void **state_out, const tiku_app_services_t *services)
     st->services = services;
     st->w = DT_WIN_W;
     st->h = DT_WIN_H;
-    st->last_tap_idx = -1;
     tiku_dialog_init(&st->dialog);
     tiku_choice_init(&st->tz_choice);
     tiku_choice_set_row_h(&st->tz_choice, DT_ROW_H);
+    tiku_worldmap_init(&st->worldmap);
+    st->worldmap.hit_r = 16;
     for (size_t i = 0u; i < cnt; i++) {
         const surface_tz_entry_t *e = surface_tz_at(i);
         if (e != NULL) {
@@ -848,6 +507,9 @@ static int dt_start(void **state_out, const tiku_app_services_t *services)
     cur_idx = surface_tz_current_index();
     (void)tiku_choice_select(&st->tz_choice, (int)cur_idx);
     tiku_choice_set_marked(&st->tz_choice, (int)cur_idx);
+    st->worldmap.selected = (int)cur_idx;
+    st->worldmap.committed = (int)cur_idx;
+    update_zone_views(st, time(NULL), surface_os_clock_state());
     refresh_state(st);
     dt_layout(st, &L);
     sync_dialog_controls(st, &L);
@@ -881,7 +543,8 @@ static int dt_event(void *state, const tiku_event_t *ev)
     sync_dialog_controls(st, &L);
 
     if (ev->type == TIKU_EVENT_DEACTIVATED) {
-        st->map_dragging = 0;
+        (void)tiku_worldmap_event(&st->worldmap, &tiku_worldmap_earth, ev,
+                                  L.map, st->pins, st->pin_count);
         tiku_choice_close(&st->tz_choice);
         (void)tiku_dialog_event(&st->dialog, ev);
         request_redraw(st);
@@ -896,6 +559,7 @@ static int dt_event(void *state, const tiku_event_t *ev)
         (void)tiku_dialog_focus(&st->dialog, DT_CTL_DROPDOWN);
         cr = tiku_choice_event(&st->tz_choice, ev, L.dropdown, L.screen, 1);
         if (cr == TIKU_CHOICE_CHANGED) {
+            st->worldmap.selected = st->tz_choice.selected;
             st->notice[0] = '\0';
             st->notice_err = 0;
             request_redraw(st);
@@ -917,39 +581,27 @@ static int dt_event(void *state, const tiku_event_t *ev)
         }
     }
 
-    /* Direct map tap/drag picking and double-tap apply. */
-    if (ev->type == TIKU_EVENT_POINTER_DOWN && ev->button == 1 &&
-        tiku_rect_contains(L.map, ev->x, ev->y)) {
-        (void)tiku_dialog_focus(&st->dialog, DT_CTL_DROPDOWN);
-        st->map_dragging = 1;
-        select_tz_index(st, (int)map_pick_tz(L.map, ev->x, ev->y));
-        request_redraw(st);
-        return 0;
-    }
-    if (ev->type == TIKU_EVENT_POINTER_MOVE && st->map_dragging) {
-        int picked = (int)map_pick_tz(L.map, ev->x, ev->y);
-        if (picked != st->tz_choice.selected) {
-            select_tz_index(st, picked);
-            request_redraw(st);
+    /* Direct toolkit world map tap/drag picking and double-tap apply. */
+    {
+        tiku_worldmap_result_t wr;
+        if (ev->type == TIKU_EVENT_POINTER_DOWN && ev->button == 1 &&
+            tiku_rect_contains(L.map, ev->x, ev->y)) {
+            (void)tiku_dialog_focus(&st->dialog, DT_CTL_DROPDOWN);
         }
-        return 0;
-    }
-    if (ev->type == TIKU_EVENT_POINTER_UP && ev->button == 1 && st->map_dragging) {
-        int picked = (int)map_pick_tz(L.map, ev->x, ev->y);
-        st->map_dragging = 0;
-        select_tz_index(st, picked);
-        if (picked == st->last_tap_idx &&
-            ev->time_us > st->last_tap_us &&
-            ev->time_us - st->last_tap_us <= DT_DBLTAP_US) {
-            st->last_tap_idx = -1;
-            st->last_tap_us = 0;
-            apply_selected_tz(st);
-        } else {
-            st->last_tap_idx = picked;
-            st->last_tap_us = ev->time_us;
-            request_redraw(st);
+        wr = tiku_worldmap_event(&st->worldmap, &tiku_worldmap_earth, ev,
+                                 L.map, st->pins, st->pin_count);
+        if (wr.handled) {
+            if (wr.changed) {
+                select_tz_index(st, st->worldmap.selected);
+            }
+            if (wr.activated >= 0) {
+                select_tz_index(st, wr.activated);
+                apply_selected_tz(st);
+            } else {
+                request_redraw(st);
+            }
+            return 0;
         }
-        return 0;
     }
 
     /* Keyboard shortcuts when dropdown is closed. */

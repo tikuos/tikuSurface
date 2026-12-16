@@ -563,13 +563,13 @@ static void draw_scope(tiku_surface_t *s)
     unsigned n = rec.recording ? COLS : rec.view_n;
     unsigned shown = (unsigned)r.w < COLS ? (unsigned)r.w : COLS;
 
-    tiku_fill(s, r, 0xFF0A120Au);
-    for (int g = 1; g < 4; g++) tiku_hline(s, r.x, r.y + r.h * g / 4, r.w, 0xFF1C2C1Cu);
-    tiku_hline(s, r.x, mid, r.w, 0xFF2E4A2Eu);
+    tiku_fill(s, r, tiku_theme_color(0xFF0A120Au));
+    for (int g = 1; g < 4; g++) tiku_hline(s, r.x, r.y + r.h * g / 4, r.w, tiku_theme_color(0xFF1C2C1Cu));
+    tiku_hline(s, r.x, mid, r.w, tiku_theme_color(0xFF2E4A2Eu));
     if (n == 0) {
         tiku_text_line_draw(s, tiku_inset(r, 10), 0,
                             rec.saving ? "Saving..." : "Press Record to record from the board's microphones.",
-                            0xFF7FA07Fu);
+                            tiku_theme_color(0xFF7FA07Fu));
         return;
     }
     int32_t scale = 2048;
@@ -596,7 +596,7 @@ static void draw_scope(tiku_surface_t *s)
         if (top < r.y) top = r.y;
         if (bot > r.y + r.h - 1) bot = r.y + r.h - 1;
         if (bot < top) bot = top;
-        tiku_vline(s, r.x + x, top, bot - top + 1, 0xFF6CE07Cu);
+        tiku_vline(s, r.x + x, top, bot - top + 1, tiku_theme_color(0xFF6CE07Cu));
     }
 }
 
@@ -610,12 +610,12 @@ static void draw_meter(tiku_surface_t *s)
     int w = (int)((level + 60.0f) / 60.0f * (float)r.w), h = (int)((held + 60.0f) / 60.0f * (float)r.w);
     int green = r.w * 48 / 60, yellow = r.w * 57 / 60;
 
-    tiku_fill(s, r, 0xFF101810u);
+    tiku_fill(s, r, tiku_theme_color(0xFF101810u));
     if (w > r.w) w = r.w;
-    if (w > 0) tiku_fill(s, (tiku_rect_t){r.x, r.y, w < green ? w : green, r.h}, 0xFF3CC04Cu);
+    if (w > 0) tiku_fill(s, (tiku_rect_t){r.x, r.y, w < green ? w : green, r.h}, tiku_theme_color(0xFF3CC04Cu));
     if (w > green) tiku_fill(s, (tiku_rect_t){r.x + green, r.y, (w < yellow ? w : yellow) - green, r.h},
-                             0xFFE0C83Cu);
-    if (w > yellow) tiku_fill(s, (tiku_rect_t){r.x + yellow, r.y, w - yellow, r.h}, 0xFFE0483Cu);
+                             tiku_theme_color(0xFFE0C83Cu));
+    if (w > yellow) tiku_fill(s, (tiku_rect_t){r.x + yellow, r.y, w - yellow, r.h}, tiku_theme_color(0xFFE0483Cu));
     if (h > 1 && h <= r.w) tiku_vline(s, r.x + h - 1, r.y, r.h, 0xFFF0F0F0u);
     rec.peak = 0;
 }
@@ -659,7 +659,7 @@ static void draw_list(tiku_surface_t *s)
 /** @brief The overlap of @p a and @p b; empty when none. */
 static int touches(tiku_rect_t a, tiku_rect_t b)
 {
-    return a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+    return tiku_rect_overlaps(a, b);
 }
 
 /** @brief Draw what of the window the clip holds; each part is drawn when
@@ -678,10 +678,9 @@ static void draw(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r, void *ctx)
     if (touches(s->clip, row)) {
         for (int i = 0; i < rec.dialog.count; i++) {
             const tiku_dialog_control_t *d = &rec.dialog.control[i];
-            unsigned flags = d->enabled ? 0 : TIKU_S_DISABLED;
-
-            if (tiku_dialog_pressed(&rec.dialog, d->id)) flags |= TIKU_S_PRESSED;
-            tiku_ui_button(s, d->rect, d->id == REC_RECORD ? "Record" : "Stop", flags);
+            tiku_ui_dialog_button(s, &rec.dialog, d->id, d->rect,
+                                  d->id == REC_RECORD ? "Record" : "Stop",
+                                  d->enabled);
         }
     }
     if (touches(s->clip, rec.list)) draw_list(s);
@@ -716,7 +715,7 @@ static int event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
         res.taken = 1;
     }
     if (ev->type == TIKU_EVENT_WHEEL && ev->dy) {
-        rec.first += ev->dy > 0 ? -1 : 1;
+        rec.first += ev->dy > 0 ? 1 : -1;
         if (rec.first < 0) rec.first = 0;
         res.taken = 1;
     }

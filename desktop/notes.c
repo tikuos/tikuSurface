@@ -99,38 +99,25 @@ static notes_app_t *live_instances[INSTANCES_MAX];
 /** @brief Blend @p fg over @p bg by alpha @p a in 0..255. */
 static tiku_rgb_t mix_rgb(tiku_rgb_t bg, tiku_rgb_t fg, unsigned a)
 {
-    unsigned r = ((((bg >> 16) & 0xffu) * (255u - a)) + (((fg >> 16) & 0xffu) * a)) / 255u;
-    unsigned g = ((((bg >> 8) & 0xffu) * (255u - a)) + (((fg >> 8) & 0xffu) * a)) / 255u;
-    unsigned b = (((bg & 0xffu) * (255u - a)) + ((fg & 0xffu) * a)) / 255u;
-
-    return (r << 16) | (g << 8) | b;
+    return tiku_rgb_mix(bg, fg, a);
 }
 
 /** @brief Smaller font for the note micro-bar and status hints. */
 static const tiku_font_t *bar_font(void)
 {
-    int px = tiku_font_size() - 2;
-    const tiku_font_t *f = tiku_font_at(px < 10 ? 10 : px);
-
-    return f ? f : tiku_font_plain();
+    return tiku_font_small();
 }
 
 /** @brief Intersect two rectangles, returning an empty rect when disjoint. */
 static tiku_rect_t clip_intersect(tiku_rect_t a, tiku_rect_t b)
 {
-    int x0 = a.x > b.x ? a.x : b.x;
-    int y0 = a.y > b.y ? a.y : b.y;
-    int x1 = a.x + a.w < b.x + b.w ? a.x + a.w : b.x + b.w;
-    int y1 = a.y + a.h < b.y + b.h ? a.y + a.h : b.y + b.h;
-
-    if (x1 <= x0 || y1 <= y0) return (tiku_rect_t){ 0, 0, 0, 0 };
-    return (tiku_rect_t){ x0, y0, x1 - x0, y1 - y0 };
+    return tiku_rect_intersect(a, b);
 }
 
 /** @brief Whether point (@p x, @p y) lies inside @p r. */
 static int pt_in(tiku_rect_t r, int x, int y)
 {
-    return x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h;
+    return tiku_rect_contains(r, x, y);
 }
 
 /** @brief Decode one UTF-8 codepoint starting at @p s and advance @p *pos. */
@@ -784,7 +771,7 @@ static void paint_bar(tiku_surface_t *s, const note_t *n, tiku_rgb_t face,
     if (n->confirm_delete) {
         tiku_text(s, sf, 8, (BAR_H - sf->height) / 2 + sf->ascent,
                   "Delete note?", ink);
-        tiku_fill_round(s, b.yes_btn, 3, TIKU_CORNER_ALL, 0xc83e32);
+        tiku_fill_round(s, b.yes_btn, 3, TIKU_CORNER_ALL, tiku_theme_color(0xc83e32));
         tiku_text_centered(s, sf, b.yes_btn, "Delete", 0xffffff);
         tiku_fill_round(s, b.no_btn, 3, TIKU_CORNER_ALL, btn_bg);
         tiku_frame_round(s, b.no_btn, 3, TIKU_CORNER_ALL, crease);
@@ -800,7 +787,7 @@ static void paint_bar(tiku_surface_t *s, const note_t *n, tiku_rgb_t face,
         tiku_rect_t sw = b.swatch[i];
         tiku_rgb_t ring = (i == n->paper) ? ink : crease;
 
-        tiku_fill_round(s, sw, 7, TIKU_CORNER_ALL, PAPERS[i].face);
+        tiku_fill_round(s, sw, 7, TIKU_CORNER_ALL, tiku_theme_color(PAPERS[i].face));
         tiku_frame_round(s, sw, 7, TIKU_CORNER_ALL, ring);
         if (i == n->paper) {
             tiku_rect_t inner = { sw.x + 1, sw.y + 1, sw.w - 2, sw.h - 2 };
@@ -810,9 +797,9 @@ static void paint_bar(tiku_surface_t *s, const note_t *n, tiku_rgb_t face,
     }
 
     tiku_fill_round(s, b.imp_btn, 3, TIKU_CORNER_ALL,
-                    n->important ? 0xc85a17 : btn_bg);
+                    n->important ? tiku_theme_color(0xc85a17) : btn_bg);
     tiku_frame_round(s, b.imp_btn, 3, TIKU_CORNER_ALL,
-                     n->important ? 0x8c3a0b : crease);
+                     n->important ? tiku_theme_color(0x8c3a0b) : crease);
     tiku_text_centered(s, sf, b.imp_btn, "!",
                        n->important ? 0xffffff : ink);
 
@@ -838,10 +825,10 @@ static void note_paint(void *app, uint32_t id, tiku_surface_t *s)
     if (!n || !s) return;
     n->w = s->w;
     n->h = s->h;
-    face = PAPERS[n->paper].face;
+    face = tiku_theme_color(PAPERS[n->paper].face);
     crease = tiku_tint(face, TIKU_DARKEN_2);
     ink = 0x1e1b16;
-    sel_bg = mix_rgb(face, n->active ? 0x3b72c4 : 0x757575,
+    sel_bg = mix_rgb(face, n->active ? tiku_theme_color(0x3b72c4) : 0x757575,
                      n->active ? 105u : 70u);
 
     tiku_fill(s, (tiku_rect_t){ 0, 0, s->w, s->h }, face);
@@ -907,15 +894,23 @@ static void note_paint(void *app, uint32_t id, tiku_surface_t *s)
     }
 }
 
-/** @brief Notify the shell that note window @p id accepts text input. */
-static void note_text_focus(const tiku_app_services_t *services, uint32_t id)
+/** @brief Notify the shell whether note window @p id accepts text input. */
+static void note_text_focus_set(const tiku_app_services_t *services,
+                                uint32_t id, int active)
 {
 #ifdef TIKU_MSG_TEXT_FOCUS
-    (void)tiku_app_text_focus(services, id, 1);
+    (void)tiku_app_text_focus(services, id, active);
 #else
     (void)services;
     (void)id;
+    (void)active;
 #endif
+}
+
+/** @brief Notify the shell that note window @p id accepts text input. */
+static void note_text_focus(const tiku_app_services_t *services, uint32_t id)
+{
+    note_text_focus_set(services, id, 1);
 }
 
 /** @brief Open a desktop window for populated note slot @p n. */
@@ -1326,6 +1321,7 @@ static int notes_event_in(void *state, uint32_t id, const tiku_event_t *ev)
         n->active = 0;
         n->dragging = 0;
         n->confirm_delete = 0;
+        note_text_focus_set(st->services, n->id, 0);
         (void)note_save(n);
         if (st->services->redraw) st->services->redraw(st->services->ctx, n->id);
         return 0;

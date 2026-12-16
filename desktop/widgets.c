@@ -97,10 +97,7 @@ static char slide_caption[64];
 /** @brief Smaller plain face one rung below the current UI size. */
 static const tiku_font_t *small_font(void)
 {
-    int px = tiku_font_size() - 2;
-    const tiku_font_t *f = tiku_font_at(px < 10 ? 10 : px);
-
-    return f ? f : tiku_font_plain();
+    return tiku_font_small();
 }
 
 /** @brief Large bold face for the digital clock readout. */
@@ -117,7 +114,7 @@ static const tiku_font_t *clock_big_font(void)
 /** @brief Whether point (@p x, @p y) lies inside @p r. */
 static int pt_in(tiku_rect_t r, int x, int y)
 {
-    return x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h;
+    return tiku_rect_contains(r, x, y);
 }
 
 /** @brief Cancel any in-flight body drag on widget @p w. */
@@ -189,29 +186,7 @@ static void paint_pill(tiku_surface_t *s, tiku_rect_t r, const char *label,
 static void draw_line_seg(tiku_surface_t *s, int x0, int y0, int x1, int y1,
                           int thick, tiku_rgb_t color)
 {
-    int dx = abs(x1 - x0);
-    int sx = x0 < x1 ? 1 : -1;
-    int dy = -abs(y1 - y0);
-    int sy = y0 < y1 ? 1 : -1;
-    int err = dx + dy;
-
-    for (;;) {
-        tiku_pixel(s, x0, y0, color);
-        if (thick > 1) {
-            tiku_pixel(s, x0 + 1, y0, color);
-            tiku_pixel(s, x0, y0 + 1, color);
-        }
-        if (x0 == x1 && y0 == y1) break;
-        int e2 = 2 * err;
-        if (e2 >= dy) {
-            err += dy;
-            x0 += sx;
-        }
-        if (e2 <= dx) {
-            err += dx;
-            y0 += sy;
-        }
-    }
+    tiku_line(s, x0, y0, x1, y1, thick, color);
 }
 
 /** @brief Clock widget toggle pill rectangles inside content rect @p r. */
@@ -1873,31 +1848,19 @@ static void weather_redraw(void)
 /** @brief Map pictorial color @p c through greyscale when the theme is mono. */
 static tiku_rgb_t w_col(tiku_rgb_t c)
 {
-    return tiku_theme_achromatic() ? tiku_grey(c) : c;
+    return tiku_theme_color(c);
 }
 
 /** @brief Blend @p fg over @p bg by alpha @p a in 0..255. */
 static tiku_rgb_t w_mix(tiku_rgb_t bg, tiku_rgb_t fg, unsigned a)
 {
-    unsigned r = (((bg >> 16) & 0xffu) * (255u - a) +
-                  ((fg >> 16) & 0xffu) * a) / 255u;
-    unsigned g = (((bg >> 8) & 0xffu) * (255u - a) +
-                  ((fg >> 8) & 0xffu) * a) / 255u;
-    unsigned b = ((bg & 0xffu) * (255u - a) +
-                  (fg & 0xffu) * a) / 255u;
-
-    return (r << 16) | (g << 8) | b;
+    return tiku_rgb_mix(bg, fg, a);
 }
 
 /** @brief Draw a filled circle centered at (@p cx, @p cy) with radius @p rad. */
 static void w_disc(tiku_surface_t *s, int cx, int cy, int rad, tiku_rgb_t c)
 {
-    if (rad <= 0) {
-        tiku_pixel(s, cx, cy, c);
-        return;
-    }
-    tiku_fill_round(s, (tiku_rect_t){ cx - rad, cy - rad, rad * 2 + 1, rad * 2 + 1 },
-                    rad, TIKU_CORNER_ALL, c);
+    tiku_fill_circle(s, cx, cy, rad, c);
 }
 
 /** @brief Draw a stylized sun centered at (@p cx, @p cy). */

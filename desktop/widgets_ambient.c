@@ -841,9 +841,6 @@ static void tele_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
     tiku_rgb_t line_c = tele_channel == 0
                             ? TIKU_RGB(0x2e, 0x9b, 0xde)
                             : TIKU_RGB(0x2f, 0xa8, 0x6b);
-    tiku_rgb_t fill_c = wmore_is_dark()
-                            ? wmore_color(TIKU_RGB(0x1f, 0x35, 0x45))
-                            : wmore_color(TIKU_RGB(0xd8, 0xeb, 0xf7));
     tiku_rgb_t grid_c = wmore_is_dark()
                             ? tiku_tint(card, 1.25f)
                             : tiku_tint(card, TIKU_DARKEN_1);
@@ -882,39 +879,25 @@ static void tele_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
     }
 
     if (ts->count >= 2) {
+        int vals[TELE_SAMPLES];
+        tiku_rect_t plot = {
+            chart.x + 10, chart.y + 10, chart.w - 20, chart.h - 15
+        };
         int span = mx - mn;
-        int pad_x = 10, pad_y = 12;
-        int plot_w = chart.w - 2 * pad_x;
-        int plot_h = chart.h - 2 * pad_y;
-        int prev_x = 0, prev_y = 0;
+        int last_y;
 
-        if (span < 4) span = 4;
+        if (span <= 0) span = 1;
         for (int i = 0; i < ts->count; i++) {
-            int v = tele_ring_at(ts, i);
-            int px = chart.x + pad_x + (i * plot_w) / (ts->count - 1);
-            int py = chart.y + chart.h - pad_y -
-                     ((v - mn) * plot_h) / span;
-            if (py < chart.y + pad_y) py = chart.y + pad_y;
-            if (py > chart.y + chart.h - pad_y) py = chart.y + chart.h - pad_y;
-
-            if (i > 0) {
-                /* Subtle area fill under segment. */
-                int steps = px - prev_x;
-                if (steps > 0) {
-                    for (int sx = 0; sx <= steps; sx++) {
-                        int iy = prev_y + ((py - prev_y) * sx) / steps;
-                        int bot = chart.y + chart.h - 5;
-                        if (bot > iy) {
-                            tiku_vline(s, prev_x + sx, iy, bot - iy, fill_c);
-                        }
-                    }
-                }
-                wmore_line(s, prev_x, prev_y, px, py, 2, wmore_color(line_c));
-            }
-            prev_x = px;
-            prev_y = py;
+            vals[i] = tele_ring_at(ts, i);
         }
-        wmore_fill_circle(s, prev_x, prev_y, 4, wmore_color(line_c));
+        tiku_ui_sparkline(s, plot, vals, ts->count, card,
+                          wmore_color(line_c), 40u, card);
+        last_y = plot.y + plot.h - 2 -
+                 (((vals[ts->count - 1] - mn) * (plot.h - 3)) / span);
+        if (last_y < plot.y) last_y = plot.y;
+        if (last_y >= plot.y + plot.h) last_y = plot.y + plot.h - 1;
+        wmore_fill_circle(s, plot.x + plot.w - 1, last_y, 4,
+                          wmore_color(line_c));
     } else {
         tiku_text_centered(s, sf, chart, "Waiting for samples...", quiet);
     }
