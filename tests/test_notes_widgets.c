@@ -617,8 +617,22 @@ int main(int argc, char **argv)
         assert(strstr(st.forecast, "Tue:rain:31/25") != NULL);
         assert(strstr(st.hourly, "12:00:partly_cloudy:30") != NULL);
 
-        /* Tap Hourly toggle pill to expand, paint, then collapse back. */
+        /* Tap Hourly toggle button to expand, paint, then collapse back. */
         int compact_h = weather_w->frame.h;
+        {
+            /* Press on Hourly, draw pressed state, release off-button -> no toggle. */
+            tiku_event_t ev = { .type = TIKU_EVENT_POINTER_DOWN, .button = 1u,
+                                .x = wc.x + wc.w - 76, .y = wc.y + 20 };
+            weather_w->event(weather_w, &ev, NULL);
+            tiku_workspace_cache_forget(ws, weather_w);
+            tiku_workspace_draw(ws);
+            ev.type = TIKU_EVENT_POINTER_UP;
+            ev.x = wc.x + 20;
+            ev.y = wc.y + 20;
+            weather_w->event(weather_w, &ev, NULL);
+            surface_weather_widget_status(&st);
+            assert(st.hourly_open == 0);
+        }
         win_click(weather_w, wc.x + wc.w - 76, wc.y + 20);
         surface_weather_widget_status(&st);
         assert(st.hourly_open == 1);
@@ -630,6 +644,21 @@ int main(int argc, char **argv)
         surface_weather_widget_status(&st);
         assert(st.hourly_open == 0);
         assert(weather_w->frame.h == compact_h);
+
+        /* Verify timestamp does not bleed into the Hourly button gutter. */
+        surface_weather_widget_set_city("San Francisco");
+        surface_weather_widget_set_updated("00:09");
+        tiku_workspace_cache_forget(ws, weather_w);
+        tiku_workspace_draw(ws);
+        {
+            tiku_rgb_t bg = tiku_peek(surf, wc.x + wc.w - 109, wc.y + 9);
+            for (int y = wc.y + 11; y < wc.y + 33; y++) {
+                assert(tiku_peek(surf, wc.x + wc.w - 109, y) == bg);
+                assert(tiku_peek(surf, wc.x + wc.w - 108, y) == bg);
+            }
+        }
+        surface_weather_widget_set_city("Singapore");
+        surface_weather_widget_set_updated("VFS");
 
         /* Tap °C/°F pill twice and verify live toggle + repaint. */
         wc = tiku_window_content(weather_w);

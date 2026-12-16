@@ -168,18 +168,11 @@ static int widget_drag_step(widget_drag_t *d, tiku_window_t *w,
     return 0;
 }
 
-/** @brief Paint a compact clickable pill button inside a widget. */
-static void paint_pill(tiku_surface_t *s, tiku_rect_t r, const char *label,
-                       int active, tiku_rgb_t accent)
+/** @brief Return TIKU_S_PRESSED while pointer press @p d holds inside @p r. */
+static unsigned widget_btn_pressed(const widget_drag_t *d, tiku_rect_t r)
 {
-    const tiku_font_t *sf = small_font();
-    tiku_rgb_t bg = active ? accent : tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_1);
-    tiku_rgb_t border = active ? accent : tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_2);
-    tiku_rgb_t ink = active ? TIKU_C_SELTEXT : TIKU_C_TEXT;
-
-    tiku_fill_round(s, r, 4, TIKU_CORNER_ALL, bg);
-    tiku_frame_round(s, r, 4, TIKU_CORNER_ALL, border);
-    tiku_text_centered(s, sf, r, label, ink);
+    return (d->down && !d->dragging && pt_in(r, d->start_x, d->start_y))
+               ? TIKU_S_PRESSED : 0u;
 }
 
 /** @brief Draw a line segment from (@p x0,@p y0) to (@p x1,@p y1). */
@@ -189,19 +182,19 @@ static void draw_line_seg(tiku_surface_t *s, int x0, int y0, int x1, int y1,
     tiku_line(s, x0, y0, x1, y1, thick, color);
 }
 
-/** @brief Clock widget toggle pill rectangles inside content rect @p r. */
+/** @brief Clock widget toggle button rectangles inside content rect @p r. */
 static void clock_pills(tiku_rect_t r, tiku_rect_t *mode_pill,
                         tiku_rect_t *sec_pill)
 {
-    int ph = 18;
-    int py = r.y + r.h - 8 - ph;
+    int ph = 20;
+    int py = r.y + r.h - 7 - ph;
 
     if (clock_analog) {
-        *mode_pill = (tiku_rect_t){ r.x + r.w - 64, py, 54, ph };
+        *mode_pill = (tiku_rect_t){ r.x + r.w - 66, py, 56, ph };
         *sec_pill = (tiku_rect_t){ 0, 0, 0, 0 };
     } else {
-        *mode_pill = (tiku_rect_t){ r.x + 10, py, 56, ph };
-        *sec_pill = (tiku_rect_t){ r.x + r.w - 62, py, 52, ph };
+        *mode_pill = (tiku_rect_t){ r.x + 10, py, 58, ph };
+        *sec_pill = (tiku_rect_t){ r.x + r.w - 58, py, 48, ph };
     }
 }
 
@@ -268,10 +261,11 @@ static void clock_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
         tiku_text(s, bold, rx, r.y + 18 + bold->ascent, hm, TIKU_C_TEXT);
         tiku_text(s, sf, rx, r.y + 38 + sf->ascent, day_s, quiet);
         tiku_text(s, sf, rx, r.y + 54 + sf->ascent, date_s, quiet);
-        paint_pill(s, mode_pill, "Digital", 0, TIKU_C_SELECT);
+        tiku_ui_button(s, mode_pill, "Digital",
+                       widget_btn_pressed(&clock_drag, mode_pill));
     } else {
         const tiku_font_t *big = clock_big_font();
-        int card_h = r.h - 38;
+        int card_h = r.h - 40;
         tiku_rect_t card = { r.x + 8, r.y + 8, r.w - 16, card_h };
 
         if (strftime(hm, sizeof hm, clock_seconds ? "%H:%M:%S" : "%H:%M", &tmv) == 0) {
@@ -289,21 +283,35 @@ static void clock_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
                            (tiku_rect_t){ card.x, card.y + card.h - sf->height - 8,
                                           card.w, sf->height },
                            date_s, tiku_dim(TIKU_C_TEXT, TIKU_C_DOC));
-        paint_pill(s, mode_pill, "Analog", 0, TIKU_C_SELECT);
-        paint_pill(s, sec_pill, "Sec", clock_seconds, TIKU_C_SELECT);
+        tiku_ui_button(s, mode_pill, "Analog",
+                       widget_btn_pressed(&clock_drag, mode_pill));
+        tiku_ui_button(s, sec_pill, "Sec",
+                       (clock_seconds ? TIKU_S_ON : 0u) |
+                       widget_btn_pressed(&clock_drag, sec_pill));
     }
 }
 
-/** @brief Handle Clock widget body dragging and mode/seconds pill taps. */
+/** @brief Handle Clock widget body dragging and mode/seconds button taps. */
 static int clock_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
 {
     tiku_rect_t r = tiku_window_content(w);
     tiku_rect_t mode_pill, sec_pill;
+    int had_press;
 
     (void)ctx;
     if (ev->type == TIKU_EVENT_KEY_DOWN && ev->key == TIKU_KEY_ESCAPE) return 1;
-    if (!widget_drag_step(&clock_drag, w, ev, clock_dirty)) return 0;
     clock_pills(r, &mode_pill, &sec_pill);
+    had_press = widget_btn_pressed(&clock_drag, mode_pill) ||
+                (!clock_analog && widget_btn_pressed(&clock_drag, sec_pill));
+    if (!widget_drag_step(&clock_drag, w, ev, clock_dirty)) {
+        int now_press = widget_btn_pressed(&clock_drag, mode_pill) ||
+                        (!clock_analog && widget_btn_pressed(&clock_drag, sec_pill));
+        if (had_press != now_press) {
+            tiku_trk_builtin_damage(w, w->frame);
+            if (clock_dirty) *clock_dirty = 1;
+        }
+        return 0;
+    }
     if (pt_in(mode_pill, clock_drag.start_x, clock_drag.start_y) &&
         pt_in(mode_pill, ev->x, ev->y)) {
         clock_analog = !clock_analog;
@@ -320,6 +328,10 @@ static int clock_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
         tiku_trk_builtin_damage(w, w->frame);
         if (clock_dirty) *clock_dirty = 1;
         return 0;
+    }
+    if (had_press) {
+        tiku_trk_builtin_damage(w, w->frame);
+        if (clock_dirty) *clock_dirty = 1;
     }
     return 0;
 }
@@ -507,8 +519,8 @@ static cal_layout_t cal_layout(tiku_rect_t r)
     l.cell_h = 18;
     l.grid_x = l.card.x + (card_w - l.cell_w * 7) / 2;
     l.grid_y = l.card.y + 22;
-    l.today_btn = (tiku_rect_t){ r.x + r.w - pad - 48, r.y + r.h - pad - 18,
-                                 48, 18 };
+    l.today_btn = (tiku_rect_t){ r.x + r.w - pad - 52, r.y + r.h - pad - 20,
+                                 52, 20 };
     return l;
 }
 
@@ -545,8 +557,8 @@ static void cal_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
     (void)ctx;
     tiku_ui_panel(s, r);
 
-    paint_pill(s, l.prev_btn, "<", 0, TIKU_C_SELECT);
-    paint_pill(s, l.next_btn, ">", 0, TIKU_C_SELECT);
+    tiku_ui_button(s, l.prev_btn, "<", widget_btn_pressed(&cal_drag, l.prev_btn));
+    tiku_ui_button(s, l.next_btn, ">", widget_btn_pressed(&cal_drag, l.next_btn));
     snprintf(hdr, sizeof hdr, "%s %d", months[cal_month - 1], cal_year);
     tiku_text_centered(s, bold, l.title, hdr, TIKU_C_TEXT);
 
@@ -606,7 +618,9 @@ static void cal_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
               sf->ascent, foot, quiet);
     on_today = (cal_year == cal_today_year && cal_month == cal_today_month &&
                 cal_day == cal_today_day);
-    paint_pill(s, l.today_btn, "Today", !on_today, TIKU_C_SELECT);
+    tiku_ui_button(s, l.today_btn, "Today",
+                   (!on_today ? TIKU_S_ON : 0u) |
+                   widget_btn_pressed(&cal_drag, l.today_btn));
 }
 
 /** @brief Handle Calendar body dragging, month navigation and day selection. */
@@ -614,6 +628,7 @@ static int cal_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
 {
     tiku_rect_t r = tiku_window_content(w);
     cal_layout_t l = cal_layout(r);
+    int had_press;
 
     (void)ctx;
     if (ev->type == TIKU_EVENT_KEY_DOWN) {
@@ -629,7 +644,19 @@ static int cal_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
         }
         return 0;
     }
-    if (!widget_drag_step(&cal_drag, w, ev, cal_dirty)) return 0;
+    had_press = widget_btn_pressed(&cal_drag, l.prev_btn) ||
+                widget_btn_pressed(&cal_drag, l.next_btn) ||
+                widget_btn_pressed(&cal_drag, l.today_btn);
+    if (!widget_drag_step(&cal_drag, w, ev, cal_dirty)) {
+        int now_press = widget_btn_pressed(&cal_drag, l.prev_btn) ||
+                        widget_btn_pressed(&cal_drag, l.next_btn) ||
+                        widget_btn_pressed(&cal_drag, l.today_btn);
+        if (had_press != now_press) {
+            tiku_trk_builtin_damage(w, w->frame);
+            if (cal_dirty) *cal_dirty = 1;
+        }
+        return 0;
+    }
     if (pt_in(l.prev_btn, cal_drag.start_x, cal_drag.start_y) &&
         pt_in(l.prev_btn, ev->x, ev->y)) {
         cal_shift_month(-1);
@@ -672,6 +699,9 @@ static int cal_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
         } else {
             cal_day = offset;
         }
+        tiku_trk_builtin_damage(w, w->frame);
+        if (cal_dirty) *cal_dirty = 1;
+    } else if (had_press) {
         tiku_trk_builtin_damage(w, w->frame);
         if (cal_dirty) *cal_dirty = 1;
     }
@@ -2021,16 +2051,16 @@ static void weather_apply_height(void)
     weather_redraw();
 }
 
-/** @brief Return the clickable Hourly toggle pill rectangle inside @p r. */
-static tiku_rect_t weather_hourly_pill(tiku_rect_t r)
+/** @brief Return the clickable Hourly toggle button rectangle inside @p r. */
+static tiku_rect_t weather_hourly_btn(tiku_rect_t r)
 {
-    return (tiku_rect_t){ r.x + r.w - 102, r.y + 12, 50, 18 };
+    return (tiku_rect_t){ r.x + r.w - 106, r.y + 11, 56, 22 };
 }
 
-/** @brief Return the clickable °C/°F unit pill rectangle inside @p r. */
-static tiku_rect_t weather_unit_pill(tiku_rect_t r)
+/** @brief Return the clickable °C/°F unit button rectangle inside @p r. */
+static tiku_rect_t weather_unit_btn(tiku_rect_t r)
 {
-    return (tiku_rect_t){ r.x + r.w - 48, r.y + 12, 34, 18 };
+    return (tiku_rect_t){ r.x + r.w - 46, r.y + 11, 32, 22 };
 }
 
 /** @brief Paint the floating Weather widget card, optional hourly strip, and 3-day row. */
@@ -2050,16 +2080,19 @@ static void weather_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
     tiku_rgb_t hero_bg = w_mix(card_bg, accent, 30u);
     tiku_rgb_t banner_bg = w_mix(card_bg, accent, 52u);
     tiku_rgb_t quiet = tiku_dim(TIKU_C_TEXT, card_bg);
-    tiku_rect_t hero = { r.x + 8, r.y + 7, r.w - 16, 126 };
-    tiku_rect_t banner = { hero.x, hero.y, hero.w, 28 };
-    tiku_rect_t hourly_pill = weather_hourly_pill(r);
-    tiku_rect_t unit_pill = weather_unit_pill(r);
-    tiku_rect_t icon_box = { hero.x + 10, hero.y + 34, 64, 58 };
-    char num_s[12], unit_s[8], hl_s[40], hum_s[24], wind_s[24];
+    tiku_rect_t hero = { r.x + 8, r.y + 7, r.w - 16, 128 };
+    tiku_rect_t banner = { hero.x, hero.y, hero.w, 30 };
+    tiku_rect_t hourly_btn = weather_hourly_btn(r);
+    tiku_rect_t unit_btn = weather_unit_btn(r);
+    tiku_rect_t icon_box = { hero.x + 10, hero.y + 36, 64, 58 };
+    char num_s[12], unit_s[8], hl_s[40], hum_s[24], wind_s[24], upd_badge[32];
     int wind_val = weather_fahrenheit
                        ? (weather_wind_kmh * 62 + 50) / 100
                        : weather_wind_kmh;
     int rx = icon_box.x + icon_box.w + 10;
+    tiku_rect_t saved = s->clip;
+    uint32_t w_epoch = 0u;
+    int num_w, unit_w, temp_end, upd_right, upd_avail;
 
     (void)w;
     (void)ctx;
@@ -2074,13 +2107,35 @@ static void weather_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
                w_mix(border, accent, 60u));
     tiku_frame_round(s, hero, 6, TIKU_CORNER_ALL, border);
 
-    /* City name, updated badge, Hourly toggle pill, and unit pill. */
-    tiku_rect_t saved = s->clip;
-    int cw = tiku_text_width(bold, weather_city);
-    int upd_x = hero.x + 16 + cw;
-    int upd_avail = hourly_pill.x - upd_x - 6;
-    char upd_badge[32];
-    uint32_t w_epoch = 0u;
+    /* Banner: city name on left (clipped well clear of buttons), BeOS buttons on right. */
+    tiku_clip_set(s, clip_intersect(saved,
+        (tiku_rect_t){ hero.x + 8, banner.y,
+                       hourly_btn.x - hero.x - 14, banner.h }));
+    tiku_text(s, bold, hero.x + 10,
+              banner.y + (banner.h - bold->height) / 2 + bold->ascent,
+              weather_city, TIKU_C_TEXT);
+    tiku_clip_set(s, saved);
+    tiku_ui_button(s, hourly_btn, "Hourly",
+                   (weather_hourly_open ? TIKU_S_ON : 0u) |
+                   widget_btn_pressed(&weather_drag, hourly_btn));
+    tiku_ui_button(s, unit_btn, weather_fahrenheit ? "\xC2\xB0" "F" : "\xC2\xB0" "C",
+                   widget_btn_pressed(&weather_drag, unit_btn));
+
+    /* Hero weather illustration, temperature readout, and right-aligned updated time. */
+    w_draw_icon(s, icon_box, weather_cond, 0, hero_bg);
+    snprintf(num_s, sizeof num_s, "%d", weather_disp_temp(weather_temp_c));
+    snprintf(unit_s, sizeof unit_s, "\xC2\xB0%s",
+             weather_fahrenheit ? "F" : "C");
+    num_w = tiku_text_width(big, num_s);
+    unit_w = tiku_text_width(unit_f, unit_s);
+    temp_end = rx + num_w + 2 + unit_w;
+    tiku_text(s, big, rx, hero.y + 35 + big->ascent, num_s, TIKU_C_TEXT);
+    tiku_text(s, unit_f, rx + num_w + 2, hero.y + 37 + unit_f->ascent,
+              unit_s, quiet);
+
+    upd_right = hero.x + hero.w - 10;
+    upd_avail = upd_right - (temp_end + 8);
+    upd_badge[0] = '\0';
 #if SURFACE_NET_PREFS
     {
         surface_sync_feed_status_t fst;
@@ -2112,27 +2167,19 @@ static void weather_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
     } else {
         snprintf(upd_badge, sizeof upd_badge, "%s", weather_updated);
     }
-    tiku_clip_set(s, clip_intersect(saved,
-        (tiku_rect_t){ hero.x + 8, banner.y,
-                       hourly_pill.x - hero.x - 12, banner.h }));
-    tiku_text(s, bold, hero.x + 10, banner.y + 6 + bold->ascent,
-              weather_city, TIKU_C_TEXT);
-    tiku_text(s, sf, upd_x, banner.y + 8 + sf->ascent,
-              upd_badge, quiet);
-    tiku_clip_set(s, saved);
-    paint_pill(s, hourly_pill, "Hourly", weather_hourly_open, accent);
-    paint_pill(s, unit_pill, weather_fahrenheit ? "\xC2\xB0" "F" : "\xC2\xB0" "C",
-               1, accent);
+    if (upd_badge[0] != '\0' && upd_avail >= 16) {
+        int uw = tiku_text_width(sf, upd_badge);
+        int ux = upd_right - uw;
 
-    /* Hero weather illustration and temperature readout. */
-    w_draw_icon(s, icon_box, weather_cond, 0, hero_bg);
-    snprintf(num_s, sizeof num_s, "%d", weather_disp_temp(weather_temp_c));
-    snprintf(unit_s, sizeof unit_s, "\xC2\xB0%s",
-             weather_fahrenheit ? "F" : "C");
-    tiku_text(s, big, rx, hero.y + 33 + big->ascent, num_s, TIKU_C_TEXT);
-    tiku_text(s, unit_f, rx + tiku_text_width(big, num_s) + 2,
-              hero.y + 35 + unit_f->ascent, unit_s, quiet);
-    tiku_text(s, bold, rx, hero.y + 65 + bold->ascent,
+        if (ux < temp_end + 6) ux = temp_end + 6;
+        tiku_clip_set(s, clip_intersect(saved,
+            (tiku_rect_t){ temp_end + 6, hero.y + 32,
+                           upd_right - (temp_end + 6), 24 }));
+        tiku_text(s, sf, ux, hero.y + 38 + sf->ascent, upd_badge, quiet);
+        tiku_clip_set(s, saved);
+    }
+
+    tiku_text(s, bold, rx, hero.y + 67 + bold->ascent,
               weather_cond_label(weather_cond), accent_text);
     snprintf(hl_s, sizeof hl_s, "H:%d\xC2\xB0 L:%d\xC2\xB0  Feels %d\xC2\xB0",
              weather_disp_temp(weather_high_c),
@@ -2143,16 +2190,16 @@ static void weather_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
                  weather_disp_temp(weather_high_c),
                  weather_disp_temp(weather_low_c));
     }
-    tiku_text(s, sf, rx, hero.y + 83 + sf->ascent, hl_s, quiet);
+    tiku_text(s, sf, rx, hero.y + 85 + sf->ascent, hl_s, quiet);
 
     /* Metrics footer strip inside the hero card. */
-    tiku_hline(s, hero.x + 10, hero.y + 101, hero.w - 20, border);
+    tiku_hline(s, hero.x + 10, hero.y + 103, hero.w - 20, border);
     snprintf(hum_s, sizeof hum_s, "Humidity %d%%", weather_humidity);
     snprintf(wind_s, sizeof wind_s, "Wind %d %s",
              wind_val, weather_fahrenheit ? "mph" : "km/h");
-    tiku_text(s, sf, hero.x + 10, hero.y + 107 + sf->ascent, hum_s, TIKU_C_TEXT);
+    tiku_text(s, sf, hero.x + 10, hero.y + 109 + sf->ascent, hum_s, TIKU_C_TEXT);
     int ww = tiku_text_width(sf, wind_s);
-    tiku_text(s, sf, hero.x + hero.w - 10 - ww, hero.y + 107 + sf->ascent,
+    tiku_text(s, sf, hero.x + hero.w - 10 - ww, hero.y + 109 + sf->ascent,
               wind_s, TIKU_C_TEXT);
 
     /* Optional hour-by-hour forecast card when expanded. */
@@ -2239,12 +2286,20 @@ static void weather_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
 static int weather_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
 {
     tiku_rect_t r = tiku_window_content(w);
-    tiku_rect_t hp = weather_hourly_pill(r);
-    tiku_rect_t pill = weather_unit_pill(r);
+    tiku_rect_t hp = weather_hourly_btn(r);
+    tiku_rect_t ub = weather_unit_btn(r);
+    int had_press;
 
     (void)ctx;
     if (ev->type == TIKU_EVENT_KEY_DOWN && ev->key == TIKU_KEY_ESCAPE) return 1;
-    if (!widget_drag_step(&weather_drag, w, ev, weather_dirty)) return 0;
+    had_press = widget_btn_pressed(&weather_drag, hp) ||
+                widget_btn_pressed(&weather_drag, ub);
+    if (!widget_drag_step(&weather_drag, w, ev, weather_dirty)) {
+        int now_press = widget_btn_pressed(&weather_drag, hp) ||
+                        widget_btn_pressed(&weather_drag, ub);
+        if (had_press != now_press) weather_redraw();
+        return 0;
+    }
     if (pt_in(hp, weather_drag.start_x, weather_drag.start_y) &&
         pt_in(hp, ev->x, ev->y)) {
         weather_hourly_open = !weather_hourly_open;
@@ -2252,12 +2307,14 @@ static int weather_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
         weather_apply_height();
         return 0;
     }
-    if (pt_in(pill, weather_drag.start_x, weather_drag.start_y) &&
-        pt_in(pill, ev->x, ev->y)) {
+    if (pt_in(ub, weather_drag.start_x, weather_drag.start_y) &&
+        pt_in(ub, ev->x, ev->y)) {
         weather_fahrenheit = !weather_fahrenheit;
         weather_save();
         weather_redraw();
+        return 0;
     }
+    if (had_press) weather_redraw();
     return 0;
 }
 
@@ -2880,16 +2937,16 @@ static void stocks_delta_text(const stock_entry_t *e, char *out, size_t cap)
     }
 }
 
-/** @brief Return the clickable More toggle pill rectangle inside @p r. */
-static tiku_rect_t stocks_more_pill(tiku_rect_t r)
+/** @brief Return the clickable More toggle button rectangle inside @p r. */
+static tiku_rect_t stocks_more_btn(tiku_rect_t r)
 {
-    return (tiku_rect_t){ r.x + r.w - 94, r.y + 12, 42, 18 };
+    return (tiku_rect_t){ r.x + r.w - 100, r.y + 11, 48, 22 };
 }
 
-/** @brief Return the clickable %/Pts mode pill rectangle inside @p r. */
-static tiku_rect_t stocks_mode_pill(tiku_rect_t r)
+/** @brief Return the clickable %/Pts mode button rectangle inside @p r. */
+static tiku_rect_t stocks_mode_btn(tiku_rect_t r)
 {
-    return (tiku_rect_t){ r.x + r.w - 48, r.y + 12, 34, 18 };
+    return (tiku_rect_t){ r.x + r.w - 48, r.y + 11, 34, 22 };
 }
 
 /** @brief Paint the floating Stock Market widget: banner, 3 index cards, watchlist. */
@@ -2913,22 +2970,22 @@ static void stocks_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
     tiku_rgb_t up_bg = dark_card ? w_mix(card_bg, up_bar, 58u) : w_col(0xdcfce7);
     tiku_rgb_t dn_bg = dark_card ? w_mix(card_bg, dn_bar, 58u) : w_col(0xfee2e2);
     tiku_rgb_t flat_bg = w_mix(card_bg, border, 55u);
-    tiku_rect_t banner = { r.x + 8, r.y + 7, r.w - 16, 28 };
-    tiku_rect_t more_pill = stocks_more_pill(r);
-    tiku_rect_t mode_pill = stocks_mode_pill(r);
+    tiku_rect_t banner = { r.x + 8, r.y + 7, r.w - 16, 30 };
+    tiku_rect_t more_btn = stocks_more_btn(r);
+    tiku_rect_t mode_btn = stocks_mode_btn(r);
 
     (void)w;
     (void)ctx;
     stocks_ensure_loaded();
     tiku_ui_panel(s, r);
 
-    /* Top header banner with Markets title, updated timestamp, and toggle pills. */
+    /* Top header banner with Markets title, updated timestamp, and BeOS buttons. */
     tiku_fill_round(s, banner, 5, TIKU_CORNER_ALL, banner_bg);
     tiku_frame_round(s, banner, 5, TIKU_CORNER_ALL, border);
     tiku_rect_t saved = s->clip;
     int tw = tiku_text_width(bold, stocks_title);
     int st_x = banner.x + 16 + tw;
-    int st_avail = more_pill.x - st_x - 6;
+    int st_avail = more_btn.x - st_x - 8;
     char st_badge[32];
     uint32_t s_epoch = 0u;
 #if SURFACE_NET_PREFS
@@ -2951,22 +3008,37 @@ static void stocks_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
         if (tiku_text_width(sf, st_badge) > st_avail) {
             snprintf(st_badge, sizeof st_badge, "%s", hm);
         }
+    } else if (strlen(stocks_status_text) == 5u && stocks_status_text[2] == ':') {
+        snprintf(st_badge, sizeof st_badge, "Updated %s", stocks_status_text);
+        if (tiku_text_width(sf, st_badge) > st_avail) {
+            snprintf(st_badge, sizeof st_badge, "Upd %s", stocks_status_text);
+        }
+        if (tiku_text_width(sf, st_badge) > st_avail) {
+            snprintf(st_badge, sizeof st_badge, "%s", stocks_status_text);
+        }
     } else {
         snprintf(st_badge, sizeof st_badge, "%s", stocks_status_text);
     }
     tiku_clip_set(s, clip_intersect(saved,
         (tiku_rect_t){ banner.x + 8, banner.y,
-                       more_pill.x - banner.x - 12, banner.h }));
-    tiku_text(s, bold, banner.x + 10, banner.y + 6 + bold->ascent,
+                       more_btn.x - banner.x - 14, banner.h }));
+    tiku_text(s, bold, banner.x + 10,
+              banner.y + (banner.h - bold->height) / 2 + bold->ascent,
               stocks_title, TIKU_C_TEXT);
-    tiku_text(s, sf, st_x, banner.y + 8 + sf->ascent,
-              st_badge, quiet);
+    if (st_avail >= 16) {
+        tiku_text(s, sf, st_x,
+                  banner.y + (banner.h - sf->height) / 2 + sf->ascent,
+                  st_badge, quiet);
+    }
     tiku_clip_set(s, saved);
-    paint_pill(s, more_pill, "More", stocks_expanded, accent);
-    paint_pill(s, mode_pill, stocks_show_points ? "Pts" : "%", 1, accent);
+    tiku_ui_button(s, more_btn, "More",
+                   (stocks_expanded ? TIKU_S_ON : 0u) |
+                   widget_btn_pressed(&stocks_drag, more_btn));
+    tiku_ui_button(s, mode_btn, stocks_show_points ? "Pts" : "%",
+                   widget_btn_pressed(&stocks_drag, mode_btn));
 
     /* 3 market index summary cards. */
-    int iy = banner.y + banner.h + 7;
+    int iy = banner.y + banner.h + 6;
     int ih = 62;
     int gap = 7;
     int iw = (banner.w - (STOCKS_INDEX_MAX - 1) * gap) / STOCKS_INDEX_MAX;
@@ -3044,12 +3116,20 @@ static void stocks_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
 static int stocks_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
 {
     tiku_rect_t r = tiku_window_content(w);
-    tiku_rect_t mp = stocks_more_pill(r);
-    tiku_rect_t mode = stocks_mode_pill(r);
+    tiku_rect_t mp = stocks_more_btn(r);
+    tiku_rect_t mode = stocks_mode_btn(r);
+    int had_press;
 
     (void)ctx;
     if (ev->type == TIKU_EVENT_KEY_DOWN && ev->key == TIKU_KEY_ESCAPE) return 1;
-    if (!widget_drag_step(&stocks_drag, w, ev, stocks_dirty)) return 0;
+    had_press = widget_btn_pressed(&stocks_drag, mp) ||
+                widget_btn_pressed(&stocks_drag, mode);
+    if (!widget_drag_step(&stocks_drag, w, ev, stocks_dirty)) {
+        int now_press = widget_btn_pressed(&stocks_drag, mp) ||
+                        widget_btn_pressed(&stocks_drag, mode);
+        if (had_press != now_press) stocks_redraw();
+        return 0;
+    }
     if (pt_in(mp, stocks_drag.start_x, stocks_drag.start_y) &&
         pt_in(mp, ev->x, ev->y)) {
         stocks_expanded = !stocks_expanded;
@@ -3062,7 +3142,9 @@ static int stocks_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
         stocks_show_points = !stocks_show_points;
         stocks_save();
         stocks_redraw();
+        return 0;
     }
+    if (had_press) stocks_redraw();
     return 0;
 }
 
