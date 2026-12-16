@@ -68,12 +68,23 @@ def generate(base, transfer=False):
     return base.replace(marker, selection + marker).replace(bss, tail.rstrip())
 
 
+EARLY_NET_PSRAM_UNITS = (
+    '*tikukits/net/ipv4/tiku_kits_net_tcp.o',
+    '*tikukits/net/wifi/tiku_kits_net_wifi.o',
+    '*tikukits/net/ipv4/tiku_kits_net_ipv4.o',
+    '*tikukits/net/ipv4/tiku_kits_net_dns.o',
+    '*tikukits/net/ipv4/tiku_kits_net_dhcp.o',
+    '*tikukits/net/ipv4/tiku_kits_net_dhcps.o',
+)
+
+
 def native_desktop(script):
     """Give the native desktop a 2 MB code window and its statics in PSRAM.
 
-    The shell's zero-initialized data in surface-ui.o moves to a section at the
-    top of PSRAM; the firmware attaches its PSRAM tier below that section.
-    Small data stays in SRAM, where the global pointer reaches it.
+    Eligible early-boot network buffers live in a separate PSRAM section ahead
+    of surface-ui.o so firmware initialization zeroes them after PSRAM bring-up
+    while desktop startup clearing only touches .surface_psram.  Small data
+    stays in SRAM, where the global pointer reaches it.
     """
     window = 'IROM (rx) : ORIGIN = 0x40020020, LENGTH = DEFINED(S31_FIRMWARE) ? 1024K - 32 : 512K - 32'
     if script.count(window) != 1:
@@ -86,10 +97,30 @@ def native_desktop(script):
     if script.count(unit_bss) != 1:
         raise ValueError('Desktop BSS selection changed; review the desktop statics')
     script = script.replace(unit_bss, '        *surface-ui.o(.sbss .sbss.*)\n')
+    # Exclude eligible early network .bss/COMMON from internal SRAM .bss; keep
+    # their .sbss GP-reachable in SRAM.
+    sram_excl = '*(EXCLUDE_FILE ('
+    pos = script.find(sram_excl, script.index('.bss (NOLOAD)'))
+    if pos < 0:
+        raise ValueError('Firmware BSS exclusion anchor changed; review early network statics')
+    end_line = script.index('\n', pos)
+    old_line = script[pos:end_line]
+    net_list = ' '.join(EARLY_NET_PSRAM_UNITS)
+    new_line = old_line
+    for sec in ('.bss', '.bss.*', 'COMMON'):
+        new_line = new_line.replace(') ' + sec, ' ' + net_list + ') ' + sec, 1)
+    script = script[:pos] + new_line + script[end_line:]
     anchor = '    .uninit (NOLOAD) : ALIGN(4096) {'
     if script.count(anchor) != 1:
         raise ValueError('Firmware uninit anchor changed; review the desktop statics')
-    section = ('    .surface_psram (NOLOAD) : ALIGN(64) {\n'
+    early_lines = ''.join('        ' + u + '(.bss .bss.* COMMON)\n' for u in EARLY_NET_PSRAM_UNITS)
+    section = ('    .net_early_psram (NOLOAD) : ALIGN(64) {\n'
+               '        __tiku_s31_early_psram_start = .;\n' +
+               early_lines +
+               '        . = ALIGN(64);\n'
+               '        __tiku_s31_early_psram_end = .;\n'
+               '    } > PSRAMSTATIC\n'
+               '    .surface_psram (NOLOAD) : ALIGN(64) {\n'
                '        __tiku_s31_psram_statics_start = .;\n'
                '        __surface_psram_bss_start = .;\n'
                '        *surface-ui.o(.bss .bss.* COMMON)\n'

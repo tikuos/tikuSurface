@@ -526,7 +526,27 @@ int main(void)
     assert(net_write_count == 0 && posix_write_opens == 0);
     surface_network_prefs_app.stop(st);
 
+    /* 5. Real kernel VFS key=value scan row parsing (open / wpa2 / wpa3). */
+    fx.scan_count = 3u;
+    snprintf(fx.scan_rows[0], sizeof fx.scan_rows[0],
+             "aa:bb:cc:01:02:03 channel=6 rssi_dbm=-48 auth=open ssid=CafeOpen\n");
+    snprintf(fx.scan_rows[1], sizeof fx.scan_rows[1],
+             "aa:bb:cc:04:05:06 channel=1 rssi_dbm=-55 auth=wpa2 ssid=HomeWPA\n");
+    snprintf(fx.scan_rows[2], sizeof fx.scan_rows[2],
+             "aa:bb:cc:07:08:09 channel=11 rssi_dbm=-62 auth=wpa3 ssid=CorpS3\n");
+    surface_net_snapshot_invalidate();
+    assert(surface_net_snapshot_read(&snap) == 0);
+    assert(snap.wifi_scan_count == 3u);
+    assert(!strcmp(snap.wifi_scans[0].ssid, "CafeOpen") &&
+           snap.wifi_scans[0].rssi == -48 && snap.wifi_scans[0].channel == 6 &&
+           !strcmp(snap.wifi_scans[0].auth, "open") &&
+           !strcmp(snap.wifi_scans[0].bssid, "aa:bb:cc:01:02:03"));
+    assert(!strcmp(snap.wifi_scans[1].ssid, "HomeWPA") &&
+           !strcmp(snap.wifi_scans[1].auth, "wpa2"));
+    assert(!strcmp(snap.wifi_scans[2].ssid, "CorpS3") &&
+           !strcmp(snap.wifi_scans[2].auth, "wpa3"));
+
     free(surf_px);
-    puts("network_preferences: all 5 fixtures, stale-scan guard, generation retry, and passive-read checks passed");
+    puts("network_preferences: all 5 fixtures, VFS scan rows, stale-scan guard, generation retry, and passive-read checks passed");
     return 0;
 }

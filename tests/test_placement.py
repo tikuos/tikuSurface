@@ -262,6 +262,39 @@ class PlacementTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 placement.validate_i2c_sections(altered)
 
+    def test_early_net_psram_separation(self):
+        """Early network .bss sits in PSRAMSTATIC strictly ahead of desktop clear."""
+        import sys
+        tools_dir = str(Path(__file__).resolve().parents[1] / 'tools')
+        if tools_dir not in sys.path:
+            sys.path.insert(0, tools_dir)
+        lspec = importlib.util.spec_from_file_location(
+            'surface_linker', Path(tools_dir) / 'surface_linker.py')
+        slink = importlib.util.module_from_spec(lspec)
+        lspec.loader.exec_module(slink)
+        base = (
+            'MEMORY {\n'
+            '    SRAM (rwx) : ORIGIN = 0x2f000000, LENGTH = 384K\n'
+            '    IROM (rx) : ORIGIN = 0x40020020, LENGTH = DEFINED(S31_FIRMWARE) ? 1024K - 32 : 512K - 32\n'
+            '}\n'
+            'SECTIONS {\n'
+            '    .flash.rodata : { *(EXCLUDE_FILE (*tiku_bt.o *tiku_shell_cmd_bt.o) .rodata* .srodata .srodata.*) } > DROM\n'
+            '    .flash.text : {\n        *(.flash.text)\n    } > IROM\n'
+            '    .bss (NOLOAD) : ALIGN(16) {\n'
+            '        *(.bss .bss.* .sbss .sbss.* COMMON)\n'
+            '    } > SRAM\n'
+            '    .uninit (NOLOAD) : ALIGN(4096) {\n    } > SRAM\n'
+            '}\n'
+        )
+        out = slink.native_desktop(slink.generate(base))
+        early_pos = out.index('.net_early_psram (NOLOAD)')
+        surf_pos = out.index('.surface_psram (NOLOAD)')
+        self.assertLess(early_pos, surf_pos)
+        self.assertIn('__tiku_s31_early_psram_start = .;', out[early_pos:surf_pos])
+        self.assertIn('__tiku_s31_early_psram_end = .;', out[early_pos:surf_pos])
+        self.assertIn('*tikukits/net/ipv4/tiku_kits_net_tcp.o(.bss .bss.* COMMON)', out[early_pos:surf_pos])
+        self.assertNotIn('tiku_kits_net_tcp.o', out[surf_pos:out.index('.uninit (NOLOAD)')])
+
 
 if __name__ == '__main__':
     unittest.main()

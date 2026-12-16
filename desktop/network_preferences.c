@@ -149,6 +149,34 @@ static void parse_scan_row(const char *line, surface_net_scan_entry_t *e)
         if (nf >= 3u) e->channel = atoi(fields[2]);
         if (nf >= 4u) snprintf(e->auth, sizeof e->auth, "%s", fields[3]);
         if (nf >= 5u) snprintf(e->bssid, sizeof e->bssid, "%s", fields[4]);
+    } else if (strstr(copy, "ssid=") != NULL && strstr(copy, "channel=") != NULL) {
+        /* Kernel VFS format: "<bssid> channel=N rssi_dbm=M [auth=X] ssid=..." */
+        char *sp = strchr(copy, ' ');
+        if (sp != NULL) {
+            *sp = '\0';
+            snprintf(e->bssid, sizeof e->bssid, "%.*s",
+                     (int)(sizeof e->bssid - 1u), copy);
+            p = sp + 1;
+        }
+        char *ch = strstr(p, "channel=");
+        if (ch != NULL) e->channel = atoi(ch + 8);
+        char *rs = strstr(p, "rssi_dbm=");
+        if (rs != NULL) e->rssi = atoi(rs + 9);
+        char *au = strstr(p, "auth=");
+        if (au != NULL) {
+            au += 5;
+            size_t n = 0u;
+            while (au[n] != '\0' && au[n] != ' ' && n + 1u < sizeof e->auth) {
+                e->auth[n] = au[n];
+                n++;
+            }
+            e->auth[n] = '\0';
+        }
+        char *ss = strstr(p, "ssid=");
+        if (ss != NULL) {
+            snprintf(e->ssid, sizeof e->ssid, "%.*s",
+                     (int)(sizeof e->ssid - 1u), ss + 5);
+        }
     } else {
         /* Fallback format: "SSID rssi ch auth" or plain SSID. */
         while (nf < 4u && *p != '\0') {

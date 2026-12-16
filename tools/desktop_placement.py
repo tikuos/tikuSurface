@@ -55,6 +55,11 @@ def main():
     start, end = s['__surface_psram_bss_start'], s['__surface_psram_bss_end']
     if not (PSRAM_STATIC[0] <= start <= end <= PSRAM_STATIC[1]):
         errors.append('statics outside the top PSRAM section')
+    if '__tiku_s31_early_psram_start' in s and '__tiku_s31_early_psram_end' in s:
+        e_start = s['__tiku_s31_early_psram_start']
+        e_end = s['__tiku_s31_early_psram_end']
+        if not (PSRAM_STATIC[0] <= e_start <= e_end <= start):
+            errors.append('early network PSRAM section overlaps desktop statics or lies outside PSRAMSTATIC')
     limit = IROM_START + args.irom_kib * 1024 - 32
     if not (IROM_START <= s['__tiku_s31_irom_start'] <= s['__tiku_s31_irom_end'] <= limit):
         errors.append('flash code outside the configured instruction window')
