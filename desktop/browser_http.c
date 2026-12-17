@@ -394,6 +394,16 @@ void surface_browser_http_init(surface_browser_http_t *p,
     if (p->body != NULL && cap > 0u) p->body[0] = '\0';
 }
 
+void surface_browser_http_set_sink(surface_browser_http_t *p,
+                                   int (*sink)(void *ctx, const uint8_t *data,
+                                               size_t len),
+                                   void *ctx)
+{
+    if (p == NULL) return;
+    p->body_sink = sink;
+    p->body_sink_ctx = ctx;
+}
+
 static void parse_status_line(surface_browser_http_t *p)
 {
     const char *sp = strchr(p->line_buf, ' ');
@@ -498,6 +508,10 @@ static void parse_chunk_size_line(surface_browser_http_t *p)
 
 static int append_body(surface_browser_http_t *p, const uint8_t *src, size_t n)
 {
+    if (p->body_sink != NULL) {
+        p->body_len += (uint32_t)n;
+        return p->body_sink(p->body_sink_ctx, src, n);
+    }
     if (p->body == NULL || p->body_cap == 0u) {
         p->truncated = 1u;
         return 0;

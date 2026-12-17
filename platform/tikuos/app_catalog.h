@@ -10,7 +10,7 @@
 #include "app_package.h"
 #include <kernel/fs/tiku_tfs.h>
 
-#define SURFACE_PACKAGE_SLOTS 16
+#define SURFACE_PACKAGE_SLOTS 24
 typedef struct {
     tiku_tfs_t *fs;
     tiku_tfs_wr_t writer;
@@ -42,4 +42,8 @@ void surface_catalog_close(surface_app_catalog_t *catalog, const tiku_app_descri
 /** Copy the resource while the package's instance holds its installed generation. */
 int surface_catalog_resource(surface_app_catalog_t *catalog, const char *id, const char *name,
                              void *out, size_t capacity, size_t *size);
+/** Copy a named resource from any installed package without opening its module. */
+int surface_catalog_installed_resource(surface_app_catalog_t *catalog, const char *id,
+                                       const char *name, void *out, size_t capacity,
+                                       size_t *size);
 #endif

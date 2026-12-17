@@ -7,7 +7,9 @@
 #ifndef SURFACE_UI_VFS_H_
 #define SURFACE_UI_VFS_H_
 
+#if !SURFACE_EXTERNAL_WIDGETS
 #include "dengue_sg.h"
+#endif
 #include <stddef.h>
 #include <stdint.h>
 
@@ -486,8 +488,10 @@ int surface_ui_write_telemetry_clear(const char *buf, size_t len);
 /** @brief Read single-line Telemetry summary. */
 int surface_ui_read_telemetry_summary(char *buf, size_t cap);
 
+#if !SURFACE_EXTERNAL_WIDGETS
 /** @brief Queue a full Singapore Dengue snapshot for the desktop thread. */
 int surface_ui_apply_dengue_snapshot(const surface_dengue_snapshot_t *snap);
+#endif
 /** @brief Read whether the Dengue (Singapore) widget is open ("0" or "1"). */
 int surface_ui_read_dengue_open(char *buf, size_t cap);
 /** @brief Open ("1"), close ("0") or toggle ("t") the Dengue (Singapore) widget. */

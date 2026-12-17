@@ -1,0 +1,7 @@
+version=1
+id=org.tikuos.widget.stopwatch
+name=Stopwatch
+module=stopwatch.so
+heap_bytes=262144
+category=widgets
+icon=app_clock

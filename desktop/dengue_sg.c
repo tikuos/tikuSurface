@@ -155,21 +155,49 @@ int surface_dengue_sector_lookup(const char *postal, int32_t *lat_e5,
     return 1;
 }
 
+static uint32_t dengue_isqrt64(uint64_t n)
+{
+    uint64_t res = 0u;
+    uint64_t bit = (uint64_t)1u << 62;
+
+    while (bit > n) bit >>= 2;
+    while (bit != 0u) {
+        if (n >= res + bit) {
+            n -= res + bit;
+            res = (res >> 1) + bit;
+        } else {
+            res >>= 1;
+        }
+        bit >>= 2;
+    }
+    return (uint32_t)res;
+}
+
 uint32_t surface_dengue_distance_m(int32_t lat1_e5, int32_t lon1_e5,
                                    int32_t lat2_e5, int32_t lon2_e5)
 {
     /*
      * Singapore spans ~1.15N..1.47N, where 1 deg lat = 110,574 m and
      * 1 deg lon = 111,320 * cos(1.35 deg) = 111,289 m.  Planar Euclidean
-     * distance in meters is accurate within < 3 m across the entire island.
+     * distance in decimeters avoids floating-point library helpers while
+     * matching meters across the entire island.
      */
-    double dlat_m = (double)(lat2_e5 - lat1_e5) * 1.10574;
-    double dlon_m = (double)(lon2_e5 - lon1_e5) * 1.11289;
-    double d = sqrt(dlat_m * dlat_m + dlon_m * dlon_m);
+    uint32_t dlat = (lat2_e5 >= lat1_e5)
+                        ? (uint32_t)(lat2_e5 - lat1_e5)
+                        : (uint32_t)(lat1_e5 - lat2_e5);
+    uint32_t dlon = (lon2_e5 >= lon1_e5)
+                        ? (uint32_t)(lon2_e5 - lon1_e5)
+                        : (uint32_t)(lon1_e5 - lon2_e5);
+    uint32_t dlat_dm, dlon_dm, dm, m;
 
-    if (d < 0.0) d = 0.0;
-    if (d > 200000.0) d = 200000.0;
-    return (uint32_t)(d + 0.5);
+    if (dlat > 200000u) dlat = 200000u;
+    if (dlon > 200000u) dlon = 200000u;
+    dlat_dm = (dlat * 11057u + 500u) / 1000u;
+    dlon_dm = (dlon * 11129u + 500u) / 1000u;
+    dm = dengue_isqrt64((uint64_t)dlat_dm * (uint64_t)dlat_dm +
+                        (uint64_t)dlon_dm * (uint64_t)dlon_dm);
+    m = (dm + 5u) / 10u;
+    return m > 200000u ? 200000u : m;
 }
 
 void surface_dengue_recompute_distances(surface_dengue_snapshot_t *snap)
@@ -534,14 +562,44 @@ static void geo_insert_cluster(surface_dengue_snapshot_t *dst,
              "%s", loc[0] ? loc : "Active Cluster");
 }
 
+static int32_t dengue_div_s64_u32(int64_t num, uint32_t den)
+{
+    uint64_t a, d, q = 0u;
+    int neg = 0;
+
+    if (den == 0u) return 0;
+    if (num < 0) {
+        neg = 1;
+        a = (uint64_t)(-(num + 1)) + 1u;
+    } else {
+        a = (uint64_t)num;
+    }
+    d = den;
+    int shift = 0;
+    while ((d << 1) <= a && shift < 63) {
+        d <<= 1;
+        shift++;
+    }
+    while (shift >= 0) {
+        q <<= 1;
+        if (a >= d) {
+            a -= d;
+            q |= 1u;
+        }
+        d >>= 1;
+        shift--;
+    }
+    return neg ? -(int32_t)q : (int32_t)q;
+}
+
 static void geo_commit_feature(surface_dengue_geo_stream_t *st)
 {
     if (st->dst == NULL || st->pt_count == 0u || st->cur_loc[0] == '\0') {
         geo_reset_feature(st);
         return;
     }
-    int32_t clat = (int32_t)(st->sum_lat / (int64_t)st->pt_count);
-    int32_t clon = (int32_t)(st->sum_lon / (int64_t)st->pt_count);
+    int32_t clat = dengue_div_s64_u32(st->sum_lat, st->pt_count);
+    int32_t clon = dengue_div_s64_u32(st->sum_lon, st->pt_count);
     uint32_t cdist = surface_dengue_distance_m(st->user_lat_e5, st->user_lon_e5,
                                                clat, clon);
     uint32_t best = (st->min_dist_m < cdist) ? st->min_dist_m : cdist;

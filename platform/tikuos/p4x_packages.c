@@ -113,6 +113,19 @@ int tiku_app_asset_read(const char *id, const char *name, void *out, size_t capa
     return tiku_thread_call(read_asset, &r);
 }
 
+static int read_installed_asset(void *arg)
+{
+    struct asset_request *r = arg;
+    return surface_catalog_installed_resource(&catalog, r->id, r->name, r->out, r->capacity, r->size);
+}
+
+int surface_package_resource_read(const char *id, const char *name,
+                                  void *out, size_t capacity, size_t *size)
+{
+    struct asset_request r = {id, name, out, capacity, size};
+    return tiku_thread_call(read_installed_asset, &r);
+}
+
 static uint32_t word(const uint8_t *p)
 {
     return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;

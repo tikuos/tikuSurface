@@ -14,8 +14,10 @@
 #endif
 #include "touch_preferences.h"
 #include "widgets.h"
+#if !SURFACE_EXTERNAL_WIDGETS
 #include "widgets_dengue.h"
 #include "widgets_more.h"
+#endif
 #if SURFACE_NET_PREFS
 #include "widgets_web.h"
 #endif
@@ -31,7 +33,7 @@ extern void surface_builtins_tray_sync(
 #define UI_CMD_SLOTS    24u
 #define UI_CMD_TEXT_MAX 224u
 #define UI_CMD_LBL_MAX  16u
-#define UI_PKG_MAX      16u
+#define UI_PKG_MAX      24u
 #ifndef SURFACE_PPA_PAINT
 #define SURFACE_PPA_PAINT 0
 #endif
@@ -70,11 +72,13 @@ typedef enum {
     UI_CMD_CAL_DATE,
     UI_CMD_NOTES_OPEN,
     UI_CMD_NOTES_NEW,
+#if !SURFACE_EXTERNAL_WIDGETS
     UI_CMD_SLIDE_OPEN,
     UI_CMD_SLIDE_PLAYING,
     UI_CMD_SLIDE_STEP,
     UI_CMD_SLIDE_GOTO,
     UI_CMD_SLIDE_PATH,
+#endif
     UI_CMD_WEATHER_OPEN,
     UI_CMD_WEATHER_CITY,
     UI_CMD_WEATHER_TEMP,
@@ -96,8 +100,9 @@ typedef enum {
     UI_CMD_STOCKS_EXPANDED,
     UI_CMD_STOCKS_INDICES,
     UI_CMD_STOCKS_WATCHLIST,
-    UI_CMD_STOCKS_QUOTE,
-    UI_CMD_POMO_OPEN,
+    UI_CMD_STOCKS_QUOTE
+#if !SURFACE_EXTERNAL_WIDGETS
+    , UI_CMD_POMO_OPEN,
     UI_CMD_POMO_MODE,
     UI_CMD_POMO_ACTION,
     UI_CMD_POMO_REM,
@@ -150,6 +155,7 @@ typedef enum {
     UI_CMD_DENGUE_UPDATED,
     UI_CMD_DENGUE_CLUSTERS,
     UI_CMD_DENGUE_SNAPSHOT
+#endif
 #if SURFACE_NET_PREFS
     , UI_CMD_WEB_OPEN,
     UI_CMD_WEB_URL,
@@ -194,17 +200,18 @@ typedef struct {
     int      cal_day;
     int      notes_open;
     int      notes_count;
+    surface_weather_status_t    weather;
+    surface_stocks_status_t     stocks;
+#if SURFACE_NET_PREFS
+    surface_web_widget_status_t web;
+#endif
+#if !SURFACE_EXTERNAL_WIDGETS
     int      slide_open;
     int      slide_playing;
     int      slide_index;
     int      slide_count;
     char     slide_path[128];
-    surface_weather_status_t    weather;
-    surface_stocks_status_t     stocks;
     surface_dengue_status_t     dengue;
-#if SURFACE_NET_PREFS
-    surface_web_widget_status_t web;
-#endif
     surface_pomodoro_status_t   pomo;
     surface_worldclock_status_t wclk;
     surface_timer_status_t      timer;
@@ -215,6 +222,7 @@ typedef struct {
     surface_media_status_t      media;
     surface_smarthome_status_t  home;
     surface_telemetry_status_t  tele;
+#endif
     unsigned pkg_count;
     ui_pkg_entry_t pkgs[UI_PKG_MAX];
 } ui_snapshot_t;
@@ -227,8 +235,10 @@ static unsigned snap_ready;
 static ui_cmd_t cmd_ring[UI_CMD_SLOTS];
 static unsigned cmd_head;
 static unsigned cmd_tail;
+#if !SURFACE_EXTERNAL_WIDGETS
 static surface_dengue_snapshot_t dengue_stage[2];
 static unsigned dengue_stage_idx;
+#endif
 
 static const char *const theme_names[] = { "light", "dark", "mono" };
 static const char *const dock_names[] = {
@@ -514,6 +524,7 @@ static void exec_cmd(const ui_cmd_t *cmd)
         (void)surface_notes_post(cmd->text);
         break;
     }
+#if !SURFACE_EXTERNAL_WIDGETS
     case UI_CMD_SLIDE_OPEN:
         if (cmd->arg0) (void)tiku_trk_builtin_shell_launch("slideshow");
         else surface_slideshow_widget_close();
@@ -535,6 +546,7 @@ static void exec_cmd(const ui_cmd_t *cmd)
         surface_slideshow_widget_set_path(cmd->text);
         break;
     }
+#endif
     case UI_CMD_WEATHER_OPEN:
         if (cmd->arg0) (void)tiku_trk_builtin_shell_launch("weather");
         else surface_weather_widget_close();
@@ -603,6 +615,7 @@ static void exec_cmd(const ui_cmd_t *cmd)
     case UI_CMD_STOCKS_QUOTE:
         (void)surface_stocks_widget_apply_quote(cmd->text);
         break;
+#if !SURFACE_EXTERNAL_WIDGETS
     case UI_CMD_POMO_OPEN:
         if (cmd->arg0) (void)tiku_trk_builtin_shell_launch("pomodoro");
         else surface_pomodoro_widget_close();
@@ -773,6 +786,7 @@ static void exec_cmd(const ui_cmd_t *cmd)
     case UI_CMD_DENGUE_SNAPSHOT:
         (void)surface_dengue_widget_apply_snapshot(&dengue_stage[cmd->arg0 & 1]);
         break;
+#endif
 #if SURFACE_NET_PREFS
     case UI_CMD_WEB_OPEN:
         if (cmd->arg0) (void)tiku_trk_builtin_shell_launch("web");
@@ -839,18 +853,19 @@ void surface_ui_vfs_poll(void)
                                    &snap[next].cal_month,
                                    &snap[next].cal_day);
     surface_notes_status(&snap[next].notes_open, &snap[next].notes_count);
+    surface_weather_widget_status(&snap[next].weather);
+    surface_stocks_widget_status(&snap[next].stocks);
+#if SURFACE_NET_PREFS
+    surface_web_widget_status(&snap[next].web);
+#endif
+#if !SURFACE_EXTERNAL_WIDGETS
     surface_slideshow_widget_status(&snap[next].slide_open,
                                     &snap[next].slide_playing,
                                     &snap[next].slide_index,
                                     &snap[next].slide_count,
                                     snap[next].slide_path,
                                     sizeof snap[next].slide_path);
-    surface_weather_widget_status(&snap[next].weather);
-    surface_stocks_widget_status(&snap[next].stocks);
     surface_dengue_widget_status(&snap[next].dengue);
-#if SURFACE_NET_PREFS
-    surface_web_widget_status(&snap[next].web);
-#endif
     surface_pomodoro_widget_status(&snap[next].pomo);
     surface_worldclock_widget_status(&snap[next].wclk);
     surface_timer_widget_status(&snap[next].timer);
@@ -861,6 +876,7 @@ void surface_ui_vfs_poll(void)
     surface_media_widget_status(&snap[next].media);
     surface_smarthome_widget_status(&snap[next].home);
     surface_telemetry_widget_status(&snap[next].tele);
+#endif
 #if TIKU_SHELL_PACKAGE_HOST
     {
         static unsigned pkg_gen = ~0u;
@@ -911,8 +927,10 @@ void surface_ui_vfs_reset(void)
     snap_ready = 0u;
     cmd_head = 0u;
     cmd_tail = 0u;
+#if !SURFACE_EXTERNAL_WIDGETS
     memset(dengue_stage, 0, sizeof dengue_stage);
     dengue_stage_idx = 0u;
+#endif
 }
 
 static int cur_widget_mode(const ui_snapshot_t *s) { return s->shell.widget_mode; }
@@ -924,12 +942,13 @@ static int cur_clock_open(const ui_snapshot_t *s) { return s->clock_open; }
 static int cur_clock_sec(const ui_snapshot_t *s) { return s->clock_seconds; }
 static int cur_cal_open(const ui_snapshot_t *s) { return s->cal_open; }
 static int cur_notes_open(const ui_snapshot_t *s) { return s->notes_open; }
-static int cur_slide_open(const ui_snapshot_t *s) { return s->slide_open; }
-static int cur_slide_playing(const ui_snapshot_t *s) { return s->slide_playing; }
 static int cur_weather_open(const ui_snapshot_t *s) { return s->weather.open; }
 static int cur_weather_hourly_open(const ui_snapshot_t *s) { return s->weather.hourly_open; }
 static int cur_stocks_open(const ui_snapshot_t *s) { return s->stocks.open; }
 static int cur_stocks_expanded(const ui_snapshot_t *s) { return s->stocks.expanded; }
+#if !SURFACE_EXTERNAL_WIDGETS
+static int cur_slide_open(const ui_snapshot_t *s) { return s->slide_open; }
+static int cur_slide_playing(const ui_snapshot_t *s) { return s->slide_playing; }
 static int cur_pomo_open(const ui_snapshot_t *s) { return s->pomo.open; }
 static int cur_wclk_open(const ui_snapshot_t *s) { return s->wclk.open; }
 static int cur_timer_open(const ui_snapshot_t *s) { return s->timer.open; }
@@ -941,6 +960,7 @@ static int cur_media_open(const ui_snapshot_t *s) { return s->media.open; }
 static int cur_home_open(const ui_snapshot_t *s) { return s->home.open; }
 static int cur_tele_open(const ui_snapshot_t *s) { return s->tele.open; }
 static int cur_dengue_open(const ui_snapshot_t *s) { return s->dengue.open; }
+#endif
 #if SURFACE_NET_PREFS
 static int cur_web_open(const ui_snapshot_t *s) { return s->web.open; }
 #endif
@@ -1990,6 +2010,7 @@ int surface_ui_write_notes_new(const char *buf, size_t len)
     return cmd_push(&cmd);
 }
 
+#if !SURFACE_EXTERNAL_WIDGETS
 int surface_ui_read_slide_open(char *buf, size_t cap)
 {
     const ui_snapshot_t *s;
@@ -2097,6 +2118,7 @@ int surface_ui_write_slide_current(const char *buf, size_t len)
     }
     return SURFACE_UI_EINVAL;
 }
+#endif
 
 /** @brief Nonzero when @p buf[0..@p n) holds printable single-line text. */
 static int is_printable_line(const char *buf, size_t n)
@@ -2766,6 +2788,7 @@ static int push_int_cmd(ui_cmd_kind_t kind, int a0)
     return cmd_push(&cmd);
 }
 
+#if !SURFACE_EXTERNAL_WIDGETS
 /* 1. Pomodoro VFS handlers ------------------------------------------------- */
 
 int surface_ui_read_pomodoro_open(char *buf, size_t cap)
@@ -3918,6 +3941,7 @@ int surface_ui_read_dengue_summary(char *buf, size_t cap)
     snap_release(slot);
     return n;
 }
+#endif /* !SURFACE_EXTERNAL_WIDGETS */
 
 #if SURFACE_NET_PREFS
 int surface_ui_read_web_open(char *buf, size_t cap)

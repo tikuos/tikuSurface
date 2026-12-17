@@ -27,7 +27,13 @@
 #include <time.h>
 
 #define DS_WIN_W      560
+#if SURFACE_EXTERNAL_WIDGETS
+#define DS_FEED_N     2
+#define DS_WIN_H      340
+#else
+#define DS_FEED_N     3
 #define DS_WIN_H      452
+#endif
 #define DS_PAD        8
 #define DS_POLL_US    300000
 
@@ -35,8 +41,10 @@ enum {
     DS_FIELD_NONE   = -1,
     DS_FIELD_LOC    = 0,
     DS_FIELD_SYM    = 1,
+#if !SURFACE_EXTERNAL_WIDGETS
     DS_FIELD_POSTAL = 2,
-    DS_FIELD_COUNT  = 3
+#endif
+    DS_FIELD_COUNT  = DS_FEED_N
 };
 
 enum {
@@ -45,8 +53,12 @@ enum {
     DS_SEG_INTERVAL = 1,
     DS_SEG_WMODE    = 2,
     DS_SEG_SMODE    = 3,
+#if !SURFACE_EXTERNAL_WIDGETS
     DS_SEG_DMODE    = 4,
     DS_SEG_COUNT    = 5
+#else
+    DS_SEG_COUNT    = 4
+#endif
 };
 
 enum {
@@ -191,7 +203,7 @@ static void refresh_snapshot(ds_prefs_t *st)
     next.interval_sec = vfs_read_u32("/surface/sync/interval");
     next.config_rev = vfs_read_u32("/surface/sync/config_rev");
 
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < DS_FEED_N; i++) {
         char p[64];
         snprintf(p, sizeof p, "/surface/sync/%s/mode", feeds[i]);
         (void)vfs_read_str(p, next.feed[i].mode, sizeof next.feed[i].mode);
@@ -229,7 +241,13 @@ static void compute_layout(ds_prefs_t *st, ds_layout_t *L)
 {
     static const int ref_ids[3]  = { CTL_W_REFRESH, CTL_S_REFRESH, CTL_D_REFRESH };
     static const int save_ids[3] = { CTL_LOC_SAVE, CTL_SYM_SAVE, CTL_POSTAL_SAVE };
-    static const int seg_ids[3]  = { DS_SEG_WMODE, DS_SEG_SMODE, DS_SEG_DMODE };
+    static const int seg_ids[3]  = { DS_SEG_WMODE, DS_SEG_SMODE,
+#if !SURFACE_EXTERNAL_WIDGETS
+                                     DS_SEG_DMODE
+#else
+                                     DS_SEG_SMODE
+#endif
+    };
     int x = DS_PAD;
     int bw = st->w - 2 * DS_PAD;
     int y = DS_PAD;
@@ -246,7 +264,7 @@ static void compute_layout(ds_prefs_t *st, ds_layout_t *L)
     L->seg[DS_SEG_INTERVAL] = (tiku_rect_t){ x + 124, y, 304, 22 };
     y += 28;
 
-    for (int i = 0; i < 3; i++) {
+    for (int i = 0; i < DS_FEED_N; i++) {
         L->box[i] = (tiku_rect_t){ x, y, bw, 106 };
         L->seg[seg_ids[i]] = (tiku_rect_t){ x + 8, y + 23, 322, 23 };
         L->r_refresh[i] = (tiku_rect_t){ x + bw - 92, y + 23, 84, 23 };
@@ -342,11 +360,17 @@ static void ds_paint(void *app, uint32_t id, tiku_surface_t *s)
     {
         static const char *const titles[3]  = { "Weather", "Stocks", "Dengue (SG)" };
         static const char *const flabels[3] = { "Location:", "Symbols:", "SG Postal:" };
-        static const int seg_ids[3]  = { DS_SEG_WMODE, DS_SEG_SMODE, DS_SEG_DMODE };
+        static const int seg_ids[3]  = { DS_SEG_WMODE, DS_SEG_SMODE,
+#if !SURFACE_EXTERNAL_WIDGETS
+                                         DS_SEG_DMODE
+#else
+                                         DS_SEG_SMODE
+#endif
+        };
         static const int ref_ids[3]  = { CTL_W_REFRESH, CTL_S_REFRESH, CTL_D_REFRESH };
         static const int save_ids[3] = { CTL_LOC_SAVE, CTL_SYM_SAVE, CTL_POSTAL_SAVE };
 
-        for (int i = 0; i < 3; i++) {
+        for (int i = 0; i < DS_FEED_N; i++) {
             tiku_rect_t bx = L.box[i];
             tiku_ui_card(s, bx, 5, TIKU_C_PANEL);
             snprintf(line, sizeof line, "%s (effective: %s)",
@@ -409,11 +433,13 @@ static void handle_activation(ds_prefs_t *st, int id)
                                st->fields[DS_FIELD_SYM].text);
         snprintf(st->notice, sizeof st->notice,
                  rc == 0 ? "Stock symbols saved." : "Invalid stock symbols.");
+#if !SURFACE_EXTERNAL_WIDGETS
     } else if (id == CTL_POSTAL_SAVE) {
         int rc = vfs_write_str("/surface/sync/dengue/postal",
                                st->fields[DS_FIELD_POSTAL].text);
         snprintf(st->notice, sizeof st->notice,
                  rc == 0 ? "Singapore postal saved." : "Enter a 6-digit SG postal code.");
+#endif
     } else if (id == CTL_W_REFRESH) {
         int rc = vfs_write_str("/surface/sync/refresh", "weather");
         snprintf(st->notice, sizeof st->notice,
@@ -459,10 +485,18 @@ static int ds_event(void *state, const tiku_event_t *ev)
     compute_layout(st, &L);
 
     {
-        static const int seg_counts[DS_SEG_COUNT] = { 3, 5, 4, 4, 4 };
+        static const int seg_counts[DS_SEG_COUNT] = {
+            3, 5, 4, 4
+#if !SURFACE_EXTERNAL_WIDGETS
+            , 4
+#endif
+        };
         static const int seg_bases[DS_SEG_COUNT] = {
             CTL_GLOBAL_BASE, CTL_INTERVAL_BASE,
-            CTL_WMODE_BASE, CTL_SMODE_BASE, CTL_DMODE_BASE
+            CTL_WMODE_BASE, CTL_SMODE_BASE
+#if !SURFACE_EXTERNAL_WIDGETS
+            , CTL_DMODE_BASE
+#endif
         };
         if (ev->type == TIKU_EVENT_POINTER_DOWN && ev->button == 1) {
             for (int g = 0; g < DS_SEG_COUNT; g++) {
@@ -516,7 +550,10 @@ static int ds_event(void *state, const tiku_event_t *ev)
         }
         if (r == TIKU_FIELD_COMMITTED) {
             static const int save_ids[DS_FIELD_COUNT] = {
-                CTL_LOC_SAVE, CTL_SYM_SAVE, CTL_POSTAL_SAVE
+                CTL_LOC_SAVE, CTL_SYM_SAVE
+#if !SURFACE_EXTERNAL_WIDGETS
+                , CTL_POSTAL_SAVE
+#endif
             };
             handle_activation(st, save_ids[f]);
             request_redraw(st);

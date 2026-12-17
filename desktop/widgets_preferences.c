@@ -2,10 +2,9 @@
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  * widgets_preferences.c - Settings -> Widgets preferences window.
  *
- * Lists all desktop widgets with live On/Off toggles and hosts per-widget
- * settings (including Singapore postal code for Dengue (SG), location and
- * unit for Weather, symbols and display options for Stocks, and Clock /
- * World Clock options) through the /surface/widgets and /surface/sync VFS.
+ * Lists fused desktop widgets and installed category=widgets .tsp packages
+ * with live On/Off toggles and per-widget settings (including generic
+ * widget.prefs resource configuration for loadable widget packages).
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -13,7 +12,9 @@
 #if SURFACE_NET_PREFS
 #include "browser_http.h"
 #endif
+#if !SURFACE_EXTERNAL_WIDGETS
 #include "dengue_sg.h"
+#endif
 #include "tiku_dialog.h"
 #include "tiku_field.h"
 #include "tiku_field_event.h"
@@ -29,6 +30,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* Provided by platform/tikuos/p4x_packages.c when package hosting is enabled. */
+extern int surface_package_resource_read(const char *id, const char *name,
+                                         void *out, size_t capacity,
+                                         size_t *size) __attribute__((weak));
+
 #define WP_WIN_W      596
 #define WP_WIN_H      340
 #define WP_PAD        10
@@ -36,18 +42,27 @@
 #define WP_SB_W       16
 #define WP_ROW_H      24
 #define WP_POLL_US    300000
+#define WP_ITEM_MAX   24
 
 enum {
+#if !SURFACE_EXTERNAL_WIDGETS
     WP_W_DENGUE = 0,
     WP_W_WEATHER,
+#else
+    WP_W_DENGUE = -1,
+    WP_W_WEATHER = 0,
+#endif
     WP_W_STOCKS,
 #if SURFACE_NET_PREFS
     WP_W_WEB,
 #endif
     WP_W_CLOCK,
+#if !SURFACE_EXTERNAL_WIDGETS
     WP_W_WORLDCLOCK,
+#endif
     WP_W_CALENDAR,
     WP_W_NOTES,
+#if !SURFACE_EXTERNAL_WIDGETS
     WP_W_SLIDESHOW,
     WP_W_POMODORO,
     WP_W_TIMER,
@@ -58,27 +73,29 @@ enum {
     WP_W_MEDIA,
     WP_W_SMARTHOME,
     WP_W_TELEMETRY,
-    WP_W_COUNT
+#endif
+    WP_BUILTIN_COUNT
 };
 
 enum {
     WP_FIELD_NONE = -1,
-    WP_FIELD_POSTAL = 0,
-    WP_FIELD_WLOC   = 1,
-    WP_FIELD_SSYM   = 2,
-    WP_FIELD_WCLK   = 3,
+    WP_FIELD_WLOC = 0,
+    WP_FIELD_SSYM = 1,
+    WP_FIELD_PKG  = 2,
 #if SURFACE_NET_PREFS
-    WP_FIELD_WEB    = 4,
-    WP_FIELD_COUNT  = 5
-#else
-    WP_FIELD_COUNT  = 4
+    WP_FIELD_WEB  = 3,
 #endif
+#if !SURFACE_EXTERNAL_WIDGETS
+    WP_FIELD_POSTAL,
+    WP_FIELD_WCLK,
+#endif
+    WP_FIELD_COUNT
 };
 
 enum {
-    WP_SEG_NONE = -1,
-    WP_SEG_A    = 0,
-    WP_SEG_B    = 1,
+    WP_SEG_NONE  = -1,
+    WP_SEG_A     = 0,
+    WP_SEG_B     = 1,
     WP_SEG_COUNT = 2
 };
 
@@ -94,20 +111,25 @@ typedef struct {
     const char *name;
     const char *icon;
     const char *desc;
-} wp_item_t;
+} wp_builtin_t;
 
-static const wp_item_t wp_items[WP_W_COUNT] = {
+static const wp_builtin_t wp_builtins[WP_BUILTIN_COUNT] = {
+#if !SURFACE_EXTERNAL_WIDGETS
     { "dengue",     "Dengue (SG)",  "app_sensors",    "Nearest SG cluster & weekly cases" },
+#endif
     { "weather",    "Weather",      "app_sensors",    "Current conditions & hourly forecast" },
     { "stocks",     "Stocks",       "tool_monitor",   "Market indices & ticker watchlist" },
 #if SURFACE_NET_PREFS
     { "web",        "Web Page",     "reader",         "Pinned live website card & launcher" },
 #endif
     { "clock",      "Clock",        "app_clock",      "Digital or analog desktop clock" },
+#if !SURFACE_EXTERNAL_WIDGETS
     { "worldclock", "World Clock",  "app_clock",      "Multi-city world time zones" },
+#endif
     { "calendar",   "Calendar",     "doc_pages",      "Monthly desktop calendar" },
-    { "notes",      "Sticky Notes", "app_notes",      "Persistent desktop sticky notes" },
-    { "slideshow",  "Slideshow",    "image_viewer",   "Desktop photo slideshow frame" },
+    { "notes",      "Sticky Notes", "app_notes",      "Persistent desktop sticky notes" }
+#if !SURFACE_EXTERNAL_WIDGETS
+    , { "slideshow",  "Slideshow",    "image_viewer",   "Desktop photo slideshow frame" },
     { "pomodoro",   "Pomodoro",     "app_clock",      "Focus & break interval timer" },
     { "timer",      "Timers",       "app_clock",      "Three independent countdown timers" },
     { "stopwatch",  "Stopwatch",    "app_clock",      "Elapsed time & lap split recorder" },
@@ -117,34 +139,58 @@ static const wp_item_t wp_items[WP_W_COUNT] = {
     { "media",      "Now Playing",  "sound_recorder", "Media status & transport controls" },
     { "smarthome",  "Smart Home",   "section_power",  "Room climate & device switches" },
     { "telemetry",  "Telemetry",    "tool_monitor",   "Live sparkline & heap monitor" }
+#endif
 };
 
 typedef struct {
-    uint8_t  open[WP_W_COUNT];
-    int      active_count;
-    /* Dengue */
-    char     dengue_postal[12];
-    char     dengue_sync_eff[16];
-    /* Weather */
-    char     weather_loc[64];
-    char     weather_unit[8];
-    uint8_t  weather_hourly;
-    char     weather_sync_eff[16];
-    /* Stocks */
-    char     stocks_syms[64];
-    char     stocks_mode[8];
-    uint8_t  stocks_expanded;
-    char     stocks_sync_eff[16];
-    /* Clock */
-    char     clock_mode[16];
-    uint8_t  clock_seconds;
-    /* World Clock */
-    char     wclk_format[8];
-    char     wclk_cities[128];
+    uint8_t  has_cfg;
+    char     title[48];
+    char     desc[64];
+    char     icon[32];
+    char     file[64];
+    char     group[48];
+    char     key[32];
+    char     label[24];
+    char     def_val[128];
+    char     hint[80];
+    char     pattern[24];
+} wp_pkg_prefs_t;
+
+typedef struct {
+    char     id[64];
+    char     name[48];
+    char     win_title[48];
+    char     icon[32];
+    char     desc[64];
+    int      builtin_idx; /* >= 0 for built-in, -1 for .tsp package */
+    uint8_t  is_pkg;
+    uint32_t win_id;      /* open window ID for .tsp packages */
+} wp_entry_t;
+
+typedef struct {
+    int        count;
+    wp_entry_t items[WP_ITEM_MAX];
+    uint8_t    open[WP_ITEM_MAX];
+    int        active_count;
+#if !SURFACE_EXTERNAL_WIDGETS
+    char       dengue_postal[12];
+    char       dengue_sync_eff[16];
+    char       wclk_format[8];
+    char       wclk_cities[128];
+#endif
+    char       weather_loc[64];
+    char       weather_unit[8];
+    uint8_t    weather_hourly;
+    char       weather_sync_eff[16];
+    char       stocks_syms[64];
+    char       stocks_mode[8];
+    uint8_t    stocks_expanded;
+    char       stocks_sync_eff[16];
+    char       clock_mode[16];
+    uint8_t    clock_seconds;
 #if SURFACE_NET_PREFS
-    /* Web Page */
-    char     web_url[224];
-    uint16_t web_refresh_min;
+    char       web_url[224];
+    uint16_t   web_refresh_min;
 #endif
 } wp_snap_t;
 
@@ -167,6 +213,8 @@ typedef struct {
     int                        focus_field;
     int                        text_focus_sent;
     uint8_t                    field_seeded[WP_FIELD_COUNT];
+    char                       pkg_cfg_id[64];
+    wp_pkg_prefs_t             pkg_cfg;
     int                        press_seg;
     int                        press_idx;
 } wp_prefs_t;
@@ -190,6 +238,20 @@ typedef struct {
     tiku_rect_t footer;
 } wp_layout_t;
 
+static void wp_copy(char *dst, size_t cap, const char *src)
+{
+    size_t n;
+    if (dst == NULL || cap == 0u) return;
+    if (src == NULL) {
+        dst[0] = '\0';
+        return;
+    }
+    n = strlen(src);
+    if (n >= cap) n = cap - 1u;
+    memcpy(dst, src, n);
+    dst[n] = '\0';
+}
+
 static void trim_ws(char *s)
 {
     size_t n = strlen(s);
@@ -199,7 +261,7 @@ static void trim_ws(char *s)
     }
 }
 
-static int vfs_read_str(const char *path, char *out, size_t cap)
+static int vfs_read_raw(const char *path, char *out, size_t cap)
 {
     int fd;
     size_t total = 0u;
@@ -215,8 +277,15 @@ static int vfs_read_str(const char *path, char *out, size_t cap)
     }
     (void)tiku_posix_close(fd);
     out[total] = '\0';
-    trim_ws(out);
     return (int)total;
+}
+
+static int vfs_read_str(const char *path, char *out, size_t cap)
+{
+    int n = vfs_read_raw(path, out, cap);
+    if (n < 0) return -1;
+    trim_ws(out);
+    return (int)strlen(out);
 }
 
 static uint32_t vfs_read_u32(const char *path)
@@ -239,6 +308,160 @@ static int vfs_write_str(const char *path, const char *val)
     w = tiku_posix_write(fd, val, len);
     (void)tiku_posix_close(fd);
     return (w == (ssize_t)len) ? 0 : -1;
+}
+
+static int store_read_kv(const char *path, const char *key, char *out, size_t cap)
+{
+    char buf[512];
+    size_t klen;
+
+    if (path == NULL || key == NULL || out == NULL || cap == 0u) return 0;
+    out[0] = '\0';
+    if (vfs_read_raw(path, buf, sizeof buf) <= 0) return 0;
+    klen = strlen(key);
+    char *p = buf;
+    while (*p != '\0') {
+        char *nl = strchr(p, '\n');
+        if (nl) *nl = '\0';
+        size_t llen = strlen(p);
+        while (llen > 0u && (p[llen - 1u] == '\r' || p[llen - 1u] == ' ')) {
+            p[--llen] = '\0';
+        }
+        if (strncmp(p, key, klen) == 0 && p[klen] == '=') {
+            wp_copy(out, cap, p + klen + 1u);
+            return 1;
+        }
+        if (!nl) break;
+        p = nl + 1;
+    }
+    return 0;
+}
+
+static int store_write_kv(const char *path, const char *key, const char *val)
+{
+    char old_buf[512];
+    char out_buf[512];
+    size_t klen, pos = 0u;
+    int replaced = 0;
+    int fd;
+    ssize_t w;
+
+    if (path == NULL || key == NULL || val == NULL) return -1;
+    klen = strlen(key);
+    out_buf[0] = '\0';
+    if (vfs_read_raw(path, old_buf, sizeof old_buf) > 0) {
+        char *p = old_buf;
+        while (*p != '\0') {
+            char *nl = strchr(p, '\n');
+            if (nl) *nl = '\0';
+            size_t llen = strlen(p);
+            while (llen > 0u && p[llen - 1u] == '\r') p[--llen] = '\0';
+            if (llen > 0u) {
+                int n;
+                if (strncmp(p, key, klen) == 0 && p[klen] == '=') {
+                    n = snprintf(out_buf + pos, sizeof out_buf - pos,
+                                 "%s=%s\n", key, val);
+                    replaced = 1;
+                } else {
+                    n = snprintf(out_buf + pos, sizeof out_buf - pos,
+                                 "%s\n", p);
+                }
+                if (n > 0 && (size_t)n < sizeof out_buf - pos) {
+                    pos += (size_t)n;
+                }
+            }
+            if (!nl) break;
+            p = nl + 1;
+        }
+    }
+    if (!replaced) {
+        int n = snprintf(out_buf + pos, sizeof out_buf - pos, "%s=%s\n", key, val);
+        if (n > 0 && (size_t)n < sizeof out_buf - pos) pos += (size_t)n;
+    }
+    fd = tiku_posix_open(path, O_WRONLY | O_CREAT | O_TRUNC);
+    if (fd < 0) return -1;
+    w = tiku_posix_write(fd, out_buf, pos);
+    (void)tiku_posix_close(fd);
+    return (w == (ssize_t)pos) ? 0 : -1;
+}
+
+static int load_pkg_prefs(const char *pkg_id, wp_pkg_prefs_t *out)
+{
+    char buf[512];
+    size_t sz = 0u;
+
+    memset(out, 0, sizeof *out);
+    if (pkg_id == NULL || pkg_id[0] == '\0' ||
+        (uintptr_t)surface_package_resource_read == 0u) {
+        return 0;
+    }
+    if (surface_package_resource_read(pkg_id, "widget.prefs", buf,
+                                      sizeof buf - 1u, &sz) != 0 || sz == 0u) {
+        return 0;
+    }
+    if (sz >= sizeof buf) sz = sizeof buf - 1u;
+    buf[sz] = '\0';
+
+    char *p = buf;
+    while (*p != '\0') {
+        char *nl = strchr(p, '\n');
+        if (nl) *nl = '\0';
+        size_t llen = strlen(p);
+        while (llen > 0u && (p[llen - 1u] == '\r' || p[llen - 1u] == ' ')) {
+            p[--llen] = '\0';
+        }
+        if (p[0] != '\0' && p[0] != '#') {
+            char *eq = strchr(p, '=');
+            if (eq != NULL) {
+                *eq = '\0';
+                const char *k = p;
+                const char *v = eq + 1;
+                if (strcmp(k, "title") == 0)        wp_copy(out->title, sizeof out->title, v);
+                else if (strcmp(k, "desc") == 0)    wp_copy(out->desc, sizeof out->desc, v);
+                else if (strcmp(k, "icon") == 0)    wp_copy(out->icon, sizeof out->icon, v);
+                else if (strcmp(k, "file") == 0)    wp_copy(out->file, sizeof out->file, v);
+                else if (strcmp(k, "group") == 0)   wp_copy(out->group, sizeof out->group, v);
+                else if (strcmp(k, "key") == 0)     wp_copy(out->key, sizeof out->key, v);
+                else if (strcmp(k, "label") == 0)   wp_copy(out->label, sizeof out->label, v);
+                else if (strcmp(k, "default") == 0) wp_copy(out->def_val, sizeof out->def_val, v);
+                else if (strcmp(k, "hint") == 0)    wp_copy(out->hint, sizeof out->hint, v);
+                else if (strcmp(k, "pattern") == 0) wp_copy(out->pattern, sizeof out->pattern, v);
+            }
+        }
+        if (!nl) break;
+        p = nl + 1;
+    }
+    if (out->file[0] != '\0' && out->key[0] != '\0') {
+        out->has_cfg = 1u;
+        if (out->group[0] == '\0') snprintf(out->group, sizeof out->group, "Widget Settings");
+        if (out->label[0] == '\0') snprintf(out->label, sizeof out->label, "Value:");
+    }
+    return 1;
+}
+
+static int validate_pkg_value(const wp_pkg_prefs_t *cfg, const char *raw,
+                              char *norm, size_t norm_cap)
+{
+    size_t s = 0u, e;
+    if (raw == NULL) return 0;
+    e = strlen(raw);
+    while (s < e && (raw[s] == ' ' || raw[s] == '\t')) s++;
+    while (e > s && (raw[e - 1u] == ' ' || raw[e - 1u] == '\t')) e--;
+    size_t len = e - s;
+    if (strcmp(cfg->pattern, "digits6") == 0) {
+        if (len != 6u) return 0;
+        for (size_t i = 0u; i < 6u; i++) {
+            if (raw[s + i] < '0' || raw[s + i] > '9') return 0;
+        }
+    } else if (len == 0u) {
+        return 0;
+    }
+    if (norm != NULL && norm_cap > 0u) {
+        if (len >= norm_cap) len = norm_cap - 1u;
+        memcpy(norm, raw + s, len);
+        norm[len] = '\0';
+    }
+    return 1;
 }
 
 static void fit_text(const tiku_font_t *f, const char *src, int max_w,
@@ -304,22 +527,140 @@ static void seed_field_if_needed(wp_prefs_t *st, int fid, const char *val)
     }
 }
 
+static void sync_selected_pkg_cfg(wp_prefs_t *st)
+{
+    if (st->selected < 0 || st->selected >= st->snap.count) return;
+    const wp_entry_t *it = &st->snap.items[st->selected];
+    if (!it->is_pkg) {
+        st->pkg_cfg_id[0] = '\0';
+        memset(&st->pkg_cfg, 0, sizeof st->pkg_cfg);
+        return;
+    }
+    if (strcmp(st->pkg_cfg_id, it->id) == 0) return;
+
+    snprintf(st->pkg_cfg_id, sizeof st->pkg_cfg_id, "%s", it->id);
+    (void)load_pkg_prefs(it->id, &st->pkg_cfg);
+    if (st->pkg_cfg.has_cfg) {
+        char val[128];
+        if (!store_read_kv(st->pkg_cfg.file, st->pkg_cfg.key, val, sizeof val) ||
+            val[0] == '\0') {
+            snprintf(val, sizeof val, "%s", st->pkg_cfg.def_val);
+        }
+        tiku_field_start(&st->fields[WP_FIELD_PKG], val);
+        tiku_field_input_init(&st->finputs[WP_FIELD_PKG]);
+        st->field_seeded[WP_FIELD_PKG] = 1u;
+    }
+}
+
+static int find_entry_by_id(const wp_snap_t *s, const char *id)
+{
+    for (int i = 0; i < s->count; i++) {
+        if (strcmp(s->items[i].id, id) == 0) return i;
+    }
+    return -1;
+}
+
 static void refresh_snapshot(wp_prefs_t *st)
 {
     wp_snap_t next;
     char path[80];
     char tmp[32];
+    char launch_buf[1536];
+    char win_buf[1024];
 
     memset(&next, 0, sizeof next);
-    for (int i = 0; i < WP_W_COUNT; i++) {
-        snprintf(path, sizeof path, "/surface/widgets/%s/open", wp_items[i].id);
+
+    /* 1. Add compiled-in widgets first. */
+    for (int i = 0; i < WP_BUILTIN_COUNT && next.count < WP_ITEM_MAX; i++) {
+        wp_entry_t *e = &next.items[next.count];
+        wp_copy(e->id, sizeof e->id, wp_builtins[i].id);
+        wp_copy(e->name, sizeof e->name, wp_builtins[i].name);
+        wp_copy(e->win_title, sizeof e->win_title, wp_builtins[i].name);
+        wp_copy(e->icon, sizeof e->icon, wp_builtins[i].icon);
+        wp_copy(e->desc, sizeof e->desc, wp_builtins[i].desc);
+        e->builtin_idx = i;
+        e->is_pkg = 0u;
+        snprintf(path, sizeof path, "/surface/widgets/%.32s/open", e->id);
         if (vfs_read_str(path, tmp, sizeof tmp) > 0 && tmp[0] == '1') {
-            next.open[i] = 1u;
+            next.open[next.count] = 1u;
             next.active_count++;
+        }
+        next.count++;
+    }
+
+    /* 2. Append installed category=widgets .tsp packages from /surface/launch. */
+    if (vfs_read_raw("/surface/launch", launch_buf, sizeof launch_buf) > 0) {
+        char *p = launch_buf;
+        while (*p != '\0' && next.count < WP_ITEM_MAX) {
+            char *nl = strchr(p, '\n');
+            if (nl) *nl = '\0';
+            char *t1 = strchr(p, '\t');
+            char *t2 = t1 ? strchr(t1 + 1, '\t') : NULL;
+            if (t1 && t2) {
+                *t1 = '\0';
+                *t2 = '\0';
+                const char *id = p;
+                const char *cat = t1 + 1;
+                const char *name = t2 + 1;
+                if (strcmp(cat, "widgets") == 0 && id[0] != '\0' &&
+                    find_entry_by_id(&next, id) < 0) {
+                    wp_entry_t *e = &next.items[next.count];
+                    wp_pkg_prefs_t pp;
+                    wp_copy(e->id, sizeof e->id, id);
+                    wp_copy(e->name, sizeof e->name, name);
+                    wp_copy(e->win_title, sizeof e->win_title, name);
+                    wp_copy(e->icon, sizeof e->icon, "application");
+                    wp_copy(e->desc, sizeof e->desc, "Loadable widget package");
+                    if (load_pkg_prefs(id, &pp)) {
+                        if (pp.title[0]) wp_copy(e->win_title, sizeof e->win_title, pp.title);
+                        if (pp.icon[0])  wp_copy(e->icon, sizeof e->icon, pp.icon);
+                        if (pp.desc[0])  wp_copy(e->desc, sizeof e->desc, pp.desc);
+                    }
+                    e->builtin_idx = -1;
+                    e->is_pkg = 1u;
+                    next.count++;
+                }
+            }
+            if (!nl) break;
+            p = nl + 1;
         }
     }
 
-    /* Dengue */
+    /* 3. Match open windows in /surface/windows/list to .tsp widgets. */
+    if (next.count > WP_BUILTIN_COUNT &&
+        vfs_read_raw("/surface/windows/list", win_buf, sizeof win_buf) > 0) {
+        char *p = win_buf;
+        while (*p != '\0') {
+            char *nl = strchr(p, '\n');
+            if (nl) *nl = '\0';
+            /* Format: <id>\t<focused>\t<min>\t<x,y,w,h>\t<title> */
+            uint32_t wid = (uint32_t)strtoul(p, NULL, 10);
+            char *t = p;
+            int tabs = 0;
+            while (*t != '\0' && tabs < 4) {
+                if (*t == '\t') tabs++;
+                t++;
+            }
+            if (wid != 0u && tabs == 4 && *t != '\0') {
+                for (int i = WP_BUILTIN_COUNT; i < next.count; i++) {
+                    if (next.items[i].is_pkg &&
+                        (strcmp(t, next.items[i].win_title) == 0 ||
+                         strcmp(t, next.items[i].name) == 0)) {
+                        if (!next.open[i]) {
+                            next.open[i] = 1u;
+                            next.active_count++;
+                        }
+                        next.items[i].win_id = wid;
+                    }
+                }
+            }
+            if (!nl) break;
+            p = nl + 1;
+        }
+    }
+
+#if !SURFACE_EXTERNAL_WIDGETS
+    /* Built-in Dengue */
     if (vfs_read_str("/surface/widgets/dengue/postal", next.dengue_postal,
                      sizeof next.dengue_postal) <= 0) {
         (void)vfs_read_str("/surface/sync/dengue/postal", next.dengue_postal,
@@ -331,6 +672,7 @@ static void refresh_snapshot(wp_prefs_t *st)
     (void)vfs_read_str("/surface/sync/dengue/effective_mode",
                        next.dengue_sync_eff, sizeof next.dengue_sync_eff);
     seed_field_if_needed(st, WP_FIELD_POSTAL, next.dengue_postal);
+#endif
 
     /* Weather */
     if (vfs_read_str("/surface/sync/weather/location", next.weather_loc,
@@ -363,13 +705,15 @@ static void refresh_snapshot(wp_prefs_t *st)
     if (next.clock_mode[0] == '\0') snprintf(next.clock_mode, sizeof next.clock_mode, "digital");
     next.clock_seconds = (uint8_t)(vfs_read_u32("/surface/widgets/clock/seconds") != 0u);
 
-    /* World Clock */
+#if !SURFACE_EXTERNAL_WIDGETS
+    /* Built-in World Clock */
     (void)vfs_read_str("/surface/widgets/worldclock/format", next.wclk_format,
                        sizeof next.wclk_format);
     if (next.wclk_format[0] == '\0') snprintf(next.wclk_format, sizeof next.wclk_format, "24h");
     (void)vfs_read_str("/surface/widgets/worldclock/cities", next.wclk_cities,
                        sizeof next.wclk_cities);
     seed_field_if_needed(st, WP_FIELD_WCLK, next.wclk_cities);
+#endif
 
 #if SURFACE_NET_PREFS
     /* Web Page */
@@ -383,11 +727,15 @@ static void refresh_snapshot(wp_prefs_t *st)
 #endif
 
     st->snap = next;
+    if (st->selected >= st->snap.count) {
+        st->selected = st->snap.count > 0 ? st->snap.count - 1 : 0;
+    }
+    sync_selected_pkg_cfg(st);
 }
 
 static void clamp_scroll(wp_prefs_t *st, int vis_rows)
 {
-    int max_sc = WP_W_COUNT - vis_rows;
+    int max_sc = st->snap.count - vis_rows;
     if (max_sc < 0) max_sc = 0;
     if (st->scroll_row < 0) st->scroll_row = 0;
     if (st->scroll_row > max_sc) st->scroll_row = max_sc;
@@ -411,6 +759,9 @@ static void compute_layout(wp_prefs_t *st, wp_layout_t *L)
     int main_y = y + 34;
     int main_h = st->h - main_y - 28;
     int dx, dw, gy;
+    const wp_entry_t *it = (st->selected >= 0 && st->selected < st->snap.count)
+                               ? &st->snap.items[st->selected] : NULL;
+    int bidx = it ? it->builtin_idx : -1;
 
     memset(L, 0, sizeof *L);
     L->active_field = WP_FIELD_NONE;
@@ -436,11 +787,24 @@ static void compute_layout(wp_prefs_t *st, wp_layout_t *L)
         int sw_w = tiku_ui_switch_w("Show");
         L->show_sw = (tiku_rect_t){ dx + dw - 12 - sw_w, main_y + 12, sw_w, 24 };
         tiku_dialog_add(&st->dialog, CTL_SHOW_SWITCH, L->show_sw,
-                        TIKU_DIALOG_TOGGLE, 1);
+                        TIKU_DIALOG_TOGGLE, it != NULL);
     }
 
     gy = main_y + 56;
-    if (st->selected == WP_W_DENGUE) {
+    if (it != NULL && it->is_pkg && st->pkg_cfg.has_cfg) {
+        int gx = dx + 10;
+        int gw = dw - 20;
+        int can_apply = validate_pkg_value(&st->pkg_cfg,
+                                           st->fields[WP_FIELD_PKG].text,
+                                           NULL, 0u);
+        L->grp_cfg = (tiku_rect_t){ gx, gy, gw, 92 };
+        L->active_field = WP_FIELD_PKG;
+        L->field_rect = (tiku_rect_t){ gx + 68, gy + 22, gw - 152, 26 };
+        L->r_apply = (tiku_rect_t){ gx + gw - 76, gy + 22, 66, 26 };
+        tiku_dialog_add(&st->dialog, CTL_APPLY, L->r_apply,
+                        TIKU_DIALOG_BUTTON, can_apply);
+#if !SURFACE_EXTERNAL_WIDGETS
+    } else if (bidx == WP_W_DENGUE) {
         int gx = dx + 10;
         int gw = dw - 20;
         int can_sync = (strcmp(st->snap.dengue_sync_eff, "internet") == 0);
@@ -457,10 +821,11 @@ static void compute_layout(wp_prefs_t *st, wp_layout_t *L)
                         TIKU_DIALOG_BUTTON, can_apply);
         tiku_dialog_add(&st->dialog, CTL_SYNC_NOW, L->r_sync,
                         TIKU_DIALOG_BUTTON, can_sync);
-    } else if (st->selected == WP_W_WEATHER || st->selected == WP_W_STOCKS) {
+#endif
+    } else if (bidx == WP_W_WEATHER || bidx == WP_W_STOCKS) {
         int gx = dx + 10;
         int gw = dw - 20;
-        int is_w = (st->selected == WP_W_WEATHER);
+        int is_w = (bidx == WP_W_WEATHER);
         int can_sync = is_w
             ? (strcmp(st->snap.weather_sync_eff, "internet") == 0)
             : (strcmp(st->snap.stocks_sync_eff, "internet") == 0);
@@ -479,7 +844,7 @@ static void compute_layout(wp_prefs_t *st, wp_layout_t *L)
         tiku_dialog_add(&st->dialog, CTL_SYNC_NOW, L->r_sync,
                         TIKU_DIALOG_BUTTON, can_sync);
 #if SURFACE_NET_PREFS
-    } else if (st->selected == WP_W_WEB) {
+    } else if (bidx == WP_W_WEB) {
         int gx = dx + 10;
         int gw = dw - 20;
         surface_browser_url_t parsed;
@@ -501,7 +866,7 @@ static void compute_layout(wp_prefs_t *st, wp_layout_t *L)
         tiku_dialog_add(&st->dialog, CTL_OPEN_BROWSER, L->r_open,
                         TIKU_DIALOG_BUTTON, 1);
 #endif
-    } else if (st->selected == WP_W_CLOCK) {
+    } else if (bidx == WP_W_CLOCK) {
         int gx = dx + 10;
         int gw = dw - 20;
         L->grp_cfg = (tiku_rect_t){ gx, gy, gw, 108 };
@@ -509,7 +874,8 @@ static void compute_layout(wp_prefs_t *st, wp_layout_t *L)
         L->seg_n[WP_SEG_A] = 2;
         L->seg[WP_SEG_B] = (tiku_rect_t){ gx + 82, gy + 58, gw - 94, 24 };
         L->seg_n[WP_SEG_B] = 2;
-    } else if (st->selected == WP_W_WORLDCLOCK) {
+#if !SURFACE_EXTERNAL_WIDGETS
+    } else if (bidx == WP_W_WORLDCLOCK) {
         int gx = dx + 10;
         int gw = dw - 20;
         L->grp_cfg = (tiku_rect_t){ gx, gy, gw, 126 };
@@ -520,6 +886,7 @@ static void compute_layout(wp_prefs_t *st, wp_layout_t *L)
         L->r_apply = (tiku_rect_t){ gx + gw - 76, gy + 56, 66, 26 };
         tiku_dialog_add(&st->dialog, CTL_APPLY, L->r_apply,
                         TIKU_DIALOG_BUTTON, 1);
+#endif
     }
 
     L->footer = (tiku_rect_t){ x, main_y + main_h + 6, bw, 18 };
@@ -589,14 +956,17 @@ static void wp_paint(void *app, uint32_t id, tiku_surface_t *s)
     const tiku_font_t *bold = tiku_font_bold();
     tiku_rgb_t quiet = tiku_dim(TIKU_C_TEXT, TIKU_C_PANEL);
     tiku_rgb_t border = tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_2);
-    const wp_item_t *it;
+    const wp_entry_t *it;
+    int bidx;
     char line[128];
 
     (void)id;
     st->w = s->w;
     st->h = s->h;
     compute_layout(st, &L);
-    it = &wp_items[st->selected];
+    it = (st->selected >= 0 && st->selected < st->snap.count)
+             ? &st->snap.items[st->selected] : NULL;
+    bidx = it ? it->builtin_idx : -1;
 
     tiku_ui_panel(s, (tiku_rect_t){ 0, 0, s->w, s->h });
 
@@ -614,21 +984,21 @@ static void wp_paint(void *app, uint32_t id, tiku_surface_t *s)
                      st->snap.active_count > 0 ? TIKU_TONE_PASS : TIKU_TONE_IDLE);
     }
 
-    /* Left pane: scrollable list of all desktop widgets. */
+    /* Left pane: scrollable list of fused and installed package widgets. */
     tiku_ui_sunken(s, L.list_outer, TIKU_C_DOC);
     for (int row = 0; row < L.vis_rows; row++) {
         int idx = st->scroll_row + row;
-        if (idx >= WP_W_COUNT) break;
+        if (idx >= st->snap.count) break;
         tiku_rect_t rr = { L.list_rows.x, L.list_rows.y + row * WP_ROW_H,
                            L.list_rows.w, WP_ROW_H };
         int sel = (idx == st->selected);
         int is_on = (st->snap.open[idx] != 0u);
         tiku_rgb_t ink = sel ? TIKU_C_SELTEXT : TIKU_C_TEXT;
+        char nfit[48];
 
         if (sel) {
             tiku_fill(s, rr, TIKU_C_SELECT);
         }
-        /* Status indicator dot */
         {
             tiku_rect_t dot = { rr.x + 8, rr.y + (rr.h - 8) / 2, 8, 8 };
             if (is_on) {
@@ -639,9 +1009,11 @@ static void wp_paint(void *app, uint32_t id, tiku_surface_t *s)
                                  sel ? TIKU_C_SELTEXT : border);
             }
         }
+        fit_text(is_on ? bold : font, st->snap.items[idx].name,
+                 rr.w - (is_on ? 44 : 26), nfit, sizeof nfit);
         tiku_text(s, is_on ? bold : font, rr.x + 22,
                   rr.y + (rr.h - font->height) / 2 + font->ascent,
-                  wp_items[idx].name, ink);
+                  nfit, ink);
         if (is_on) {
             int ow = tiku_text_width(font, "On");
             tiku_text(s, font, rr.x + rr.w - 6 - ow,
@@ -650,8 +1022,9 @@ static void wp_paint(void *app, uint32_t id, tiku_surface_t *s)
         }
     }
     {
-        int max_sc = WP_W_COUNT - L.vis_rows;
-        float frac = (float)L.vis_rows / (float)WP_W_COUNT;
+        int cnt = st->snap.count > 0 ? st->snap.count : 1;
+        int max_sc = cnt - L.vis_rows;
+        float frac = (float)L.vis_rows / (float)cnt;
         float pos = (max_sc > 0) ? ((float)st->scroll_row / (float)max_sc) : 0.0f;
         if (frac > 1.0f) frac = 1.0f;
         tiku_ui_scrollbar_held(s, L.list_sb, pos, frac, 0, st->sb_held);
@@ -659,27 +1032,66 @@ static void wp_paint(void *app, uint32_t id, tiku_surface_t *s)
 
     /* Right pane: selected widget card & settings. */
     tiku_ui_card(s, L.detail, 5, TIKU_C_PANEL);
-    (void)tiku_icon_paint(s, it->icon, L.detail.x + 12, L.detail.y + 10, 28);
-    tiku_text(s, bold, L.detail.x + 48, L.detail.y + 12 + bold->ascent,
-              it->name, TIKU_C_TEXT);
-    {
-        char sub[64];
-        int max_sw = L.show_sw.x - (L.detail.x + 48) - 8;
-        fit_text(font, it->desc, max_sw, sub, sizeof sub);
-        tiku_text(s, font, L.detail.x + 48, L.detail.y + 29 + font->ascent,
-                  sub, quiet);
-    }
-    {
-        const tiku_dialog_control_t *sw = find_ctl(&st->dialog, CTL_SHOW_SWITCH);
-        if (sw != NULL) {
-            unsigned fl = tiku_ui_dialog_flags(&st->dialog, CTL_SHOW_SWITCH, 1) |
-                          (st->snap.open[st->selected] ? TIKU_S_ON : 0u);
-            tiku_ui_switch(s, sw->rect, "Show", fl);
+    if (it != NULL) {
+        (void)tiku_icon_paint(s, it->icon, L.detail.x + 12, L.detail.y + 10, 28);
+        tiku_text(s, bold, L.detail.x + 48, L.detail.y + 12 + bold->ascent,
+                  it->name, TIKU_C_TEXT);
+        {
+            char sub[64];
+            int max_sw = L.show_sw.x - (L.detail.x + 48) - 8;
+            fit_text(font, it->desc, max_sw, sub, sizeof sub);
+            tiku_text(s, font, L.detail.x + 48, L.detail.y + 29 + font->ascent,
+                      sub, quiet);
         }
+        {
+            const tiku_dialog_control_t *sw = find_ctl(&st->dialog, CTL_SHOW_SWITCH);
+            if (sw != NULL) {
+                unsigned fl = tiku_ui_dialog_flags(&st->dialog, CTL_SHOW_SWITCH, 1) |
+                              (st->snap.open[st->selected] ? TIKU_S_ON : 0u);
+                tiku_ui_switch(s, sw->rect, "Show", fl);
+            }
+        }
+        tiku_hline(s, L.detail.x + 10, L.detail.y + 48, L.detail.w - 20, border);
     }
-    tiku_hline(s, L.detail.x + 10, L.detail.y + 48, L.detail.w - 20, border);
 
-    if (st->selected == WP_W_DENGUE) {
+    if (it != NULL && it->is_pkg) {
+        if (st->pkg_cfg.has_cfg) {
+            int py = L.field_rect.y + L.field_rect.h + 8;
+            int pw = (L.grp_cfg.x + L.grp_cfg.w - 10) - L.field_rect.x;
+            char hint_fit[80];
+            int valid = validate_pkg_value(&st->pkg_cfg,
+                                           st->fields[WP_FIELD_PKG].text,
+                                           NULL, 0u);
+
+            (void)tiku_ui_group(s, L.grp_cfg, st->pkg_cfg.group);
+            tiku_text(s, font, L.grp_cfg.x + 10,
+                      L.field_rect.y + (L.field_rect.h - font->height) / 2 + font->ascent,
+                      st->pkg_cfg.label, TIKU_C_TEXT);
+            tiku_ui_textfield_field(s, L.field_rect, &st->fields[WP_FIELD_PKG],
+                                    &st->finputs[WP_FIELD_PKG],
+                                    st->focus_field == WP_FIELD_PKG ? TIKU_S_FOCUS : 0u);
+            draw_btn(s, &st->dialog, CTL_APPLY, "Apply", 1);
+            fit_text(font,
+                     st->pkg_cfg.hint[0] ? st->pkg_cfg.hint : "Saved for next update.",
+                     pw, hint_fit, sizeof hint_fit);
+            tiku_text(s, font, L.field_rect.x, py + font->ascent,
+                      hint_fit, valid ? quiet : TIKU_C_DANGER);
+        } else {
+            draw_wrapped(s, font,
+                         (tiku_rect_t){ L.detail.x + 14, L.detail.y + 62,
+                                        L.detail.w - 28, 52 },
+                         "Loadable widget package. Use Show above to open or close it.",
+                         quiet);
+        }
+        {
+            char pid_line[96];
+            snprintf(pid_line, sizeof pid_line, "Package: %s", it->id);
+            fit_text(font, pid_line, L.detail.w - 28, line, sizeof line);
+            tiku_text(s, font, L.detail.x + 14,
+                      L.detail.y + L.detail.h - 14, line, quiet);
+        }
+#if !SURFACE_EXTERNAL_WIDGETS
+    } else if (bidx == WP_W_DENGUE) {
         char norm[8], preview_area[32], preview_txt[64];
         const char *ptxt = st->fields[WP_FIELD_POSTAL].text;
         int valid = surface_dengue_valid_postal(ptxt, strlen(ptxt), norm);
@@ -719,7 +1131,8 @@ static void wp_paint(void *app, uint32_t id, tiku_surface_t *s)
         tiku_text(s, font, L.r_sync.x + L.r_sync.w + 10,
                   L.r_sync.y + (L.r_sync.h - font->height) / 2 + font->ascent,
                   "NEA live clusters & weekly cases", quiet);
-    } else if (st->selected == WP_W_WEATHER) {
+#endif
+    } else if (bidx == WP_W_WEATHER) {
         static const char *const u_lbl[2] = { "Celsius (C)", "Fahrenheit (F)" };
         static const char *const f_lbl[2] = { "Compact", "Hourly" };
         int u_idx = (st->snap.weather_unit[0] == 'F' || st->snap.weather_unit[0] == 'f') ? 1 : 0;
@@ -744,7 +1157,7 @@ static void wp_paint(void *app, uint32_t id, tiku_surface_t *s)
         draw_btn(s, &st->dialog, CTL_SYNC_NOW, "Sync Now", 0);
         tiku_text(s, font, L.r_sync.x + L.r_sync.w + 10,
                   L.r_sync.y + 17, "Format: City,lat,lon", quiet);
-    } else if (st->selected == WP_W_STOCKS) {
+    } else if (bidx == WP_W_STOCKS) {
         static const char *const m_lbl[2] = { "Percent (%)", "Points" };
         static const char *const v_lbl[2] = { "Compact", "Expanded" };
         int m_idx = (strcmp(st->snap.stocks_mode, "pts") == 0) ? 1 : 0;
@@ -770,7 +1183,7 @@ static void wp_paint(void *app, uint32_t id, tiku_surface_t *s)
         tiku_text(s, font, L.r_sync.x + L.r_sync.w + 10,
                   L.r_sync.y + 17, "Space-separated tickers", quiet);
 #if SURFACE_NET_PREFS
-    } else if (st->selected == WP_W_WEB) {
+    } else if (bidx == WP_W_WEB) {
         static const char *const r_lbl[3] = { "Manual", "5 min", "15 min" };
         int r_idx = (st->snap.web_refresh_min == 15u) ? 2
                   : (st->snap.web_refresh_min == 5u)  ? 1 : 0;
@@ -793,7 +1206,7 @@ static void wp_paint(void *app, uint32_t id, tiku_surface_t *s)
         draw_btn(s, &st->dialog, CTL_SYNC_NOW, "Reload Now", 0);
         draw_btn(s, &st->dialog, CTL_OPEN_BROWSER, "Open Browser", 0);
 #endif
-    } else if (st->selected == WP_W_CLOCK) {
+    } else if (bidx == WP_W_CLOCK) {
         static const char *const c_lbl[2] = { "Digital", "Analog" };
         static const char *const s_lbl[2] = { "Hide", "Show" };
         int c_idx = (strcmp(st->snap.clock_mode, "analog") == 0) ? 1 : 0;
@@ -814,7 +1227,8 @@ static void wp_paint(void *app, uint32_t id, tiku_surface_t *s)
                                     L.grp_cfg.w - 4, 40 },
                      "Clock follows the system timezone configured in Settings > Date & Time.",
                      quiet);
-    } else if (st->selected == WP_W_WORLDCLOCK) {
+#if !SURFACE_EXTERNAL_WIDGETS
+    } else if (bidx == WP_W_WORLDCLOCK) {
         static const char *const f_lbl[2] = { "24-Hour", "12-Hour" };
         int f_idx = (strcmp(st->snap.wclk_format, "12h") == 0) ? 1 : 0;
 
@@ -830,6 +1244,7 @@ static void wp_paint(void *app, uint32_t id, tiku_surface_t *s)
         draw_btn(s, &st->dialog, CTL_APPLY, "Apply", 1);
         tiku_text(s, font, L.grp_cfg.x + 10, L.field_rect.y + 44,
                   "Example: Singapore:+8 London:+0 Tokyo:+9", quiet);
+#endif
     } else {
         draw_wrapped(s, font,
                      (tiku_rect_t){ L.detail.x + 14, L.detail.y + 62,
@@ -852,7 +1267,31 @@ static void wp_paint(void *app, uint32_t id, tiku_surface_t *s)
 
 static void handle_apply(wp_prefs_t *st)
 {
-    if (st->selected == WP_W_DENGUE) {
+    const wp_entry_t *it = (st->selected >= 0 && st->selected < st->snap.count)
+                               ? &st->snap.items[st->selected] : NULL;
+    int bidx = it ? it->builtin_idx : -1;
+
+    if (it != NULL && it->is_pkg && st->pkg_cfg.has_cfg) {
+        char norm[128], msg[88];
+        if (!validate_pkg_value(&st->pkg_cfg, st->fields[WP_FIELD_PKG].text,
+                                norm, sizeof norm)) {
+            set_notice(st, 1,
+                       st->pkg_cfg.hint[0] ? st->pkg_cfg.hint : "Invalid setting value.");
+            return;
+        }
+        if (store_write_kv(st->pkg_cfg.file, st->pkg_cfg.key, norm) == 0) {
+            tiku_field_start(&st->fields[WP_FIELD_PKG], norm);
+            tiku_field_input_init(&st->finputs[WP_FIELD_PKG]);
+            snprintf(msg, sizeof msg, "Saved %s setting.", it->name);
+            set_notice(st, 0, msg);
+        } else {
+            set_notice(st, 1, "Could not save widget setting.");
+        }
+        return;
+    }
+
+#if !SURFACE_EXTERNAL_WIDGETS
+    if (bidx == WP_W_DENGUE) {
         char norm[8], area[32], msg[88];
         const char *raw = st->fields[WP_FIELD_POSTAL].text;
         if (!surface_dengue_valid_postal(raw, strlen(raw), norm)) {
@@ -874,7 +1313,9 @@ static void handle_apply(wp_prefs_t *st)
         } else {
             set_notice(st, 1, "Could not save Singapore postal code.");
         }
-    } else if (st->selected == WP_W_WEATHER) {
+    } else
+#endif
+    if (bidx == WP_W_WEATHER) {
         const char *loc = st->fields[WP_FIELD_WLOC].text;
         int r1 = vfs_write_str("/surface/sync/weather/location", loc);
         int r2 = (r1 == 0) ? 0 : vfs_write_str("/surface/widgets/weather/city", loc);
@@ -886,7 +1327,7 @@ static void handle_apply(wp_prefs_t *st)
         } else {
             set_notice(st, 1, "Invalid weather location.");
         }
-    } else if (st->selected == WP_W_STOCKS) {
+    } else if (bidx == WP_W_STOCKS) {
         int rc = vfs_write_str("/surface/sync/stocks/symbols",
                                st->fields[WP_FIELD_SSYM].text);
         if (rc == 0) {
@@ -895,14 +1336,16 @@ static void handle_apply(wp_prefs_t *st)
         } else {
             set_notice(st, 1, "Invalid stock symbols.");
         }
-    } else if (st->selected == WP_W_WORLDCLOCK) {
+#if !SURFACE_EXTERNAL_WIDGETS
+    } else if (bidx == WP_W_WORLDCLOCK) {
         int rc = vfs_write_str("/surface/widgets/worldclock/cities",
                                st->fields[WP_FIELD_WCLK].text);
         set_notice(st, rc != 0,
                    rc == 0 ? "World Clock cities saved."
                            : "Use format: City:+8 City2:-5");
+#endif
 #if SURFACE_NET_PREFS
-    } else if (st->selected == WP_W_WEB) {
+    } else if (bidx == WP_W_WEB) {
         surface_browser_url_t parsed;
         char norm[224];
         const char *raw = st->fields[WP_FIELD_WEB].text;
@@ -926,48 +1369,70 @@ static void handle_apply(wp_prefs_t *st)
 
 static void handle_segment(wp_prefs_t *st, int seg, int idx)
 {
+    const wp_entry_t *it = (st->selected >= 0 && st->selected < st->snap.count)
+                               ? &st->snap.items[st->selected] : NULL;
+    int bidx = it ? it->builtin_idx : -1;
+
     st->notice[0] = '\0';
-    if (st->selected == WP_W_WEATHER) {
+    if (bidx == WP_W_WEATHER) {
         if (seg == WP_SEG_A) {
             (void)vfs_write_str("/surface/widgets/weather/unit", idx ? "F" : "C");
         } else if (seg == WP_SEG_B) {
             (void)vfs_write_str("/surface/widgets/weather/hourly_open", idx ? "1" : "0");
         }
-    } else if (st->selected == WP_W_STOCKS) {
+    } else if (bidx == WP_W_STOCKS) {
         if (seg == WP_SEG_A) {
             (void)vfs_write_str("/surface/widgets/stocks/mode", idx ? "pts" : "pct");
         } else if (seg == WP_SEG_B) {
             (void)vfs_write_str("/surface/widgets/stocks/expanded", idx ? "1" : "0");
         }
 #if SURFACE_NET_PREFS
-    } else if (st->selected == WP_W_WEB && seg == WP_SEG_A) {
+    } else if (bidx == WP_W_WEB && seg == WP_SEG_A) {
         const char *mins = (idx == 2) ? "15" : (idx == 1) ? "5" : "0";
         (void)vfs_write_str("/surface/widgets/web/refresh_min", mins);
 #endif
-    } else if (st->selected == WP_W_CLOCK) {
+    } else if (bidx == WP_W_CLOCK) {
         if (seg == WP_SEG_A) {
             (void)vfs_write_str("/surface/widgets/clock/mode", idx ? "analog" : "digital");
         } else if (seg == WP_SEG_B) {
             (void)vfs_write_str("/surface/widgets/clock/seconds", idx ? "1" : "0");
         }
-    } else if (st->selected == WP_W_WORLDCLOCK && seg == WP_SEG_A) {
+#if !SURFACE_EXTERNAL_WIDGETS
+    } else if (bidx == WP_W_WORLDCLOCK && seg == WP_SEG_A) {
         (void)vfs_write_str("/surface/widgets/worldclock/format", idx ? "12h" : "24h");
+#endif
     }
     refresh_snapshot(st);
 }
 
 static void handle_activation(wp_prefs_t *st, int id)
 {
-    char path[64], msg[64];
+    char path[96], msg[72];
+    const wp_entry_t *it = (st->selected >= 0 && st->selected < st->snap.count)
+                               ? &st->snap.items[st->selected] : NULL;
+    int bidx = it ? it->builtin_idx : -1;
 
-    if (id == CTL_SHOW_SWITCH) {
+    if (id == CTL_SHOW_SWITCH && it != NULL) {
         int want = !st->snap.open[st->selected];
-        snprintf(path, sizeof path, "/surface/widgets/%s/open",
-                 wp_items[st->selected].id);
-        if (vfs_write_str(path, want ? "1" : "0") == 0) {
+        int rc;
+        if (it->is_pkg) {
+            if (want) {
+                rc = vfs_write_str("/surface/launch", it->id);
+            } else if (it->win_id != 0u) {
+                snprintf(path, sizeof path, "/surface/windows/%lu/close",
+                         (unsigned long)it->win_id);
+                rc = vfs_write_str(path, "1");
+            } else {
+                rc = -1;
+            }
+        } else {
+            snprintf(path, sizeof path, "/surface/widgets/%.32s/open", it->id);
+            rc = vfs_write_str(path, want ? "1" : "0");
+        }
+        if (rc == 0) {
             st->snap.open[st->selected] = (uint8_t)want;
-            snprintf(msg, sizeof msg, "%s %s.",
-                     wp_items[st->selected].name, want ? "opened" : "hidden");
+            snprintf(msg, sizeof msg, "%.48s %s.",
+                     it->name, want ? "opened" : "hidden");
             set_notice(st, 0, msg);
         } else {
             set_notice(st, 1, "Could not toggle widget.");
@@ -976,7 +1441,7 @@ static void handle_activation(wp_prefs_t *st, int id)
         handle_apply(st);
     } else if (id == CTL_SYNC_NOW) {
 #if SURFACE_NET_PREFS
-        if (st->selected == WP_W_WEB) {
+        if (bidx == WP_W_WEB) {
             int rc = vfs_write_str("/surface/widgets/web/reload", "1");
             set_notice(st, rc != 0,
                        rc == 0 ? "Reloading website..."
@@ -984,8 +1449,11 @@ static void handle_activation(wp_prefs_t *st, int id)
         } else
 #endif
         {
-            const char *feed = (st->selected == WP_W_DENGUE) ? "dengue"
-                             : (st->selected == WP_W_WEATHER) ? "weather" : "stocks";
+            const char *feed =
+#if !SURFACE_EXTERNAL_WIDGETS
+                (bidx == WP_W_DENGUE) ? "dengue" :
+#endif
+                (bidx == WP_W_WEATHER) ? "weather" : "stocks";
             int rc = vfs_write_str("/surface/sync/refresh", feed);
             set_notice(st, rc != 0,
                        rc == 0 ? "Sync queued."
@@ -993,7 +1461,6 @@ static void handle_activation(wp_prefs_t *st, int id)
         }
 #if SURFACE_NET_PREFS
     } else if (id == CTL_OPEN_BROWSER) {
-        /* Apply any valid edited URL first before opening in TikuBrowser. */
         surface_browser_url_t parsed;
         char norm[224];
         if (surface_browser_url_parse(st->fields[WP_FIELD_WEB].text, &parsed) &&
@@ -1049,9 +1516,9 @@ static int wp_event(void *state, const tiku_event_t *ev)
     }
     if (ev->type == TIKU_EVENT_POINTER_DOWN && ev->button == 1 &&
         tiku_rect_contains(L.list_sb, ev->x, ev->y)) {
-        int max_sc = WP_W_COUNT - L.vis_rows;
+        int max_sc = st->snap.count - L.vis_rows;
         if (max_sc > 0) {
-            float frac = (float)L.vis_rows / (float)WP_W_COUNT;
+            float frac = (float)L.vis_rows / (float)st->snap.count;
             float pos = (float)st->scroll_row / (float)max_sc;
             tiku_rect_t th = tiku_ui_scrollbar_thumb(L.list_sb, pos, frac, 0);
             if (ev->y < L.list_sb.y + L.list_sb.w) {
@@ -1074,9 +1541,9 @@ static int wp_event(void *state, const tiku_event_t *ev)
         return 0;
     }
     if (ev->type == TIKU_EVENT_POINTER_MOVE && st->sb_drag) {
-        int max_sc = WP_W_COUNT - L.vis_rows;
+        int max_sc = st->snap.count - L.vis_rows;
         int track = L.list_sb.h - 2 * L.list_sb.w;
-        float frac = (float)L.vis_rows / (float)WP_W_COUNT;
+        float frac = (float)L.vis_rows / (float)(st->snap.count > 0 ? st->snap.count : 1);
         tiku_rect_t th = tiku_ui_scrollbar_thumb(L.list_sb, 0.0f, frac, 0);
         int span = track - th.h;
         if (max_sc > 0 && span > 0) {
@@ -1100,7 +1567,7 @@ static int wp_event(void *state, const tiku_event_t *ev)
     if (ev->type == TIKU_EVENT_POINTER_DOWN && ev->button == 1 &&
         tiku_rect_contains(L.list_rows, ev->x, ev->y)) {
         int idx = st->scroll_row + (ev->y - L.list_rows.y) / WP_ROW_H;
-        if (idx >= 0 && idx < WP_W_COUNT) {
+        if (idx >= 0 && idx < st->snap.count) {
             sync_text_focus(st, WP_FIELD_NONE);
             if (st->selected != idx) {
                 st->selected = idx;
@@ -1122,7 +1589,7 @@ static int wp_event(void *state, const tiku_event_t *ev)
             request_redraw(st);
             return 0;
         }
-        if (ev->key == TIKU_KEY_DOWN && st->selected + 1 < WP_W_COUNT) {
+        if (ev->key == TIKU_KEY_DOWN && st->selected + 1 < st->snap.count) {
             st->selected++;
             ensure_selected_visible(st, L.vis_rows);
             st->notice[0] = '\0';
@@ -1249,7 +1716,7 @@ static int wp_start(void **state, const tiku_app_services_t *services)
     st->services = services;
     st->w = WP_WIN_W;
     st->h = WP_WIN_H;
-    st->selected = WP_W_DENGUE;
+    st->selected = 0;
     st->focus_field = WP_FIELD_NONE;
     st->press_seg = WP_SEG_NONE;
     st->press_idx = -1;

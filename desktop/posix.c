@@ -1297,6 +1297,17 @@ static int document_key(const char *path, char key[PATH_MAX])
     return 1;
 }
 
+/** Pass /data/ts/<leaf> directly through to the kernel TFS settings store. */
+static int widget_store_key(const char *path, char key[PATH_MAX])
+{
+    if (!path || strncmp(path, "/data/ts/", 9u) != 0) return 0;
+    const char *name = path + 9;
+    if (!*name || *name == '.' || strchr(name, '/') != NULL) return 0;
+    if (strlen(path) >= PATH_MAX) return 0;
+    snprintf(key, PATH_MAX, "%s", path);
+    return 1;
+}
+
 static int surface_desktop_files_locked(void)
 {
     rnode_t *home;
@@ -1948,7 +1959,7 @@ static int _open_locked(const char *path, int flags, int mode)
     int fd, retried = 0;
 
     char document[PATH_MAX];
-    if (document_key(path, document)) {
+    if (document_key(path, document) || widget_store_key(path, document)) {
         fd = open_kernel_file(free_descriptor(), document, flags);
         if (fd >= 0) fds[fd].stored = -1;
         return fd;
@@ -2421,7 +2432,8 @@ static int _stat_locked(const char *path, struct stat *st)
     char kernel[PATH_MAX];
     rnode_t *n;
 
-    if (document_key(path, kernel)) return stored_stat(tiku_posix_stat(kernel, st), st);
+    if (document_key(path, kernel) || widget_store_key(path, kernel))
+        return stored_stat(tiku_posix_stat(kernel, st), st);
     if (entropy_path(path)) return tiku_posix_stat(path, st);
     {
         int main = 0, i = stored_path(path, kernel, sizeof kernel, &main);
@@ -2955,7 +2967,7 @@ static int _unlink_locked(const char *path)
     char key[PATH_MAX];
     int main = 0, i = stored_path(path, key, sizeof key, &main), r;
 
-    if (document_key(path, key)) {
+    if (document_key(path, key) || widget_store_key(path, key)) {
         WITHOUT_LAYER(r, tiku_posix_unlink(key));
         return r;
     }
@@ -3004,7 +3016,8 @@ static int _rename_locked(const char *old, const char *new)
     int ma = 0, mb = 0, r;
     int ia = stored_path(old, ka, sizeof ka, &ma), ib = stored_path(new, kb, sizeof kb, &mb);
 
-    int da = document_key(old, ka), db = document_key(new, kb);
+    int da = document_key(old, ka) || widget_store_key(old, ka);
+    int db = document_key(new, kb) || widget_store_key(new, kb);
     if (da || db) {
         if (!da || !db) { errno = EXDEV; return -1; }
         WITHOUT_LAYER(r, tiku_posix_rename(ka, kb));

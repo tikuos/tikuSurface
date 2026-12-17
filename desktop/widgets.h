@@ -46,6 +46,7 @@ int surface_calendar_widget_set_date(int year, int month, int day);
 /** @brief Close the Calendar widget if open. */
 void surface_calendar_widget_close(void);
 
+#if !SURFACE_EXTERNAL_WIDGETS
 /** @brief Open or raise the floating Slideshow desktop widget. */
 tiku_window_t *surface_slideshow_widget_open(tiku_workspace_t *workspace,
                                              tiku_rect_t area, int *dirty,
@@ -72,6 +73,7 @@ void surface_slideshow_widget_set_path(const char *path);
 
 /** @brief Close the Slideshow widget if open. */
 void surface_slideshow_widget_close(void);
+#endif
 
 /** @brief Snapshot of the floating Weather widget state for VFS inspection. */
 typedef struct {

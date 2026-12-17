@@ -1,0 +1,9 @@
+title=Tally
+icon=app_counter
+desc=Multi-slot habit & goal counter
+file=/data/ts/counter
+group=Counter Slots
+key=slots
+label=Slots:
+default=Water:5:8 Coffee:2:3 Breaks:3:6 Builds:12:20
+hint=Format: Name:value:goal separated by spaces

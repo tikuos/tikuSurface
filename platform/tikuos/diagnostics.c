@@ -487,6 +487,7 @@ static int sync_apply_stocks_cb(const surface_stocks_snapshot_t *snap)
     return rc;
 }
 
+#if !SURFACE_EXTERNAL_WIDGETS
 static int sync_apply_dengue_cb(const surface_dengue_snapshot_t *snap)
 {
     uint8_t prev = sync_prod_override;
@@ -497,6 +498,7 @@ static int sync_apply_dengue_cb(const surface_dengue_snapshot_t *snap)
     sync_prod_override = prev;
     return rc;
 }
+#endif
 
 static void sync_ensure_init(void)
 {
@@ -505,7 +507,9 @@ static void sync_ensure_init(void)
         .notify_vfs    = sync_vfs_notify_cb,
         .apply_weather = sync_apply_weather_cb,
         .apply_stocks  = sync_apply_stocks_cb,
+#if !SURFACE_EXTERNAL_WIDGETS
         .apply_dengue  = sync_apply_dengue_cb,
+#endif
         .persist_save  = sync_persist_save_cb,
         .persist_load  = sync_persist_load_cb,
         .now_epoch     = sync_now_epoch_cb,
@@ -784,17 +788,24 @@ static int sync_refresh_write(const char *b, size_t l)
         return rc == SURFACE_SYNC_OK ? TIKU_VFS_OK :
                rc == SURFACE_SYNC_EBUSY ? TIKU_VFS_EBUSY : TIKU_VFS_EACCES;
     }
+#if !SURFACE_EXTERNAL_WIDGETS
     if (n == 6u && memcmp(b, "dengue", 6u) == 0) {
         int rc = surface_sync_request_refresh(SURFACE_SYNC_FEED_DENGUE);
         return rc == SURFACE_SYNC_OK ? TIKU_VFS_OK :
                rc == SURFACE_SYNC_EBUSY ? TIKU_VFS_EBUSY : TIKU_VFS_EACCES;
     }
+#endif
     if (n == 3u && memcmp(b, "all", 3u) == 0) {
         int r1 = surface_sync_request_refresh(SURFACE_SYNC_FEED_WEATHER);
         int r2 = surface_sync_request_refresh(SURFACE_SYNC_FEED_STOCKS);
+#if !SURFACE_EXTERNAL_WIDGETS
         int r3 = surface_sync_request_refresh(SURFACE_SYNC_FEED_DENGUE);
         return (r1 == SURFACE_SYNC_OK || r2 == SURFACE_SYNC_OK ||
                 r3 == SURFACE_SYNC_OK) ? TIKU_VFS_OK : TIKU_VFS_EACCES;
+#else
+        return (r1 == SURFACE_SYNC_OK || r2 == SURFACE_SYNC_OK)
+                   ? TIKU_VFS_OK : TIKU_VFS_EACCES;
+#endif
     }
     return TIKU_VFS_EINVAL;
 }
@@ -921,6 +932,7 @@ static int sync_s_succ_read(char *b, size_t c) { return sync_feed_succ_read(SURF
 static int sync_s_age_read(char *b, size_t c) { return sync_feed_age_read(SURFACE_SYNC_FEED_STOCKS, b, c); }
 static int sync_s_err_read(char *b, size_t c) { return sync_feed_err_read(SURFACE_SYNC_FEED_STOCKS, b, c); }
 
+#if !SURFACE_EXTERNAL_WIDGETS
 static int sync_d_mode_read(char *b, size_t c) { return sync_feed_mode_read(SURFACE_SYNC_FEED_DENGUE, b, c); }
 static int sync_d_mode_write(const char *b, size_t l) { return sync_feed_mode_write(SURFACE_SYNC_FEED_DENGUE, b, l); }
 static int sync_d_eff_read(char *b, size_t c) { return sync_feed_eff_read(SURFACE_SYNC_FEED_DENGUE, b, c); }
@@ -946,6 +958,7 @@ static int sync_d_src_read(char *b, size_t c) { return sync_feed_src_read(SURFAC
 static int sync_d_succ_read(char *b, size_t c) { return sync_feed_succ_read(SURFACE_SYNC_FEED_DENGUE, b, c); }
 static int sync_d_age_read(char *b, size_t c) { return sync_feed_age_read(SURFACE_SYNC_FEED_DENGUE, b, c); }
 static int sync_d_err_read(char *b, size_t c) { return sync_feed_err_read(SURFACE_SYNC_FEED_DENGUE, b, c); }
+#endif
 
 #define UI_WEATHER_DATA_WRITE(fn, b, l) ui_feed_write(SURFACE_SYNC_FEED_WEATHER, (fn), (b), (l))
 #define UI_STOCKS_DATA_WRITE(fn, b, l)  ui_feed_write(SURFACE_SYNC_FEED_STOCKS,  (fn), (b), (l))
@@ -1014,6 +1027,7 @@ static int notes_open_read(char *b, size_t c) { return ui_read(surface_ui_read_n
 static int notes_open_write(const char *b, size_t l) { return ui_write(surface_ui_write_notes_open, b, l); }
 static int notes_count_read(char *b, size_t c) { return ui_read(surface_ui_read_notes_count, b, c); }
 static int notes_new_write(const char *b, size_t l) { return ui_write(surface_ui_write_notes_new, b, l); }
+#if !SURFACE_EXTERNAL_WIDGETS
 static int slide_open_read(char *b, size_t c) { return ui_read(surface_ui_read_slide_open, b, c); }
 static int slide_open_write(const char *b, size_t l) { return ui_write(surface_ui_write_slide_open, b, l); }
 static int slide_playing_read(char *b, size_t c) { return ui_read(surface_ui_read_slide_playing, b, c); }
@@ -1021,6 +1035,7 @@ static int slide_playing_write(const char *b, size_t l) { return ui_write(surfac
 static int slide_count_read(char *b, size_t c) { return ui_read(surface_ui_read_slide_count, b, c); }
 static int slide_cur_read(char *b, size_t c) { return ui_read(surface_ui_read_slide_current, b, c); }
 static int slide_cur_write(const char *b, size_t l) { return ui_write(surface_ui_write_slide_current, b, l); }
+#endif
 static int weather_open_read(char *b, size_t c) { return ui_read(surface_ui_read_weather_open, b, c); }
 static int weather_open_write(const char *b, size_t l) { return ui_write(surface_ui_write_weather_open, b, l); }
 static int weather_city_read(char *b, size_t c) { return ui_read(surface_ui_read_weather_city, b, c); }
@@ -1066,6 +1081,7 @@ static int stocks_watch_read(char *b, size_t c) { return ui_read(surface_ui_read
 static int stocks_watch_write(const char *b, size_t l) { return UI_STOCKS_DATA_WRITE(surface_ui_write_stocks_watchlist, b, l); }
 static int stocks_quote_write(const char *b, size_t l) { return UI_STOCKS_DATA_WRITE(surface_ui_write_stocks_quote, b, l); }
 static int stocks_sum_read(char *b, size_t c) { return ui_read(surface_ui_read_stocks_summary, b, c); }
+#if !SURFACE_EXTERNAL_WIDGETS
 static int pomo_open_read(char *b, size_t c) { return ui_read(surface_ui_read_pomodoro_open, b, c); }
 static int pomo_open_write(const char *b, size_t l) { return ui_write(surface_ui_write_pomodoro_open, b, l); }
 static int pomo_mode_read(char *b, size_t c) { return ui_read(surface_ui_read_pomodoro_mode, b, c); }
@@ -1181,6 +1197,7 @@ static int dengue_upd_read(char *b, size_t c) { return ui_read(surface_ui_read_d
 static int dengue_upd_write(const char *b, size_t l) { return UI_DENGUE_DATA_WRITE(surface_ui_write_dengue_updated, b, l); }
 static int dengue_clusters_write(const char *b, size_t l) { return UI_DENGUE_DATA_WRITE(surface_ui_write_dengue_clusters, b, l); }
 static int dengue_sum_read(char *b, size_t c) { return ui_read(surface_ui_read_dengue_summary, b, c); }
+#endif
 #if SURFACE_NET_PREFS
 static int web_open_read(char *b, size_t c) { return ui_read(surface_ui_read_web_open, b, c); }
 static int web_open_write(const char *b, size_t l) { return ui_write(surface_ui_write_web_open, b, l); }
@@ -1293,6 +1310,7 @@ static const tiku_vfs_node_t notes_children[] = {
      .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS}
 };
 
+#if !SURFACE_EXTERNAL_WIDGETS
 static const tiku_vfs_node_t slideshow_children[] = {
     {.name = "open", .type = TIKU_VFS_FILE, .read = slide_open_read,
      .write = slide_open_write, .desc = &desc_bool, .req_cap = TIKU_VFS_CAP_SYS},
@@ -1303,6 +1321,7 @@ static const tiku_vfs_node_t slideshow_children[] = {
     {.name = "slide", .type = TIKU_VFS_FILE, .read = slide_cur_read,
      .write = slide_cur_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS}
 };
+#endif
 
 static const tiku_vfs_node_t weather_children[] = {
     {.name = "open", .type = TIKU_VFS_FILE, .read = weather_open_read,
@@ -1358,6 +1377,7 @@ static const tiku_vfs_node_t stocks_children[] = {
      .desc = &desc_str}
 };
 
+#if !SURFACE_EXTERNAL_WIDGETS
 static const tiku_vfs_node_t pomodoro_children[] = {
     {.name = "open", .type = TIKU_VFS_FILE, .read = pomo_open_read,
      .write = pomo_open_write, .desc = &desc_bool, .req_cap = TIKU_VFS_CAP_SYS},
@@ -1536,6 +1556,7 @@ static const tiku_vfs_node_t dengue_children[] = {
     {.name = "summary", .type = TIKU_VFS_FILE, .read = dengue_sum_read,
      .desc = &desc_str}
 };
+#endif
 
 #if SURFACE_NET_PREFS
 static const tiku_vfs_node_t web_children[] = {
@@ -1571,15 +1592,16 @@ static const tiku_vfs_node_t widgets_children[] = {
     {.name = "notes", .type = TIKU_VFS_DIR,
      .children = notes_children,
      .child_count = sizeof notes_children / sizeof notes_children[0]},
-    {.name = "slideshow", .type = TIKU_VFS_DIR,
-     .children = slideshow_children,
-     .child_count = sizeof slideshow_children / sizeof slideshow_children[0]},
     {.name = "weather", .type = TIKU_VFS_DIR,
      .children = weather_children,
      .child_count = sizeof weather_children / sizeof weather_children[0]},
     {.name = "stocks", .type = TIKU_VFS_DIR,
      .children = stocks_children,
-     .child_count = sizeof stocks_children / sizeof stocks_children[0]},
+     .child_count = sizeof stocks_children / sizeof stocks_children[0]}
+#if !SURFACE_EXTERNAL_WIDGETS
+    , {.name = "slideshow", .type = TIKU_VFS_DIR,
+     .children = slideshow_children,
+     .child_count = sizeof slideshow_children / sizeof slideshow_children[0]},
     {.name = "dengue", .type = TIKU_VFS_DIR,
      .children = dengue_children,
      .child_count = sizeof dengue_children / sizeof dengue_children[0]},
@@ -1613,6 +1635,7 @@ static const tiku_vfs_node_t widgets_children[] = {
     {.name = "telemetry", .type = TIKU_VFS_DIR,
      .children = telemetry_children,
      .child_count = sizeof telemetry_children / sizeof telemetry_children[0]}
+#endif
 };
 
 #if SURFACE_NET_PREFS
@@ -1658,6 +1681,7 @@ static const tiku_vfs_node_t sync_stocks_children[] = {
      .desc = &desc_str}
 };
 
+#if !SURFACE_EXTERNAL_WIDGETS
 static const tiku_vfs_node_t sync_dengue_children[] = {
     {.name = "mode", .type = TIKU_VFS_FILE, .read = sync_d_mode_read,
      .write = sync_d_mode_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
@@ -1678,6 +1702,7 @@ static const tiku_vfs_node_t sync_dengue_children[] = {
     {.name = "last_error", .type = TIKU_VFS_FILE, .read = sync_d_err_read,
      .desc = &desc_str}
 };
+#endif
 
 static const tiku_vfs_node_t sync_children[] = {
     {.name = "mode", .type = TIKU_VFS_FILE, .read = sync_mode_read,
@@ -1693,10 +1718,12 @@ static const tiku_vfs_node_t sync_children[] = {
      .child_count = sizeof sync_weather_children / sizeof sync_weather_children[0]},
     {.name = "stocks", .type = TIKU_VFS_DIR,
      .children = sync_stocks_children,
-     .child_count = sizeof sync_stocks_children / sizeof sync_stocks_children[0]},
-    {.name = "dengue", .type = TIKU_VFS_DIR,
+     .child_count = sizeof sync_stocks_children / sizeof sync_stocks_children[0]}
+#if !SURFACE_EXTERNAL_WIDGETS
+    , {.name = "dengue", .type = TIKU_VFS_DIR,
      .children = sync_dengue_children,
      .child_count = sizeof sync_dengue_children / sizeof sync_dengue_children[0]}
+#endif
 };
 #endif
 #endif

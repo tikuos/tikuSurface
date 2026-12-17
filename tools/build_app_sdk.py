@@ -63,7 +63,9 @@ def generate(work, desktop, foundation, prefix, table, packages=False, target_na
         shutil.copyfile(ROOT/"product/include/tiku_app_vfs.h", include/"tiku_app_vfs.h")
     (work/"imports.txt").write_text("\n".join(sorted(imports, key=lambda line: line.split()[1]))+"\n")
     system = ["ctype.h", "errno.h", "fcntl.h", "math.h", "reent.h", "stdio.h", "stdlib.h",
-              "string.h", "strings.h", "sys/stat.h", "unistd.h"]
+              "string.h", "strings.h", "sys/stat.h", "time.h", "unistd.h"]
+    if target_name != RA8P1:
+        system.insert(1, "dirent.h")
     headers = sorted(p.name for p in include.glob("*.h"))
     (work/"contract.h").write_text("".join(f"#include <{h}>\n" for h in system+headers))
     layout_names = ["abi", "descriptor", "services", "export", "basic"]

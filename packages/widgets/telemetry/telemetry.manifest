@@ -1,0 +1,7 @@
+version=1
+id=org.tikuos.widget.telemetry
+name=Telemetry
+module=telemetry.so
+heap_bytes=262144
+category=widgets
+icon=tool_monitor

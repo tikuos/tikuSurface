@@ -8,7 +8,9 @@
 #ifndef SURFACE_DATA_SOURCES_H
 #define SURFACE_DATA_SOURCES_H
 
+#if !SURFACE_EXTERNAL_WIDGETS
 #include "dengue_sg.h"
+#endif
 #include <stddef.h>
 #include <stdint.h>
 
@@ -128,7 +130,9 @@ typedef struct {
     void (*notify_vfs)(const char *path);
     int  (*apply_weather)(const surface_weather_snapshot_t *snap);
     int  (*apply_stocks)(const surface_stocks_snapshot_t *snap);
+#if !SURFACE_EXTERNAL_WIDGETS
     int  (*apply_dengue)(const surface_dengue_snapshot_t *snap);
+#endif
     int  (*persist_save)(const uint8_t *buf, size_t len);
     int  (*persist_load)(uint8_t *buf, size_t cap, size_t *out_len);
     uint32_t (*now_epoch)(void);
@@ -187,9 +191,11 @@ int surface_sync_commit_weather(const surface_weather_snapshot_t *snap,
 int surface_sync_commit_stocks(const surface_stocks_snapshot_t *snap,
                                uint32_t req_id, uint32_t cfg_rev,
                                uint32_t link_gen, uint32_t current_link_gen);
+#if !SURFACE_EXTERNAL_WIDGETS
 int surface_sync_commit_dengue(const surface_dengue_snapshot_t *snap,
                                uint32_t req_id, uint32_t cfg_rev,
                                uint32_t link_gen, uint32_t current_link_gen);
+#endif
 int surface_sync_fail_fetch(surface_sync_feed_t feed,
                             uint32_t req_id, uint32_t cfg_rev,
                             uint32_t link_gen, uint32_t current_link_gen,
@@ -213,6 +219,7 @@ int surface_sync_build_feed_url(surface_sync_feed_t feed,
 int surface_sync_build_stock_symbol_url(const char *symbol,
                                         char *host_out, size_t host_cap,
                                         char *path_out, size_t path_cap);
+#if !SURFACE_EXTERNAL_WIDGETS
 int surface_sync_build_dengue_nominatim_url(const char *postal,
                                             char *host_out, size_t host_cap,
                                             char *path_out, size_t path_cap);
@@ -220,6 +227,7 @@ int surface_sync_build_dengue_poll_url(char *host_out, size_t host_cap,
                                        char *path_out, size_t path_cap);
 int surface_sync_build_dengue_nea_url(char *host_out, size_t host_cap,
                                       char *path_out, size_t path_cap);
+#endif
 
 #ifdef __cplusplus
 }

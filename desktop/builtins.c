@@ -25,8 +25,10 @@
 #include "orbit.h"
 #include "timezone.h"
 #include "widgets.h"
+#if !SURFACE_EXTERNAL_WIDGETS
 #include "widgets_dengue.h"
 #include "widgets_more.h"
+#endif
 #include "widgets_preferences.h"
 #include "task_manager.h"
 #include "tiku_posix.h"
@@ -150,13 +152,15 @@ static void sync_tray_utility(const char *id, const char *icon,
  */
 void surface_builtins_tray_sync(const tiku_trk_builtin_shell_snapshot_t *shell)
 {
-    int notes_open = 0, clock_open = 0, cal_open = 0, slide_open = 0;
+    int notes_open = 0, clock_open = 0, cal_open = 0;
     surface_weather_status_t weather;
     surface_stocks_status_t stocks;
-    surface_dengue_status_t dengue;
 #if SURFACE_NET_PREFS
     surface_web_widget_status_t web_w;
 #endif
+#if !SURFACE_EXTERNAL_WIDGETS
+    int slide_open = 0;
+    surface_dengue_status_t dengue;
     surface_pomodoro_status_t pomo;
     surface_worldclock_status_t wclk;
     surface_timer_status_t tmr;
@@ -167,6 +171,7 @@ void surface_builtins_tray_sync(const tiku_trk_builtin_shell_snapshot_t *shell)
     surface_media_status_t media;
     surface_smarthome_status_t home;
     surface_telemetry_status_t tele;
+#endif
     int image_open_now;
 #if SURFACE_NET_PREFS
     int net_avail = 0;
@@ -189,7 +194,9 @@ void surface_builtins_tray_sync(const tiku_trk_builtin_shell_snapshot_t *shell)
 #endif
     if (surface_tz_sync_desktop()) {
         surface_widgets_on_timezone_changed();
+#if !SURFACE_EXTERNAL_WIDGETS
         surface_dengue_widget_on_timezone_changed();
+#endif
 #if SURFACE_NET_PREFS
         surface_web_widget_on_timezone_changed();
 #endif
@@ -203,13 +210,14 @@ void surface_builtins_tray_sync(const tiku_trk_builtin_shell_snapshot_t *shell)
     surface_notes_status(&notes_open, NULL);
     surface_clock_widget_status(&clock_open, NULL, NULL);
     surface_calendar_widget_status(&cal_open, NULL, NULL, NULL);
-    surface_slideshow_widget_status(&slide_open, NULL, NULL, NULL, NULL, 0u);
     surface_weather_widget_status(&weather);
     surface_stocks_widget_status(&stocks);
-    surface_dengue_widget_status(&dengue);
 #if SURFACE_NET_PREFS
     surface_web_widget_status(&web_w);
 #endif
+#if !SURFACE_EXTERNAL_WIDGETS
+    surface_slideshow_widget_status(&slide_open, NULL, NULL, NULL, NULL, 0u);
+    surface_dengue_widget_status(&dengue);
     surface_pomodoro_widget_status(&pomo);
     surface_worldclock_widget_status(&wclk);
     surface_timer_widget_status(&tmr);
@@ -220,18 +228,20 @@ void surface_builtins_tray_sync(const tiku_trk_builtin_shell_snapshot_t *shell)
     surface_media_widget_status(&media);
     surface_smarthome_widget_status(&home);
     surface_telemetry_widget_status(&tele);
+#endif
     image_open_now = viewer != NULL && tiku_image_window_handle(viewer) != NULL;
 
     sync_tray_utility("notes", "app_notes", "Sticky Notes", notes_open);
     sync_tray_utility("clock", "app_clock", "Clock", clock_open);
     sync_tray_utility("calendar", "doc_pages", "Calendar", cal_open);
-    sync_tray_utility("slideshow", "image_viewer", "Slideshow", slide_open);
     sync_tray_utility("weather", "app_sensors", "Weather", weather.open);
     sync_tray_utility("stocks", "tool_monitor", "Stocks", stocks.open);
-    sync_tray_utility("dengue", "app_sensors", "Dengue (SG)", dengue.open);
 #if SURFACE_NET_PREFS
     sync_tray_utility("web", "reader", "Web Page", web_w.open);
 #endif
+#if !SURFACE_EXTERNAL_WIDGETS
+    sync_tray_utility("slideshow", "image_viewer", "Slideshow", slide_open);
+    sync_tray_utility("dengue", "app_sensors", "Dengue (SG)", dengue.open);
     sync_tray_utility("pomodoro", "app_clock", "Pomodoro", pomo.open);
     sync_tray_utility("worldclock", "app_clock", "World Clock", wclk.open);
     sync_tray_utility("timer", "app_clock", "Timers", tmr.open);
@@ -242,6 +252,7 @@ void surface_builtins_tray_sync(const tiku_trk_builtin_shell_snapshot_t *shell)
     sync_tray_utility("media", "sound_recorder", "Now Playing", media.open);
     sync_tray_utility("smarthome", "section_power", "Smart Home", home.open);
     sync_tray_utility("telemetry", "tool_monitor", "Telemetry", tele.open);
+#endif
 #if SURFACE_NET_PREFS
     sync_tray_utility("browser", "reader", "TikuBrowser",
                       tiku_trk_builtin_shell_embed_running(
@@ -306,13 +317,14 @@ int tiku_trk_builtin_tray_hit(const char *id)
         { "terminal",       "Terminal",          1 },
         { "clock",          "Clock",             0 },
         { "calendar",       "Calendar",          0 },
-        { "slideshow",      "Slideshow",         0 },
         { "weather",        "Weather",           0 },
         { "stocks",         "Stocks",            0 },
-        { "dengue",         "Dengue (SG)",       0 },
 #if SURFACE_NET_PREFS
         { "web",            "Web Page",          0 },
 #endif
+#if !SURFACE_EXTERNAL_WIDGETS
+        { "slideshow",      "Slideshow",         0 },
+        { "dengue",         "Dengue (SG)",       0 },
         { "pomodoro",       "Pomodoro",          0 },
         { "worldclock",     "World Clock",       0 },
         { "timer",          "Timers",            0 },
@@ -323,6 +335,7 @@ int tiku_trk_builtin_tray_hit(const char *id)
         { "media",          "Now Playing",       0 },
         { "smarthome",      "Smart Home",        0 },
         { "telemetry",      "Telemetry",         0 },
+#endif
         { "basic-launcher", "Basic Launcher",    0 },
         { "camera",         "Camera",            0 },
         { "orbit",          "Orbit",             0 },
@@ -440,23 +453,24 @@ const tiku_trk_builtin_t *tiku_trk_builtins(int *count)
         {.id = "calendar", .name = "Calendar", .icon = "doc_pages",
          .category = "widgets", .open = surface_calendar_widget_open,
          .tick = surface_calendar_widget_tick},
-        {.id = "slideshow", .name = "Slideshow", .icon = "image_viewer",
-         .category = "widgets", .open = surface_slideshow_widget_open,
-         .tick = surface_slideshow_widget_tick},
         {.id = "weather", .name = "Weather", .icon = "app_sensors",
          .category = "widgets", .open = surface_weather_widget_open,
          .tick = surface_weather_widget_tick},
         {.id = "stocks", .name = "Stocks", .icon = "tool_monitor",
          .category = "widgets", .open = surface_stocks_widget_open,
          .tick = surface_stocks_widget_tick},
-        {.id = "dengue", .name = "Dengue (Singapore)", .icon = "app_sensors",
-         .category = "widgets", .open = surface_dengue_widget_open,
-         .tick = surface_dengue_widget_tick},
 #if SURFACE_NET_PREFS
         {.id = "web", .name = "Web Page", .icon = "reader",
          .category = "widgets", .open = surface_web_widget_open,
          .tick = surface_web_widget_tick},
 #endif
+#if !SURFACE_EXTERNAL_WIDGETS
+        {.id = "slideshow", .name = "Slideshow", .icon = "image_viewer",
+         .category = "widgets", .open = surface_slideshow_widget_open,
+         .tick = surface_slideshow_widget_tick},
+        {.id = "dengue", .name = "Dengue (Singapore)", .icon = "app_sensors",
+         .category = "widgets", .open = surface_dengue_widget_open,
+         .tick = surface_dengue_widget_tick},
         {.id = "pomodoro", .name = "Pomodoro", .icon = "app_clock",
          .category = "widgets", .open = surface_pomodoro_widget_open,
          .tick = surface_pomodoro_widget_tick},
@@ -487,6 +501,7 @@ const tiku_trk_builtin_t *tiku_trk_builtins(int *count)
         {.id = "telemetry", .name = "Telemetry", .icon = "tool_monitor",
          .category = "widgets", .open = surface_telemetry_widget_open,
          .tick = surface_telemetry_widget_tick},
+#endif
         {.id = "basic-launcher", .name = "Basic Launcher", .icon = "app_basic",
          .category = "development", .open = surface_basic_launcher_open},
 #if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD)

@@ -39,6 +39,7 @@ override SURFACE_PACKAGES := 1
 endif
 ifeq ($(SURFACE_PACKAGES),1)
 override SURFACE_EXTERNAL_EDITOR := 1
+override SURFACE_EXTERNAL_WIDGETS := 1
 endif
 ifeq ($(SURFACE_EXTERNAL_EDITOR),1)
 override SURFACE_APP_EXPORTS := 1
@@ -59,13 +60,16 @@ P4_FLAGS += -DTIKU_BT_CONN_MAX=2 -DTIKU_P4X_DURABLE=1 -DTIKU_BT_SW_CRYPTO=1 -DSU
     -DSURFACE_NATIVE_DESKTOP=1 -DSURFACE_LCD_ENABLE=1 -Wno-unused-parameter \
     -DTIKU_VFS_TRNG_HEADER='"arch/esp32p4/tiku_trng_arch.h"' \
     -Icompat/posix -I$(surface)/platform/tikuos -I$(surface)/desktop \
-    -I$(surface)/system/product -I$(surface)/shell \
+    -I$(surface)/product/include -I$(surface)/system/product -I$(surface)/shell \
     $(addprefix -I,$(wildcard $(DESKTOP_FOUNDATION)/kits/*/portable)) \
     $(addprefix -I,$(wildcard $(DESKTOP_FOUNDATION)/kits/*/)) \
     -I$(DESKTOP_FOUNDATION)/packages/shell/system/shared/shell -Iapplications/board/gui
 
 ifeq ($(SURFACE_APP_JOBS),1)
-P4_FLAGS += -DSURFACE_APP_JOBS=1 -I$(surface)/product/include
+P4_FLAGS += -DSURFACE_APP_JOBS=1
+endif
+ifeq ($(SURFACE_EXTERNAL_WIDGETS),1)
+P4_FLAGS += -DSURFACE_EXTERNAL_WIDGETS=1
 endif
 
 shell_commands := ps timer queue echo calc clear ls cd read write tree
@@ -157,7 +161,7 @@ $(app_store_obj): kernel/fs/tiku_tfs.c $(BUILD_DIR)/.flags
 endif
 -include $(surface_objs:.o=.d)
 
-image_stamp := $(BUILD_DIR)/.surface-$(P4_PROFILE)-$(P4X_CPU_MHZ)-$(SURFACE_PPA)-c$(TIKU_CPU_CORES)-t$(TIKU_THREADS_MAX)-w$(SURFACE_WORK_WORKERS)$(if $(filter 1,$(SURFACE_P4X_NET)),-net)$(if $(filter 1,$(SURFACE_APP_JOBS)),-app-jobs)$(if $(filter 1,$(SURFACE_APP_EXPORTS)),-app-exports)$(if $(filter 1,$(SURFACE_EXTERNAL_EDITOR)),-external-editor)$(if $(filter 1,$(SURFACE_EXTERNAL_TERMINAL)),-external-terminal)$(if $(filter 1,$(SURFACE_PACKAGES)),-packages)$(if $(filter 1,$(SURFACE_APP_PROCESSES)),-processes)
+image_stamp := $(BUILD_DIR)/.surface-$(P4_PROFILE)-$(P4X_CPU_MHZ)-$(SURFACE_PPA)-c$(TIKU_CPU_CORES)-t$(TIKU_THREADS_MAX)-w$(SURFACE_WORK_WORKERS)$(if $(filter 1,$(SURFACE_P4X_NET)),-net)$(if $(filter 1,$(SURFACE_APP_JOBS)),-app-jobs)$(if $(filter 1,$(SURFACE_APP_EXPORTS)),-app-exports)$(if $(filter 1,$(SURFACE_EXTERNAL_EDITOR)),-external-editor)$(if $(filter 1,$(SURFACE_EXTERNAL_TERMINAL)),-external-terminal)$(if $(filter 1,$(SURFACE_EXTERNAL_WIDGETS)),-external-widgets)$(if $(filter 1,$(SURFACE_PACKAGES)),-packages)$(if $(filter 1,$(SURFACE_APP_PROCESSES)),-processes)
 $(image_stamp):
 	@mkdir -p $(BUILD_DIR)
 	@rm -f $(BUILD_DIR)/.surface-*
@@ -168,7 +172,7 @@ $(P4_OBJS) $(surface_objs): $(image_stamp) $(surface)/platform/tikuos/p4x-image.
 desktop-ram-archive:
 	$(MAKE) -f $(surface)/desktop/desktop.mk DESKTOP_BOARD=$(BOARD) SURFACE_TASK_MANAGER=$(if $(P4X_FLASH_BOOT),1,0) \
 	    SURFACE_WORK_WORKERS=$(SURFACE_WORK_WORKERS) SURFACE_NET_PREFS=$(SURFACE_P4X_NET) \
-	    $(if $(filter 1,$(SURFACE_APP_EXPORTS)),SURFACE_APP_JOBS=1) $(if $(filter 1,$(SURFACE_EXTERNAL_EDITOR)),SURFACE_EXTERNAL_EDITOR=1) SURFACE_PACKAGES=$(SURFACE_PACKAGES) SURFACE_EXTERNAL_TERMINAL=$(SURFACE_EXTERNAL_TERMINAL) DESKTOP_BUILD=$(desktop_build) CROSS_COMPILE=$(P4_TOOL) desktop-archive
+	    $(if $(filter 1,$(SURFACE_APP_EXPORTS)),SURFACE_APP_JOBS=1) $(if $(filter 1,$(SURFACE_EXTERNAL_EDITOR)),SURFACE_EXTERNAL_EDITOR=1) $(if $(filter 1,$(SURFACE_EXTERNAL_WIDGETS)),SURFACE_EXTERNAL_WIDGETS=1) SURFACE_PACKAGES=$(SURFACE_PACKAGES) SURFACE_EXTERNAL_TERMINAL=$(SURFACE_EXTERNAL_TERMINAL) DESKTOP_BUILD=$(desktop_build) CROSS_COMPILE=$(P4_TOOL) desktop-archive
 $(desktop_archive): desktop-ram-archive
 	@test -s "$@"
 
@@ -224,6 +228,11 @@ $(BUILD_DIR)/packages/editor.tsp: $(app_sdk_archive) $(surface)/tools/package_ed
         $(DESKTOP_ASSETS)/apps/editor/editor.app $(editor_package_inputs)
 	$(APP_SDK_PYTHON) $(surface)/tools/package_editor.py --sdk "$<" --desktop "$(DESKTOP_ASSETS)" \
 	    --foundation "$(DESKTOP_FOUNDATION)" --cross "$(P4_TOOL)" --output "$@"
+
+.PHONY: surface-p4x-widget-packages
+surface-p4x-widget-packages: $(app_sdk_archive) $(BUILD_DIR)/native.elf $(surface)/tools/package_widgets.py
+	$(APP_SDK_PYTHON) $(surface)/tools/package_widgets.py --sdk "$(app_sdk_archive)" \
+	    --firmware "$(BUILD_DIR)/native.elf" --cross "$(P4_TOOL)" --output-dir "$(BUILD_DIR)/packages"
 
 ifeq ($(SURFACE_EXTERNAL_TERMINAL),1)
 .PHONY: surface-p4x-terminal-package

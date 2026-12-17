@@ -56,3 +56,4 @@ surface/foundation/kits/translation/tiku_iconpaint.h
 surface/foundation/kits/translation/tiku_image.h
 surface/foundation/kits/translation/tiku_thumb.h
 surface/product/include/tiku_app_basic.h
+surface/product/include/tiku_app_http.h

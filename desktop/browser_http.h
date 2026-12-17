@@ -62,6 +62,8 @@ typedef struct {
     uint8_t *body;
     uint32_t body_cap;
     uint32_t body_len;
+    int    (*body_sink)(void *ctx, const uint8_t *data, size_t len);
+    void    *body_sink_ctx;
 } surface_browser_http_t;
 
 typedef enum {
@@ -105,6 +107,12 @@ int surface_browser_parse_ipv4(const char *host, uint8_t ip_out[4]);
 /** @brief Initialize streaming HTTP response parser with caller buffer @p buf. */
 void surface_browser_http_init(surface_browser_http_t *p,
                                uint8_t *buf, uint32_t cap);
+
+/** @brief Direct decoded body chunks to @p sink instead of the fixed buffer. */
+void surface_browser_http_set_sink(surface_browser_http_t *p,
+                                   int (*sink)(void *ctx, const uint8_t *data,
+                                               size_t len),
+                                   void *ctx);
 
 /** @brief Feed @p len raw HTTP bytes; return 1 to continue, 0 when done/full. */
 int surface_browser_http_feed(surface_browser_http_t *p,

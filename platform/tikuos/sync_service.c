@@ -11,6 +11,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "sync_service.h"
+#include "tiku_app_http.h"
 
 #if defined(SURFACE_NET_PREFS) && SURFACE_NET_PREFS && \
     defined(TIKU_NET_MGR_ENABLE) && TIKU_NET_MGR_ENABLE && \
@@ -54,6 +55,9 @@
 #define SYNC_REQ_BUF_SIZE      2560u
 #define SYNC_WORKER_STACK_SIZE 16384u
 #define SYNC_FEED_BROWSER      ((int)SURFACE_SYNC_FEED_COUNT)
+#define SYNC_FEED_APP_HTTP     ((int)SURFACE_SYNC_FEED_COUNT + 1)
+#define APP_HTTP_PATH_MAX      2240u
+#define APP_HTTP_RING_MASK     (SURFACE_BROWSER_BODY_MAX - 1u)
 
 typedef struct {
     char query[16];
@@ -88,11 +92,15 @@ typedef enum {
 
 typedef enum {
     SINK_BUF = 0,
+#if !SURFACE_EXTERNAL_WIDGETS
     SINK_DENGUE_GEO,
     SINK_DENGUE_NEA,
-    SINK_BROWSER
+#endif
+    SINK_BROWSER,
+    SINK_APP_HTTP
 } sync_sink_mode_t;
 
+#if !SURFACE_EXTERNAL_WIDGETS
 typedef enum {
     DENGUE_STEP_NOMINATIM = 0,
     DENGUE_STEP_POLL,
@@ -100,6 +108,7 @@ typedef enum {
     DENGUE_STEP_NEA,
     DENGUE_STEP_DONE
 } dengue_step_t;
+#endif
 
 TIKU_PROCESS(surface_sync_process, "surface_sync");
 TIKU_THREAD(sync_tls_worker, SYNC_WORKER_STACK_SIZE);
@@ -113,9 +122,11 @@ static tiku_kits_net_http_parser_t sync_parser;
 static surface_sync_fetch_ticket_t sync_ticket;
 static surface_weather_snapshot_t  sync_weather_snap;
 static surface_stocks_snapshot_t   sync_stocks_snap;
+#if !SURFACE_EXTERNAL_WIDGETS
 static surface_dengue_snapshot_t   sync_dengue_snap;
 static surface_dengue_geo_stream_t sync_geo_stream;
 static surface_dengue_nea_stream_t sync_nea_stream;
+#endif
 static surface_sync_config_t       sync_cfg_snap;
 
 static stock_job_t sync_stock_jobs[SYNC_STOCK_JOBS_MAX];
@@ -123,6 +134,7 @@ static unsigned    sync_stock_count;
 static unsigned    sync_stock_idx;
 static unsigned    sync_stock_ok;
 static volatile uint8_t sync_sink_mode;
+#if !SURFACE_EXTERNAL_WIDGETS
 static dengue_step_t dengue_step;
 static uint8_t     dengue_got_geo;
 static uint8_t     dengue_got_nea;
@@ -133,6 +145,7 @@ static char        dengue_geo_postal[8];
 static int32_t     dengue_geo_lat_e5;
 static int32_t     dengue_geo_lon_e5;
 static char        dengue_geo_area[32];
+#endif
 static int         sync_active_feed = -1;
 
 static uint32_t    sync_ready_since_s;
@@ -177,10 +190,36 @@ static struct {
     uint32_t                       status_id;
     uint8_t                        hops;
     uint8_t                        cancel_req;
+    uint8_t                        body_unread;
+    tiku_clock_time_t              done_tick;
     surface_browser_url_t          pending_url;
     surface_browser_url_t          cur_url;
     surface_browser_fetch_status_t status;
 } browser_req;
+
+/* Loadable application HTTP/HTTPS fetch and streaming state (reuses browser_rx_buf). */
+static tiku_waitq_t                sync_stream_wq;
+static struct {
+    uint32_t                       next_id;
+    uint32_t                       active_id;
+    uint32_t                       pending_id;
+    uint32_t                       status_id;
+    uint8_t                        hops;
+    uint8_t                        cancel_req;
+    uint8_t                        pending_tls;
+    uint8_t                        pending_stream;
+    uint16_t                       pending_port;
+    char                           pending_host[64];
+    char                           pending_path[APP_HTTP_PATH_MAX];
+    uint8_t                        cur_tls;
+    uint8_t                        cur_stream;
+    uint16_t                       cur_port;
+    char                           cur_host[64];
+    uint32_t                       ring_head;
+    uint32_t                       ring_tail;
+    uint32_t                       last_progress_bytes;
+    tiku_app_http_status_t         status;
+} app_http_req;
 
 /* Cross-core mailbox synchronized under tiku_atomic_enter()/exit() */
 static tiku_waitq_t              sync_job_wq;
@@ -375,11 +414,77 @@ static void *worker_tls_reconnect(void *rc_ctx, void *old_ctx)
     return (r > 0) ? (void *)1 : NULL;
 }
 
+static int app_http_ring_push(void *ctx, const uint8_t *data, size_t len)
+{
+    int blocking = (ctx != NULL);
+    size_t off = 0u;
+
+    while (off < len) {
+        uint32_t head, tail, free_sp;
+
+        tiku_atomic_enter();
+        while (1) {
+            if (mb_abort || app_http_req.cancel_req) {
+                tiku_atomic_exit();
+                return 0;
+            }
+            head = app_http_req.ring_head;
+            tail = app_http_req.ring_tail;
+            if (!app_http_req.cur_stream) {
+                free_sp = (head < SURFACE_BROWSER_BODY_MAX)
+                              ? (SURFACE_BROWSER_BODY_MAX - head)
+                              : 0u;
+                if (free_sp == 0u) {
+                    if (app_http_req.status_id == app_http_req.active_id) {
+                        app_http_req.status.truncated = 1u;
+                    }
+                    tiku_atomic_exit();
+                    return 0;
+                }
+                break;
+            }
+            free_sp = SURFACE_BROWSER_BODY_MAX - (head - tail);
+            if (free_sp > 0u) break;
+            if (!blocking) {
+                tiku_atomic_exit();
+                return 0;
+            }
+            (void)tiku_thread_wait(&sync_stream_wq, 0u);
+        }
+        tiku_atomic_exit();
+
+        size_t take = len - off;
+        if (take > (size_t)free_sp) take = (size_t)free_sp;
+        uint32_t pos = head & APP_HTTP_RING_MASK;
+        size_t first = (size_t)(SURFACE_BROWSER_BODY_MAX - pos);
+        if (first > take) first = take;
+        memcpy(browser_rx_buf + pos, data + off, first);
+        if (take > first) {
+            memcpy(browser_rx_buf, data + off + first, take - first);
+        }
+        off += take;
+
+        tiku_atomic_enter();
+        app_http_req.ring_head = head + (uint32_t)take;
+        if (app_http_req.status_id == app_http_req.active_id) {
+            app_http_req.status.body_len += (uint32_t)take;
+            app_http_req.status.avail_bytes =
+                app_http_req.ring_head - app_http_req.ring_tail;
+            if (app_http_req.status.state == TIKU_APP_HTTP_TLS) {
+                app_http_req.status.state = TIKU_APP_HTTP_READING;
+            }
+        }
+        tiku_atomic_exit();
+    }
+    return 1;
+}
+
 static uint8_t worker_tls_sink(void *ctx, const uint8_t *data, uint16_t len)
 {
     uint8_t mode = sync_sink_mode;
     (void)ctx;
     if (mb_abort) return 0u;
+#if !SURFACE_EXTERNAL_WIDGETS
     if (mode == SINK_DENGUE_GEO || mode == SINK_DENGUE_NEA) {
         uint16_t off = 0u;
         while (off < len) {
@@ -400,12 +505,23 @@ static uint8_t worker_tls_sink(void *ctx, const uint8_t *data, uint16_t len)
         }
         return 1u;
     }
+#endif
     if (mode == SINK_BROWSER) {
         int cont = surface_browser_http_feed(&browser_http, data, len);
         tiku_atomic_enter();
         if (browser_req.status_id == browser_req.active_id &&
             browser_req.status.state == SURFACE_BROWSER_FETCH_TLS) {
             browser_req.status.state = SURFACE_BROWSER_FETCH_READING;
+        }
+        tiku_atomic_exit();
+        return cont ? 1u : 0u;
+    }
+    if (mode == SINK_APP_HTTP) {
+        int cont = surface_browser_http_feed(&browser_http, data, len);
+        tiku_atomic_enter();
+        if (app_http_req.status_id == app_http_req.active_id &&
+            app_http_req.status.state == TIKU_APP_HTTP_TLS) {
+            app_http_req.status.state = TIKU_APP_HTTP_READING;
         }
         tiku_atomic_exit();
         return cont ? 1u : 0u;
@@ -593,9 +709,11 @@ static int start_net_request_ex(const char *host, uint16_t port,
     int n;
     int8_t drc;
     uint16_t def_port = use_tls ? 443u : 80u;
-    const char *proto = (sync_sink_mode == SINK_BROWSER) ? "HTTP/1.1"
-                                                         : "HTTP/1.0";
-    const char *enc_hdr = (sync_sink_mode == SINK_BROWSER)
+    const char *proto = (sync_sink_mode == SINK_BROWSER ||
+                         sync_sink_mode == SINK_APP_HTTP) ? "HTTP/1.1"
+                                                          : "HTTP/1.0";
+    const char *enc_hdr = (sync_sink_mode == SINK_BROWSER ||
+                           sync_sink_mode == SINK_APP_HTTP)
                               ? "Accept-Encoding: identity\r\n"
                               : "";
 
@@ -679,9 +797,13 @@ static int start_net_request_ex(const char *host, uint16_t port,
 static int start_net_request(const char *host, const char *path,
                              char *err_out, size_t err_cap)
 {
+#if !SURFACE_EXTERNAL_WIDGETS
     const char *accept = sync_sink_mode == SINK_DENGUE_NEA
                              ? "text/html,*/*"
                              : "application/json,*/*";
+#else
+    const char *accept = "application/json,*/*";
+#endif
     return start_net_request_ex(host, 443u, 1u, path, "TikuOS/0.06",
                                 accept, err_out, err_cap);
 }
@@ -752,6 +874,163 @@ static int start_browser_hop(char *err_out, size_t err_cap)
     return 1;
 }
 
+static int app_http_parse_url(const char *url, char *host, size_t host_cap,
+                              uint16_t *port_out, uint8_t *tls_out,
+                              char *path, size_t path_cap)
+{
+    const char *p, *host_end, *colon, *frag;
+    size_t rem, host_len, path_rem;
+    uint16_t port;
+    uint8_t tls;
+
+    if (url == NULL || host == NULL || path == NULL ||
+        host_cap < 2u || path_cap < 2u) {
+        return 0;
+    }
+    while (*url == ' ' || *url == '\t') url++;
+    if (strncmp(url, "https://", 8u) == 0) {
+        tls = 1u;
+        port = 443u;
+        p = url + 8;
+    } else if (strncmp(url, "http://", 7u) == 0) {
+        tls = 0u;
+        port = 80u;
+        p = url + 7;
+    } else {
+        return 0;
+    }
+    rem = strlen(p);
+    while (rem > 0u && (p[rem - 1u] == ' ' || p[rem - 1u] == '\t' ||
+                        p[rem - 1u] == '\r' || p[rem - 1u] == '\n')) {
+        rem--;
+    }
+    if (rem == 0u) return 0;
+    frag = memchr(p, '#', rem);
+    if (frag != NULL) rem = (size_t)(frag - p);
+    host_end = p + rem;
+    for (const char *s = p; s < p + rem; s++) {
+        if (*s == '/' || *s == '?') {
+            host_end = s;
+            break;
+        }
+    }
+    host_len = (size_t)(host_end - p);
+    if (host_len == 0u) return 0;
+    colon = memchr(p, ':', host_len);
+    if (colon != NULL) {
+        uint32_t pv = 0u;
+        const char *dp = colon + 1;
+        if (dp >= host_end) return 0;
+        while (dp < host_end) {
+            if (*dp < '0' || *dp > '9') return 0;
+            pv = pv * 10u + (uint32_t)(*dp - '0');
+            if (pv > 65535u) return 0;
+            dp++;
+        }
+        if (pv == 0u) return 0;
+        port = (uint16_t)pv;
+        host_len = (size_t)(colon - p);
+    }
+    if (host_len == 0u || host_len >= host_cap) return 0;
+    for (size_t i = 0u; i < host_len; i++) {
+        unsigned char c = (unsigned char)p[i];
+        if (c <= ' ' || c > 126u || c == '@') return 0;
+        host[i] = (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : (char)c;
+    }
+    host[host_len] = '\0';
+
+    path_rem = (size_t)((p + rem) - host_end);
+    if (path_rem == 0u) {
+        path[0] = '/';
+        path[1] = '\0';
+    } else if (*host_end == '?') {
+        if (path_rem + 2u > path_cap) return 0;
+        path[0] = '/';
+        memcpy(path + 1, host_end, path_rem);
+        path[path_rem + 1u] = '\0';
+    } else {
+        if (path_rem + 1u > path_cap) return 0;
+        memcpy(path, host_end, path_rem);
+        path[path_rem] = '\0';
+    }
+    for (size_t i = 0u; path[i] != '\0'; i++) {
+        unsigned char c = (unsigned char)path[i];
+        if (c <= ' ' || c > 126u) return 0;
+    }
+    if (port_out) *port_out = port;
+    if (tls_out) *tls_out = tls;
+    return 1;
+}
+
+static void app_http_set_state(tiku_app_http_state_t st)
+{
+    tiku_atomic_enter();
+    if (app_http_req.active_id != 0u &&
+        app_http_req.status_id == app_http_req.active_id) {
+        app_http_req.status.state = st;
+    }
+    tiku_atomic_exit();
+}
+
+static void app_http_fail_active(const char *err)
+{
+    tiku_atomic_enter();
+    if (app_http_req.active_id != 0u &&
+        app_http_req.status_id == app_http_req.active_id) {
+        app_http_req.status.state = TIKU_APP_HTTP_ERROR;
+        snprintf(app_http_req.status.error, sizeof app_http_req.status.error,
+                 "%s", (err && err[0]) ? err : "Fetch failed");
+    }
+    app_http_req.active_id = 0u;
+    app_http_req.cancel_req = 0u;
+    tiku_atomic_exit();
+    tiku_thread_wake_one(&sync_stream_wq);
+    sync_sink_mode = SINK_BUF;
+    sync_active_feed = -1;
+    net_state = NET_IDLE;
+}
+
+static int start_app_http_hop(const char *path, char *err_out, size_t err_cap)
+{
+    uint8_t use_tls = app_http_req.cur_tls;
+    uint16_t port = app_http_req.cur_port ? app_http_req.cur_port
+                                          : (use_tls ? 443u : 80u);
+    const char *req_path = (path && path[0]) ? path : "/";
+
+    sync_sink_mode = SINK_APP_HTTP;
+    surface_browser_http_init(&browser_http, NULL, 0u);
+    surface_browser_http_set_sink(&browser_http, app_http_ring_push,
+                                  use_tls ? (void *)1 : NULL);
+
+    tiku_atomic_enter();
+    app_http_req.ring_head = 0u;
+    app_http_req.ring_tail = 0u;
+    app_http_req.last_progress_bytes = 0u;
+    if (app_http_req.status_id == app_http_req.active_id) {
+        app_http_req.status.is_tls = use_tls;
+        app_http_req.status.state = TIKU_APP_HTTP_DNS;
+        app_http_req.status.body_len = 0u;
+        app_http_req.status.avail_bytes = 0u;
+        app_http_req.status.truncated = 0u;
+        snprintf(app_http_req.status.final_url,
+                 sizeof app_http_req.status.final_url,
+                 "%s://%.63s%.180s",
+                 use_tls ? "https" : "http",
+                 app_http_req.cur_host, req_path);
+    }
+    tiku_atomic_exit();
+
+    if (!start_net_request_ex(app_http_req.cur_host, port, use_tls, req_path,
+                              "TikuOS/0.06", "*/*", err_out, err_cap)) {
+        sync_sink_mode = SINK_BUF;
+        return 0;
+    }
+    if (net_state == NET_TCP_CONNECT) {
+        app_http_set_state(TIKU_APP_HTTP_CONNECT);
+    }
+    return 1;
+}
+
 static void launch_tls_worker(void)
 {
     sync_rng_prepare();
@@ -794,6 +1073,7 @@ static int start_next_stock_job(char *err_out, size_t err_cap)
     return 0;
 }
 
+#if !SURFACE_EXTERNAL_WIDGETS
 static int start_dengue_step(char *err_out, size_t err_cap)
 {
     char host[64];
@@ -889,6 +1169,7 @@ static void finish_dengue_batch(uint32_t current_link_gen, const char *err_msg)
     sync_active_feed = -1;
     net_state = NET_IDLE;
 }
+#endif
 
 static void finish_stocks_batch(uint32_t current_link_gen, const char *err_msg)
 {
@@ -997,9 +1278,85 @@ static void on_request_finished(int ok, const char *err_msg,
                      sizeof browser_req.status.content_type, "%s",
                      browser_http.content_type);
             browser_req.status.error[0] = '\0';
+            browser_req.body_unread = 1u;
+            browser_req.done_tick = tiku_clock_time();
         }
         browser_req.active_id = 0u;
         browser_req.cancel_req = 0u;
+        tiku_atomic_exit();
+        sync_active_feed = -1;
+        return;
+    }
+
+    if (sync_active_feed == SYNC_FEED_APP_HTTP) {
+        uint8_t canceled;
+        sync_sink_mode = SINK_BUF;
+        tiku_atomic_enter();
+        canceled = app_http_req.cancel_req;
+        tiku_atomic_exit();
+        if (canceled) {
+            tiku_atomic_enter();
+            app_http_req.active_id = 0u;
+            app_http_req.cancel_req = 0u;
+            tiku_atomic_exit();
+            sync_active_feed = -1;
+            tiku_process_poll(&surface_sync_process);
+            return;
+        }
+        if (!ok) {
+            app_http_fail_active(err_msg ? err_msg : "Fetch failed");
+            return;
+        }
+        if (surface_browser_http_is_redirect(browser_http.status_code) &&
+            browser_http.location[0] != '\0') {
+            char next_host[64];
+            char next_path[APP_HTTP_PATH_MAX];
+            uint16_t next_port = 443u;
+            uint8_t next_tls = 1u;
+            char err[48] = "Redirect failed";
+            if (app_http_req.hops >= SURFACE_BROWSER_MAX_HOPS) {
+                app_http_fail_active("Too many redirects");
+                return;
+            }
+            if (app_http_parse_url(browser_http.location,
+                                   next_host, sizeof next_host,
+                                   &next_port, &next_tls,
+                                   next_path, sizeof next_path)) {
+                snprintf(app_http_req.cur_host, sizeof app_http_req.cur_host,
+                         "%s", next_host);
+                app_http_req.cur_port = next_port;
+                app_http_req.cur_tls = next_tls;
+            } else if (browser_http.location[0] == '/') {
+                snprintf(next_path, sizeof next_path, "%s",
+                         browser_http.location);
+            } else {
+                app_http_fail_active("Unsupported redirect target");
+                return;
+            }
+            app_http_req.hops++;
+            if (!start_app_http_hop(next_path, err, sizeof err)) {
+                app_http_fail_active(err);
+            }
+            return;
+        }
+        if (browser_http.gzip) {
+            app_http_fail_active("Compressed (gzip) response unsupported");
+            return;
+        }
+        tiku_atomic_enter();
+        if (app_http_req.status_id == app_http_req.active_id) {
+            app_http_req.status.state = TIKU_APP_HTTP_DONE;
+            app_http_req.status.status_code = browser_http.status_code;
+            app_http_req.status.is_tls = app_http_req.cur_tls;
+            app_http_req.status.avail_bytes =
+                app_http_req.ring_head - app_http_req.ring_tail;
+            snprintf(app_http_req.status.content_type,
+                     sizeof app_http_req.status.content_type, "%s",
+                     browser_http.content_type);
+            app_http_req.status.error[0] = '\0';
+        }
+        app_http_req.active_id = 0u;
+        app_http_req.cancel_req = 0u;
         tiku_atomic_exit();
         sync_active_feed = -1;
         return;
@@ -1055,6 +1412,7 @@ static void on_request_finished(int ok, const char *err_msg,
         return;
     }
 
+#if !SURFACE_EXTERNAL_WIDGETS
     if (f == SURFACE_SYNC_FEED_DENGUE) {
         sync_sink_mode = SINK_BUF;
         if (!ok && err_msg != NULL && err_msg[0] != '\0') {
@@ -1135,6 +1493,7 @@ static void on_request_finished(int ok, const char *err_msg,
             finish_dengue_batch(current_link_gen, err_msg);
         }
     }
+#endif
 }
 
 static void abort_active(const char *reason)
@@ -1153,6 +1512,7 @@ static void abort_active(const char *reason)
         mb_abort = 1u;
         tiku_atomic_exit();
         tiku_thread_wake_one(&sync_io_wq);
+        tiku_thread_wake_one(&sync_stream_wq);
         net_abort_is_cancel = 1u;
         net_state = NET_ABORTING;
     }
@@ -1171,6 +1531,20 @@ static void abort_active(const char *reason)
         browser_req.cancel_req = 0u;
         tiku_atomic_exit();
         sync_active_feed = -1;
+    } else if (sync_active_feed == SYNC_FEED_APP_HTTP) {
+        tiku_atomic_enter();
+        if (reason != NULL && reason[0] != '\0' &&
+            app_http_req.active_id != 0u &&
+            app_http_req.status_id == app_http_req.active_id) {
+            app_http_req.status.state = TIKU_APP_HTTP_ERROR;
+            snprintf(app_http_req.status.error, sizeof app_http_req.status.error,
+                     "%s", reason);
+        }
+        app_http_req.active_id = 0u;
+        app_http_req.cancel_req = 0u;
+        tiku_atomic_exit();
+        tiku_thread_wake_one(&sync_stream_wq);
+        sync_active_feed = -1;
     } else if (sync_active_feed >= 0) {
         surface_sync_cancel_inflight((surface_sync_feed_t)sync_active_feed, reason);
         sync_active_feed = -1;
@@ -1185,17 +1559,19 @@ static void begin_tls_abort_timeout(const char *err)
     mb_abort = 1u;
     tiku_atomic_exit();
     tiku_thread_wake_one(&sync_io_wq);
+    tiku_thread_wake_one(&sync_stream_wq);
     net_state = NET_ABORTING;
 }
 
 static int sync_is_busy(void)
 {
-    uint32_t bpend;
+    uint32_t bpend, apend;
     tiku_atomic_enter();
     bpend = browser_req.pending_id;
+    apend = app_http_req.pending_id;
     tiku_atomic_exit();
     return (sync_active_feed >= 0 || net_state != NET_IDLE ||
-            sync_ntp_in_flight || bpend != 0u);
+            sync_ntp_in_flight || bpend != 0u || apend != 0u);
 }
 
 static void pump_tcp_periodic(tiku_clock_time_t now)
@@ -1290,6 +1666,7 @@ static void sync_step_once(void)
         tiku_atomic_exit();
         if (ts != TLS_DONE) {
             tiku_thread_wake_one(&sync_io_wq);
+            tiku_thread_wake_one(&sync_stream_wq);
             return;
         }
         close_sync_tcp();
@@ -1299,7 +1676,7 @@ static void sync_step_once(void)
             tiku_net_mgr_snapshot(&ns);
             on_request_finished(0, net_abort_err, ns.link_gen);
         }
-        if (browser_req.pending_id != 0u) {
+        if (browser_req.pending_id != 0u || app_http_req.pending_id != 0u) {
             tiku_process_poll(&surface_sync_process);
         }
         return;
@@ -1320,6 +1697,15 @@ static void sync_step_once(void)
                          "Wi-Fi offline - open Settings > Network");
             }
             browser_req.pending_id = 0u;
+        }
+        if (app_http_req.pending_id != 0u) {
+            if (app_http_req.status_id == app_http_req.pending_id) {
+                app_http_req.status.state = TIKU_APP_HTTP_ERROR;
+                snprintf(app_http_req.status.error,
+                         sizeof app_http_req.status.error,
+                         "Wi-Fi offline - open Settings > Network");
+            }
+            app_http_req.pending_id = 0u;
         }
         tiku_atomic_exit();
         sync_ready_link_gen = 0u;
@@ -1371,7 +1757,9 @@ static void sync_step_once(void)
              tiku_rtc_state() != TIKU_RTC_SET) &&
             now_s - sync_ready_since_s < SYNC_NTP_GRACE_SEC &&
             browser_req.pending_id == 0u &&
-            sync_active_feed != SYNC_FEED_BROWSER) {
+            app_http_req.pending_id == 0u &&
+            sync_active_feed != SYNC_FEED_BROWSER &&
+            sync_active_feed != SYNC_FEED_APP_HTTP) {
             return;
         }
     }
@@ -1386,10 +1774,28 @@ static void sync_step_once(void)
             tiku_atomic_exit();
             if (canceled) {
                 abort_active(NULL);
-                if (browser_req.pending_id != 0u) {
+                if (browser_req.pending_id != 0u || app_http_req.pending_id != 0u) {
                     tiku_process_poll(&surface_sync_process);
                 }
                 return;
+            }
+        } else if (sync_active_feed == SYNC_FEED_APP_HTTP) {
+            uint8_t canceled;
+            uint32_t prog;
+            tiku_atomic_enter();
+            canceled = app_http_req.cancel_req;
+            prog = app_http_req.ring_head + app_http_req.ring_tail;
+            tiku_atomic_exit();
+            if (canceled) {
+                abort_active(NULL);
+                if (browser_req.pending_id != 0u || app_http_req.pending_id != 0u) {
+                    tiku_process_poll(&surface_sync_process);
+                }
+                return;
+            }
+            if (prog != app_http_req.last_progress_bytes) {
+                app_http_req.last_progress_bytes = prog;
+                net_deadline = (tiku_clock_time_t)(now + SYNC_REQ_TIMEOUT_TICKS);
             }
         } else if (surface_sync_effective_mode(f) != SURFACE_SYNC_SRC_INTERNET ||
                    surface_sync_config_rev() != sync_ticket.cfg_rev ||
@@ -1400,7 +1806,8 @@ static void sync_step_once(void)
 
         if (net_state == NET_COOLDOWN) {
             if (sync_active_feed != SYNC_FEED_BROWSER &&
-                browser_req.pending_id != 0u) {
+                sync_active_feed != SYNC_FEED_APP_HTTP &&
+                (browser_req.pending_id != 0u || app_http_req.pending_id != 0u)) {
                 abort_active(NULL);
                 tiku_process_poll(&surface_sync_process);
                 return;
@@ -1411,11 +1818,13 @@ static void sync_step_once(void)
                 if (!start_next_stock_job(err, sizeof err)) {
                     finish_stocks_batch(ns.link_gen, err);
                 }
+#if !SURFACE_EXTERNAL_WIDGETS
             } else if (f == SURFACE_SYNC_FEED_DENGUE) {
                 char err[48] = "dengue fetch failed";
                 if (!start_dengue_step(err, sizeof err)) {
                     finish_dengue_batch(ns.link_gen, err);
                 }
+#endif
             } else {
                 net_state = NET_IDLE;
             }
@@ -1437,6 +1846,8 @@ static void sync_step_once(void)
                     on_request_finished(0, "tcp connect failed", ns.link_gen);
                 } else if (sync_active_feed == SYNC_FEED_BROWSER) {
                     browser_set_state(SURFACE_BROWSER_FETCH_CONNECT);
+                } else if (sync_active_feed == SYNC_FEED_APP_HTTP) {
+                    app_http_set_state(TIKU_APP_HTTP_CONNECT);
                 }
                 return;
             }
@@ -1457,12 +1868,16 @@ static void sync_step_once(void)
                 if (job_use_tls) {
                     if (sync_active_feed == SYNC_FEED_BROWSER) {
                         browser_set_state(SURFACE_BROWSER_FETCH_TLS);
+                    } else if (sync_active_feed == SYNC_FEED_APP_HTTP) {
+                        app_http_set_state(TIKU_APP_HTTP_TLS);
                     }
                     launch_tls_worker();
                 } else {
                     plain_tx_off = 0u;
                     if (sync_active_feed == SYNC_FEED_BROWSER) {
                         browser_set_state(SURFACE_BROWSER_FETCH_READING);
+                    } else if (sync_active_feed == SYNC_FEED_APP_HTTP) {
+                        app_http_set_state(TIKU_APP_HTTP_READING);
                     }
                     net_state = NET_HTTP_PLAIN;
                     tiku_process_poll(&surface_sync_process);
@@ -1504,7 +1919,19 @@ static void sync_step_once(void)
             } else {
                 uint8_t tmp[512];
                 int done = 0;
+                int stalled = 0;
                 while (sync_tcp != NULL) {
+                    if (sync_active_feed == SYNC_FEED_APP_HTTP &&
+                        app_http_req.cur_stream) {
+                        uint32_t used;
+                        tiku_atomic_enter();
+                        used = app_http_req.ring_head - app_http_req.ring_tail;
+                        tiku_atomic_exit();
+                        if (SURFACE_BROWSER_BODY_MAX - used < sizeof tmp) {
+                            stalled = 1;
+                            break;
+                        }
+                    }
                     uint16_t got = tiku_kits_net_tcp_read(
                         sync_tcp, tmp, (uint16_t)sizeof tmp);
                     if (got == 0u) break;
@@ -1513,9 +1940,9 @@ static void sync_step_once(void)
                         break;
                     }
                 }
-                if (done || sync_tcp == NULL ||
+                if (!stalled && (done || sync_tcp == NULL ||
                     sync_tcp_evt == TIKU_KITS_NET_TCP_EVT_CLOSED ||
-                    sync_tcp_evt == TIKU_KITS_NET_TCP_EVT_ABORTED) {
+                    sync_tcp_evt == TIKU_KITS_NET_TCP_EVT_ABORTED)) {
                     if (browser_http.status_code != 0u &&
                         browser_http.state != SURFACE_BROWSER_HTTP_ERROR) {
                         on_request_finished(1, NULL, ns.link_gen);
@@ -1559,17 +1986,21 @@ static void sync_step_once(void)
                         snprintf(err, sizeof err, "fetch error %d", (int)trc);
                     }
                     on_request_finished(0, err, ns.link_gen);
-                } else if (sync_active_feed == SYNC_FEED_BROWSER) {
+                } else if (sync_active_feed == SYNC_FEED_BROWSER ||
+                           sync_active_feed == SYNC_FEED_APP_HTTP) {
                     if (browser_http.status_code != 0u &&
                         browser_http.state != SURFACE_BROWSER_HTTP_ERROR) {
                         on_request_finished(1, NULL, ns.link_gen);
                     } else {
                         on_request_finished(0, "empty response", ns.link_gen);
                     }
-                } else if (sync_parser.status_code == 200u ||
-                           (sync_active_feed == (int)SURFACE_SYNC_FEED_DENGUE &&
-                            dengue_step == DENGUE_STEP_POLL &&
-                            sync_parser.status_code == 201u)) {
+                } else if (sync_parser.status_code == 200u
+#if !SURFACE_EXTERNAL_WIDGETS
+                           || (sync_active_feed == (int)SURFACE_SYNC_FEED_DENGUE &&
+                               dengue_step == DENGUE_STEP_POLL &&
+                               sync_parser.status_code == 201u)
+#endif
+                           ) {
                     on_request_finished(1, NULL, ns.link_gen);
                 } else {
                     char err[48];
@@ -1690,9 +2121,47 @@ static void sync_step_once(void)
         }
     }
 
-    /* Start the next due feed (Weather, Stocks, then Dengue). */
+    /* Loadable application HTTP/HTTPS requests run next (Wait if browser body is still unread). */
+    {
+        uint32_t aid = 0u;
+        char apath[APP_HTTP_PATH_MAX];
+        tiku_atomic_enter();
+        if (app_http_req.pending_id != 0u) {
+            int browser_busy = browser_req.body_unread &&
+                !deadline_expired(now, (tiku_clock_time_t)(browser_req.done_tick +
+                                                           2u * TIKU_CLOCK_SECOND));
+            if (!browser_busy) {
+                browser_req.body_unread = 0u;
+                aid = app_http_req.pending_id;
+                app_http_req.pending_id = 0u;
+                app_http_req.active_id = aid;
+                app_http_req.cancel_req = 0u;
+                app_http_req.hops = 0u;
+                app_http_req.cur_tls = app_http_req.pending_tls;
+                app_http_req.cur_stream = app_http_req.pending_stream;
+                app_http_req.cur_port = app_http_req.pending_port;
+                snprintf(app_http_req.cur_host, sizeof app_http_req.cur_host,
+                         "%s", app_http_req.pending_host);
+                snprintf(apath, sizeof apath, "%s", app_http_req.pending_path);
+            }
+        }
+        tiku_atomic_exit();
+        if (aid != 0u) {
+            char err[48] = "Fetch failed";
+            sync_active_feed = SYNC_FEED_APP_HTTP;
+            if (!start_app_http_hop(apath, err, sizeof err)) {
+                app_http_fail_active(err);
+            }
+            return;
+        }
+    }
+
+    /* Start the next due feed (Weather, Stocks, and built-in Dengue if enabled). */
     for (unsigned fi = 0u; fi < SURFACE_SYNC_FEED_COUNT; fi++) {
         surface_sync_feed_t f = (surface_sync_feed_t)fi;
+#if SURFACE_EXTERNAL_WIDGETS
+        if (f == SURFACE_SYNC_FEED_DENGUE) continue;
+#endif
         if (!surface_sync_refresh_due(f, now_s)) continue;
 
         int rc = surface_sync_begin_fetch(f, ns.link_gen,
@@ -1725,7 +2194,8 @@ static void sync_step_once(void)
             }
             return;
         }
-        if (f == SURFACE_SYNC_FEED_DENGUE) {
+    #if !SURFACE_EXTERNAL_WIDGETS
+    if (f == SURFACE_SYNC_FEED_DENGUE) {
             char err[48] = "dengue fetch failed";
             char norm[8];
             surface_sync_get_config(&sync_cfg_snap);
@@ -1769,6 +2239,7 @@ static void sync_step_once(void)
             }
             return;
         }
+#endif
     }
 }
 
@@ -1840,6 +2311,9 @@ void surface_sync_browser_poll(uint32_t req_id,
     tiku_atomic_enter();
     if (req_id != 0u && browser_req.status_id == req_id) {
         *out = browser_req.status;
+        if (browser_req.status.state == SURFACE_BROWSER_FETCH_DONE) {
+            browser_req.body_unread = 0u;
+        }
     } else {
         memset(out, 0, sizeof *out);
         out->req_id = req_id;
@@ -1858,12 +2332,146 @@ void surface_sync_browser_cancel(uint32_t req_id)
         browser_req.cancel_req = 1u;
     }
     if (req_id == 0u || browser_req.status_id == req_id) {
+        browser_req.body_unread = 0u;
         if (browser_req.status.state != SURFACE_BROWSER_FETCH_DONE &&
             browser_req.status.state != SURFACE_BROWSER_FETCH_ERROR) {
             browser_req.status.state = SURFACE_BROWSER_FETCH_IDLE;
         }
     }
     tiku_atomic_exit();
+    tiku_process_poll(&surface_sync_process);
+}
+
+static uint32_t app_http_start_common(const char *url, uint8_t stream)
+{
+    char host[64];
+    char path[APP_HTTP_PATH_MAX];
+    uint16_t port = 443u;
+    uint8_t tls = 1u;
+    uint32_t id;
+
+    if (!app_http_parse_url(url, host, sizeof host, &port, &tls,
+                            path, sizeof path)) {
+        return 0u;
+    }
+    surface_sync_service_start();
+
+    tiku_atomic_enter();
+    id = ++app_http_req.next_id;
+    if (id == 0u) id = ++app_http_req.next_id;
+    app_http_req.pending_id = id;
+    app_http_req.pending_tls = tls;
+    app_http_req.pending_stream = stream;
+    app_http_req.pending_port = port;
+    snprintf(app_http_req.pending_host, sizeof app_http_req.pending_host,
+             "%s", host);
+    snprintf(app_http_req.pending_path, sizeof app_http_req.pending_path,
+             "%s", path);
+    if (app_http_req.active_id != 0u) {
+        app_http_req.cancel_req = 1u;
+    }
+    app_http_req.status_id = id;
+    app_http_req.ring_head = 0u;
+    app_http_req.ring_tail = 0u;
+    memset(&app_http_req.status, 0, sizeof app_http_req.status);
+    app_http_req.status.req_id = id;
+    app_http_req.status.state = TIKU_APP_HTTP_DNS;
+    app_http_req.status.is_tls = tls;
+    snprintf(app_http_req.status.final_url, sizeof app_http_req.status.final_url,
+             "%s://%.63s%.180s", tls ? "https" : "http", host, path);
+    tiku_atomic_exit();
+
+    tiku_thread_wake_one(&sync_stream_wq);
+    tiku_process_poll(&surface_sync_process);
+    return id;
+}
+
+uint32_t tiku_app_http_start(const char *url)
+{
+    return app_http_start_common(url, 0u);
+}
+
+uint32_t tiku_app_http_start_stream(const char *url)
+{
+    return app_http_start_common(url, 1u);
+}
+
+size_t tiku_app_http_read(uint32_t req_id, void *buf, size_t cap)
+{
+    uint32_t head, tail, avail;
+    size_t take, first;
+    uint8_t *dst = (uint8_t *)buf;
+
+    if (req_id == 0u || buf == NULL || cap == 0u) return 0u;
+
+    tiku_atomic_enter();
+    if (app_http_req.status_id != req_id) {
+        tiku_atomic_exit();
+        return 0u;
+    }
+    head = app_http_req.ring_head;
+    tail = app_http_req.ring_tail;
+    tiku_atomic_exit();
+
+    avail = head - tail;
+    if (avail == 0u) return 0u;
+    take = cap < (size_t)avail ? cap : (size_t)avail;
+    uint32_t pos = tail & APP_HTTP_RING_MASK;
+    first = (size_t)(SURFACE_BROWSER_BODY_MAX - pos);
+    if (first > take) first = take;
+    memcpy(dst, browser_rx_buf + pos, first);
+    if (take > first) {
+        memcpy(dst + first, browser_rx_buf, take - first);
+    }
+
+    tiku_atomic_enter();
+    if (app_http_req.status_id == req_id) {
+        app_http_req.ring_tail = tail + (uint32_t)take;
+        app_http_req.status.avail_bytes =
+            app_http_req.ring_head - app_http_req.ring_tail;
+    } else {
+        take = 0u;
+    }
+    tiku_atomic_exit();
+
+    if (take > 0u) {
+        tiku_thread_wake_one(&sync_stream_wq);
+        tiku_process_poll(&surface_sync_process);
+    }
+    return take;
+}
+
+void tiku_app_http_poll(uint32_t req_id, tiku_app_http_status_t *out)
+{
+    if (out == NULL) return;
+    tiku_atomic_enter();
+    if (req_id != 0u && app_http_req.status_id == req_id) {
+        *out = app_http_req.status;
+    } else {
+        memset(out, 0, sizeof *out);
+        out->req_id = req_id;
+        out->state = TIKU_APP_HTTP_IDLE;
+    }
+    tiku_atomic_exit();
+}
+
+void tiku_app_http_cancel(uint32_t req_id)
+{
+    tiku_atomic_enter();
+    if (req_id == 0u || app_http_req.pending_id == req_id) {
+        app_http_req.pending_id = 0u;
+    }
+    if (req_id == 0u || app_http_req.active_id == req_id) {
+        app_http_req.cancel_req = 1u;
+    }
+    if (req_id == 0u || app_http_req.status_id == req_id) {
+        if (app_http_req.status.state != TIKU_APP_HTTP_DONE &&
+            app_http_req.status.state != TIKU_APP_HTTP_ERROR) {
+            app_http_req.status.state = TIKU_APP_HTTP_IDLE;
+        }
+    }
+    tiku_atomic_exit();
+    tiku_thread_wake_one(&sync_stream_wq);
     tiku_process_poll(&surface_sync_process);
 }
 
@@ -1880,69 +2488,57 @@ void surface_sync_service_start(void)
 
 uint32_t surface_sync_browser_start(const surface_browser_url_t *url)
 {
-    uint32_t id;
-
-    if (url == NULL || url->host[0] == '\0' ||
-        (url->scheme != SURFACE_BROWSER_SCHEME_HTTP &&
-         url->scheme != SURFACE_BROWSER_SCHEME_HTTPS)) {
-        return 0u;
-    }
-    surface_sync_service_start();
-
-    tiku_atomic_enter();
-    id = ++browser_req.next_id;
-    if (id == 0u) id = ++browser_req.next_id;
-    browser_req.pending_id = id;
-    browser_req.pending_url = *url;
-    if (browser_req.active_id != 0u) {
-        browser_req.cancel_req = 1u;
-    }
-    browser_req.status_id = id;
-    memset(&browser_req.status, 0, sizeof browser_req.status);
-    browser_req.status.req_id = id;
-    browser_req.status.state = SURFACE_BROWSER_FETCH_DNS;
-    browser_req.status.is_tls =
-        (url->scheme == SURFACE_BROWSER_SCHEME_HTTPS) ? 1u : 0u;
-    (void)surface_browser_url_format(url, browser_req.status.final_url,
-                                     sizeof browser_req.status.final_url);
-    tiku_atomic_exit();
-
-    tiku_process_poll(&surface_sync_process);
-    return id;
+    (void)url;
+    return 0u;
 }
 
 void surface_sync_browser_poll(uint32_t req_id,
                                surface_browser_fetch_status_t *out)
 {
     if (out == NULL) return;
-    tiku_atomic_enter();
-    if (req_id != 0u && browser_req.status_id == req_id) {
-        *out = browser_req.status;
-    } else {
-        memset(out, 0, sizeof *out);
-        out->req_id = req_id;
-        out->state = SURFACE_BROWSER_FETCH_IDLE;
-    }
-    tiku_atomic_exit();
+    memset(out, 0, sizeof *out);
+    out->req_id = req_id;
+    out->state = SURFACE_BROWSER_FETCH_ERROR;
+    snprintf(out->error, sizeof out->error, "Network unavailable");
 }
 
 void surface_sync_browser_cancel(uint32_t req_id)
 {
-    tiku_atomic_enter();
-    if (req_id == 0u || browser_req.pending_id == req_id) {
-        browser_req.pending_id = 0u;
-    }
-    if (req_id == 0u || browser_req.active_id == req_id) {
-        browser_req.cancel_req = 1u;
-    }
-    if (req_id == 0u || browser_req.status_id == req_id) {
-        if (browser_req.status.state != SURFACE_BROWSER_FETCH_DONE &&
-            browser_req.status.state != SURFACE_BROWSER_FETCH_ERROR) {
-            browser_req.status.state = SURFACE_BROWSER_FETCH_IDLE;
-        }
-    }
-    tiku_atomic_exit();
-    tiku_process_poll(&surface_sync_process);
+    (void)req_id;
+}
+
+uint32_t tiku_app_http_start(const char *url)
+{
+    (void)url;
+    return 0u;
+}
+
+uint32_t tiku_app_http_start_stream(const char *url)
+{
+    (void)url;
+    return 0u;
+}
+
+size_t tiku_app_http_read(uint32_t req_id, void *buf, size_t cap)
+{
+    (void)req_id;
+    (void)buf;
+    (void)cap;
+    return 0u;
+}
+
+void tiku_app_http_poll(uint32_t req_id, tiku_app_http_status_t *out)
+{
+    if (out == NULL) return;
+    memset(out, 0, sizeof *out);
+    out->req_id = req_id;
+    out->state = TIKU_APP_HTTP_ERROR;
+    snprintf(out->error, sizeof out->error, "Network unavailable");
+}
+
+void tiku_app_http_cancel(uint32_t req_id)
+{
+    (void)req_id;
 }
 
 void surface_sync_service_start(void)

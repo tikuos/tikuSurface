@@ -34,6 +34,27 @@ static sync_engine_t eng;
 /* HELPERS & CRC32                                                           */
 /*---------------------------------------------------------------------------*/
 
+static int sync_valid_postal(const char *raw, size_t len, char norm_out[8])
+{
+#if !SURFACE_EXTERNAL_WIDGETS
+    return surface_dengue_valid_postal(raw, len, norm_out);
+#else
+    size_t s = 0u, e = len;
+    if (raw == NULL) return 0;
+    while (s < e && (raw[s] == ' ' || raw[s] == '\t' || raw[s] == '\r' || raw[s] == '\n')) s++;
+    while (e > s && (raw[e - 1u] == ' ' || raw[e - 1u] == '\t' || raw[e - 1u] == '\r' || raw[e - 1u] == '\n')) e--;
+    if (e - s != 6u) return 0;
+    for (size_t i = 0u; i < 6u; i++) {
+        if (raw[s + i] < '0' || raw[s + i] > '9') return 0;
+    }
+    if (norm_out != NULL) {
+        memcpy(norm_out, raw + s, 6u);
+        norm_out[6] = '\0';
+    }
+    return 1;
+#endif
+}
+
 static uint32_t crc32_compute(const uint8_t *data, size_t len)
 {
     uint32_t crc = 0xffffffffu;
@@ -278,8 +299,8 @@ int surface_sync_config_decode(const uint8_t *in, size_t len,
         char norm[8];
         memcpy(tmp.dengue_postal, in + p, SURFACE_SYNC_POSTAL_MAX);
         tmp.dengue_postal[SURFACE_SYNC_POSTAL_MAX - 1u] = '\0';
-        if (!surface_dengue_valid_postal(tmp.dengue_postal,
-                                         strlen(tmp.dengue_postal), norm)) {
+        if (!sync_valid_postal(tmp.dengue_postal,
+                               strlen(tmp.dengue_postal), norm)) {
             return SURFACE_SYNC_EINVAL;
         }
         snprintf(tmp.dengue_postal, sizeof tmp.dengue_postal, "%s", norm);
@@ -533,7 +554,7 @@ int surface_sync_set_dengue_postal(const char *postal, size_t len)
     char norm[8];
 
     if (!eng.initialized) surface_sync_reset();
-    if (!surface_dengue_valid_postal(postal, len, norm)) {
+    if (!sync_valid_postal(postal, len, norm)) {
         return SURFACE_SYNC_EINVAL;
     }
     if (strcmp(eng.cfg.dengue_postal, norm) != 0) {
@@ -652,6 +673,7 @@ int surface_sync_build_stock_symbol_url(const char *symbol,
     return SURFACE_SYNC_OK;
 }
 
+#if !SURFACE_EXTERNAL_WIDGETS
 int surface_sync_build_dengue_nominatim_url(const char *postal,
                                             char *host_out, size_t host_cap,
                                             char *path_out, size_t path_cap)
@@ -691,6 +713,7 @@ int surface_sync_build_dengue_nea_url(char *host_out, size_t host_cap,
              "/service-and-information/dengue-zika/dengue-cases-and-trends");
     return SURFACE_SYNC_OK;
 }
+#endif
 
 int surface_sync_build_feed_url(surface_sync_feed_t feed,
                                 char *host_out, size_t host_cap,
@@ -738,10 +761,12 @@ int surface_sync_build_feed_url(surface_sync_feed_t feed,
         return surface_sync_build_stock_symbol_url(first_sym, host_out, host_cap,
                                                    path_out, path_cap);
     }
+#if !SURFACE_EXTERNAL_WIDGETS
     if (feed == SURFACE_SYNC_FEED_DENGUE) {
         return surface_sync_build_dengue_poll_url(host_out, host_cap,
                                                   path_out, path_cap);
     }
+#endif
     return SURFACE_SYNC_EINVAL;
 }
 
@@ -896,6 +921,7 @@ int surface_sync_commit_stocks(const surface_stocks_snapshot_t *snap,
     return SURFACE_SYNC_OK;
 }
 
+#if !SURFACE_EXTERNAL_WIDGETS
 int surface_sync_commit_dengue(const surface_dengue_snapshot_t *snap,
                                uint32_t req_id, uint32_t cfg_rev,
                                uint32_t link_gen, uint32_t current_link_gen)
@@ -930,6 +956,7 @@ int surface_sync_commit_dengue(const surface_dengue_snapshot_t *snap,
     notify_seq(SURFACE_SYNC_FEED_DENGUE);
     return SURFACE_SYNC_OK;
 }
+#endif
 
 int surface_sync_fail_fetch(surface_sync_feed_t feed,
                             uint32_t req_id, uint32_t cfg_rev,

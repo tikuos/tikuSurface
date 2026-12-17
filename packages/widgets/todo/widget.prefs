@@ -1,0 +1,9 @@
+title=Checklist
+icon=app_notes
+desc=Quick tap-to-check task list
+file=/data/ts/todo
+group=Checklist Items
+key=items
+label=Items:
+default=[x] Check board telemetry; [ ] Review pull requests; [ ] Prepare live demo
+hint=Semicolon-separated items; prefix [x] for done

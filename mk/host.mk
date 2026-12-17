@@ -643,14 +643,51 @@ $(BUILD)/test-widgets-preferences: tests/test_widgets_preferences.c desktop/widg
         desktop/browser_http.c desktop/browser_http.h \
         foundation/kits/interface/tiku_text_layout_paint.c $(LIBS) | $(BUILD)
 	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) $(CFLAGS) -std=gnu11 -Wall -Wextra -Werror \
-	    -DSURFACE_NET_PREFS=1 -fsanitize=address,undefined -fno-omit-frame-pointer \
+	    -DSURFACE_NET_PREFS=1 -DSURFACE_EXTERNAL_WIDGETS=0 -fsanitize=address,undefined -fno-omit-frame-pointer \
+	    -Itests/posix_host -Idesktop -Ifoundation/kits/application -Ifoundation/packages/shell/system/desktop \
+	    $(addprefix -Ifoundation/kits/,interface support translation storage) -ffunction-sections -fdata-sections \
+	    $(filter %.c,$^) $(SDK_LIBRARIES) -Wl,--gc-sections -lm -o $@
+$(BUILD)/test-widgets-preferences-external: tests/test_widgets_preferences.c desktop/widgets_preferences.c \
+        desktop/widgets_preferences.h desktop/browser_http.c desktop/browser_http.h \
+        foundation/kits/interface/tiku_text_layout_paint.c $(LIBS) | $(BUILD)
+	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) $(CFLAGS) -std=gnu11 -Wall -Wextra -Werror \
+	    -DSURFACE_NET_PREFS=1 -DSURFACE_EXTERNAL_WIDGETS=1 -fsanitize=address,undefined -fno-omit-frame-pointer \
 	    -Itests/posix_host -Idesktop -Ifoundation/kits/application -Ifoundation/packages/shell/system/desktop \
 	    $(addprefix -Ifoundation/kits/,interface support translation storage) -ffunction-sections -fdata-sections \
 	    $(filter %.c,$^) $(SDK_LIBRARIES) -Wl,--gc-sections -lm -o $@
 .PHONY: widgets-preferences-test
-widgets-preferences-test: $(BUILD)/test-widgets-preferences
+widgets-preferences-test: $(BUILD)/test-widgets-preferences $(BUILD)/test-widgets-preferences-external
 	$(BUILD)/test-widgets-preferences
+	$(BUILD)/test-widgets-preferences-external
 test: widgets-preferences-test
+
+LOADABLE_WIDGET_SRCS := \
+    packages/widgets/sketch/sketch.c \
+    packages/widgets/dengue/dengue.c \
+    packages/widgets/slideshow/slideshow.c \
+    packages/widgets/worldclock/worldclock.c \
+    packages/widgets/pomodoro/pomodoro.c \
+    packages/widgets/timer/timer.c \
+    packages/widgets/stopwatch/stopwatch.c \
+    packages/widgets/todo/todo.c \
+    packages/widgets/counter/counter.c \
+    packages/widgets/smarthome/smarthome.c \
+    packages/widgets/media/media.c \
+    packages/widgets/telemetry/telemetry.c
+$(BUILD)/test-loadable-widgets: tests/test_loadable_widgets.c $(LOADABLE_WIDGET_SRCS) \
+        packages/widgets/widget_sdk_util.h desktop/dengue_sg.c desktop/dengue_sg.h \
+        product/include/tiku_app_http.h foundation/kits/translation/tiku_image.c \
+        foundation/kits/translation/tiku_inflate.c foundation/kits/translation/tiku_jpeg.c \
+        $(LIBS) | $(BUILD)
+	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) $(CFLAGS) -std=gnu11 -Wall -Wextra -Werror \
+	    -DWSDK_HOST_TEST=1 -fsanitize=address,undefined -fno-omit-frame-pointer \
+	    -Ipackages/widgets -Iproduct/include -Idesktop -Ifoundation/kits/application \
+	    $(addprefix -Ifoundation/kits/,interface support translation storage) -ffunction-sections -fdata-sections \
+	    $(filter %.c,$^) $(SDK_LIBRARIES) -Wl,--gc-sections -lm -o $@
+.PHONY: loadable-widgets-test
+loadable-widgets-test: $(BUILD)/test-loadable-widgets
+	$(BUILD)/test-loadable-widgets
+test: loadable-widgets-test
 
 BROWSER_HTML_SRCS := $(addprefix foundation/kits/interface/, \
     tiku_doc.c tiku_doc_paint.c tiku_html_document.c tiku_html_text.c \

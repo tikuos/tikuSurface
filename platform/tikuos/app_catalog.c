@@ -220,3 +220,20 @@ int surface_catalog_resource(surface_app_catalog_t *catalog, const char *id, con
     if (*size) memcpy(out, bytes, *size);
     return 0;
 }
+
+int surface_catalog_installed_resource(surface_app_catalog_t *catalog, const char *id,
+                                       const char *name, void *out, size_t capacity,
+                                       size_t *size)
+{
+    surface_app_package_t p;
+    const void *bytes;
+    if (!catalog || !catalog->fs || !valid_id(id) || !size || !name) return TFS_ERR_INVAL;
+    if (catalog->writer.active && !strcmp(catalog->incoming, id)) return TFS_ERR_BUSY;
+    int rc = package_file(catalog->fs, id, &p);
+    if (rc) return rc;
+    if (surface_app_package_resource(&p, name, &bytes, size)) return TFS_ERR_NOTFOUND;
+    if (*size > capacity) return TFS_ERR_TOOBIG;
+    if (*size && !out) return TFS_ERR_INVAL;
+    if (*size) memcpy(out, bytes, *size);
+    return 0;
+}

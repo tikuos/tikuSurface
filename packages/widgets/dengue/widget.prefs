@@ -1,0 +1,10 @@
+title=Dengue (SG)
+icon=app_sensors
+desc=Nearest SG cluster & weekly cases
+file=/data/ts/dengue
+group=Singapore Postal Code
+key=postal
+label=Postal:
+default=119077
+pattern=digits6
+hint=Enter a 6-digit Singapore postal code

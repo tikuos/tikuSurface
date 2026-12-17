@@ -1,0 +1,7 @@
+version=1
+id=org.tikuos.widget.counter
+name=Tally
+module=counter.so
+heap_bytes=262144
+category=widgets
+icon=app_counter

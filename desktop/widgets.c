@@ -80,6 +80,7 @@ static int cal_today_month;
 static int cal_today_day;
 static int cal_today_yday = -1;
 
+#if !SURFACE_EXTERNAL_WIDGETS
 static tiku_window_t *slide_win;
 static int *slide_dirty;
 static widget_drag_t slide_drag;
@@ -93,6 +94,7 @@ static int slide_fit_w;
 static int slide_fit_h;
 static int slide_fit_hit;
 static char slide_caption[64];
+#endif
 
 /** @brief Smaller plain face one rung below the current UI size. */
 static const tiku_font_t *small_font(void)
@@ -778,6 +780,19 @@ void surface_calendar_widget_close(void)
     }
 }
 
+/** @brief Intersect two rectangles, returning an empty rectangle if disjoint. */
+static tiku_rect_t clip_intersect(tiku_rect_t a, tiku_rect_t b)
+{
+    int x0 = a.x > b.x ? a.x : b.x;
+    int y0 = a.y > b.y ? a.y : b.y;
+    int x1 = (a.x + a.w) < (b.x + b.w) ? (a.x + a.w) : (b.x + b.w);
+    int y1 = (a.y + a.h) < (b.y + b.h) ? (a.y + a.h) : (b.y + b.h);
+
+    if (x1 <= x0 || y1 <= y0) return (tiku_rect_t){ 0, 0, 0, 0 };
+    return (tiku_rect_t){ x0, y0, x1 - x0, y1 - y0 };
+}
+
+#if !SURFACE_EXTERNAL_WIDGETS
 /** @brief Case-insensitive suffix comparison for image filenames. */
 static int has_ext_ci(const char *name, const char *ext)
 {
@@ -921,18 +936,6 @@ static void slide_flatten_alpha(tiku_image_t *im, tiku_rgb_t bg)
         unsigned b = (((p & 0xffu) * a) + (bb * (255u - a))) / 255u;
         im->px[i] = (r << 16) | (g << 8) | b;
     }
-}
-
-/** @brief Intersect two rectangles, returning an empty rectangle if disjoint. */
-static tiku_rect_t clip_intersect(tiku_rect_t a, tiku_rect_t b)
-{
-    int x0 = a.x > b.x ? a.x : b.x;
-    int y0 = a.y > b.y ? a.y : b.y;
-    int x1 = (a.x + a.w) < (b.x + b.w) ? (a.x + a.w) : (b.x + b.w);
-    int y1 = (a.y + a.h) < (b.y + b.h) ? (a.y + a.h) : (b.y + b.h);
-
-    if (x1 <= x0 || y1 <= y0) return (tiku_rect_t){ 0, 0, 0, 0 };
-    return (tiku_rect_t){ x0, y0, x1 - x0, y1 - y0 };
 }
 
 /** @brief Draw one Slideshow transport or folder pill button with a glyph. */
@@ -1381,6 +1384,7 @@ void surface_slideshow_widget_close(void)
         if (slide_dirty) *slide_dirty = 1;
     }
 }
+#endif /* !SURFACE_EXTERNAL_WIDGETS */
 
 /*---------------------------------------------------------------------------*/
 /* WEATHER WIDGET                                                            */

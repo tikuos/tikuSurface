@@ -1,0 +1,9 @@
+title=Telemetry
+icon=tool_monitor
+desc=Live cadence & custom sparkline graph
+file=/data/ts/telemetry
+group=Custom Series Samples
+key=samples
+label=Samples:
+default=42,46,45,51,58,55,62,60,64,59,67,71
+hint=Comma-separated integers plotted on the Custom tab
