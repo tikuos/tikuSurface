@@ -295,10 +295,56 @@ int main(void)
                                           "Singapore,1.3521,103.8198", &wsnap) == SURFACE_SYNC_OK);
     CHECK(wsnap.temp_c == 28 && wsnap.feels_c == 34 && wsnap.humidity == 88 && wsnap.wind_kmh == 8);
     CHECK(wsnap.high_c == 31 && wsnap.low_c == 25);
-    CHECK(strcmp(wsnap.condition, "rain") == 0);
+    CHECK(strcmp(wsnap.condition, "moderate_rain") == 0);
     CHECK(strcmp(wsnap.updated, "12:45") == 0);
     CHECK(strcmp(wsnap.forecast, "Thu:cloudy:32/26 Fri:clear:30/25 Sat:partly_cloudy:32/26") == 0);
-    CHECK(strcmp(wsnap.hourly, "12:00:rain:28 15:00:cloudy:29 18:00:partly_cloudy:27 21:00:clear:26") == 0);
+    CHECK(strcmp(wsnap.hourly, "12:00:moderate_rain:28 15:00:cloudy:29 18:00:partly_cloudy:27 21:00:clear:26") == 0);
+
+    /* 7b. WMO rainfall intensity mapping (drizzle, light, moderate, heavy) and aliases. */
+    {
+        static const struct {
+            int         wmo;
+            const char *expect;
+        } rain_wmo[] = {
+            { 51, "drizzle" },       { 53, "drizzle" },       { 55, "drizzle" },
+            { 56, "drizzle" },       { 57, "drizzle" },
+            { 61, "light_rain" },    { 66, "light_rain" },    { 80, "light_rain" },
+            { 63, "moderate_rain" }, { 81, "moderate_rain" },
+            { 65, "heavy_rain" },    { 67, "heavy_rain" },    { 82, "heavy_rain" },
+            { 95, "storm" },         { 99, "storm" }
+        };
+        for (size_t i = 0u; i < sizeof rain_wmo / sizeof rain_wmo[0]; i++) {
+            char jbuf[128];
+            snprintf(jbuf, sizeof jbuf,
+                     "{\"current\":{\"temperature_2m\":27,\"weather_code\":%d}}",
+                     rain_wmo[i].wmo);
+            CHECK(surface_sync_parse_weather_json((const uint8_t *)jbuf, strlen(jbuf),
+                                                  "Singapore", &wsnap) == SURFACE_SYNC_OK);
+            CHECK(strcmp(wsnap.condition, rain_wmo[i].expect) == 0);
+        }
+        static const struct {
+            const char *raw;
+            const char *expect;
+        } rain_str[] = {
+            { "Drizzle",          "drizzle" },
+            { "Light Rain",       "light_rain" },
+            { "Slight Showers",   "light_rain" },
+            { "Medium Rain",      "moderate_rain" },
+            { "Moderate Showers", "moderate_rain" },
+            { "Heavy Rain",       "heavy_rain" },
+            { "Violent Showers",  "heavy_rain" },
+            { "Downpour",         "heavy_rain" },
+            { "Rain",             "rain" }
+        };
+        for (size_t i = 0u; i < sizeof rain_str / sizeof rain_str[0]; i++) {
+            char jbuf[128];
+            snprintf(jbuf, sizeof jbuf,
+                     "{\"temp\":27,\"condition\":\"%s\"}", rain_str[i].raw);
+            CHECK(surface_sync_parse_weather_json((const uint8_t *)jbuf, strlen(jbuf),
+                                                  "Singapore", &wsnap) == SURFACE_SYNC_OK);
+            CHECK(strcmp(wsnap.condition, rain_str[i].expect) == 0);
+        }
+    }
 
     /* 8. Real Yahoo Finance v8 chart payload & symbol URL builder. */
     char yh_host[64], yh_path[256], entry[48];

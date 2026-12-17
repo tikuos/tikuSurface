@@ -596,11 +596,13 @@ int main(int argc, char **argv)
         surface_weather_status_t st;
         tiku_rect_t wc = tiku_window_content(weather_w);
         static const char *const cond_aliases[] = {
-            "sunny", "scattered", "overcast", "showers",
+            "sunny", "scattered", "overcast",
+            "drizzle", "light rain", "medium rain", "showers", "downpour",
             "thunderstorm", "sleet", "mist", "moon"
         };
         static const char *const cond_canon[] = {
-            "clear", "partly_cloudy", "cloudy", "rain",
+            "clear", "partly_cloudy", "cloudy",
+            "drizzle", "light_rain", "moderate_rain", "rain", "heavy_rain",
             "storm", "snow", "fog", "night"
         };
 
@@ -696,6 +698,38 @@ int main(int argc, char **argv)
             tiku_workspace_draw(ws);
         }
         tiku_theme_set(NULL);
+
+        /* Verify rainfall intensity icons render distinct hero pixels and
+         * forecast/hourly accept all intensity keys without truncation. */
+        {
+            static const char *const rain_levels[] = {
+                "drizzle", "light_rain", "moderate_rain", "heavy_rain"
+            };
+            uint32_t hashes[4];
+            wc = tiku_window_content(weather_w);
+            for (int r = 0; r < 4; r++) {
+                uint32_t h = 2166136261u;
+                assert(surface_weather_widget_set_condition(rain_levels[r]) == 1);
+                tiku_workspace_cache_forget(ws, weather_w);
+                tiku_workspace_draw(ws);
+                for (int y = wc.y + 51; y < wc.y + 109; y++) {
+                    for (int x = wc.x + 18; x < wc.x + 82; x++) {
+                        h = (h ^ (uint32_t)tiku_peek(surf, x, y)) * 16777619u;
+                    }
+                }
+                hashes[r] = h;
+            }
+            for (int a = 0; a < 4; a++) {
+                for (int b = a + 1; b < 4; b++) {
+                    assert(hashes[a] != hashes[b]);
+                }
+            }
+            assert(surface_weather_widget_set_forecast(
+                "Tue:drizzle:30/25 Wed:light_rain:29/24 Thu:heavy_rain:28/24") == 1);
+            assert(surface_weather_widget_set_hourly(
+                "09:00:drizzle:27 12:00:light_rain:28 15:00:moderate_rain:27 18:00:heavy_rain:26") == 1);
+            assert(surface_weather_widget_set_condition("night") == 1);
+        }
 
         /* Setters, clamping, and malformed input rejections. */
         surface_weather_widget_set_city("Tokyo");

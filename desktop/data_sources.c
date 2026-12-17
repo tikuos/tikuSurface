@@ -1140,7 +1140,10 @@ static const char *wmo_code_to_cond(int code)
     if (code <= 2) return "partly_cloudy";
     if (code == 3) return "cloudy";
     if (code == 45 || code == 48) return "fog";
-    if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) return "rain";
+    if (code >= 50 && code <= 57) return "drizzle";
+    if (code == 60 || code == 61 || code == 66 || code == 80) return "light_rain";
+    if (code == 62 || code == 63 || code == 81) return "moderate_rain";
+    if (code == 64 || code == 65 || code == 67 || code == 82) return "heavy_rain";
     if ((code >= 71 && code <= 77) || code == 85 || code == 86) return "snow";
     if (code >= 95 && code <= 99) return "storm";
     return "partly_cloudy";
@@ -1148,7 +1151,7 @@ static const char *wmo_code_to_cond(int code)
 
 static void canonicalize_condition(const char *raw, char out[20])
 {
-    char lc[20];
+    char lc[24];
     size_t n = strlen(raw);
     if (n >= sizeof lc) n = sizeof lc - 1u;
     for (size_t i = 0; i < n; i++) {
@@ -1157,12 +1160,32 @@ static void canonicalize_condition(const char *raw, char out[20])
     lc[n] = '\0';
     if (strstr(lc, "storm") || strstr(lc, "thunder")) snprintf(out, 20u, "storm");
     else if (strstr(lc, "snow") || strstr(lc, "sleet")) snprintf(out, 20u, "snow");
-    else if (strstr(lc, "rain") || strstr(lc, "drizzle") || strstr(lc, "shower")) snprintf(out, 20u, "rain");
-    else if (strstr(lc, "fog") || strstr(lc, "mist") || strstr(lc, "haze")) snprintf(out, 20u, "fog");
-    else if (strstr(lc, "partly")) snprintf(out, 20u, "partly_cloudy");
-    else if (strstr(lc, "cloud") || strstr(lc, "overcast")) snprintf(out, 20u, "cloudy");
-    else if (strstr(lc, "clear") || strstr(lc, "sun")) snprintf(out, 20u, "clear");
-    else snprintf(out, 20u, "partly_cloudy");
+    else if (strstr(lc, "drizzle")) snprintf(out, 20u, "drizzle");
+    else if (strstr(lc, "downpour") || strstr(lc, "torrential")) {
+        snprintf(out, 20u, "heavy_rain");
+    } else if (strstr(lc, "rain") || strstr(lc, "shower")) {
+        if (strstr(lc, "heavy") || strstr(lc, "violent") || strstr(lc, "intense")) {
+            snprintf(out, 20u, "heavy_rain");
+        } else if (strstr(lc, "moderate") || strstr(lc, "medium")) {
+            snprintf(out, 20u, "moderate_rain");
+        } else if (strstr(lc, "light") || strstr(lc, "slight") || strstr(lc, "sprinkle")) {
+            snprintf(out, 20u, "light_rain");
+        } else {
+            snprintf(out, 20u, "rain");
+        }
+    } else if (strstr(lc, "fog") || strstr(lc, "mist") || strstr(lc, "haze")) {
+        snprintf(out, 20u, "fog");
+    } else if (strstr(lc, "partly") || strstr(lc, "scattered")) {
+        snprintf(out, 20u, "partly_cloudy");
+    } else if (strstr(lc, "cloud") || strstr(lc, "overcast")) {
+        snprintf(out, 20u, "cloudy");
+    } else if (strstr(lc, "night") || strstr(lc, "moon")) {
+        snprintf(out, 20u, "night");
+    } else if (strstr(lc, "clear") || strstr(lc, "sun")) {
+        snprintf(out, 20u, "clear");
+    } else {
+        snprintf(out, 20u, "partly_cloudy");
+    }
 }
 
 /* Locate a balanced `{...}` or `[...]` container value for @p key. */

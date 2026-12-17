@@ -1394,7 +1394,11 @@ typedef enum {
     WCOND_CLEAR = 0,
     WCOND_PARTLY_CLOUDY,
     WCOND_CLOUDY,
+    WCOND_DRIZZLE,
+    WCOND_LIGHT_RAIN,
+    WCOND_MODERATE_RAIN,
     WCOND_RAIN,
+    WCOND_HEAVY_RAIN,
     WCOND_STORM,
     WCOND_SNOW,
     WCOND_FOG,
@@ -1443,7 +1447,8 @@ static int weather_hour_count;
 static const char *weather_cond_key(weather_cond_t c)
 {
     static const char *const keys[] = {
-        "clear", "partly_cloudy", "cloudy", "rain",
+        "clear", "partly_cloudy", "cloudy",
+        "drizzle", "light_rain", "moderate_rain", "rain", "heavy_rain",
         "storm", "snow", "fog", "night"
     };
     return (c >= WCOND_CLEAR && c <= WCOND_NIGHT) ? keys[c] : "partly_cloudy";
@@ -1453,7 +1458,8 @@ static const char *weather_cond_key(weather_cond_t c)
 static const char *weather_cond_label(weather_cond_t c)
 {
     static const char *const labels[] = {
-        "Clear", "Partly Cloudy", "Cloudy", "Rain",
+        "Clear", "Partly Cloudy", "Cloudy",
+        "Drizzle", "Light Rain", "Moderate Rain", "Rain", "Heavy Rain",
         "Thunderstorm", "Snow", "Fog", "Clear Night"
     };
     return (c >= WCOND_CLEAR && c <= WCOND_NIGHT) ? labels[c] : "Partly Cloudy";
@@ -1489,10 +1495,33 @@ static int weather_parse_cond_enum(const char *s, size_t n, weather_cond_t *out)
         { "cloudy",        WCOND_CLOUDY },
         { "clouds",        WCOND_CLOUDY },
         { "overcast",      WCOND_CLOUDY },
-        { "rain",          WCOND_RAIN },
-        { "rainy",         WCOND_RAIN },
-        { "showers",       WCOND_RAIN },
-        { "drizzle",       WCOND_RAIN },
+        { "drizzle",           WCOND_DRIZZLE },
+        { "light_drizzle",     WCOND_DRIZZLE },
+        { "moderate_drizzle",  WCOND_DRIZZLE },
+        { "dense_drizzle",     WCOND_DRIZZLE },
+        { "freezing_drizzle",  WCOND_DRIZZLE },
+        { "light_rain",        WCOND_LIGHT_RAIN },
+        { "slight_rain",       WCOND_LIGHT_RAIN },
+        { "light_showers",     WCOND_LIGHT_RAIN },
+        { "slight_showers",    WCOND_LIGHT_RAIN },
+        { "sprinkle",          WCOND_LIGHT_RAIN },
+        { "light_rainfall",    WCOND_LIGHT_RAIN },
+        { "moderate_rain",     WCOND_MODERATE_RAIN },
+        { "medium_rain",       WCOND_MODERATE_RAIN },
+        { "moderate_showers",  WCOND_MODERATE_RAIN },
+        { "medium_showers",    WCOND_MODERATE_RAIN },
+        { "moderate_rainfall", WCOND_MODERATE_RAIN },
+        { "medium_rainfall",   WCOND_MODERATE_RAIN },
+        { "rain",              WCOND_RAIN },
+        { "rainy",             WCOND_RAIN },
+        { "showers",           WCOND_RAIN },
+        { "heavy_rain",        WCOND_HEAVY_RAIN },
+        { "heavy_showers",     WCOND_HEAVY_RAIN },
+        { "violent_rain",      WCOND_HEAVY_RAIN },
+        { "violent_showers",   WCOND_HEAVY_RAIN },
+        { "downpour",          WCOND_HEAVY_RAIN },
+        { "torrential",        WCOND_HEAVY_RAIN },
+        { "heavy_rainfall",    WCOND_HEAVY_RAIN },
         { "storm",         WCOND_STORM },
         { "thunderstorm",  WCOND_STORM },
         { "thunder",       WCOND_STORM },
@@ -1928,6 +1957,33 @@ static void w_draw_icon(tiku_surface_t *s, tiku_rect_t box,
         w_draw_cloud(s, cx + 3 * sc, cy - 2 * sc, sc, mid_cloud, cloud_shade);
         w_draw_cloud(s, cx - 2 * sc, cy + 2 * sc, sc, light_cloud, cloud_shade);
         break;
+    case WCOND_DRIZZLE: {
+        tiku_rgb_t driz_c = w_col(light_bg ? 0x0ea5e9 : 0x7dd3fc);
+        w_draw_cloud(s, cx, cy - 3 * sc, sc, light_cloud, cloud_shade);
+        for (int i = -1; i <= 1; i++) {
+            int rx = cx + i * 5 * sc;
+            int ry = cy + 6 * sc + (i == 0 ? 2 * sc : 0);
+            if (mini) {
+                w_disc(s, rx, ry + 1, 1, driz_c);
+            } else {
+                draw_line_seg(s, rx + 1, ry, rx, ry + 4, 1, driz_c);
+                w_disc(s, rx - 1, ry + 8, 1, driz_c);
+            }
+        }
+        break;
+    }
+    case WCOND_LIGHT_RAIN: {
+        tiku_rgb_t light_rain_c = w_col(light_bg ? 0x0284c7 : 0x60a5fa);
+        w_draw_cloud(s, cx, cy - 3 * sc, sc, light_cloud, mid_cloud);
+        for (int i = -1; i <= 1; i += 2) {
+            int rx = cx + i * 4 * sc;
+            int ry = cy + 6 * sc;
+            draw_line_seg(s, rx + sc, ry, rx - sc, ry + 3 * sc,
+                          mini ? 1 : 2, light_rain_c);
+        }
+        break;
+    }
+    case WCOND_MODERATE_RAIN:
     case WCOND_RAIN:
         w_draw_cloud(s, cx, cy - 3 * sc, sc, mid_cloud, dark_cloud);
         for (int i = -1; i <= 1; i++) {
@@ -1937,6 +1993,26 @@ static void w_draw_icon(tiku_surface_t *s, tiku_rect_t box,
                           mini ? 1 : 2, rain_c);
         }
         break;
+    case WCOND_HEAVY_RAIN: {
+        tiku_rgb_t heavy_c = w_col(light_bg ? 0x1d4ed8 : 0x60a5fa);
+        w_draw_cloud(s, cx, cy - 3 * sc, sc, dark_cloud, dark_shade);
+        if (mini) {
+            for (int i = 0; i < 4; i++) {
+                int rx = cx - 7 + i * 5;
+                draw_line_seg(s, rx + 1, cy + 5, rx - 1, cy + 11, 1, heavy_c);
+            }
+        } else {
+            for (int i = 0; i < 4; i++) {
+                int rx = cx - 15 + i * 10;
+                draw_line_seg(s, rx + 2, cy + 11, rx - 3, cy + 21, 2, heavy_c);
+            }
+            for (int i = 0; i < 3; i++) {
+                int rx = cx - 10 + i * 10;
+                draw_line_seg(s, rx + 1, cy + 16, rx - 3, cy + 25, 2, heavy_c);
+            }
+        }
+        break;
+    }
     case WCOND_STORM:
         w_draw_cloud(s, cx, cy - 3 * sc, sc, dark_cloud, dark_shade);
         draw_line_seg(s, cx + sc, cy + 4 * sc, cx - 2 * sc, cy + 8 * sc,
@@ -1988,7 +2064,11 @@ static tiku_rgb_t weather_accent(weather_cond_t c)
     case WCOND_CLEAR:         return w_col(0xd97706);
     case WCOND_PARTLY_CLOUDY: return w_col(0x2563eb);
     case WCOND_CLOUDY:        return w_col(0x64748b);
+    case WCOND_DRIZZLE:       return w_col(0x0e7490);
+    case WCOND_LIGHT_RAIN:    return w_col(0x0369a1);
+    case WCOND_MODERATE_RAIN: return w_col(0x1d4ed8);
     case WCOND_RAIN:          return w_col(0x1d4ed8);
+    case WCOND_HEAVY_RAIN:    return w_col(0x1e40af);
     case WCOND_STORM:         return w_col(0x4338ca);
     case WCOND_SNOW:          return w_col(0x0284c7);
     case WCOND_FOG:           return w_col(0x64748b);

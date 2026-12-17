@@ -434,7 +434,10 @@ int surface_weather_normalize_condition(const char *raw, size_t len,
     } map[] = {
         { "clear", "clear" }, { "sunny", "clear" },
         { "partly_cloudy", "partly_cloudy" }, { "cloudy", "cloudy" },
-        { "rain", "rain" }, { "storm", "storm" }, { "thunderstorm", "storm" },
+        { "drizzle", "drizzle" }, { "light_rain", "light_rain" },
+        { "moderate_rain", "moderate_rain" }, { "medium_rain", "moderate_rain" },
+        { "rain", "rain" }, { "heavy_rain", "heavy_rain" },
+        { "storm", "storm" }, { "thunderstorm", "storm" },
         { "snow", "snow" }, { "fog", "fog" }, { "night", "night" }
     };
 
