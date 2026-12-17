@@ -27,7 +27,7 @@
 #include <string.h>
 
 #define WP_WIN_W      596
-#define WP_WIN_H      424
+#define WP_WIN_H      340
 #define WP_PAD        10
 #define WP_LIST_W     196
 #define WP_SB_W       16
@@ -82,27 +82,26 @@ typedef struct {
     const char *name;
     const char *icon;
     const char *desc;
-    const char *status_leaf; /* NULL -> "summary" */
 } wp_item_t;
 
 static const wp_item_t wp_items[WP_W_COUNT] = {
-    { "dengue",     "Dengue (SG)",  "app_sensors",    "Nearest SG cluster & weekly cases",     "summary" },
-    { "weather",    "Weather",      "app_sensors",    "Current conditions & hourly forecast",  "summary" },
-    { "stocks",     "Stocks",       "tool_monitor",   "Market indices & ticker watchlist",     "summary" },
-    { "clock",      "Clock",        "app_clock",      "Digital or analog desktop clock",       "mode" },
-    { "worldclock", "World Clock",  "app_clock",      "Multi-city world time zones",           "summary" },
-    { "calendar",   "Calendar",     "doc_pages",      "Monthly desktop calendar",              "date" },
-    { "notes",      "Sticky Notes", "app_notes",      "Persistent desktop sticky notes",       "count" },
-    { "slideshow",  "Slideshow",    "image_viewer",   "Desktop photo slideshow frame",         "slide" },
-    { "pomodoro",   "Pomodoro",     "app_clock",      "Focus & break interval timer",          "summary" },
-    { "timer",      "Timers",       "app_clock",      "Three independent countdown timers",    "summary" },
-    { "stopwatch",  "Stopwatch",    "app_clock",      "Elapsed time & lap split recorder",     "summary" },
-    { "todo",       "Checklist",    "app_notes",      "Touch checklist with completion state", "summary" },
-    { "counter",    "Tally",        "app_counter",    "Multi-slot tally counters & goals",     "summary" },
-    { "sketch",     "Sketchpad",    "app_sketch",     "Quick touch drawing canvas",            "strokes" },
-    { "media",      "Now Playing",  "sound_recorder", "Media status & transport controls",     "summary" },
-    { "smarthome",  "Smart Home",   "section_power",  "Room climate & device switches",        "summary" },
-    { "telemetry",  "Telemetry",    "tool_monitor",   "Live sparkline & heap monitor",         "summary" }
+    { "dengue",     "Dengue (SG)",  "app_sensors",    "Nearest SG cluster & weekly cases" },
+    { "weather",    "Weather",      "app_sensors",    "Current conditions & hourly forecast" },
+    { "stocks",     "Stocks",       "tool_monitor",   "Market indices & ticker watchlist" },
+    { "clock",      "Clock",        "app_clock",      "Digital or analog desktop clock" },
+    { "worldclock", "World Clock",  "app_clock",      "Multi-city world time zones" },
+    { "calendar",   "Calendar",     "doc_pages",      "Monthly desktop calendar" },
+    { "notes",      "Sticky Notes", "app_notes",      "Persistent desktop sticky notes" },
+    { "slideshow",  "Slideshow",    "image_viewer",   "Desktop photo slideshow frame" },
+    { "pomodoro",   "Pomodoro",     "app_clock",      "Focus & break interval timer" },
+    { "timer",      "Timers",       "app_clock",      "Three independent countdown timers" },
+    { "stopwatch",  "Stopwatch",    "app_clock",      "Elapsed time & lap split recorder" },
+    { "todo",       "Checklist",    "app_notes",      "Touch checklist with completion state" },
+    { "counter",    "Tally",        "app_counter",    "Multi-slot tally counters & goals" },
+    { "sketch",     "Sketchpad",    "app_sketch",     "Quick touch drawing canvas" },
+    { "media",      "Now Playing",  "sound_recorder", "Media status & transport controls" },
+    { "smarthome",  "Smart Home",   "section_power",  "Room climate & device switches" },
+    { "telemetry",  "Telemetry",    "tool_monitor",   "Live sparkline & heap monitor" }
 };
 
 typedef struct {
@@ -110,14 +109,6 @@ typedef struct {
     int      active_count;
     /* Dengue */
     char     dengue_postal[12];
-    char     dengue_area[32];
-    char     dengue_nearest_name[64];
-    uint32_t dengue_nearest_dist_m;
-    uint16_t dengue_nearest_cases;
-    uint16_t dengue_cases_now;
-    uint16_t dengue_cases_prev;
-    uint32_t dengue_cases_year;
-    char     dengue_updated[20];
     char     dengue_sync_eff[16];
     /* Weather */
     char     weather_loc[64];
@@ -135,8 +126,6 @@ typedef struct {
     /* World Clock */
     char     wclk_format[8];
     char     wclk_cities[128];
-    /* Selected widget status line */
-    char     sel_status[192];
 } wp_snap_t;
 
 typedef struct {
@@ -171,7 +160,6 @@ typedef struct {
     tiku_rect_t detail;
     tiku_rect_t show_sw;
     tiku_rect_t grp_cfg;
-    tiku_rect_t grp_status;
     tiku_rect_t field_rect;
     int         active_field;
     tiku_rect_t r_apply;
@@ -313,17 +301,6 @@ static void refresh_snapshot(wp_prefs_t *st)
     if (next.dengue_postal[0] == '\0') {
         snprintf(next.dengue_postal, sizeof next.dengue_postal, "119077");
     }
-    (void)vfs_read_str("/surface/widgets/dengue/area", next.dengue_area,
-                       sizeof next.dengue_area);
-    (void)vfs_read_str("/surface/widgets/dengue/nearest_name",
-                       next.dengue_nearest_name, sizeof next.dengue_nearest_name);
-    next.dengue_nearest_dist_m = vfs_read_u32("/surface/widgets/dengue/nearest_dist_m");
-    next.dengue_nearest_cases = (uint16_t)vfs_read_u32("/surface/widgets/dengue/nearest_cases");
-    next.dengue_cases_now = (uint16_t)vfs_read_u32("/surface/widgets/dengue/cases_now");
-    next.dengue_cases_prev = (uint16_t)vfs_read_u32("/surface/widgets/dengue/cases_prev_week");
-    next.dengue_cases_year = vfs_read_u32("/surface/widgets/dengue/cases_year");
-    (void)vfs_read_str("/surface/widgets/dengue/updated", next.dengue_updated,
-                       sizeof next.dengue_updated);
     (void)vfs_read_str("/surface/sync/dengue/effective_mode",
                        next.dengue_sync_eff, sizeof next.dengue_sync_eff);
     seed_field_if_needed(st, WP_FIELD_POSTAL, next.dengue_postal);
@@ -366,14 +343,6 @@ static void refresh_snapshot(wp_prefs_t *st)
     (void)vfs_read_str("/surface/widgets/worldclock/cities", next.wclk_cities,
                        sizeof next.wclk_cities);
     seed_field_if_needed(st, WP_FIELD_WCLK, next.wclk_cities);
-
-    /* Selected widget status */
-    {
-        const wp_item_t *it = &wp_items[st->selected];
-        snprintf(path, sizeof path, "/surface/widgets/%s/%s",
-                 it->id, it->status_leaf ? it->status_leaf : "summary");
-        (void)vfs_read_str(path, next.sel_status, sizeof next.sel_status);
-    }
 
     st->snap = next;
 }
@@ -450,8 +419,6 @@ static void compute_layout(wp_prefs_t *st, wp_layout_t *L)
                         TIKU_DIALOG_BUTTON, can_apply);
         tiku_dialog_add(&st->dialog, CTL_SYNC_NOW, L->r_sync,
                         TIKU_DIALOG_BUTTON, can_sync);
-
-        L->grp_status = (tiku_rect_t){ gx, gy + 128, gw, main_h - (gy - main_y) - 138 };
     } else if (st->selected == WP_W_WEATHER || st->selected == WP_W_STOCKS) {
         int gx = dx + 10;
         int gw = dw - 20;
@@ -471,14 +438,12 @@ static void compute_layout(wp_prefs_t *st, wp_layout_t *L)
         L->r_sync = (tiku_rect_t){ gx + 10, gy + 122, 88, 26 };
         tiku_dialog_add(&st->dialog, CTL_SYNC_NOW, L->r_sync,
                         TIKU_DIALOG_BUTTON, can_sync);
-        L->grp_status = (tiku_rect_t){ gx, gy + 174, gw, main_h - (gy - main_y) - 184 };
     } else if (st->selected == WP_W_CLOCK) {
         int gx = dx + 10;
         int gw = dw - 20;
         L->grp_cfg = (tiku_rect_t){ gx, gy, gw, 108 };
         L->seg[WP_SEG_A] = (tiku_rect_t){ gx + 82, gy + 24, gw - 94, 24 };
         L->seg[WP_SEG_B] = (tiku_rect_t){ gx + 82, gy + 58, gw - 94, 24 };
-        L->grp_status = (tiku_rect_t){ gx, gy + 118, gw, 82 };
     } else if (st->selected == WP_W_WORLDCLOCK) {
         int gx = dx + 10;
         int gw = dw - 20;
@@ -489,11 +454,6 @@ static void compute_layout(wp_prefs_t *st, wp_layout_t *L)
         L->r_apply = (tiku_rect_t){ gx + gw - 76, gy + 56, 66, 26 };
         tiku_dialog_add(&st->dialog, CTL_APPLY, L->r_apply,
                         TIKU_DIALOG_BUTTON, 1);
-        L->grp_status = (tiku_rect_t){ gx, gy + 136, gw, main_h - (gy - main_y) - 146 };
-    } else {
-        int gx = dx + 10;
-        int gw = dw - 20;
-        L->grp_status = (tiku_rect_t){ gx, gy, gw, 120 };
     }
 
     L->footer = (tiku_rect_t){ x, main_y + main_h + 6, bw, 18 };
@@ -655,7 +615,6 @@ static void wp_paint(void *app, uint32_t id, tiku_surface_t *s)
 
     if (st->selected == WP_W_DENGUE) {
         char norm[8], preview_area[32], preview_txt[64];
-        char dist_s[20], now_s[20], year_s[20];
         const char *ptxt = st->fields[WP_FIELD_POSTAL].text;
         int valid = surface_dengue_valid_postal(ptxt, strlen(ptxt), norm);
         int py = L.field_rect.y + L.field_rect.h + 8;
@@ -694,46 +653,6 @@ static void wp_paint(void *app, uint32_t id, tiku_surface_t *s)
         tiku_text(s, font, L.r_sync.x + L.r_sync.w + 10,
                   L.r_sync.y + (L.r_sync.h - font->height) / 2 + font->ascent,
                   "NEA live clusters & weekly cases", quiet);
-
-        (void)tiku_ui_group(s, L.grp_status, "Current Dengue Status");
-        snprintf(line, sizeof line, "Active: %s (%s)   %s",
-                 st->snap.dengue_postal,
-                 st->snap.dengue_area[0] ? st->snap.dengue_area : "Singapore",
-                 st->snap.dengue_updated[0] ? st->snap.dengue_updated : "NEA");
-        {
-            char f1[96];
-            fit_text(font, line, L.grp_status.w - 20, f1, sizeof f1);
-            tiku_text(s, font, L.grp_status.x + 10,
-                      L.grp_status.y + 24 + font->ascent, f1, TIKU_C_TEXT);
-        }
-        surface_dengue_format_dist(st->snap.dengue_nearest_dist_m, dist_s, sizeof dist_s);
-        snprintf(line, sizeof line, "Nearest: %s (%uc) - %s",
-                 dist_s, (unsigned)st->snap.dengue_nearest_cases,
-                 st->snap.dengue_nearest_name[0] ? st->snap.dengue_nearest_name : "none");
-        {
-            char f2[96];
-            fit_text(bold, line, L.grp_status.w - 20, f2, sizeof f2);
-            tiku_text(s, bold, L.grp_status.x + 10,
-                      L.grp_status.y + 48 + bold->ascent, f2, TIKU_C_TEXT);
-        }
-        surface_dengue_format_commas(st->snap.dengue_cases_now, now_s, sizeof now_s);
-        surface_dengue_format_commas(st->snap.dengue_cases_year, year_s, sizeof year_s);
-        snprintf(line, sizeof line, "SG Now: %s (prev %u)   |   Year: %s",
-                 now_s, (unsigned)st->snap.dengue_cases_prev, year_s);
-        {
-            char f3[96];
-            fit_text(font, line, L.grp_status.w - 20, f3, sizeof f3);
-            tiku_text(s, font, L.grp_status.x + 10,
-                      L.grp_status.y + 72 + font->ascent, f3, quiet);
-        }
-        snprintf(line, sizeof line, "Source: %s (change in Data Sources)",
-                 st->snap.dengue_sync_eff[0] ? st->snap.dengue_sync_eff : "internet");
-        {
-            char f4[96];
-            fit_text(font, line, L.grp_status.w - 20, f4, sizeof f4);
-            tiku_text(s, font, L.grp_status.x + 10,
-                      L.grp_status.y + 98 + font->ascent, f4, quiet);
-        }
     } else if (st->selected == WP_W_WEATHER) {
         static const char *const u_lbl[2] = { "Celsius (C)", "Fahrenheit (F)" };
         static const char *const f_lbl[2] = { "Compact", "Hourly" };
@@ -759,13 +678,6 @@ static void wp_paint(void *app, uint32_t id, tiku_surface_t *s)
         draw_btn(s, &st->dialog, CTL_SYNC_NOW, "Sync Now", 0);
         tiku_text(s, font, L.r_sync.x + L.r_sync.w + 10,
                   L.r_sync.y + 17, "Format: City,lat,lon", quiet);
-
-        (void)tiku_ui_group(s, L.grp_status, "Current Weather Status");
-        draw_wrapped(s, font,
-                     (tiku_rect_t){ L.grp_status.x + 10, L.grp_status.y + 22,
-                                    L.grp_status.w - 20, L.grp_status.h - 28 },
-                     st->snap.sel_status[0] ? st->snap.sel_status : "No weather data yet.",
-                     TIKU_C_TEXT);
     } else if (st->selected == WP_W_STOCKS) {
         static const char *const m_lbl[2] = { "Percent (%)", "Points" };
         static const char *const v_lbl[2] = { "Compact", "Expanded" };
@@ -791,13 +703,6 @@ static void wp_paint(void *app, uint32_t id, tiku_surface_t *s)
         draw_btn(s, &st->dialog, CTL_SYNC_NOW, "Sync Now", 0);
         tiku_text(s, font, L.r_sync.x + L.r_sync.w + 10,
                   L.r_sync.y + 17, "Space-separated tickers", quiet);
-
-        (void)tiku_ui_group(s, L.grp_status, "Current Stocks Status");
-        draw_wrapped(s, font,
-                     (tiku_rect_t){ L.grp_status.x + 10, L.grp_status.y + 22,
-                                    L.grp_status.w - 20, L.grp_status.h - 28 },
-                     st->snap.sel_status[0] ? st->snap.sel_status : "No market data yet.",
-                     TIKU_C_TEXT);
     } else if (st->selected == WP_W_CLOCK) {
         static const char *const c_lbl[2] = { "Digital", "Analog" };
         static const char *const s_lbl[2] = { "Hide", "Show" };
@@ -814,10 +719,9 @@ static void wp_paint(void *app, uint32_t id, tiku_surface_t *s)
                           st->press_seg == WP_SEG_B ? st->press_idx : -1,
                           TIKU_S_NORMAL);
 
-        (void)tiku_ui_group(s, L.grp_status, "Timezone");
         draw_wrapped(s, font,
-                     (tiku_rect_t){ L.grp_status.x + 10, L.grp_status.y + 22,
-                                    L.grp_status.w - 20, L.grp_status.h - 28 },
+                     (tiku_rect_t){ L.grp_cfg.x + 2, L.grp_cfg.y + L.grp_cfg.h + 12,
+                                    L.grp_cfg.w - 4, 40 },
                      "Clock follows the system timezone configured in Settings > Date & Time.",
                      quiet);
     } else if (st->selected == WP_W_WORLDCLOCK) {
@@ -836,22 +740,12 @@ static void wp_paint(void *app, uint32_t id, tiku_surface_t *s)
         draw_btn(s, &st->dialog, CTL_APPLY, "Apply", 1);
         tiku_text(s, font, L.grp_cfg.x + 10, L.field_rect.y + 44,
                   "Example: Singapore:+8 London:+0 Tokyo:+9", quiet);
-
-        (void)tiku_ui_group(s, L.grp_status, "Current World Clock");
-        draw_wrapped(s, font,
-                     (tiku_rect_t){ L.grp_status.x + 10, L.grp_status.y + 22,
-                                    L.grp_status.w - 20, L.grp_status.h - 28 },
-                     st->snap.sel_status[0] ? st->snap.sel_status : "No cities configured.",
-                     TIKU_C_TEXT);
     } else {
-        (void)tiku_ui_group(s, L.grp_status, "Widget Status");
         draw_wrapped(s, font,
-                     (tiku_rect_t){ L.grp_status.x + 10, L.grp_status.y + 22,
-                                    L.grp_status.w - 20, L.grp_status.h - 28 },
-                     st->snap.sel_status[0] ? st->snap.sel_status : "Widget ready.",
-                     TIKU_C_TEXT);
-        tiku_text(s, font, L.grp_status.x, L.grp_status.y + L.grp_status.h + 18,
-                  "Toggle Show above to open or hide this widget.", quiet);
+                     (tiku_rect_t){ L.detail.x + 14, L.detail.y + 62,
+                                    L.detail.w - 28, 60 },
+                     "No additional settings. Use Show above to display or hide this widget.",
+                     quiet);
     }
 
     /* Footer */
