@@ -7,6 +7,7 @@
 #ifndef SURFACE_UI_VFS_H_
 #define SURFACE_UI_VFS_H_
 
+#include "dengue_sg.h"
 #include <stddef.h>
 #include <stdint.h>
 
@@ -484,5 +485,48 @@ int surface_ui_write_telemetry_push(const char *buf, size_t len);
 int surface_ui_write_telemetry_clear(const char *buf, size_t len);
 /** @brief Read single-line Telemetry summary. */
 int surface_ui_read_telemetry_summary(char *buf, size_t cap);
+
+/** @brief Queue a full Singapore Dengue snapshot for the desktop thread. */
+int surface_ui_apply_dengue_snapshot(const surface_dengue_snapshot_t *snap);
+/** @brief Read whether the Dengue (Singapore) widget is open ("0" or "1"). */
+int surface_ui_read_dengue_open(char *buf, size_t cap);
+/** @brief Open ("1"), close ("0") or toggle ("t") the Dengue (Singapore) widget. */
+int surface_ui_write_dengue_open(const char *buf, size_t len);
+/** @brief Read configured 6-digit Singapore postal code. */
+int surface_ui_read_dengue_postal(char *buf, size_t cap);
+/** @brief Set 6-digit Singapore postal code and recompute cluster distances. */
+int surface_ui_write_dengue_postal(const char *buf, size_t len);
+/** @brief Read resolved Singapore planning area / neighborhood. */
+int surface_ui_read_dengue_area(char *buf, size_t cap);
+/** @brief Read nearest active dengue cluster locality. */
+int surface_ui_read_dengue_nearest_name(char *buf, size_t cap);
+/** @brief Read distance in meters to the nearest active dengue cluster. */
+int surface_ui_read_dengue_nearest_dist_m(char *buf, size_t cap);
+/** @brief Read case count of the nearest active dengue cluster. */
+int surface_ui_read_dengue_nearest_cases(char *buf, size_t cap);
+/** @brief Read total active dengue cluster count across Singapore. */
+int surface_ui_read_dengue_active_clusters(char *buf, size_t cap);
+/** @brief Read red-alert (>=10 cases) dengue cluster count across Singapore. */
+int surface_ui_read_dengue_red_clusters(char *buf, size_t cap);
+/** @brief Read Singapore current-week dengue cases. */
+int surface_ui_read_dengue_cases_now(char *buf, size_t cap);
+/** @brief Set Singapore current-week dengue cases (0..65535). */
+int surface_ui_write_dengue_cases_now(const char *buf, size_t len);
+/** @brief Read Singapore previous-week dengue cases. */
+int surface_ui_read_dengue_cases_prev_week(char *buf, size_t cap);
+/** @brief Set Singapore previous-week dengue cases (0..65535). */
+int surface_ui_write_dengue_cases_prev_week(const char *buf, size_t len);
+/** @brief Read Singapore cumulative year-to-date dengue cases. */
+int surface_ui_read_dengue_cases_year(char *buf, size_t cap);
+/** @brief Set Singapore cumulative year-to-date dengue cases (0..999999). */
+int surface_ui_write_dengue_cases_year(const char *buf, size_t len);
+/** @brief Read Dengue updated timestamp or data-source caption. */
+int surface_ui_read_dengue_updated(char *buf, size_t cap);
+/** @brief Set Dengue updated caption (1..15 printable bytes). */
+int surface_ui_write_dengue_updated(const char *buf, size_t len);
+/** @brief Replace clusters from "lat_e5:lon_e5:cases:locality;..." text. */
+int surface_ui_write_dengue_clusters(const char *buf, size_t len);
+/** @brief Read single-line Dengue (Singapore) summary across all fields. */
+int surface_ui_read_dengue_summary(char *buf, size_t cap);
 
 #endif /* SURFACE_UI_VFS_H_ */

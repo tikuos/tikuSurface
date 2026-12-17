@@ -13,6 +13,7 @@
 #include "touch_preferences.h"
 #include "ui_vfs.h"
 #include "widgets.h"
+#include "widgets_dengue.h"
 #include "widgets_more.h"
 #include <kernel/vfs/tiku_vfs.h>
 #include <assert.h>
@@ -62,6 +63,7 @@ typedef struct {
     char slide_path[128];
     surface_weather_status_t    weather;
     surface_stocks_status_t     stocks;
+    surface_dengue_status_t     dengue;
     surface_pomodoro_status_t   pomo;
     surface_worldclock_status_t wclk;
     surface_timer_status_t      timer;
@@ -148,6 +150,7 @@ const tiku_trk_builtin_t *tiku_trk_builtins(int *count)
         {.id = "slideshow", .name = "Slideshow", .category = "widgets"},
         {.id = "weather", .name = "Weather", .category = "widgets"},
         {.id = "stocks", .name = "Stocks", .category = "widgets"},
+        {.id = "dengue", .name = "Dengue (Singapore)", .category = "widgets"},
         {.id = "pomodoro", .name = "Pomodoro", .category = "widgets"},
         {.id = "worldclock", .name = "World Clock", .category = "widgets"},
         {.id = "timer", .name = "Timers", .category = "widgets"},
@@ -251,6 +254,7 @@ int tiku_trk_builtin_shell_launch(const char *id)
     }
     if (strcmp(id, "weather") == 0) mock.weather.open = 1;
     if (strcmp(id, "stocks") == 0) mock.stocks.open = 1;
+    if (strcmp(id, "dengue") == 0) mock.dengue.open = 1;
     return 1;
 }
 
@@ -727,6 +731,62 @@ void surface_telemetry_widget_push(int s) { mock.tele.latest = s; mock.tele.coun
 void surface_telemetry_widget_clear(void) { mock.tele.count = 0; }
 void surface_telemetry_widget_close(void) { mock.tele.open = 0; }
 
+void surface_dengue_widget_status(surface_dengue_status_t *o)
+{
+    if (!o) return;
+    *o = mock.dengue;
+}
+int surface_dengue_widget_set_postal(const char *p)
+{
+    snprintf(mock.dengue.postal, sizeof mock.dengue.postal, "%s", p);
+    snprintf(mock.dengue.area, sizeof mock.dengue.area,
+             strcmp(p, "560609") == 0 ? "Ang Mo Kio" : "Pasir Panjang / NUS");
+    mock.dengue.nearest_dist_m = strcmp(p, "560609") == 0 ? 180u : 5800u;
+    snprintf(mock.dengue.summary, sizeof mock.dengue.summary,
+             "postal=%s area=%s now=%u year=%lu",
+             mock.dengue.postal, mock.dengue.area,
+             (unsigned)mock.dengue.cases_now, (unsigned long)mock.dengue.cases_year);
+    return 1;
+}
+int surface_dengue_widget_apply_snapshot(const surface_dengue_snapshot_t *snap)
+{
+    if (!snap || snap->valid == 0u) return 0;
+    snprintf(mock.dengue.postal, sizeof mock.dengue.postal, "%s", snap->postal);
+    snprintf(mock.dengue.area, sizeof mock.dengue.area, "%s", snap->area);
+    mock.dengue.active_clusters = snap->active_clusters;
+    mock.dengue.red_clusters = snap->red_clusters;
+    mock.dengue.cases_now = snap->cases_now;
+    mock.dengue.cases_prev_week = snap->cases_prev_week;
+    mock.dengue.cases_year = snap->cases_year;
+    if (snap->cluster_count > 0u) {
+        snprintf(mock.dengue.nearest_name, sizeof mock.dengue.nearest_name,
+                 "%s", snap->clusters[0].locality);
+        mock.dengue.nearest_dist_m = snap->clusters[0].dist_m;
+        mock.dengue.nearest_cases = snap->clusters[0].cases;
+    }
+    snprintf(mock.dengue.updated, sizeof mock.dengue.updated, "%s", snap->updated);
+    return 1;
+}
+void surface_dengue_widget_set_cases_now(int c) { mock.dengue.cases_now = (uint16_t)c; }
+void surface_dengue_widget_set_cases_prev_week(int c) { mock.dengue.cases_prev_week = (uint16_t)c; }
+void surface_dengue_widget_set_cases_year(int c) { mock.dengue.cases_year = (uint32_t)c; }
+void surface_dengue_widget_set_updated(const char *u) { snprintf(mock.dengue.updated, sizeof mock.dengue.updated, "%s", u); }
+int surface_dengue_widget_set_clusters(const char *s)
+{
+    if (!s || !s[0]) {
+        mock.dengue.active_clusters = 0u;
+        mock.dengue.red_clusters = 0u;
+        mock.dengue.nearest_name[0] = '\0';
+        return 1;
+    }
+    mock.dengue.active_clusters = 1u;
+    mock.dengue.red_clusters = 1u;
+    snprintf(mock.dengue.nearest_name, sizeof mock.dengue.nearest_name, "Ang Mo Kio Ave 4");
+    mock.dengue.nearest_cases = 22u;
+    return 1;
+}
+void surface_dengue_widget_close(void) { mock.dengue.open = 0; }
+
 /** @brief Collect listed node names into a newline-separated buffer. */
 static void collect_list(const tiku_vfs_node_t *node, void *ctx)
 {
@@ -1127,6 +1187,63 @@ int main(void)
         assert(tiku_vfs_read("/surface/widgets/smarthome/climate", buf, sizeof buf) > 0 && strcmp(buf, "22:50:450\n") == 0);
         assert(tiku_vfs_read("/surface/widgets/telemetry/channel", buf, sizeof buf) > 0 && strcmp(buf, "custom\n") == 0);
         assert(tiku_vfs_read("/surface/widgets/telemetry/value", buf, sizeof buf) > 0 && strcmp(buf, "88\n") == 0);
+    }
+
+    /* Dengue (Singapore) widget VFS control, validation, snapshot & capabilities. */
+    {
+        surface_dengue_snapshot_t ds;
+
+        tiku_vfs_caller_cap_set(TIKU_VFS_CAP_NONE);
+        assert(tiku_vfs_write("/surface/widgets/dengue/postal", "560609", 6u) == TIKU_VFS_EPERM);
+        assert(tiku_vfs_write("/surface/widgets/dengue/cases_now", "55", 2u) == TIKU_VFS_EPERM);
+        tiku_vfs_caller_cap_set(TIKU_VFS_CAP_ALL);
+
+        assert(tiku_vfs_write("/surface/widgets/dengue/postal", "740123", 6u) == TIKU_VFS_EINVAL);
+        assert(tiku_vfs_write("/surface/widgets/dengue/postal", "12345", 5u) == TIKU_VFS_EINVAL);
+        assert(tiku_vfs_write("/surface/widgets/dengue/cases_now", "-1", 2u) == TIKU_VFS_EINVAL);
+
+        assert(tiku_vfs_write("/surface/widgets/dengue/open", "1", 1u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/dengue/postal", "560609", 6u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/dengue/cases_now", "64", 2u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/dengue/cases_prev_week", "95", 2u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/dengue/cases_year", "3410", 4u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/dengue/updated", "Upd 14:20", 9u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/dengue/clusters",
+                              "137990:10383740:22:Ang Mo Kio Ave 4", 35u) == TIKU_VFS_OK);
+        tiku_trk_builtin_turn_hook();
+
+        assert(tiku_vfs_read("/surface/widgets/dengue/open", buf, sizeof buf) > 0 && strcmp(buf, "1\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/dengue/postal", buf, sizeof buf) > 0 && strcmp(buf, "560609\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/dengue/area", buf, sizeof buf) > 0 && strcmp(buf, "Ang Mo Kio\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/dengue/nearest_name", buf, sizeof buf) > 0 &&
+               strcmp(buf, "Ang Mo Kio Ave 4\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/dengue/nearest_dist_m", buf, sizeof buf) > 0 &&
+               strcmp(buf, "180\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/dengue/nearest_cases", buf, sizeof buf) > 0 &&
+               strcmp(buf, "22\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/dengue/active_clusters", buf, sizeof buf) > 0 &&
+               strcmp(buf, "1\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/dengue/red_clusters", buf, sizeof buf) > 0 &&
+               strcmp(buf, "1\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/dengue/cases_now", buf, sizeof buf) > 0 &&
+               strcmp(buf, "64\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/dengue/cases_prev_week", buf, sizeof buf) > 0 &&
+               strcmp(buf, "95\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/dengue/cases_year", buf, sizeof buf) > 0 &&
+               strcmp(buf, "3410\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/dengue/updated", buf, sizeof buf) > 0 &&
+               strcmp(buf, "Upd 14:20\n") == 0);
+
+        surface_dengue_seed_default(&ds, "119077");
+        assert(surface_ui_apply_dengue_snapshot(&ds) == SURFACE_UI_OK);
+        tiku_trk_builtin_turn_hook();
+        assert(tiku_vfs_read("/surface/widgets/dengue/postal", buf, sizeof buf) > 0 &&
+               strcmp(buf, "119077\n") == 0);
+        assert(tiku_vfs_read("/surface/widgets/dengue/cases_year", buf, sizeof buf) > 0 &&
+               strcmp(buf, "3337\n") == 0);
+        assert(tiku_vfs_write("/surface/widgets/dengue/open", "0", 1u) == TIKU_VFS_OK);
+        tiku_trk_builtin_turn_hook();
+        assert(tiku_vfs_read("/surface/widgets/dengue/open", buf, sizeof buf) > 0 && strcmp(buf, "0\n") == 0);
     }
 
     assert(mock.wakes > 0);

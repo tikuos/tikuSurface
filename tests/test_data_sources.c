@@ -27,15 +27,19 @@ static uint8_t  persisted[256];
 static size_t   persisted_len;
 static unsigned notify_weather;
 static unsigned notify_stocks;
+static unsigned notify_dengue;
 static surface_weather_snapshot_t last_weather;
 static surface_stocks_snapshot_t  last_stocks;
+static surface_dengue_snapshot_t  last_dengue;
 static unsigned weather_applies;
 static unsigned stocks_applies;
+static unsigned dengue_applies;
 
 static void h_notify(const char *path)
 {
     if (strcmp(path, "/surface/sync/weather/seq") == 0) notify_weather++;
     if (strcmp(path, "/surface/sync/stocks/seq") == 0) notify_stocks++;
+    if (strcmp(path, "/surface/sync/dengue/seq") == 0) notify_dengue++;
 }
 
 static int h_apply_weather(const surface_weather_snapshot_t *snap)
@@ -49,6 +53,13 @@ static int h_apply_stocks(const surface_stocks_snapshot_t *snap)
 {
     last_stocks = *snap;
     stocks_applies++;
+    return 0;
+}
+
+static int h_apply_dengue(const surface_dengue_snapshot_t *snap)
+{
+    last_dengue = *snap;
+    dengue_applies++;
     return 0;
 }
 
@@ -75,6 +86,7 @@ static const surface_sync_hooks_t test_hooks = {
     .notify_vfs    = h_notify,
     .apply_weather = h_apply_weather,
     .apply_stocks  = h_apply_stocks,
+    .apply_dengue  = h_apply_dengue,
     .persist_save  = h_save,
     .persist_load  = h_load,
     .now_epoch     = h_epoch,
@@ -86,11 +98,24 @@ static void reset_env(void)
     sim_epoch = 1797385000u;
     sim_mono = 100u;
     persisted_len = 0u;
-    notify_weather = notify_stocks = 0u;
-    weather_applies = stocks_applies = 0u;
+    notify_weather = notify_stocks = notify_dengue = 0u;
+    weather_applies = stocks_applies = dengue_applies = 0u;
     memset(&last_weather, 0, sizeof last_weather);
     memset(&last_stocks, 0, sizeof last_stocks);
+    memset(&last_dengue, 0, sizeof last_dengue);
     surface_sync_init(&test_hooks);
+}
+
+static uint32_t test_crc32(const uint8_t *buf, size_t len)
+{
+    uint32_t crc = 0xffffffffu;
+    for (size_t i = 0; i < len; i++) {
+        crc ^= buf[i];
+        for (int b = 0; b < 8; b++) {
+            crc = (crc & 1u) ? ((crc >> 1) ^ 0xedb88320u) : (crc >> 1);
+        }
+    }
+    return ~crc;
 }
 
 int main(void)
@@ -295,6 +320,176 @@ int main(void)
                                               NULL, entry, sizeof entry) == SURFACE_SYNC_OK);
     CHECK(strcmp(entry, "AAPL:327.68:-4.99:-1.50") == 0);
     CHECK(ssnap.valid == 0u);
+
+    /* 9. Dengue (Singapore): postal validation, 82-sector lookup, distance & formatting. */
+    {
+        char norm[8], area[32], dstr[24], cstr[24];
+        int32_t lat1 = 0, lon1 = 0, lat2 = 0, lon2 = 0;
+
+        CHECK(surface_dengue_valid_postal("119077", 6u, norm) == 1 && strcmp(norm, "119077") == 0);
+        CHECK(surface_dengue_valid_postal(" 560609\n", 8u, norm) == 1 && strcmp(norm, "560609") == 0);
+        CHECK(surface_dengue_valid_postal("018956", 6u, norm) == 1 && strcmp(norm, "018956") == 0);
+        CHECK(surface_dengue_valid_postal("740123", 6u, norm) == 0); /* sector 74 unused */
+        CHECK(surface_dengue_valid_postal("000123", 6u, norm) == 0);
+        CHECK(surface_dengue_valid_postal("830001", 6u, norm) == 0);
+        CHECK(surface_dengue_valid_postal("11907", 5u, norm) == 0);
+        CHECK(surface_dengue_valid_postal("11A077", 6u, norm) == 0);
+
+        CHECK(surface_dengue_sector_lookup("119077", &lat1, &lon1, area, sizeof area) == 1);
+        CHECK(strcmp(area, "Kent Ridge") == 0);
+        CHECK(surface_dengue_sector_lookup("018956", &lat2, &lon2, area, sizeof area) == 1);
+        CHECK(strstr(area, "Marina") != NULL || strstr(area, "Raffles") != NULL);
+        uint32_t d_nus_mb = surface_dengue_distance_m(lat1, lon1, lat2, lon2);
+        CHECK(d_nus_mb > 7000u && d_nus_mb < 12000u);
+        CHECK(surface_dengue_distance_m(lat1, lon1, lat1, lon1) == 0u);
+
+        surface_dengue_format_dist(320u, dstr, sizeof dstr);
+        CHECK(strcmp(dstr, "320 m") == 0);
+        surface_dengue_format_dist(1460u, dstr, sizeof dstr);
+        CHECK(strcmp(dstr, "1.5 km") == 0);
+        surface_dengue_format_commas(0u, cstr, sizeof cstr);
+        CHECK(strcmp(cstr, "0") == 0);
+        surface_dengue_format_commas(3337u, cstr, sizeof cstr);
+        CHECK(strcmp(cstr, "3,337") == 0);
+        surface_dengue_format_commas(123456u, cstr, sizeof cstr);
+        CHECK(strcmp(cstr, "123,456") == 0);
+    }
+
+    /* 10. Dengue parsers: Nominatim, poll-download, streaming GeoJSON & NEA HTML. */
+    {
+        int32_t lat = 0, lon = 0;
+        char area[32], host[64], path[256];
+        const char *nom_ok =
+            "[{\"lat\":\"1.29664\",\"lon\":\"103.77639\","
+            "\"display_name\":\"21 Lower Kent Ridge Rd, Queenstown, 119077, Singapore\"}]";
+        CHECK(surface_dengue_parse_nominatim((const uint8_t *)nom_ok, strlen(nom_ok),
+                                             &lat, &lon, area, sizeof area) == 0);
+        CHECK(lat == 129664 && lon == 10377639);
+        const char *nom_bad = "[{\"lat\":\"51.50\",\"lon\":\"-0.12\"}]";
+        CHECK(surface_dengue_parse_nominatim((const uint8_t *)nom_bad, strlen(nom_bad),
+                                             &lat, &lon, area, sizeof area) != 0);
+
+        const char *poll_ok =
+            "{\"code\":0,\"data\":{\"url\":\"https://s3.ap-southeast-1.amazonaws.com/bucket/dengue.geojson?X-Amz-Sig=abc\"}}";
+        CHECK(surface_dengue_parse_poll_download((const uint8_t *)poll_ok, strlen(poll_ok),
+                                                 host, sizeof host, path, sizeof path) == 0);
+        CHECK(strcmp(host, "s3.ap-southeast-1.amazonaws.com") == 0);
+        CHECK(strcmp(path, "/bucket/dengue.geojson?X-Amz-Sig=abc") == 0);
+        CHECK(surface_dengue_parse_poll_download((const uint8_t *)"{}", 2u,
+                                                 host, sizeof host, path, sizeof path) != 0);
+
+        /* Streaming GeoJSON across 1-byte and 7-byte chunks. */
+        const char *geo_sample =
+            "{\"type\":\"FeatureCollection\",\"features\":["
+            "{\"type\":\"Feature\",\"properties\":{\"LOCALITY\":\"Woodlands Dr 14\",\"CASE_SIZE\":\"6\"},"
+            "\"geometry\":{\"type\":\"Polygon\",\"coordinates\":[[[103.7900,1.4340],[103.7920,1.4360]]]}},"
+            "{\"type\":\"Feature\",\"properties\":{\"LOCALITY\":\"Ang Mo Kio Ave 4 (Blk 609)\",\"CASE_SIZE\":22},"
+            "\"geometry\":{\"type\":\"MultiPolygon\",\"coordinates\":[[[[103.8370,1.3790],[103.8380,1.3800]]]]}}"
+            "]}";
+        static const size_t chunks[3] = { 1u, 7u, 512u };
+        for (unsigned ci = 0; ci < 3u; ci++) {
+            surface_dengue_snapshot_t ds;
+            surface_dengue_geo_stream_t gst;
+            memset(&ds, 0, sizeof ds);
+            surface_dengue_geo_init(&gst, 137850, 10383750, &ds);
+            size_t len = strlen(geo_sample);
+            for (size_t off = 0; off < len; off += chunks[ci]) {
+                size_t n = (len - off < chunks[ci]) ? (len - off) : chunks[ci];
+                surface_dengue_geo_feed(&gst, (const uint8_t *)geo_sample + off, n);
+            }
+            CHECK(surface_dengue_geo_finish(&gst) == 0);
+            CHECK(ds.active_clusters == 2u && ds.red_clusters == 1u &&
+                  ds.cluster_cases_total == 28u && ds.cluster_count == 2u);
+            CHECK(strcmp(ds.clusters[0].locality, "Ang Mo Kio Ave 4 (Blk 609)") == 0);
+            CHECK(ds.clusters[0].cases == 22u && ds.clusters[0].dist_m < 300u);
+            CHECK(strcmp(ds.clusters[1].locality, "Woodlands Dr 14") == 0);
+        }
+
+        /* Streaming NEA HTML across 1-byte and 13-byte chunks + early stop. */
+        const char *nea_sample =
+            "<html><body><div>Weekly reported cases</div>"
+            "<div><span class=\"text-5xl font-bold\">48</span>"
+            "<span>E-Week 51: 13 to 16 Dec 2026</span></div>"
+            "<div>Total cases so far</div>"
+            "<div><span class=\"text-5xl font-bold\">3,337</span>"
+            "<div>Based on the first 49 E-weeks of 2026</div></div>"
+            "<p><strong>Weekly dengue cases:</strong> 112 cases were reported in the preceding week.</p>"
+            "<p>TRAILING_PADDING_NOT_NEEDED_AFTER_EARLY_STOP</p></body></html>";
+        static const size_t nchunks[3] = { 1u, 13u, 512u };
+        for (unsigned ci = 0; ci < 3u; ci++) {
+            surface_dengue_snapshot_t ds;
+            surface_dengue_nea_stream_t nst;
+            int stopped = 0;
+            memset(&ds, 0, sizeof ds);
+            surface_dengue_nea_init(&nst, &ds);
+            size_t len = strlen(nea_sample);
+            for (size_t off = 0; off < len; off += nchunks[ci]) {
+                size_t n = (len - off < nchunks[ci]) ? (len - off) : nchunks[ci];
+                if (!surface_dengue_nea_feed(&nst, (const uint8_t *)nea_sample + off, n)) {
+                    stopped = 1;
+                    break;
+                }
+            }
+            CHECK(stopped == 1);
+            CHECK(surface_dengue_nea_finish(&nst) == 0);
+            CHECK(ds.cases_now == 48u && ds.cases_year == 3337u && ds.cases_prev_week == 112u);
+            CHECK(strcmp(ds.week_label, "13 to 16 Dec 2026") == 0);
+            CHECK(strstr(ds.year_label, "First 49 E-weeks") != NULL);
+        }
+    }
+
+    /* 11. Dengue Data Sources config v2 round-trip, v1 migration & 4-way gate. */
+    {
+        surface_dengue_snapshot_t dsnap;
+        reset_env();
+        CHECK(surface_sync_set_global_mode(SURFACE_SYNC_SRC_INTERNET) == SURFACE_SYNC_OK);
+        CHECK(surface_sync_set_dengue_postal("560609", 6u) == SURFACE_SYNC_OK);
+        CHECK(surface_sync_set_dengue_postal("740123", 6u) == SURFACE_SYNC_EINVAL);
+        CHECK(surface_sync_set_feed_mode(SURFACE_SYNC_FEED_DENGUE, SURFACE_SYNC_MODE_INTERNET) == SURFACE_SYNC_OK);
+
+        /* Reload v2 persisted config. */
+        surface_sync_init(&test_hooks);
+        surface_sync_get_config(&cfg);
+        CHECK(strcmp(cfg.dengue_postal, "560609") == 0);
+        CHECK(cfg.feed_mode[SURFACE_SYNC_FEED_DENGUE] == SURFACE_SYNC_MODE_INTERNET);
+
+        /* Backward-compatible decode of a v1 config blob (128 bytes). */
+        uint8_t v1[128];
+        memset(v1, 0, sizeof v1);
+        v1[0] = 0x43u; v1[1] = 0x4eu; v1[2] = 0x59u; v1[3] = 0x53u; /* 0x53594E43 LE */
+        v1[4] = 1u; /* version 1 */
+        v1[5] = SURFACE_SYNC_SRC_INTERNET;
+        v1[6] = SURFACE_SYNC_MODE_AGENT;
+        v1[7] = SURFACE_SYNC_MODE_MANUAL;
+        v1[8] = 0x2cu; v1[9] = 0x01u; /* 300s LE */
+        snprintf((char *)(v1 + 12), SURFACE_SYNC_LOC_MAX, "Singapore,1.35,103.82");
+        snprintf((char *)(v1 + 12 + SURFACE_SYNC_LOC_MAX), SURFACE_SYNC_SYM_MAX, "AAPL NVDA");
+        uint32_t crc = test_crc32(v1, 124u);
+        v1[124] = (uint8_t)(crc & 0xffu);
+        v1[125] = (uint8_t)((crc >> 8) & 0xffu);
+        v1[126] = (uint8_t)((crc >> 16) & 0xffu);
+        v1[127] = (uint8_t)((crc >> 24) & 0xffu);
+        CHECK(surface_sync_config_decode(v1, sizeof v1, &cfg) == SURFACE_SYNC_OK);
+        CHECK(cfg.global_mode == SURFACE_SYNC_SRC_INTERNET);
+        CHECK(cfg.feed_mode[SURFACE_SYNC_FEED_WEATHER] == SURFACE_SYNC_MODE_AGENT);
+        CHECK(cfg.feed_mode[SURFACE_SYNC_FEED_DENGUE] == SURFACE_SYNC_MODE_INHERIT);
+        CHECK(strcmp(cfg.dengue_postal, "119077") == 0);
+
+        /* 4-way gate on SURFACE_SYNC_FEED_DENGUE. */
+        surface_dengue_seed_default(&dsnap, "560609");
+        CHECK(surface_sync_begin_fetch(SURFACE_SYNC_FEED_DENGUE, 30u, 1, &tkt) == SURFACE_SYNC_OK);
+        /* Postal change bumps cfg_rev -> in-flight Dengue snapshot discarded! */
+        CHECK(surface_sync_set_dengue_postal("018956", 6u) == SURFACE_SYNC_OK);
+        CHECK(surface_sync_commit_dengue(&dsnap, tkt.req_id, tkt.cfg_rev,
+                                         tkt.link_gen, 30u) == SURFACE_SYNC_STALE);
+        CHECK(dengue_applies == 0u);
+        surface_sync_cancel_inflight(SURFACE_SYNC_FEED_DENGUE, NULL);
+        CHECK(surface_sync_begin_fetch(SURFACE_SYNC_FEED_DENGUE, 30u, 1, &tkt) == SURFACE_SYNC_OK);
+        CHECK(surface_sync_commit_dengue(&dsnap, tkt.req_id, tkt.cfg_rev,
+                                         tkt.link_gen, 30u) == SURFACE_SYNC_OK);
+        CHECK(dengue_applies == 1u && notify_dengue == 1u &&
+              strcmp(last_dengue.postal, "560609") == 0);
+    }
 
     printf("test_data_sources: %u/%u checks passed\n",
            checks_run - checks_failed, checks_run);

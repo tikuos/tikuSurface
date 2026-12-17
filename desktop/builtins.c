@@ -23,6 +23,7 @@
 #include "orbit.h"
 #include "timezone.h"
 #include "widgets.h"
+#include "widgets_dengue.h"
 #include "widgets_more.h"
 #include "task_manager.h"
 #include "tiku_posix.h"
@@ -149,6 +150,7 @@ void surface_builtins_tray_sync(const tiku_trk_builtin_shell_snapshot_t *shell)
     int notes_open = 0, clock_open = 0, cal_open = 0, slide_open = 0;
     surface_weather_status_t weather;
     surface_stocks_status_t stocks;
+    surface_dengue_status_t dengue;
     surface_pomodoro_status_t pomo;
     surface_worldclock_status_t wclk;
     surface_timer_status_t tmr;
@@ -181,6 +183,7 @@ void surface_builtins_tray_sync(const tiku_trk_builtin_shell_snapshot_t *shell)
 #endif
     if (surface_tz_sync_desktop()) {
         surface_widgets_on_timezone_changed();
+        surface_dengue_widget_on_timezone_changed();
     }
     (void)tiku_trk_builtin_shell_trayicon_set("recorder", "sound_recorder",
                                               "", "Sound Recorder");
@@ -194,6 +197,7 @@ void surface_builtins_tray_sync(const tiku_trk_builtin_shell_snapshot_t *shell)
     surface_slideshow_widget_status(&slide_open, NULL, NULL, NULL, NULL, 0u);
     surface_weather_widget_status(&weather);
     surface_stocks_widget_status(&stocks);
+    surface_dengue_widget_status(&dengue);
     surface_pomodoro_widget_status(&pomo);
     surface_worldclock_widget_status(&wclk);
     surface_timer_widget_status(&tmr);
@@ -212,6 +216,7 @@ void surface_builtins_tray_sync(const tiku_trk_builtin_shell_snapshot_t *shell)
     sync_tray_utility("slideshow", "image_viewer", "Slideshow", slide_open);
     sync_tray_utility("weather", "app_sensors", "Weather", weather.open);
     sync_tray_utility("stocks", "tool_monitor", "Stocks", stocks.open);
+    sync_tray_utility("dengue", "app_sensors", "Dengue (SG)", dengue.open);
     sync_tray_utility("pomodoro", "app_clock", "Pomodoro", pomo.open);
     sync_tray_utility("worldclock", "app_clock", "World Clock", wclk.open);
     sync_tray_utility("timer", "app_clock", "Timers", tmr.open);
@@ -284,6 +289,7 @@ int tiku_trk_builtin_tray_hit(const char *id)
         { "slideshow",      "Slideshow",         0 },
         { "weather",        "Weather",           0 },
         { "stocks",         "Stocks",            0 },
+        { "dengue",         "Dengue (SG)",       0 },
         { "pomodoro",       "Pomodoro",          0 },
         { "worldclock",     "World Clock",       0 },
         { "timer",          "Timers",            0 },
@@ -412,6 +418,9 @@ const tiku_trk_builtin_t *tiku_trk_builtins(int *count)
         {.id = "stocks", .name = "Stocks", .icon = "tool_monitor",
          .category = "widgets", .open = surface_stocks_widget_open,
          .tick = surface_stocks_widget_tick},
+        {.id = "dengue", .name = "Dengue (Singapore)", .icon = "app_sensors",
+         .category = "widgets", .open = surface_dengue_widget_open,
+         .tick = surface_dengue_widget_tick},
         {.id = "pomodoro", .name = "Pomodoro", .icon = "app_clock",
          .category = "widgets", .open = surface_pomodoro_widget_open,
          .tick = surface_pomodoro_widget_tick},

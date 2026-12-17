@@ -2,9 +2,10 @@
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  * data_sources_preferences.c - Settings -> Data Sources preferences window.
  *
- * Configures global and per-feed (Weather, Stocks) data source policy
- * (internet, agent, manual, inherit), location, stock symbols, and refresh
- * interval under /surface/sync without performing network I/O in UI code.
+ * Configures global and per-feed (Weather, Stocks, Dengue) data source policy
+ * (internet, agent, manual, inherit), location, stock symbols, Singapore postal
+ * code, and refresh interval under /surface/sync without performing network I/O
+ * in UI code.
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "data_sources_preferences.h"
@@ -26,15 +27,16 @@
 #include <time.h>
 
 #define DS_WIN_W      560
-#define DS_WIN_H      430
-#define DS_PAD        10
+#define DS_WIN_H      452
+#define DS_PAD        8
 #define DS_POLL_US    300000
 
 enum {
-    DS_FIELD_NONE = -1,
-    DS_FIELD_LOC  = 0,
-    DS_FIELD_SYM  = 1,
-    DS_FIELD_COUNT = 2
+    DS_FIELD_NONE   = -1,
+    DS_FIELD_LOC    = 0,
+    DS_FIELD_SYM    = 1,
+    DS_FIELD_POSTAL = 2,
+    DS_FIELD_COUNT  = 3
 };
 
 enum {
@@ -43,7 +45,8 @@ enum {
     DS_SEG_INTERVAL = 1,
     DS_SEG_WMODE    = 2,
     DS_SEG_SMODE    = 3,
-    DS_SEG_COUNT    = 4
+    DS_SEG_DMODE    = 4,
+    DS_SEG_COUNT    = 5
 };
 
 enum {
@@ -51,10 +54,13 @@ enum {
     CTL_INTERVAL_BASE = 20, /* +0..4 */
     CTL_WMODE_BASE    = 30, /* +0..3 */
     CTL_SMODE_BASE    = 40, /* +0..3 */
+    CTL_DMODE_BASE    = 60, /* +0..3 */
     CTL_LOC_SAVE      = 50,
     CTL_W_REFRESH     = 51,
     CTL_SYM_SAVE      = 52,
-    CTL_S_REFRESH     = 53
+    CTL_S_REFRESH     = 53,
+    CTL_POSTAL_SAVE   = 54,
+    CTL_D_REFRESH     = 55
 };
 
 typedef struct {
@@ -71,7 +77,7 @@ typedef struct {
         uint32_t last_success;
         uint32_t age_sec;
         char     last_error[SURFACE_SYNC_ERR_MAX];
-    } feed[2];
+    } feed[3];
 } ds_snap_t;
 
 typedef struct {
@@ -95,12 +101,9 @@ typedef struct {
 typedef struct {
     tiku_rect_t header;
     tiku_rect_t seg[DS_SEG_COUNT];
-    tiku_rect_t wbox;
-    tiku_rect_t r_w_refresh;
-    tiku_rect_t r_loc_save;
-    tiku_rect_t sbox;
-    tiku_rect_t r_s_refresh;
-    tiku_rect_t r_sym_save;
+    tiku_rect_t box[3];
+    tiku_rect_t r_refresh[3];
+    tiku_rect_t r_save[3];
     tiku_rect_t field_rect[DS_FIELD_COUNT];
     tiku_rect_t footer;
 } ds_layout_t;
@@ -177,8 +180,8 @@ static void request_redraw(ds_prefs_t *st)
 static void refresh_snapshot(ds_prefs_t *st)
 {
     ds_snap_t next;
-    static const char *const feeds[2] = { "weather", "stocks" };
-    static const char *const targets[2] = { "location", "symbols" };
+    static const char *const feeds[3] = { "weather", "stocks", "dengue" };
+    static const char *const targets[3] = { "location", "symbols", "postal" };
 
     memset(&next, 0, sizeof next);
     if (vfs_read_str("/surface/sync/mode", next.global_mode,
@@ -188,7 +191,7 @@ static void refresh_snapshot(ds_prefs_t *st)
     next.interval_sec = vfs_read_u32("/surface/sync/interval");
     next.config_rev = vfs_read_u32("/surface/sync/config_rev");
 
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < 3; i++) {
         char p[64];
         snprintf(p, sizeof p, "/surface/sync/%s/mode", feeds[i]);
         (void)vfs_read_str(p, next.feed[i].mode, sizeof next.feed[i].mode);
@@ -211,10 +214,10 @@ static void refresh_snapshot(ds_prefs_t *st)
     }
 
     if (!st->fields_seeded) {
-        tiku_field_start(&st->fields[DS_FIELD_LOC], next.feed[0].target);
-        tiku_field_start(&st->fields[DS_FIELD_SYM], next.feed[1].target);
-        tiku_field_input_init(&st->finputs[DS_FIELD_LOC]);
-        tiku_field_input_init(&st->finputs[DS_FIELD_SYM]);
+        for (int i = 0; i < DS_FIELD_COUNT; i++) {
+            tiku_field_start(&st->fields[i], next.feed[i].target);
+            tiku_field_input_init(&st->finputs[i]);
+        }
         st->fields_seeded = 1;
     }
 
@@ -224,6 +227,9 @@ static void refresh_snapshot(ds_prefs_t *st)
 
 static void compute_layout(ds_prefs_t *st, ds_layout_t *L)
 {
+    static const int ref_ids[3]  = { CTL_W_REFRESH, CTL_S_REFRESH, CTL_D_REFRESH };
+    static const int save_ids[3] = { CTL_LOC_SAVE, CTL_SYM_SAVE, CTL_POSTAL_SAVE };
+    static const int seg_ids[3]  = { DS_SEG_WMODE, DS_SEG_SMODE, DS_SEG_DMODE };
     int x = DS_PAD;
     int bw = st->w - 2 * DS_PAD;
     int y = DS_PAD;
@@ -231,42 +237,30 @@ static void compute_layout(ds_prefs_t *st, ds_layout_t *L)
     memset(L, 0, sizeof *L);
     tiku_dialog_begin(&st->dialog, TIKU_DIALOG_NONE, TIKU_DIALOG_NONE);
 
-    L->header = (tiku_rect_t){ x, y, bw, 30 };
-    y += 36;
-
-    L->seg[DS_SEG_GLOBAL] = (tiku_rect_t){ x + 124, y, 276, 24 };
-    y += 30;
-
-    L->seg[DS_SEG_INTERVAL] = (tiku_rect_t){ x + 124, y, 304, 24 };
+    L->header = (tiku_rect_t){ x, y, bw, 28 };
     y += 32;
 
-    /* Weather group */
-    L->wbox = (tiku_rect_t){ x, y, bw, 132 };
-    L->seg[DS_SEG_WMODE] = (tiku_rect_t){ x + 8, y + 26, 322, 24 };
-    L->r_w_refresh = (tiku_rect_t){ x + bw - 92, y + 26, 84, 24 };
-    tiku_dialog_add(&st->dialog, CTL_W_REFRESH, L->r_w_refresh,
-                    TIKU_DIALOG_BUTTON,
-                    strcmp(st->snap.feed[0].effective, "internet") == 0);
-    L->field_rect[DS_FIELD_LOC] = (tiku_rect_t){ x + 82, y + 58, bw - 160, 26 };
-    L->r_loc_save = (tiku_rect_t){ x + bw - 70, y + 58, 62, 26 };
-    tiku_dialog_add(&st->dialog, CTL_LOC_SAVE, L->r_loc_save,
-                    TIKU_DIALOG_BUTTON, 1);
-    y += 140;
+    L->seg[DS_SEG_GLOBAL] = (tiku_rect_t){ x + 124, y, 276, 22 };
+    y += 26;
 
-    /* Stocks group */
-    L->sbox = (tiku_rect_t){ x, y, bw, 132 };
-    L->seg[DS_SEG_SMODE] = (tiku_rect_t){ x + 8, y + 26, 322, 24 };
-    L->r_s_refresh = (tiku_rect_t){ x + bw - 92, y + 26, 84, 24 };
-    tiku_dialog_add(&st->dialog, CTL_S_REFRESH, L->r_s_refresh,
-                    TIKU_DIALOG_BUTTON,
-                    strcmp(st->snap.feed[1].effective, "internet") == 0);
-    L->field_rect[DS_FIELD_SYM] = (tiku_rect_t){ x + 82, y + 58, bw - 160, 26 };
-    L->r_sym_save = (tiku_rect_t){ x + bw - 70, y + 58, 62, 26 };
-    tiku_dialog_add(&st->dialog, CTL_SYM_SAVE, L->r_sym_save,
-                    TIKU_DIALOG_BUTTON, 1);
-    y += 140;
+    L->seg[DS_SEG_INTERVAL] = (tiku_rect_t){ x + 124, y, 304, 22 };
+    y += 28;
 
-    L->footer = (tiku_rect_t){ x, y, bw, 22 };
+    for (int i = 0; i < 3; i++) {
+        L->box[i] = (tiku_rect_t){ x, y, bw, 106 };
+        L->seg[seg_ids[i]] = (tiku_rect_t){ x + 8, y + 23, 322, 23 };
+        L->r_refresh[i] = (tiku_rect_t){ x + bw - 92, y + 23, 84, 23 };
+        tiku_dialog_add(&st->dialog, ref_ids[i], L->r_refresh[i],
+                        TIKU_DIALOG_BUTTON,
+                        strcmp(st->snap.feed[i].effective, "internet") == 0);
+        L->field_rect[i] = (tiku_rect_t){ x + 82, y + 52, bw - 160, 24 };
+        L->r_save[i] = (tiku_rect_t){ x + bw - 70, y + 52, 62, 24 };
+        tiku_dialog_add(&st->dialog, save_ids[i], L->r_save[i],
+                        TIKU_DIALOG_BUTTON, 1);
+        y += 112;
+    }
+
+    L->footer = (tiku_rect_t){ x, y, bw, 20 };
     tiku_dialog_end(&st->dialog);
 }
 
@@ -344,51 +338,45 @@ static void ds_paint(void *app, uint32_t id, tiku_surface_t *s)
                       st->press_seg == DS_SEG_INTERVAL ? st->press_idx : -1,
                       TIKU_S_NORMAL);
 
-    /* Weather section */
-    tiku_ui_card(s, L.wbox, 5, TIKU_C_PANEL);
-    snprintf(line, sizeof line, "Weather (effective: %s)", st->snap.feed[0].effective);
-    tiku_text(s, bold, L.wbox.x + 8, L.wbox.y + 18, line, TIKU_C_TEXT);
-    tiku_ui_segmented(s, L.seg[DS_SEG_WMODE], fm_labels, 4,
-                      index_of_str(fm_keys, 4, st->snap.feed[0].mode),
-                      st->press_seg == DS_SEG_WMODE ? st->press_idx : -1,
-                      TIKU_S_NORMAL);
-    draw_btn(s, &st->dialog, CTL_W_REFRESH, "Refresh", 0);
-    tiku_text(s, font, L.wbox.x + 8, L.field_rect[DS_FIELD_LOC].y + 17,
-              "Location:", TIKU_C_TEXT);
-    draw_field(s, st, L.field_rect[DS_FIELD_LOC], DS_FIELD_LOC);
-    draw_btn(s, &st->dialog, CTL_LOC_SAVE, "Save", 0);
-    snprintf(line, sizeof line, "State: %s  Source: %s  Seq: %u  Age: %us",
-             st->snap.feed[0].state, st->snap.feed[0].last_source,
-             (unsigned)st->snap.feed[0].seq, (unsigned)st->snap.feed[0].age_sec);
-    tiku_text(s, font, L.wbox.x + 8, L.wbox.y + 104, line, TIKU_C_TEXT);
-    if (st->snap.feed[0].last_error[0] != '\0') {
-        snprintf(line, sizeof line, "Error: %s", st->snap.feed[0].last_error);
-        tiku_text(s, font, L.wbox.x + 8, L.wbox.y + 122, line, TIKU_C_DANGER);
+    /* Feed sections (Weather, Stocks, Dengue SG). */
+    {
+        static const char *const titles[3]  = { "Weather", "Stocks", "Dengue (SG)" };
+        static const char *const flabels[3] = { "Location:", "Symbols:", "SG Postal:" };
+        static const int seg_ids[3]  = { DS_SEG_WMODE, DS_SEG_SMODE, DS_SEG_DMODE };
+        static const int ref_ids[3]  = { CTL_W_REFRESH, CTL_S_REFRESH, CTL_D_REFRESH };
+        static const int save_ids[3] = { CTL_LOC_SAVE, CTL_SYM_SAVE, CTL_POSTAL_SAVE };
+
+        for (int i = 0; i < 3; i++) {
+            tiku_rect_t bx = L.box[i];
+            tiku_ui_card(s, bx, 5, TIKU_C_PANEL);
+            snprintf(line, sizeof line, "%s (effective: %s)",
+                     titles[i], st->snap.feed[i].effective);
+            tiku_text(s, bold, bx.x + 8, bx.y + 16, line, TIKU_C_TEXT);
+            if (st->snap.feed[i].last_error[0] != '\0') {
+                snprintf(line, sizeof line, "Err: %s", st->snap.feed[i].last_error);
+                int ew = tiku_text_width(font, line);
+                int ex = bx.x + bx.w - 8 - ew;
+                if (ex < bx.x + 240) ex = bx.x + 240;
+                tiku_text(s, font, ex, bx.y + 16, line, TIKU_C_DANGER);
+            }
+            tiku_ui_segmented(s, L.seg[seg_ids[i]], fm_labels, 4,
+                              index_of_str(fm_keys, 4, st->snap.feed[i].mode),
+                              st->press_seg == seg_ids[i] ? st->press_idx : -1,
+                              TIKU_S_NORMAL);
+            draw_btn(s, &st->dialog, ref_ids[i], "Refresh", 0);
+            tiku_text(s, font, bx.x + 8, L.field_rect[i].y + 16,
+                      flabels[i], TIKU_C_TEXT);
+            draw_field(s, st, L.field_rect[i], i);
+            draw_btn(s, &st->dialog, save_ids[i], "Save", 0);
+            snprintf(line, sizeof line, "State: %s  Source: %s  Seq: %u  Age: %us",
+                     st->snap.feed[i].state, st->snap.feed[i].last_source,
+                     (unsigned)st->snap.feed[i].seq,
+                     (unsigned)st->snap.feed[i].age_sec);
+            tiku_text(s, font, bx.x + 8, bx.y + 94, line, TIKU_C_TEXT);
+        }
     }
 
-    /* Stocks section */
-    tiku_ui_card(s, L.sbox, 5, TIKU_C_PANEL);
-    snprintf(line, sizeof line, "Stocks (effective: %s)", st->snap.feed[1].effective);
-    tiku_text(s, bold, L.sbox.x + 8, L.sbox.y + 18, line, TIKU_C_TEXT);
-    tiku_ui_segmented(s, L.seg[DS_SEG_SMODE], fm_labels, 4,
-                      index_of_str(fm_keys, 4, st->snap.feed[1].mode),
-                      st->press_seg == DS_SEG_SMODE ? st->press_idx : -1,
-                      TIKU_S_NORMAL);
-    draw_btn(s, &st->dialog, CTL_S_REFRESH, "Refresh", 0);
-    tiku_text(s, font, L.sbox.x + 8, L.field_rect[DS_FIELD_SYM].y + 17,
-              "Symbols:", TIKU_C_TEXT);
-    draw_field(s, st, L.field_rect[DS_FIELD_SYM], DS_FIELD_SYM);
-    draw_btn(s, &st->dialog, CTL_SYM_SAVE, "Save", 0);
-    snprintf(line, sizeof line, "State: %s  Source: %s  Seq: %u  Age: %us",
-             st->snap.feed[1].state, st->snap.feed[1].last_source,
-             (unsigned)st->snap.feed[1].seq, (unsigned)st->snap.feed[1].age_sec);
-    tiku_text(s, font, L.sbox.x + 8, L.sbox.y + 104, line, TIKU_C_TEXT);
-    if (st->snap.feed[1].last_error[0] != '\0') {
-        snprintf(line, sizeof line, "Error: %s", st->snap.feed[1].last_error);
-        tiku_text(s, font, L.sbox.x + 8, L.sbox.y + 122, line, TIKU_C_DANGER);
-    }
-
-    tiku_text(s, font, L.footer.x, L.footer.y + 14,
+    tiku_text(s, font, L.footer.x, L.footer.y + 13,
               st->notice[0] ? st->notice
               : "Clock and World Clock read the system RTC independently.",
               TIKU_C_TEXT);
@@ -409,6 +397,8 @@ static void handle_activation(ds_prefs_t *st, int id)
         (void)vfs_write_str("/surface/sync/weather/mode", fm_keys[id - CTL_WMODE_BASE]);
     } else if (id >= CTL_SMODE_BASE && id < CTL_SMODE_BASE + 4) {
         (void)vfs_write_str("/surface/sync/stocks/mode", fm_keys[id - CTL_SMODE_BASE]);
+    } else if (id >= CTL_DMODE_BASE && id < CTL_DMODE_BASE + 4) {
+        (void)vfs_write_str("/surface/sync/dengue/mode", fm_keys[id - CTL_DMODE_BASE]);
     } else if (id == CTL_LOC_SAVE) {
         int rc = vfs_write_str("/surface/sync/weather/location",
                                st->fields[DS_FIELD_LOC].text);
@@ -419,6 +409,11 @@ static void handle_activation(ds_prefs_t *st, int id)
                                st->fields[DS_FIELD_SYM].text);
         snprintf(st->notice, sizeof st->notice,
                  rc == 0 ? "Stock symbols saved." : "Invalid stock symbols.");
+    } else if (id == CTL_POSTAL_SAVE) {
+        int rc = vfs_write_str("/surface/sync/dengue/postal",
+                               st->fields[DS_FIELD_POSTAL].text);
+        snprintf(st->notice, sizeof st->notice,
+                 rc == 0 ? "Singapore postal saved." : "Enter a 6-digit SG postal code.");
     } else if (id == CTL_W_REFRESH) {
         int rc = vfs_write_str("/surface/sync/refresh", "weather");
         snprintf(st->notice, sizeof st->notice,
@@ -427,6 +422,10 @@ static void handle_activation(ds_prefs_t *st, int id)
         int rc = vfs_write_str("/surface/sync/refresh", "stocks");
         snprintf(st->notice, sizeof st->notice,
                  rc == 0 ? "Stocks refresh queued." : "Switch Stocks to Internet.");
+    } else if (id == CTL_D_REFRESH) {
+        int rc = vfs_write_str("/surface/sync/refresh", "dengue");
+        snprintf(st->notice, sizeof st->notice,
+                 rc == 0 ? "Dengue refresh queued." : "Switch Dengue to Internet.");
     }
     refresh_snapshot(st);
 }
@@ -460,9 +459,10 @@ static int ds_event(void *state, const tiku_event_t *ev)
     compute_layout(st, &L);
 
     {
-        static const int seg_counts[DS_SEG_COUNT] = { 3, 5, 4, 4 };
+        static const int seg_counts[DS_SEG_COUNT] = { 3, 5, 4, 4, 4 };
         static const int seg_bases[DS_SEG_COUNT] = {
-            CTL_GLOBAL_BASE, CTL_INTERVAL_BASE, CTL_WMODE_BASE, CTL_SMODE_BASE
+            CTL_GLOBAL_BASE, CTL_INTERVAL_BASE,
+            CTL_WMODE_BASE, CTL_SMODE_BASE, CTL_DMODE_BASE
         };
         if (ev->type == TIKU_EVENT_POINTER_DOWN && ev->button == 1) {
             for (int g = 0; g < DS_SEG_COUNT; g++) {
@@ -515,7 +515,10 @@ static int ds_event(void *state, const tiku_event_t *ev)
             return 0;
         }
         if (r == TIKU_FIELD_COMMITTED) {
-            handle_activation(st, f == DS_FIELD_LOC ? CTL_LOC_SAVE : CTL_SYM_SAVE);
+            static const int save_ids[DS_FIELD_COUNT] = {
+                CTL_LOC_SAVE, CTL_SYM_SAVE, CTL_POSTAL_SAVE
+            };
+            handle_activation(st, save_ids[f]);
             request_redraw(st);
             return 0;
         }

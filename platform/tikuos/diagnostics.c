@@ -487,6 +487,17 @@ static int sync_apply_stocks_cb(const surface_stocks_snapshot_t *snap)
     return rc;
 }
 
+static int sync_apply_dengue_cb(const surface_dengue_snapshot_t *snap)
+{
+    uint8_t prev = sync_prod_override;
+    int rc;
+
+    sync_prod_override = SURFACE_SYNC_SRC_INTERNET;
+    rc = (surface_ui_apply_dengue_snapshot(snap) == SURFACE_UI_OK) ? 0 : -1;
+    sync_prod_override = prev;
+    return rc;
+}
+
 static void sync_ensure_init(void)
 {
     if (sync_ready) return;
@@ -494,6 +505,7 @@ static void sync_ensure_init(void)
         .notify_vfs    = sync_vfs_notify_cb,
         .apply_weather = sync_apply_weather_cb,
         .apply_stocks  = sync_apply_stocks_cb,
+        .apply_dengue  = sync_apply_dengue_cb,
         .persist_save  = sync_persist_save_cb,
         .persist_load  = sync_persist_load_cb,
         .now_epoch     = sync_now_epoch_cb,
@@ -772,10 +784,17 @@ static int sync_refresh_write(const char *b, size_t l)
         return rc == SURFACE_SYNC_OK ? TIKU_VFS_OK :
                rc == SURFACE_SYNC_EBUSY ? TIKU_VFS_EBUSY : TIKU_VFS_EACCES;
     }
+    if (n == 6u && memcmp(b, "dengue", 6u) == 0) {
+        int rc = surface_sync_request_refresh(SURFACE_SYNC_FEED_DENGUE);
+        return rc == SURFACE_SYNC_OK ? TIKU_VFS_OK :
+               rc == SURFACE_SYNC_EBUSY ? TIKU_VFS_EBUSY : TIKU_VFS_EACCES;
+    }
     if (n == 3u && memcmp(b, "all", 3u) == 0) {
         int r1 = surface_sync_request_refresh(SURFACE_SYNC_FEED_WEATHER);
         int r2 = surface_sync_request_refresh(SURFACE_SYNC_FEED_STOCKS);
-        return (r1 == SURFACE_SYNC_OK || r2 == SURFACE_SYNC_OK) ? TIKU_VFS_OK : TIKU_VFS_EACCES;
+        int r3 = surface_sync_request_refresh(SURFACE_SYNC_FEED_DENGUE);
+        return (r1 == SURFACE_SYNC_OK || r2 == SURFACE_SYNC_OK ||
+                r3 == SURFACE_SYNC_OK) ? TIKU_VFS_OK : TIKU_VFS_EACCES;
     }
     return TIKU_VFS_EINVAL;
 }
@@ -902,11 +921,39 @@ static int sync_s_succ_read(char *b, size_t c) { return sync_feed_succ_read(SURF
 static int sync_s_age_read(char *b, size_t c) { return sync_feed_age_read(SURFACE_SYNC_FEED_STOCKS, b, c); }
 static int sync_s_err_read(char *b, size_t c) { return sync_feed_err_read(SURFACE_SYNC_FEED_STOCKS, b, c); }
 
+static int sync_d_mode_read(char *b, size_t c) { return sync_feed_mode_read(SURFACE_SYNC_FEED_DENGUE, b, c); }
+static int sync_d_mode_write(const char *b, size_t l) { return sync_feed_mode_write(SURFACE_SYNC_FEED_DENGUE, b, l); }
+static int sync_d_eff_read(char *b, size_t c) { return sync_feed_eff_read(SURFACE_SYNC_FEED_DENGUE, b, c); }
+static int sync_d_postal_read(char *b, size_t c) {
+    surface_sync_config_t cfg;
+    if (!surface_os_in_owner()) return TIKU_VFS_EACCES;
+    sync_ensure_init();
+    surface_sync_get_config(&cfg);
+    return snprintf(b, c, "%s\n", cfg.dengue_postal);
+}
+static int sync_d_postal_write(const char *b, size_t l) {
+    if (!surface_os_in_owner()) return TIKU_VFS_EACCES;
+    sync_ensure_init();
+    if (surface_sync_set_dengue_postal(b, l) != SURFACE_SYNC_OK) {
+        return TIKU_VFS_EINVAL;
+    }
+    (void)surface_ui_write_dengue_postal(b, l);
+    return TIKU_VFS_OK;
+}
+static int sync_d_seq_read(char *b, size_t c) { return sync_feed_seq_read(SURFACE_SYNC_FEED_DENGUE, b, c); }
+static int sync_d_st_read(char *b, size_t c) { return sync_feed_state_read(SURFACE_SYNC_FEED_DENGUE, b, c); }
+static int sync_d_src_read(char *b, size_t c) { return sync_feed_src_read(SURFACE_SYNC_FEED_DENGUE, b, c); }
+static int sync_d_succ_read(char *b, size_t c) { return sync_feed_succ_read(SURFACE_SYNC_FEED_DENGUE, b, c); }
+static int sync_d_age_read(char *b, size_t c) { return sync_feed_age_read(SURFACE_SYNC_FEED_DENGUE, b, c); }
+static int sync_d_err_read(char *b, size_t c) { return sync_feed_err_read(SURFACE_SYNC_FEED_DENGUE, b, c); }
+
 #define UI_WEATHER_DATA_WRITE(fn, b, l) ui_feed_write(SURFACE_SYNC_FEED_WEATHER, (fn), (b), (l))
 #define UI_STOCKS_DATA_WRITE(fn, b, l)  ui_feed_write(SURFACE_SYNC_FEED_STOCKS,  (fn), (b), (l))
+#define UI_DENGUE_DATA_WRITE(fn, b, l)  ui_feed_write(SURFACE_SYNC_FEED_DENGUE,  (fn), (b), (l))
 #else
 #define UI_WEATHER_DATA_WRITE(fn, b, l) ui_write((fn), (b), (l))
 #define UI_STOCKS_DATA_WRITE(fn, b, l)  ui_write((fn), (b), (l))
+#define UI_DENGUE_DATA_WRITE(fn, b, l)  ui_write((fn), (b), (l))
 #endif
 
 static int theme_read(char *b, size_t c) { return ui_read(surface_ui_read_theme, b, c); }
@@ -1114,6 +1161,26 @@ static int tele_val_read(char *b, size_t c) { return ui_read(surface_ui_read_tel
 static int tele_push_write(const char *b, size_t l) { return ui_write(surface_ui_write_telemetry_push, b, l); }
 static int tele_clr_write(const char *b, size_t l) { return ui_write(surface_ui_write_telemetry_clear, b, l); }
 static int tele_sum_read(char *b, size_t c) { return ui_read(surface_ui_read_telemetry_summary, b, c); }
+static int dengue_open_read(char *b, size_t c) { return ui_read(surface_ui_read_dengue_open, b, c); }
+static int dengue_open_write(const char *b, size_t l) { return ui_write(surface_ui_write_dengue_open, b, l); }
+static int dengue_postal_read(char *b, size_t c) { return ui_read(surface_ui_read_dengue_postal, b, c); }
+static int dengue_postal_write(const char *b, size_t l) { return ui_write(surface_ui_write_dengue_postal, b, l); }
+static int dengue_area_read(char *b, size_t c) { return ui_read(surface_ui_read_dengue_area, b, c); }
+static int dengue_near_name_read(char *b, size_t c) { return ui_read(surface_ui_read_dengue_nearest_name, b, c); }
+static int dengue_near_dist_read(char *b, size_t c) { return ui_read(surface_ui_read_dengue_nearest_dist_m, b, c); }
+static int dengue_near_cases_read(char *b, size_t c) { return ui_read(surface_ui_read_dengue_nearest_cases, b, c); }
+static int dengue_active_read(char *b, size_t c) { return ui_read(surface_ui_read_dengue_active_clusters, b, c); }
+static int dengue_red_read(char *b, size_t c) { return ui_read(surface_ui_read_dengue_red_clusters, b, c); }
+static int dengue_now_read(char *b, size_t c) { return ui_read(surface_ui_read_dengue_cases_now, b, c); }
+static int dengue_now_write(const char *b, size_t l) { return UI_DENGUE_DATA_WRITE(surface_ui_write_dengue_cases_now, b, l); }
+static int dengue_prev_read(char *b, size_t c) { return ui_read(surface_ui_read_dengue_cases_prev_week, b, c); }
+static int dengue_prev_write(const char *b, size_t l) { return UI_DENGUE_DATA_WRITE(surface_ui_write_dengue_cases_prev_week, b, l); }
+static int dengue_year_read(char *b, size_t c) { return ui_read(surface_ui_read_dengue_cases_year, b, c); }
+static int dengue_year_write(const char *b, size_t l) { return UI_DENGUE_DATA_WRITE(surface_ui_write_dengue_cases_year, b, l); }
+static int dengue_upd_read(char *b, size_t c) { return ui_read(surface_ui_read_dengue_updated, b, c); }
+static int dengue_upd_write(const char *b, size_t l) { return UI_DENGUE_DATA_WRITE(surface_ui_write_dengue_updated, b, l); }
+static int dengue_clusters_write(const char *b, size_t l) { return UI_DENGUE_DATA_WRITE(surface_ui_write_dengue_clusters, b, l); }
+static int dengue_sum_read(char *b, size_t c) { return ui_read(surface_ui_read_dengue_summary, b, c); }
 
 static void win_dyn_list_dir(const char *prefix, tiku_vfs_dyn_list_cb cb, void *ctx)
 {
@@ -1427,6 +1494,37 @@ static const tiku_vfs_node_t telemetry_children[] = {
      .desc = &desc_str}
 };
 
+static const tiku_vfs_node_t dengue_children[] = {
+    {.name = "open", .type = TIKU_VFS_FILE, .read = dengue_open_read,
+     .write = dengue_open_write, .desc = &desc_bool, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "postal", .type = TIKU_VFS_FILE, .read = dengue_postal_read,
+     .write = dengue_postal_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "area", .type = TIKU_VFS_FILE, .read = dengue_area_read,
+     .desc = &desc_str},
+    {.name = "nearest_name", .type = TIKU_VFS_FILE, .read = dengue_near_name_read,
+     .desc = &desc_str},
+    {.name = "nearest_dist_m", .type = TIKU_VFS_FILE, .read = dengue_near_dist_read,
+     .desc = &desc_id},
+    {.name = "nearest_cases", .type = TIKU_VFS_FILE, .read = dengue_near_cases_read,
+     .desc = &desc_count},
+    {.name = "active_clusters", .type = TIKU_VFS_FILE, .read = dengue_active_read,
+     .desc = &desc_count},
+    {.name = "red_clusters", .type = TIKU_VFS_FILE, .read = dengue_red_read,
+     .desc = &desc_count},
+    {.name = "cases_now", .type = TIKU_VFS_FILE, .read = dengue_now_read,
+     .write = dengue_now_write, .desc = &desc_count, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "cases_prev_week", .type = TIKU_VFS_FILE, .read = dengue_prev_read,
+     .write = dengue_prev_write, .desc = &desc_count, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "cases_year", .type = TIKU_VFS_FILE, .read = dengue_year_read,
+     .write = dengue_year_write, .desc = &desc_count, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "updated", .type = TIKU_VFS_FILE, .read = dengue_upd_read,
+     .write = dengue_upd_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "clusters", .type = TIKU_VFS_FILE, .write = dengue_clusters_write,
+     .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "summary", .type = TIKU_VFS_FILE, .read = dengue_sum_read,
+     .desc = &desc_str}
+};
+
 static const tiku_vfs_node_t widgets_children[] = {
     {.name = "clock", .type = TIKU_VFS_DIR,
      .children = clock_children,
@@ -1446,6 +1544,9 @@ static const tiku_vfs_node_t widgets_children[] = {
     {.name = "stocks", .type = TIKU_VFS_DIR,
      .children = stocks_children,
      .child_count = sizeof stocks_children / sizeof stocks_children[0]},
+    {.name = "dengue", .type = TIKU_VFS_DIR,
+     .children = dengue_children,
+     .child_count = sizeof dengue_children / sizeof dengue_children[0]},
     {.name = "pomodoro", .type = TIKU_VFS_DIR,
      .children = pomodoro_children,
      .child_count = sizeof pomodoro_children / sizeof pomodoro_children[0]},
@@ -1521,6 +1622,27 @@ static const tiku_vfs_node_t sync_stocks_children[] = {
      .desc = &desc_str}
 };
 
+static const tiku_vfs_node_t sync_dengue_children[] = {
+    {.name = "mode", .type = TIKU_VFS_FILE, .read = sync_d_mode_read,
+     .write = sync_d_mode_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "effective_mode", .type = TIKU_VFS_FILE, .read = sync_d_eff_read,
+     .desc = &desc_str},
+    {.name = "postal", .type = TIKU_VFS_FILE, .read = sync_d_postal_read,
+     .write = sync_d_postal_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "seq", .type = TIKU_VFS_FILE, .read = sync_d_seq_read,
+     .desc = &desc_id},
+    {.name = "state", .type = TIKU_VFS_FILE, .read = sync_d_st_read,
+     .desc = &desc_str},
+    {.name = "last_source", .type = TIKU_VFS_FILE, .read = sync_d_src_read,
+     .desc = &desc_str},
+    {.name = "last_success", .type = TIKU_VFS_FILE, .read = sync_d_succ_read,
+     .desc = &desc_id},
+    {.name = "age_sec", .type = TIKU_VFS_FILE, .read = sync_d_age_read,
+     .desc = &desc_id},
+    {.name = "last_error", .type = TIKU_VFS_FILE, .read = sync_d_err_read,
+     .desc = &desc_str}
+};
+
 static const tiku_vfs_node_t sync_children[] = {
     {.name = "mode", .type = TIKU_VFS_FILE, .read = sync_mode_read,
      .write = sync_mode_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
@@ -1535,7 +1657,10 @@ static const tiku_vfs_node_t sync_children[] = {
      .child_count = sizeof sync_weather_children / sizeof sync_weather_children[0]},
     {.name = "stocks", .type = TIKU_VFS_DIR,
      .children = sync_stocks_children,
-     .child_count = sizeof sync_stocks_children / sizeof sync_stocks_children[0]}
+     .child_count = sizeof sync_stocks_children / sizeof sync_stocks_children[0]},
+    {.name = "dengue", .type = TIKU_VFS_DIR,
+     .children = sync_dengue_children,
+     .child_count = sizeof sync_dengue_children / sizeof sync_dengue_children[0]}
 };
 #endif
 #endif

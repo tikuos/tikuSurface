@@ -8,6 +8,7 @@
 #ifndef SURFACE_DATA_SOURCES_H
 #define SURFACE_DATA_SOURCES_H
 
+#include "dengue_sg.h"
 #include <stddef.h>
 #include <stdint.h>
 
@@ -17,6 +18,7 @@ extern "C" {
 
 #define SURFACE_SYNC_LOC_MAX      48u
 #define SURFACE_SYNC_SYM_MAX      64u
+#define SURFACE_SYNC_POSTAL_MAX   8u
 #define SURFACE_SYNC_ERR_MAX      64u
 #define SURFACE_SYNC_BODY_MAX     4096u
 #define SURFACE_SYNC_INTERVAL_MIN 60u
@@ -41,7 +43,8 @@ typedef enum {
 typedef enum {
     SURFACE_SYNC_FEED_WEATHER = 0,
     SURFACE_SYNC_FEED_STOCKS  = 1,
-    SURFACE_SYNC_FEED_COUNT   = 2
+    SURFACE_SYNC_FEED_DENGUE  = 2,
+    SURFACE_SYNC_FEED_COUNT   = 3
 } surface_sync_feed_t;
 
 typedef enum {
@@ -69,6 +72,7 @@ typedef struct {
     uint32_t interval_sec; /* 0 = manual-only, or 60..86400 */
     char     weather_location[SURFACE_SYNC_LOC_MAX];
     char     stocks_symbols[SURFACE_SYNC_SYM_MAX];
+    char     dengue_postal[SURFACE_SYNC_POSTAL_MAX];
 } surface_sync_config_t;
 
 typedef struct {
@@ -124,6 +128,7 @@ typedef struct {
     void (*notify_vfs)(const char *path);
     int  (*apply_weather)(const surface_weather_snapshot_t *snap);
     int  (*apply_stocks)(const surface_stocks_snapshot_t *snap);
+    int  (*apply_dengue)(const surface_dengue_snapshot_t *snap);
     int  (*persist_save)(const uint8_t *buf, size_t len);
     int  (*persist_load)(uint8_t *buf, size_t cap, size_t *out_len);
     uint32_t (*now_epoch)(void);
@@ -154,6 +159,7 @@ int surface_sync_set_feed_mode(surface_sync_feed_t feed, uint8_t mode);
 int surface_sync_set_interval(uint32_t interval_sec);
 int surface_sync_set_weather_location(const char *loc, size_t len);
 int surface_sync_set_stocks_symbols(const char *syms, size_t len);
+int surface_sync_set_dengue_postal(const char *postal, size_t len);
 
 /* Persistence codec (magic + version + CRC32). */
 size_t surface_sync_config_encode(const surface_sync_config_t *cfg,
@@ -181,6 +187,9 @@ int surface_sync_commit_weather(const surface_weather_snapshot_t *snap,
 int surface_sync_commit_stocks(const surface_stocks_snapshot_t *snap,
                                uint32_t req_id, uint32_t cfg_rev,
                                uint32_t link_gen, uint32_t current_link_gen);
+int surface_sync_commit_dengue(const surface_dengue_snapshot_t *snap,
+                               uint32_t req_id, uint32_t cfg_rev,
+                               uint32_t link_gen, uint32_t current_link_gen);
 int surface_sync_fail_fetch(surface_sync_feed_t feed,
                             uint32_t req_id, uint32_t cfg_rev,
                             uint32_t link_gen, uint32_t current_link_gen,
@@ -204,6 +213,13 @@ int surface_sync_build_feed_url(surface_sync_feed_t feed,
 int surface_sync_build_stock_symbol_url(const char *symbol,
                                         char *host_out, size_t host_cap,
                                         char *path_out, size_t path_cap);
+int surface_sync_build_dengue_nominatim_url(const char *postal,
+                                            char *host_out, size_t host_cap,
+                                            char *path_out, size_t path_cap);
+int surface_sync_build_dengue_poll_url(char *host_out, size_t host_cap,
+                                       char *path_out, size_t path_cap);
+int surface_sync_build_dengue_nea_url(char *host_out, size_t host_cap,
+                                      char *path_out, size_t path_cap);
 
 #ifdef __cplusplus
 }

@@ -1,6 +1,6 @@
 /*
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * sync_service.c - Background HTTPS poller for Weather and Stocks widgets.
+ * sync_service.c - Background HTTPS poller for Weather, Stocks and Dengue widgets.
  *
  * Drives auto-NTP on link ready, then resolves DNS and manages TCP sockets
  * non-blockingly on the kernel core while offloading X.509 certificate
@@ -50,7 +50,7 @@
 #define SYNC_NTP_GRACE_SEC     15u
 #define SYNC_STOCK_JOBS_MAX    9u
 #define SYNC_MB_BUF_SIZE       1024u
-#define SYNC_REQ_BUF_SIZE      512u
+#define SYNC_REQ_BUF_SIZE      2560u
 #define SYNC_WORKER_STACK_SIZE 16384u
 
 typedef struct {
@@ -83,6 +83,20 @@ typedef enum {
     MB_DONE
 } sync_mb_op_t;
 
+typedef enum {
+    SINK_BUF = 0,
+    SINK_DENGUE_GEO,
+    SINK_DENGUE_NEA
+} sync_sink_mode_t;
+
+typedef enum {
+    DENGUE_STEP_NOMINATIM = 0,
+    DENGUE_STEP_POLL,
+    DENGUE_STEP_GEOJSON,
+    DENGUE_STEP_NEA,
+    DENGUE_STEP_DONE
+} dengue_step_t;
+
 TIKU_PROCESS(surface_sync_process, "surface_sync");
 TIKU_THREAD(sync_tls_worker, SYNC_WORKER_STACK_SIZE);
 
@@ -95,12 +109,26 @@ static tiku_kits_net_http_parser_t sync_parser;
 static surface_sync_fetch_ticket_t sync_ticket;
 static surface_weather_snapshot_t  sync_weather_snap;
 static surface_stocks_snapshot_t   sync_stocks_snap;
+static surface_dengue_snapshot_t   sync_dengue_snap;
+static surface_dengue_geo_stream_t sync_geo_stream;
+static surface_dengue_nea_stream_t sync_nea_stream;
 static surface_sync_config_t       sync_cfg_snap;
 
 static stock_job_t sync_stock_jobs[SYNC_STOCK_JOBS_MAX];
 static unsigned    sync_stock_count;
 static unsigned    sync_stock_idx;
 static unsigned    sync_stock_ok;
+static volatile uint8_t sync_sink_mode;
+static dengue_step_t dengue_step;
+static uint8_t     dengue_got_geo;
+static uint8_t     dengue_got_nea;
+static char        dengue_s3_host[64];
+static char        dengue_s3_path[2176];
+static char        dengue_last_err[48];
+static char        dengue_geo_postal[8];
+static int32_t     dengue_geo_lat_e5;
+static int32_t     dengue_geo_lon_e5;
+static char        dengue_geo_area[32];
 static int         sync_active_feed = -1;
 
 static uint32_t    sync_ready_since_s;
@@ -327,8 +355,29 @@ static void *worker_tls_reconnect(void *rc_ctx, void *old_ctx)
 
 static uint8_t worker_tls_sink(void *ctx, const uint8_t *data, uint16_t len)
 {
+    uint8_t mode = sync_sink_mode;
     (void)ctx;
     if (mb_abort) return 0u;
+    if (mode == SINK_DENGUE_GEO || mode == SINK_DENGUE_NEA) {
+        uint16_t off = 0u;
+        while (off < len) {
+            uint16_t chunk = (uint16_t)(len - off);
+            if (chunk > 1024u) chunk = 1024u;
+            tiku_kits_net_http_parser_feed(&sync_parser, data + off, chunk);
+            off = (uint16_t)(off + chunk);
+            if (sync_parser.body_len > 0u) {
+                uint16_t blen = sync_parser.body_len;
+                sync_parser.body_len = 0u;
+                if (mode == SINK_DENGUE_GEO) {
+                    surface_dengue_geo_feed(&sync_geo_stream, sync_rx_buf, blen);
+                } else if (!surface_dengue_nea_feed(&sync_nea_stream,
+                                                    sync_rx_buf, blen)) {
+                    return 0u;
+                }
+            }
+        }
+        return 1u;
+    }
     tiku_kits_net_http_parser_feed(&sync_parser, data, len);
     return (sync_parser.body_len < sync_parser.body_max) ? 1u : 0u;
 }
@@ -522,9 +571,11 @@ static int start_net_request(const char *host, const char *path,
                  "GET %s HTTP/1.0\r\n"
                  "Host: %s\r\n"
                  "User-Agent: TikuOS/0.06\r\n"
-                 "Accept: application/json\r\n"
+                 "Accept: %s\r\n"
                  "Connection: close\r\n\r\n",
-                 path, host);
+                 path, host,
+                 sync_sink_mode == SINK_DENGUE_NEA ? "text/html,*/*"
+                                                   : "application/json,*/*");
     if (n <= 0 || (size_t)n >= sizeof job_req_buf) {
         snprintf(err_out, err_cap, "request too long");
         return 0;
@@ -593,6 +644,7 @@ static int start_next_stock_job(char *err_out, size_t err_cap)
 
     while (sync_stock_idx < sync_stock_count) {
         const stock_job_t *j = &sync_stock_jobs[sync_stock_idx];
+        sync_sink_mode = SINK_BUF;
         if (surface_sync_build_stock_symbol_url(j->query, host, sizeof host,
                                                 path, sizeof path) == SURFACE_SYNC_OK &&
             start_net_request(host, path, err_out, err_cap)) {
@@ -601,6 +653,102 @@ static int start_next_stock_job(char *err_out, size_t err_cap)
         sync_stock_idx++;
     }
     return 0;
+}
+
+static int start_dengue_step(char *err_out, size_t err_cap)
+{
+    char host[64];
+    char path[320];
+
+    while (dengue_step < DENGUE_STEP_DONE) {
+        if (dengue_step == DENGUE_STEP_NOMINATIM) {
+            sync_sink_mode = SINK_BUF;
+            if (surface_sync_build_dengue_nominatim_url(
+                    sync_dengue_snap.postal, host, sizeof host,
+                    path, sizeof path) == SURFACE_SYNC_OK &&
+                start_net_request(host, path, err_out, err_cap)) {
+                return 1;
+            }
+            dengue_step = DENGUE_STEP_POLL;
+            continue;
+        }
+        if (dengue_step == DENGUE_STEP_POLL) {
+            sync_sink_mode = SINK_BUF;
+            if (surface_sync_build_dengue_poll_url(
+                    host, sizeof host, path, sizeof path) == SURFACE_SYNC_OK &&
+                start_net_request(host, path, err_out, err_cap)) {
+                return 1;
+            }
+            dengue_step = DENGUE_STEP_NEA;
+            continue;
+        }
+        if (dengue_step == DENGUE_STEP_GEOJSON) {
+            if (dengue_s3_host[0] == '\0' || dengue_s3_path[0] == '\0') {
+                dengue_step = DENGUE_STEP_NEA;
+                continue;
+            }
+            surface_dengue_geo_init(&sync_geo_stream,
+                                    sync_dengue_snap.user_lat_e5,
+                                    sync_dengue_snap.user_lon_e5,
+                                    &sync_dengue_snap);
+            sync_sink_mode = SINK_DENGUE_GEO;
+            if (start_net_request(dengue_s3_host, dengue_s3_path,
+                                  err_out, err_cap)) {
+                return 1;
+            }
+            sync_sink_mode = SINK_BUF;
+            dengue_step = DENGUE_STEP_NEA;
+            continue;
+        }
+        if (dengue_step == DENGUE_STEP_NEA) {
+            surface_dengue_nea_init(&sync_nea_stream, &sync_dengue_snap);
+            sync_sink_mode = SINK_DENGUE_NEA;
+            if (surface_sync_build_dengue_nea_url(
+                    host, sizeof host, path, sizeof path) == SURFACE_SYNC_OK &&
+                start_net_request(host, path, err_out, err_cap)) {
+                return 1;
+            }
+            sync_sink_mode = SINK_BUF;
+            dengue_step = DENGUE_STEP_DONE;
+            break;
+        }
+    }
+    return 0;
+}
+
+static void finish_dengue_batch(uint32_t current_link_gen, const char *err_msg)
+{
+    sync_dengue_snap.valid = 0u;
+    if (dengue_got_geo) sync_dengue_snap.valid |= SURFACE_DENGUE_VALID_CLUSTERS;
+    if (dengue_got_nea) sync_dengue_snap.valid |= SURFACE_DENGUE_VALID_TOTALS;
+    if (sync_dengue_snap.valid != 0u) {
+        char hm[8];
+        surface_tz_format_hm(tiku_rtc_get_seconds(), hm, sizeof hm);
+        if (hm[0] != '\0') {
+            snprintf(sync_dengue_snap.updated, sizeof sync_dengue_snap.updated,
+                     "Upd %s", hm);
+        } else {
+            snprintf(sync_dengue_snap.updated, sizeof sync_dengue_snap.updated,
+                     "NEA");
+        }
+        (void)surface_sync_commit_dengue(&sync_dengue_snap,
+                                         sync_ticket.req_id,
+                                         sync_ticket.cfg_rev,
+                                         sync_ticket.link_gen,
+                                         current_link_gen);
+    } else {
+        const char *why = dengue_last_err[0]
+                              ? dengue_last_err
+                              : (err_msg ? err_msg : "dengue fetch failed");
+        (void)surface_sync_fail_fetch(SURFACE_SYNC_FEED_DENGUE,
+                                      sync_ticket.req_id,
+                                      sync_ticket.cfg_rev,
+                                      sync_ticket.link_gen,
+                                      current_link_gen, why);
+    }
+    sync_sink_mode = SINK_BUF;
+    sync_active_feed = -1;
+    net_state = NET_IDLE;
 }
 
 static void finish_stocks_batch(uint32_t current_link_gen, const char *err_msg)
@@ -687,6 +835,88 @@ static void on_request_finished(int ok, const char *err_msg,
         } else {
             finish_stocks_batch(current_link_gen, err_msg);
         }
+        return;
+    }
+
+    if (f == SURFACE_SYNC_FEED_DENGUE) {
+        sync_sink_mode = SINK_BUF;
+        if (!ok && err_msg != NULL && err_msg[0] != '\0') {
+            snprintf(dengue_last_err, sizeof dengue_last_err, "%s", err_msg);
+        }
+        if (dengue_step == DENGUE_STEP_NOMINATIM) {
+            if (ok) {
+                int32_t lat = 0, lon = 0;
+                char area[32];
+                sync_rx_buf[sync_parser.body_len] = '\0';
+                if (surface_dengue_parse_nominatim(
+                        sync_rx_buf, sync_parser.body_len,
+                        &lat, &lon, area, sizeof area) == 0) {
+                    sync_dengue_snap.user_lat_e5 = lat;
+                    sync_dengue_snap.user_lon_e5 = lon;
+                    sync_dengue_snap.exact_geo = 1u;
+                    if (area[0] != '\0') {
+                        snprintf(sync_dengue_snap.area,
+                                 sizeof sync_dengue_snap.area, "%s", area);
+                    }
+                    snprintf(dengue_geo_postal, sizeof dengue_geo_postal, "%s",
+                             sync_dengue_snap.postal);
+                    dengue_geo_lat_e5 = lat;
+                    dengue_geo_lon_e5 = lon;
+                    snprintf(dengue_geo_area, sizeof dengue_geo_area, "%s",
+                             sync_dengue_snap.area);
+                }
+            }
+            dengue_step = DENGUE_STEP_POLL;
+        } else if (dengue_step == DENGUE_STEP_POLL) {
+            dengue_s3_host[0] = '\0';
+            dengue_s3_path[0] = '\0';
+            if (ok) {
+                sync_rx_buf[sync_parser.body_len] = '\0';
+                if (surface_dengue_parse_poll_download(
+                        sync_rx_buf, sync_parser.body_len,
+                        dengue_s3_host, sizeof dengue_s3_host,
+                        dengue_s3_path, sizeof dengue_s3_path) == 0) {
+                    dengue_step = DENGUE_STEP_GEOJSON;
+                } else {
+                    snprintf(dengue_last_err, sizeof dengue_last_err,
+                             "bad poll response");
+                    dengue_step = DENGUE_STEP_NEA;
+                }
+            } else {
+                dengue_step = DENGUE_STEP_NEA;
+            }
+        } else if (dengue_step == DENGUE_STEP_GEOJSON) {
+            if (ok) {
+                surface_sync_mark_parsing(f, sync_ticket.req_id);
+                if (surface_dengue_geo_finish(&sync_geo_stream) == 0) {
+                    dengue_got_geo = 1u;
+                } else {
+                    snprintf(dengue_last_err, sizeof dengue_last_err,
+                             "bad cluster geojson");
+                }
+            }
+            dengue_step = DENGUE_STEP_NEA;
+        } else if (dengue_step == DENGUE_STEP_NEA) {
+            if (ok) {
+                surface_sync_mark_parsing(f, sync_ticket.req_id);
+                if (surface_dengue_nea_finish(&sync_nea_stream) == 0) {
+                    dengue_got_nea = 1u;
+                } else {
+                    snprintf(dengue_last_err, sizeof dengue_last_err,
+                             "bad nea page");
+                }
+            }
+            dengue_step = DENGUE_STEP_DONE;
+        } else {
+            dengue_step = DENGUE_STEP_DONE;
+        }
+
+        if (dengue_step < DENGUE_STEP_DONE) {
+            cooldown_until = (tiku_clock_time_t)(tiku_clock_time() + SYNC_STOCK_GAP_TICKS);
+            net_state = NET_COOLDOWN;
+        } else {
+            finish_dengue_batch(current_link_gen, err_msg);
+        }
     }
 }
 
@@ -694,9 +924,11 @@ static void abort_active(const char *reason)
 {
     if (net_state == NET_DNS) {
         tiku_kits_net_dns_abort();
+        sync_sink_mode = SINK_BUF;
         net_state = NET_IDLE;
     } else if (net_state == NET_TCP_CONNECT || net_state == NET_COOLDOWN) {
         close_sync_tcp();
+        sync_sink_mode = SINK_BUF;
         net_state = NET_IDLE;
     } else if (net_state == NET_TLS_RUN || net_state == NET_ABORTING) {
         tiku_atomic_enter();
@@ -823,6 +1055,7 @@ static void sync_step_once(void)
             return;
         }
         close_sync_tcp();
+        sync_sink_mode = SINK_BUF;
         net_state = NET_IDLE;
         if (!net_abort_is_cancel && sync_active_feed >= 0) {
             tiku_net_mgr_snapshot(&ns);
@@ -899,9 +1132,18 @@ static void sync_step_once(void)
 
         if (net_state == NET_COOLDOWN) {
             if (!deadline_expired(now, cooldown_until)) return;
-            char err[48] = "stocks fetch failed";
-            if (!start_next_stock_job(err, sizeof err)) {
-                finish_stocks_batch(ns.link_gen, err);
+            if (f == SURFACE_SYNC_FEED_STOCKS) {
+                char err[48] = "stocks fetch failed";
+                if (!start_next_stock_job(err, sizeof err)) {
+                    finish_stocks_batch(ns.link_gen, err);
+                }
+            } else if (f == SURFACE_SYNC_FEED_DENGUE) {
+                char err[48] = "dengue fetch failed";
+                if (!start_dengue_step(err, sizeof err)) {
+                    finish_dengue_batch(ns.link_gen, err);
+                }
+            } else {
+                net_state = NET_IDLE;
             }
             return;
         }
@@ -979,7 +1221,10 @@ static void sync_step_once(void)
                         snprintf(err, sizeof err, "fetch error %d", (int)trc);
                     }
                     on_request_finished(0, err, ns.link_gen);
-                } else if (sync_parser.status_code == 200u) {
+                } else if (sync_parser.status_code == 200u ||
+                           (sync_active_feed == (int)SURFACE_SYNC_FEED_DENGUE &&
+                            dengue_step == DENGUE_STEP_POLL &&
+                            sync_parser.status_code == 201u)) {
                     on_request_finished(1, NULL, ns.link_gen);
                 } else {
                     char err[48];
@@ -1075,7 +1320,7 @@ static void sync_step_once(void)
         return;
     }
 
-    /* Start the next due feed (Weather first, then Stocks). */
+    /* Start the next due feed (Weather, Stocks, then Dengue). */
     for (unsigned fi = 0u; fi < SURFACE_SYNC_FEED_COUNT; fi++) {
         surface_sync_feed_t f = (surface_sync_feed_t)fi;
         if (!surface_sync_refresh_due(f, now_s)) continue;
@@ -1087,6 +1332,7 @@ static void sync_step_once(void)
         }
         if (f == SURFACE_SYNC_FEED_WEATHER) {
             char err[48] = "weather fetch failed";
+            sync_sink_mode = SINK_BUF;
             if (start_net_request(sync_ticket.host, sync_ticket.path,
                                   err, sizeof err)) {
                 sync_active_feed = (int)f;
@@ -1106,6 +1352,50 @@ static void sync_step_once(void)
                 sync_active_feed = (int)f;
             } else {
                 finish_stocks_batch(ns.link_gen, err);
+            }
+            return;
+        }
+        if (f == SURFACE_SYNC_FEED_DENGUE) {
+            char err[48] = "dengue fetch failed";
+            char norm[8];
+            surface_sync_get_config(&sync_cfg_snap);
+            memset(&sync_dengue_snap, 0, sizeof sync_dengue_snap);
+            if (surface_dengue_valid_postal(sync_cfg_snap.dengue_postal,
+                                            strlen(sync_cfg_snap.dengue_postal),
+                                            norm)) {
+                snprintf(sync_dengue_snap.postal,
+                         sizeof sync_dengue_snap.postal, "%s", norm);
+            } else {
+                snprintf(sync_dengue_snap.postal,
+                         sizeof sync_dengue_snap.postal, "119077");
+            }
+            (void)surface_dengue_sector_lookup(
+                sync_dengue_snap.postal,
+                &sync_dengue_snap.user_lat_e5,
+                &sync_dengue_snap.user_lon_e5,
+                sync_dengue_snap.area, sizeof sync_dengue_snap.area);
+            dengue_got_geo = 0u;
+            dengue_got_nea = 0u;
+            dengue_s3_host[0] = '\0';
+            dengue_s3_path[0] = '\0';
+            dengue_last_err[0] = '\0';
+            if (strcmp(dengue_geo_postal, sync_dengue_snap.postal) == 0 &&
+                dengue_geo_lat_e5 != 0) {
+                sync_dengue_snap.user_lat_e5 = dengue_geo_lat_e5;
+                sync_dengue_snap.user_lon_e5 = dengue_geo_lon_e5;
+                sync_dengue_snap.exact_geo = 1u;
+                if (dengue_geo_area[0] != '\0') {
+                    snprintf(sync_dengue_snap.area,
+                             sizeof sync_dengue_snap.area, "%s", dengue_geo_area);
+                }
+                dengue_step = DENGUE_STEP_POLL;
+            } else {
+                dengue_step = DENGUE_STEP_NOMINATIM;
+            }
+            if (start_dengue_step(err, sizeof err)) {
+                sync_active_feed = (int)f;
+            } else {
+                finish_dengue_batch(ns.link_gen, err);
             }
             return;
         }

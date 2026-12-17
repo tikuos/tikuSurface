@@ -605,9 +605,9 @@ network-preferences-test: $(BUILD)/test-network-preferences
 	$(BUILD)/test-network-preferences
 test: network-preferences-test
 
-$(BUILD)/test-data-sources: tests/test_data_sources.c desktop/data_sources.c desktop/data_sources.h | $(BUILD)
+$(BUILD)/test-data-sources: tests/test_data_sources.c desktop/data_sources.c desktop/data_sources.h desktop/dengue_sg.c desktop/dengue_sg.h | $(BUILD)
 	$(CC) -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
-	    -Idesktop $(filter %.c,$^) -o $@
+	    -Idesktop $(filter %.c,$^) -lm -o $@
 .PHONY: data-sources-test
 data-sources-test: $(BUILD)/test-data-sources
 	$(BUILD)/test-data-sources

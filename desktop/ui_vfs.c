@@ -14,6 +14,7 @@
 #endif
 #include "touch_preferences.h"
 #include "widgets.h"
+#include "widgets_dengue.h"
 #include "widgets_more.h"
 #include <stdio.h>
 #include <string.h>
@@ -137,7 +138,15 @@ typedef enum {
     UI_CMD_TELE_LABEL,
     UI_CMD_TELE_UNIT,
     UI_CMD_TELE_PUSH,
-    UI_CMD_TELE_CLEAR
+    UI_CMD_TELE_CLEAR,
+    UI_CMD_DENGUE_OPEN,
+    UI_CMD_DENGUE_POSTAL,
+    UI_CMD_DENGUE_CASES_NOW,
+    UI_CMD_DENGUE_CASES_PREV,
+    UI_CMD_DENGUE_CASES_YEAR,
+    UI_CMD_DENGUE_UPDATED,
+    UI_CMD_DENGUE_CLUSTERS,
+    UI_CMD_DENGUE_SNAPSHOT
 } ui_cmd_kind_t;
 
 /** @brief One bounded command slot in the kernel-to-desktop SPSC ring. */
@@ -182,6 +191,7 @@ typedef struct {
     char     slide_path[128];
     surface_weather_status_t    weather;
     surface_stocks_status_t     stocks;
+    surface_dengue_status_t     dengue;
     surface_pomodoro_status_t   pomo;
     surface_worldclock_status_t wclk;
     surface_timer_status_t      timer;
@@ -204,6 +214,8 @@ static unsigned snap_ready;
 static ui_cmd_t cmd_ring[UI_CMD_SLOTS];
 static unsigned cmd_head;
 static unsigned cmd_tail;
+static surface_dengue_snapshot_t dengue_stage[2];
+static unsigned dengue_stage_idx;
 
 static const char *const theme_names[] = { "light", "dark", "mono" };
 static const char *const dock_names[] = {
@@ -723,6 +735,31 @@ static void exec_cmd(const ui_cmd_t *cmd)
     case UI_CMD_TELE_CLEAR:
         surface_telemetry_widget_clear();
         break;
+    case UI_CMD_DENGUE_OPEN:
+        if (cmd->arg0) (void)tiku_trk_builtin_shell_launch("dengue");
+        else surface_dengue_widget_close();
+        break;
+    case UI_CMD_DENGUE_POSTAL:
+        (void)surface_dengue_widget_set_postal(cmd->text);
+        break;
+    case UI_CMD_DENGUE_CASES_NOW:
+        surface_dengue_widget_set_cases_now(cmd->arg0);
+        break;
+    case UI_CMD_DENGUE_CASES_PREV:
+        surface_dengue_widget_set_cases_prev_week(cmd->arg0);
+        break;
+    case UI_CMD_DENGUE_CASES_YEAR:
+        surface_dengue_widget_set_cases_year(cmd->arg0);
+        break;
+    case UI_CMD_DENGUE_UPDATED:
+        surface_dengue_widget_set_updated(cmd->text);
+        break;
+    case UI_CMD_DENGUE_CLUSTERS:
+        (void)surface_dengue_widget_set_clusters(cmd->text);
+        break;
+    case UI_CMD_DENGUE_SNAPSHOT:
+        (void)surface_dengue_widget_apply_snapshot(&dengue_stage[cmd->arg0 & 1]);
+        break;
     default:
         break;
     }
@@ -779,6 +816,7 @@ void surface_ui_vfs_poll(void)
                                     sizeof snap[next].slide_path);
     surface_weather_widget_status(&snap[next].weather);
     surface_stocks_widget_status(&snap[next].stocks);
+    surface_dengue_widget_status(&snap[next].dengue);
     surface_pomodoro_widget_status(&snap[next].pomo);
     surface_worldclock_widget_status(&snap[next].wclk);
     surface_timer_widget_status(&snap[next].timer);
@@ -839,6 +877,8 @@ void surface_ui_vfs_reset(void)
     snap_ready = 0u;
     cmd_head = 0u;
     cmd_tail = 0u;
+    memset(dengue_stage, 0, sizeof dengue_stage);
+    dengue_stage_idx = 0u;
 }
 
 static int cur_widget_mode(const ui_snapshot_t *s) { return s->shell.widget_mode; }
@@ -866,6 +906,7 @@ static int cur_sketch_open(const ui_snapshot_t *s) { return s->sketch.open; }
 static int cur_media_open(const ui_snapshot_t *s) { return s->media.open; }
 static int cur_home_open(const ui_snapshot_t *s) { return s->home.open; }
 static int cur_tele_open(const ui_snapshot_t *s) { return s->tele.open; }
+static int cur_dengue_open(const ui_snapshot_t *s) { return s->dengue.open; }
 
 int surface_ui_read_theme(char *buf, size_t cap)
 {
@@ -3620,6 +3661,223 @@ int surface_ui_read_telemetry_summary(char *buf, size_t cap)
                  s->tele.channel ? "custom" : "heap", s->tele.label,
                  s->tele.latest, s->tele.unit, s->tele.min_val,
                  s->tele.max_val, s->tele.count);
+    snap_release(slot);
+    return n;
+}
+
+/* 11. Dengue (Singapore) VFS handlers -------------------------------------- */
+
+int surface_ui_apply_dengue_snapshot(const surface_dengue_snapshot_t *s)
+{
+    ui_cmd_t cmd;
+    unsigned slot;
+
+    if (!s || s->valid == 0u) return SURFACE_UI_EINVAL;
+    slot = dengue_stage_idx & 1u;
+    dengue_stage_idx++;
+    dengue_stage[slot] = *s;
+    memset(&cmd, 0, sizeof cmd);
+    cmd.kind = UI_CMD_DENGUE_SNAPSHOT;
+    cmd.arg0 = (int)slot;
+    return cmd_push(&cmd);
+}
+
+int surface_ui_read_dengue_open(char *buf, size_t cap)
+{ return read_flag(buf, cap, cur_dengue_open); }
+int surface_ui_write_dengue_open(const char *buf, size_t len)
+{ return push_toggle_cmd(UI_CMD_DENGUE_OPEN, buf, len, cur_dengue_open); }
+
+int surface_ui_read_dengue_postal(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap, "%s\n", s->dengue.postal);
+    snap_release(slot);
+    return n;
+}
+
+int surface_ui_write_dengue_postal(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    char norm[8];
+    ui_cmd_t cmd;
+
+    if (!trim_text(buf, len, &n) || !surface_dengue_valid_postal(buf, n, norm)) {
+        return SURFACE_UI_EINVAL;
+    }
+    memset(&cmd, 0, sizeof cmd);
+    cmd.kind = UI_CMD_DENGUE_POSTAL;
+    snprintf(cmd.text, sizeof cmd.text, "%s", norm);
+    cmd.len = strlen(cmd.text);
+    return cmd_push(&cmd);
+}
+
+int surface_ui_read_dengue_area(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap, "%s\n", s->dengue.area);
+    snap_release(slot);
+    return n;
+}
+
+int surface_ui_read_dengue_nearest_name(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap, "%s\n",
+                 s->dengue.nearest_name[0] ? s->dengue.nearest_name : "none");
+    snap_release(slot);
+    return n;
+}
+
+int surface_ui_read_dengue_nearest_dist_m(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s);
+    uint32_t d;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    d = s->dengue.nearest_dist_m;
+    snap_release(slot);
+    return snprintf(buf, cap, "%lu\n", (unsigned long)d);
+}
+
+int surface_ui_read_dengue_nearest_cases(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s);
+    uint16_t c;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    c = s->dengue.nearest_cases;
+    snap_release(slot);
+    return snprintf(buf, cap, "%u\n", (unsigned)c);
+}
+
+int surface_ui_read_dengue_active_clusters(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s);
+    uint16_t c;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    c = s->dengue.active_clusters;
+    snap_release(slot);
+    return snprintf(buf, cap, "%u\n", (unsigned)c);
+}
+
+int surface_ui_read_dengue_red_clusters(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s);
+    uint16_t c;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    c = s->dengue.red_clusters;
+    snap_release(slot);
+    return snprintf(buf, cap, "%u\n", (unsigned)c);
+}
+
+int surface_ui_read_dengue_cases_now(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s);
+    uint16_t c;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    c = s->dengue.cases_now;
+    snap_release(slot);
+    return snprintf(buf, cap, "%u\n", (unsigned)c);
+}
+
+int surface_ui_write_dengue_cases_now(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    uint32_t v = 0u;
+
+    if (!trim_text(buf, len, &n) || !parse_u32(buf, n, 65535u, &v)) {
+        return SURFACE_UI_EINVAL;
+    }
+    return push_int_cmd(UI_CMD_DENGUE_CASES_NOW, (int)v);
+}
+
+int surface_ui_read_dengue_cases_prev_week(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s);
+    uint16_t c;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    c = s->dengue.cases_prev_week;
+    snap_release(slot);
+    return snprintf(buf, cap, "%u\n", (unsigned)c);
+}
+
+int surface_ui_write_dengue_cases_prev_week(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    uint32_t v = 0u;
+
+    if (!trim_text(buf, len, &n) || !parse_u32(buf, n, 65535u, &v)) {
+        return SURFACE_UI_EINVAL;
+    }
+    return push_int_cmd(UI_CMD_DENGUE_CASES_PREV, (int)v);
+}
+
+int surface_ui_read_dengue_cases_year(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s);
+    uint32_t c;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    c = s->dengue.cases_year;
+    snap_release(slot);
+    return snprintf(buf, cap, "%lu\n", (unsigned long)c);
+}
+
+int surface_ui_write_dengue_cases_year(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    uint32_t v = 0u;
+
+    if (!trim_text(buf, len, &n) || !parse_u32(buf, n, 999999u, &v)) {
+        return SURFACE_UI_EINVAL;
+    }
+    return push_int_cmd(UI_CMD_DENGUE_CASES_YEAR, (int)v);
+}
+
+int surface_ui_read_dengue_updated(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap, "%s\n", s->dengue.updated);
+    snap_release(slot);
+    return n;
+}
+
+int surface_ui_write_dengue_updated(const char *buf, size_t len)
+{ return push_str_cmd(UI_CMD_DENGUE_UPDATED, buf, len, sizeof snap[0].dengue.updated, 0); }
+
+int surface_ui_write_dengue_clusters(const char *buf, size_t len)
+{ return push_str_cmd(UI_CMD_DENGUE_CLUSTERS, buf, len, UI_CMD_TEXT_MAX, 1); }
+
+int surface_ui_read_dengue_summary(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap, "%s\n", s->dengue.summary);
     snap_release(slot);
     return n;
 }

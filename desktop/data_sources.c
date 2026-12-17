@@ -11,9 +11,11 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define SYNC_CFG_MAGIC   0x53594E43u /* "SYNC" */
-#define SYNC_CFG_VERSION 1u
-#define SYNC_CFG_WIRE_SZ (4u + 1u + 1u + 2u + 4u + SURFACE_SYNC_LOC_MAX + SURFACE_SYNC_SYM_MAX + 4u)
+#define SYNC_CFG_MAGIC      0x53594E43u /* "SYNC" */
+#define SYNC_CFG_VERSION_V1 1u
+#define SYNC_CFG_VERSION    2u
+#define SYNC_CFG_WIRE_V1_SZ (4u + 1u + 1u + 2u + 4u + SURFACE_SYNC_LOC_MAX + SURFACE_SYNC_SYM_MAX + 4u)
+#define SYNC_CFG_WIRE_SZ    (4u + 1u + 1u + 3u + 4u + SURFACE_SYNC_LOC_MAX + SURFACE_SYNC_SYM_MAX + SURFACE_SYNC_POSTAL_MAX + 4u)
 
 typedef struct {
     surface_sync_config_t      cfg;
@@ -78,6 +80,8 @@ static void notify_seq(surface_sync_feed_t feed)
         eng.hooks.notify_vfs("/surface/sync/weather/seq");
     } else if (feed == SURFACE_SYNC_FEED_STOCKS) {
         eng.hooks.notify_vfs("/surface/sync/stocks/seq");
+    } else if (feed == SURFACE_SYNC_FEED_DENGUE) {
+        eng.hooks.notify_vfs("/surface/sync/dengue/seq");
     }
 }
 
@@ -87,11 +91,13 @@ static void set_defaults(surface_sync_config_t *cfg)
     cfg->global_mode = SURFACE_SYNC_SRC_MANUAL;
     cfg->feed_mode[SURFACE_SYNC_FEED_WEATHER] = SURFACE_SYNC_MODE_INHERIT;
     cfg->feed_mode[SURFACE_SYNC_FEED_STOCKS] = SURFACE_SYNC_MODE_INHERIT;
+    cfg->feed_mode[SURFACE_SYNC_FEED_DENGUE] = SURFACE_SYNC_MODE_INHERIT;
     cfg->interval_sec = SURFACE_SYNC_INTERVAL_DEF;
     snprintf(cfg->weather_location, sizeof cfg->weather_location,
              "Singapore,1.3521,103.8198");
     snprintf(cfg->stocks_symbols, sizeof cfg->stocks_symbols,
              "AAPL MSFT NVDA GOOG");
+    snprintf(cfg->dengue_postal, sizeof cfg->dengue_postal, "119077");
 }
 
 static int printable_trimmed(const char *s, size_t len, size_t *out_start,
@@ -213,6 +219,7 @@ size_t surface_sync_config_encode(const surface_sync_config_t *cfg,
     out[p++] = cfg->global_mode;
     out[p++] = cfg->feed_mode[SURFACE_SYNC_FEED_WEATHER];
     out[p++] = cfg->feed_mode[SURFACE_SYNC_FEED_STOCKS];
+    out[p++] = cfg->feed_mode[SURFACE_SYNC_FEED_DENGUE];
     put_le32(out + p, cfg->interval_sec); p += 4u;
     memcpy(out + p, cfg->weather_location, SURFACE_SYNC_LOC_MAX);
     out[p + SURFACE_SYNC_LOC_MAX - 1u] = '\0';
@@ -220,6 +227,9 @@ size_t surface_sync_config_encode(const surface_sync_config_t *cfg,
     memcpy(out + p, cfg->stocks_symbols, SURFACE_SYNC_SYM_MAX);
     out[p + SURFACE_SYNC_SYM_MAX - 1u] = '\0';
     p += SURFACE_SYNC_SYM_MAX;
+    memcpy(out + p, cfg->dengue_postal, SURFACE_SYNC_POSTAL_MAX);
+    out[p + SURFACE_SYNC_POSTAL_MAX - 1u] = '\0';
+    p += SURFACE_SYNC_POSTAL_MAX;
     crc = crc32_compute(out, p);
     put_le32(out + p, crc); p += 4u;
     return p;
@@ -231,30 +241,49 @@ int surface_sync_config_decode(const uint8_t *in, size_t len,
     surface_sync_config_t tmp;
     size_t p = 0u;
     uint32_t magic, stored_crc, calc_crc;
+    uint8_t ver;
 
-    if (in == NULL || out == NULL || len != SYNC_CFG_WIRE_SZ) {
+    if (in == NULL || out == NULL ||
+        (len != SYNC_CFG_WIRE_SZ && len != SYNC_CFG_WIRE_V1_SZ)) {
         return SURFACE_SYNC_EINVAL;
     }
     magic = get_le32(in + p); p += 4u;
-    if (magic != SYNC_CFG_MAGIC || in[p] != SYNC_CFG_VERSION) {
+    ver = in[p++];
+    if (magic != SYNC_CFG_MAGIC ||
+        (ver == SYNC_CFG_VERSION && len != SYNC_CFG_WIRE_SZ) ||
+        (ver == SYNC_CFG_VERSION_V1 && len != SYNC_CFG_WIRE_V1_SZ) ||
+        (ver != SYNC_CFG_VERSION && ver != SYNC_CFG_VERSION_V1)) {
         return SURFACE_SYNC_EINVAL;
     }
-    p++;
     stored_crc = get_le32(in + len - 4u);
     calc_crc = crc32_compute(in, len - 4u);
     if (stored_crc != calc_crc) {
         return SURFACE_SYNC_EINVAL;
     }
-    memset(&tmp, 0, sizeof tmp);
+    set_defaults(&tmp);
     tmp.global_mode = in[p++];
     tmp.feed_mode[SURFACE_SYNC_FEED_WEATHER] = in[p++];
     tmp.feed_mode[SURFACE_SYNC_FEED_STOCKS] = in[p++];
+    if (ver == SYNC_CFG_VERSION) {
+        tmp.feed_mode[SURFACE_SYNC_FEED_DENGUE] = in[p++];
+    }
     tmp.interval_sec = get_le32(in + p); p += 4u;
     memcpy(tmp.weather_location, in + p, SURFACE_SYNC_LOC_MAX);
     tmp.weather_location[SURFACE_SYNC_LOC_MAX - 1u] = '\0';
     p += SURFACE_SYNC_LOC_MAX;
     memcpy(tmp.stocks_symbols, in + p, SURFACE_SYNC_SYM_MAX);
     tmp.stocks_symbols[SURFACE_SYNC_SYM_MAX - 1u] = '\0';
+    p += SURFACE_SYNC_SYM_MAX;
+    if (ver == SYNC_CFG_VERSION) {
+        char norm[8];
+        memcpy(tmp.dengue_postal, in + p, SURFACE_SYNC_POSTAL_MAX);
+        tmp.dengue_postal[SURFACE_SYNC_POSTAL_MAX - 1u] = '\0';
+        if (!surface_dengue_valid_postal(tmp.dengue_postal,
+                                         strlen(tmp.dengue_postal), norm)) {
+            return SURFACE_SYNC_EINVAL;
+        }
+        snprintf(tmp.dengue_postal, sizeof tmp.dengue_postal, "%s", norm);
+    }
 
     if (tmp.global_mode < SURFACE_SYNC_SRC_INTERNET ||
         tmp.global_mode > SURFACE_SYNC_SRC_MANUAL) {
@@ -499,6 +528,21 @@ int surface_sync_set_stocks_symbols(const char *syms, size_t len)
     return SURFACE_SYNC_OK;
 }
 
+int surface_sync_set_dengue_postal(const char *postal, size_t len)
+{
+    char norm[8];
+
+    if (!eng.initialized) surface_sync_reset();
+    if (!surface_dengue_valid_postal(postal, len, norm)) {
+        return SURFACE_SYNC_EINVAL;
+    }
+    if (strcmp(eng.cfg.dengue_postal, norm) != 0) {
+        snprintf(eng.cfg.dengue_postal, sizeof eng.cfg.dengue_postal, "%s", norm);
+        bump_config_rev();
+    }
+    return SURFACE_SYNC_OK;
+}
+
 /*---------------------------------------------------------------------------*/
 /* PRODUCER GATING & KERNEL-OWNER PUBLICATION                                */
 /*---------------------------------------------------------------------------*/
@@ -608,6 +652,46 @@ int surface_sync_build_stock_symbol_url(const char *symbol,
     return SURFACE_SYNC_OK;
 }
 
+int surface_sync_build_dengue_nominatim_url(const char *postal,
+                                            char *host_out, size_t host_cap,
+                                            char *path_out, size_t path_cap)
+{
+    char norm[8];
+
+    if (host_out == NULL || path_out == NULL || host_cap < 32u || path_cap < 80u ||
+        postal == NULL || !surface_dengue_valid_postal(postal, strlen(postal), norm)) {
+        return SURFACE_SYNC_EINVAL;
+    }
+    snprintf(host_out, host_cap, "nominatim.openstreetmap.org");
+    snprintf(path_out, path_cap,
+             "/search?postalcode=%s&country=Singapore&format=json&limit=1", norm);
+    return SURFACE_SYNC_OK;
+}
+
+int surface_sync_build_dengue_poll_url(char *host_out, size_t host_cap,
+                                       char *path_out, size_t path_cap)
+{
+    if (host_out == NULL || path_out == NULL || host_cap < 24u || path_cap < 96u) {
+        return SURFACE_SYNC_EINVAL;
+    }
+    snprintf(host_out, host_cap, "api-open.data.gov.sg");
+    snprintf(path_out, path_cap,
+             "/v1/public/api/datasets/d_dbfabf16158d1b0e1c420627c0819168/poll-download");
+    return SURFACE_SYNC_OK;
+}
+
+int surface_sync_build_dengue_nea_url(char *host_out, size_t host_cap,
+                                      char *path_out, size_t path_cap)
+{
+    if (host_out == NULL || path_out == NULL || host_cap < 20u || path_cap < 72u) {
+        return SURFACE_SYNC_EINVAL;
+    }
+    snprintf(host_out, host_cap, "www.nea.gov.sg");
+    snprintf(path_out, path_cap,
+             "/service-and-information/dengue-zika/dengue-cases-and-trends");
+    return SURFACE_SYNC_OK;
+}
+
 int surface_sync_build_feed_url(surface_sync_feed_t feed,
                                 char *host_out, size_t host_cap,
                                 char *path_out, size_t path_cap)
@@ -653,6 +737,10 @@ int surface_sync_build_feed_url(surface_sync_feed_t feed,
         if (n == 0u) snprintf(first_sym, sizeof first_sym, "AAPL");
         return surface_sync_build_stock_symbol_url(first_sym, host_out, host_cap,
                                                    path_out, path_cap);
+    }
+    if (feed == SURFACE_SYNC_FEED_DENGUE) {
+        return surface_sync_build_dengue_poll_url(host_out, host_cap,
+                                                  path_out, path_cap);
     }
     return SURFACE_SYNC_EINVAL;
 }
@@ -805,6 +893,41 @@ int surface_sync_commit_stocks(const surface_stocks_snapshot_t *snap,
     f->state = SURFACE_SYNC_ST_OK;
     f->seq++;
     notify_seq(SURFACE_SYNC_FEED_STOCKS);
+    return SURFACE_SYNC_OK;
+}
+
+int surface_sync_commit_dengue(const surface_dengue_snapshot_t *snap,
+                               uint32_t req_id, uint32_t cfg_rev,
+                               uint32_t link_gen, uint32_t current_link_gen)
+{
+    surface_sync_feed_status_t *f = &eng.feed[SURFACE_SYNC_FEED_DENGUE];
+
+    if (snap == NULL) {
+        return SURFACE_SYNC_EINVAL;
+    }
+    if (!verify_commit_gate(SURFACE_SYNC_FEED_DENGUE, req_id, cfg_rev,
+                            link_gen, current_link_gen)) {
+        return SURFACE_SYNC_STALE;
+    }
+    f->inflight_req_id = 0u;
+    if (!snap->valid) {
+        f->state = SURFACE_SYNC_ST_ERROR;
+        snprintf(f->last_error, sizeof f->last_error, "%s",
+                 snap->err[0] ? snap->err : "malformed dengue data");
+        return SURFACE_SYNC_BAD_DATA;
+    }
+    if (eng.hooks.apply_dengue != NULL && eng.hooks.apply_dengue(snap) != 0) {
+        f->state = SURFACE_SYNC_ST_ERROR;
+        snprintf(f->last_error, sizeof f->last_error, "apply failed");
+        return SURFACE_SYNC_BAD_DATA;
+    }
+    f->last_source = SURFACE_SYNC_SRC_INTERNET;
+    f->last_success_epoch = get_epoch();
+    f->last_success_mono_s = get_mono_s();
+    f->last_error[0] = '\0';
+    f->state = SURFACE_SYNC_ST_OK;
+    f->seq++;
+    notify_seq(SURFACE_SYNC_FEED_DENGUE);
     return SURFACE_SYNC_OK;
 }
 
