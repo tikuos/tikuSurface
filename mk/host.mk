@@ -712,7 +712,7 @@ $(BUILD)/test-news: tests/test_news.c desktop/news.c desktop/news.h \
         foundation/kits/translation/tiku_png_write.c foundation/kits/translation/tiku_deflate.c \
         foundation/kits/support/tiku_digest.c \
         foundation/kits/translation/tiku_inflate.c foundation/kits/translation/tiku_jpeg.c \
-        foundation/kits/translation/tiku_iconpaint.c $(BROWSER_HTML_SRCS) $(LIBS) | $(BUILD)
+        foundation/kits/translation/tiku_iconpaint.c $(LIBS) | $(BUILD)
 	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) $(CFLAGS) -std=gnu11 -Wall -Wextra -Werror \
 	    -Wno-unused-parameter -fsanitize=address,undefined -fno-omit-frame-pointer \
 	    -Iproduct/include -Idesktop -Ifoundation/kits/application -Ifoundation/packages/shell/system/desktop \

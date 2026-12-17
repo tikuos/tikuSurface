@@ -17,7 +17,7 @@
 #define SURFACE_RSS_AUTHOR_MAX     64u
 #define SURFACE_RSS_DATE_MAX       32u
 #define SURFACE_RSS_SUMMARY_MAX    280u
-#define SURFACE_RSS_BODY_MAX       2048u
+#define SURFACE_RSS_BODY_MAX       4096u
 
 /** @brief One parsed story from an RSS 2.0 or Atom 1.0 feed. */
 typedef struct {

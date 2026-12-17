@@ -1003,14 +1003,7 @@ size_t surface_rss_render_item_html(const surface_rss_feed_t *feed, int idx,
         pos = append_str(out, cap, pos, "</p>");
     } else {
         pos = append_str(out, cap, pos,
-                         "<p><i>No article summary in this feed. "
-                         "Use Open in TikuBrowser below to read the full story.</i></p>");
-    }
-
-    if (it->link[0] != '\0') {
-        pos = append_str(out, cap, pos, "<hr><p><a href='");
-        pos = append_escaped(out, cap, pos, it->link);
-        pos = append_str(out, cap, pos, "'>Read full article online</a></p>");
+                         "<p><i>No article summary was provided by this feed.</i></p>");
     }
     return pos;
 }

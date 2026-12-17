@@ -22,10 +22,6 @@ typedef struct {
 /** @brief Install a test HTTP transport (NULL restores platform tiku_app_http). */
 void surface_news_set_http_ops(const surface_news_http_ops_t *ops, void *ctx);
 
-/** @brief Optional callback invoked when the user clicks Open in TikuBrowser. */
-void surface_news_set_open_url_cb(void (*fn)(void *ctx, const char *url),
-                                  void *ctx);
-
 /** @brief Queue or immediately load a custom RSS/Atom feed @p url in TikuNews. */
 void surface_news_open_feed(const char *url);
 
