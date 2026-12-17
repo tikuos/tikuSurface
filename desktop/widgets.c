@@ -131,6 +131,7 @@ static void widget_drag_cancel(widget_drag_t *d, tiku_window_t *w)
 static int widget_drag_step(widget_drag_t *d, tiku_window_t *w,
                             const tiku_event_t *ev, int *dirty)
 {
+    (void)dirty;
     if (ev->type == TIKU_EVENT_POINTER_DOWN && ev->button == 1u) {
         d->down = 1;
         d->dragging = 0;
@@ -146,9 +147,8 @@ static int widget_drag_step(widget_drag_t *d, tiku_window_t *w,
                                        d->start_x, d->start_y);
             d->dragging = 1;
         }
-        if (d->dragging && widget_ws &&
-            tiku_workspace_track(widget_ws, ev->x, ev->y)) {
-            if (dirty) *dirty = 1;
+        if (d->dragging && widget_ws) {
+            (void)tiku_workspace_track(widget_ws, ev->x, ev->y);
         }
         return 0;
     }
@@ -156,11 +156,7 @@ static int widget_drag_step(widget_drag_t *d, tiku_window_t *w,
         int was_drag = d->dragging;
 
         widget_drag_cancel(d, w);
-        if (was_drag) {
-            if (dirty) *dirty = 1;
-            return 0;
-        }
-        return 1;
+        return was_drag ? 0 : 1;
     }
     if (ev->type == TIKU_EVENT_DEACTIVATED) {
         widget_drag_cancel(d, w);
@@ -308,7 +304,6 @@ static int clock_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
                         (!clock_analog && widget_btn_pressed(&clock_drag, sec_pill));
         if (had_press != now_press) {
             tiku_trk_builtin_damage(w, w->frame);
-            if (clock_dirty) *clock_dirty = 1;
         }
         return 0;
     }
@@ -317,7 +312,6 @@ static int clock_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
         clock_analog = !clock_analog;
         clock_shown = (time_t)-1;
         tiku_trk_builtin_damage(w, w->frame);
-        if (clock_dirty) *clock_dirty = 1;
         return 0;
     }
     if (!clock_analog &&
@@ -326,12 +320,10 @@ static int clock_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
         clock_seconds = !clock_seconds;
         clock_shown = (time_t)-1;
         tiku_trk_builtin_damage(w, w->frame);
-        if (clock_dirty) *clock_dirty = 1;
         return 0;
     }
     if (had_press) {
         tiku_trk_builtin_damage(w, w->frame);
-        if (clock_dirty) *clock_dirty = 1;
     }
     return 0;
 }
@@ -387,7 +379,6 @@ void surface_clock_widget_tick(int64_t now)
     if (bucket != clock_shown) {
         clock_shown = bucket;
         tiku_trk_builtin_damage(clock_win, tiku_window_content(clock_win));
-        if (clock_dirty) *clock_dirty = 1;
     }
 }
 
@@ -405,7 +396,6 @@ void surface_clock_widget_set_mode(int analog)
     if (clock_win && clock_win->open) {
         tiku_trk_builtin_damage(clock_win, clock_win->frame);
     }
-    if (clock_dirty) *clock_dirty = 1;
 }
 
 void surface_clock_widget_set_seconds(int seconds)
@@ -415,7 +405,6 @@ void surface_clock_widget_set_seconds(int seconds)
     if (clock_win && clock_win->open) {
         tiku_trk_builtin_damage(clock_win, clock_win->frame);
     }
-    if (clock_dirty) *clock_dirty = 1;
 }
 
 void surface_clock_widget_close(void)
@@ -636,11 +625,9 @@ static int cal_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
         if (ev->key == TIKU_KEY_LEFT) {
             cal_shift_month(-1);
             tiku_trk_builtin_damage(w, w->frame);
-            if (cal_dirty) *cal_dirty = 1;
         } else if (ev->key == TIKU_KEY_RIGHT) {
             cal_shift_month(1);
             tiku_trk_builtin_damage(w, w->frame);
-            if (cal_dirty) *cal_dirty = 1;
         }
         return 0;
     }
@@ -653,7 +640,6 @@ static int cal_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
                         widget_btn_pressed(&cal_drag, l.today_btn);
         if (had_press != now_press) {
             tiku_trk_builtin_damage(w, w->frame);
-            if (cal_dirty) *cal_dirty = 1;
         }
         return 0;
     }
@@ -661,21 +647,18 @@ static int cal_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
         pt_in(l.prev_btn, ev->x, ev->y)) {
         cal_shift_month(-1);
         tiku_trk_builtin_damage(w, w->frame);
-        if (cal_dirty) *cal_dirty = 1;
         return 0;
     }
     if (pt_in(l.next_btn, cal_drag.start_x, cal_drag.start_y) &&
         pt_in(l.next_btn, ev->x, ev->y)) {
         cal_shift_month(1);
         tiku_trk_builtin_damage(w, w->frame);
-        if (cal_dirty) *cal_dirty = 1;
         return 0;
     }
     if (pt_in(l.today_btn, cal_drag.start_x, cal_drag.start_y) &&
         pt_in(l.today_btn, ev->x, ev->y)) {
         (void)cal_sync_today(1);
         tiku_trk_builtin_damage(w, w->frame);
-        if (cal_dirty) *cal_dirty = 1;
         return 0;
     }
     if (ev->x >= l.grid_x && ev->x < l.grid_x + 7 * l.cell_w &&
@@ -700,10 +683,8 @@ static int cal_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
             cal_day = offset;
         }
         tiku_trk_builtin_damage(w, w->frame);
-        if (cal_dirty) *cal_dirty = 1;
     } else if (had_press) {
         tiku_trk_builtin_damage(w, w->frame);
-        if (cal_dirty) *cal_dirty = 1;
     }
     return 0;
 }
@@ -756,7 +737,6 @@ void surface_calendar_widget_tick(int64_t now)
                  cal_day == cal_today_day);
     if (cal_sync_today(was_today)) {
         tiku_trk_builtin_damage(cal_win, tiku_window_content(cal_win));
-        if (cal_dirty) *cal_dirty = 1;
     }
 }
 
@@ -787,7 +767,6 @@ int surface_calendar_widget_set_date(int year, int month, int day)
     if (cal_win && cal_win->open) {
         tiku_trk_builtin_damage(cal_win, tiku_window_content(cal_win));
     }
-    if (cal_dirty) *cal_dirty = 1;
     return 1;
 }
 
@@ -1108,7 +1087,6 @@ static void slide_step(int delta)
     if (slide_win && slide_win->open) {
         tiku_trk_builtin_damage(slide_win, tiku_window_content(slide_win));
     }
-    if (slide_dirty) *slide_dirty = 1;
 }
 
 /** @brief File-picker callback switching the Slideshow to @p path's folder. */
@@ -1118,7 +1096,6 @@ static void slide_picked(void *ctx, const char *path)
     if (!slide_win || !slide_win->open || !path || !path[0]) return;
     slide_load_from_file(path);
     tiku_trk_builtin_damage(slide_win, slide_win->frame);
-    if (slide_dirty) *slide_dirty = 1;
 }
 
 /** @brief Paint the floating Slideshow desktop widget. */
@@ -1215,7 +1192,6 @@ static int slide_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
             slide_playing = !slide_playing;
             slide_last_step = -1;
             tiku_trk_builtin_damage(w, w->frame);
-            if (slide_dirty) *slide_dirty = 1;
         }
         return 0;
     }
@@ -1235,7 +1211,6 @@ static int slide_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
         slide_playing = !slide_playing;
         slide_last_step = -1;
         tiku_trk_builtin_damage(w, w->frame);
-        if (slide_dirty) *slide_dirty = 1;
         return 0;
     }
     if (pt_in(l.pick_btn, slide_drag.start_x, slide_drag.start_y) &&
@@ -1315,7 +1290,6 @@ void surface_slideshow_widget_tick(int64_t now)
                 slide_load_current();
                 tiku_trk_builtin_damage(slide_win,
                                         tiku_window_content(slide_win));
-                if (slide_dirty) *slide_dirty = 1;
             } else {
                 slide_fit_w = avail_w;
                 slide_fit_h = avail_h;
@@ -1359,7 +1333,6 @@ void surface_slideshow_widget_set_playing(int playing)
     if (slide_win && slide_win->open) {
         tiku_trk_builtin_damage(slide_win, slide_win->frame);
     }
-    if (slide_dirty) *slide_dirty = 1;
 }
 
 void surface_slideshow_widget_step(int delta)
@@ -1377,7 +1350,6 @@ void surface_slideshow_widget_goto(int index)
     slide_load_current();
     slide_last_step = -1;
     tiku_trk_builtin_damage(slide_win, tiku_window_content(slide_win));
-    if (slide_dirty) *slide_dirty = 1;
 }
 
 void surface_slideshow_widget_set_path(const char *path)
@@ -1400,7 +1372,6 @@ void surface_slideshow_widget_set_path(const char *path)
         slide_load_from_file(path);
     }
     tiku_trk_builtin_damage(slide_win, slide_win->frame);
-    if (slide_dirty) *slide_dirty = 1;
 }
 
 void surface_slideshow_widget_close(void)
@@ -1867,7 +1838,6 @@ static void weather_redraw(void)
     if (weather_win && weather_win->open) {
         tiku_trk_builtin_damage(weather_win, weather_win->frame);
     }
-    if (weather_dirty) *weather_dirty = 1;
 }
 
 /** @brief Map pictorial color @p c through greyscale when the theme is mono. */
@@ -2042,6 +2012,7 @@ static void weather_apply_height(void)
         if (widget_ws) tiku_workspace_cache_forget(widget_ws, weather_win);
         (void)tiku_trk_builtin_shell_window_frame(
             (uint32_t)weather_win->generation, weather_win->frame);
+        if (weather_dirty) *weather_dirty = 1;
     }
     weather_redraw();
 }
@@ -2754,7 +2725,6 @@ static void stocks_redraw(void)
     if (stocks_win && stocks_win->open) {
         tiku_trk_builtin_damage(stocks_win, stocks_win->frame);
     }
-    if (stocks_dirty) *stocks_dirty = 1;
 }
 
 /** @brief Resize the open Stock Market window to match visible watchlist rows. */
@@ -2776,6 +2746,7 @@ static void stocks_apply_height(void)
         if (widget_ws) tiku_workspace_cache_forget(widget_ws, stocks_win);
         (void)tiku_trk_builtin_shell_window_frame(
             (uint32_t)stocks_win->generation, stocks_win->frame);
+        if (stocks_dirty) *stocks_dirty = 1;
     }
     stocks_redraw();
 }
@@ -3370,12 +3341,10 @@ void surface_widgets_on_timezone_changed(void)
 {
     if (clock_win && clock_win->open) {
         tiku_trk_builtin_damage(clock_win, tiku_window_content(clock_win));
-        if (clock_dirty) *clock_dirty = 1;
     }
     if (cal_win && cal_win->open) {
         (void)cal_sync_today(1);
         tiku_trk_builtin_damage(cal_win, tiku_window_content(cal_win));
-        if (cal_dirty) *cal_dirty = 1;
     }
     weather_redraw();
     stocks_redraw();

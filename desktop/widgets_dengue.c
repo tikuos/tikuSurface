@@ -91,7 +91,6 @@ static void dengue_redraw(void)
     if (dengue_win && dengue_win->open) {
         tiku_trk_builtin_damage(dengue_win, dengue_win->frame);
     }
-    if (dengue_dirty) *dengue_dirty = 1;
 }
 
 static void dengue_request_sync(void)

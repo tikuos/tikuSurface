@@ -104,6 +104,7 @@ static inline int wmore_drag_step(tiku_workspace_t *ws, wmore_drag_t *d,
                                   tiku_window_t *w, const tiku_event_t *ev,
                                   int *dirty)
 {
+    (void)dirty;
     if (ev->type == TIKU_EVENT_POINTER_DOWN && ev->button == 1u) {
         d->down = 1;
         d->dragging = 0;
@@ -119,8 +120,8 @@ static inline int wmore_drag_step(tiku_workspace_t *ws, wmore_drag_t *d,
                                        d->start_x, d->start_y);
             d->dragging = 1;
         }
-        if (d->dragging && ws && tiku_workspace_track(ws, ev->x, ev->y)) {
-            if (dirty) *dirty = 1;
+        if (d->dragging && ws) {
+            (void)tiku_workspace_track(ws, ev->x, ev->y);
         }
         return 0;
     }
@@ -128,11 +129,7 @@ static inline int wmore_drag_step(tiku_workspace_t *ws, wmore_drag_t *d,
         int was_drag = d->dragging;
 
         wmore_drag_cancel(ws, d, w);
-        if (was_drag) {
-            if (dirty) *dirty = 1;
-            return 0;
-        }
-        return 1;
+        return was_drag ? 0 : 1;
     }
     if (ev->type == TIKU_EVENT_DEACTIVATED) {
         wmore_drag_cancel(ws, d, w);
@@ -225,9 +222,9 @@ static inline void wmore_paint_bg(tiku_surface_t *s, tiku_rect_t r)
 /** @brief Trigger a bounded damage repaint on widget window @p w. */
 static inline void wmore_redraw(tiku_window_t *w, int *dirty)
 {
+    (void)dirty;
     if (!w || !w->open) return;
     tiku_trk_builtin_damage(w, tiku_window_content(w));
-    if (dirty) *dirty = 1;
 }
 
 /** @brief Place a widget with content size (@p cw, @p ch) inside @p area. */

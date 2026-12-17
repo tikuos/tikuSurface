@@ -61,17 +61,24 @@ DESKTOP_ARCH ?= -march=rv32imafc_zicsr_zifencei -mabi=ilp32f
 # and that poll writes unsaved session records at most once an hour.
 # Navigation menus open four levels deep: on an 800-pixel screen no more
 # cascading submenus fit beside one another.  Window content caches and
-# folder windows' kept pixels take at most 1 MiB each. The compact Korvo
-# Editor profile limits each cache to 256 KiB for the second Editor window.
+# folder windows' kept pixels take at most 1 MiB each by default; ESP32-P4X
+# raises the window content cache to 4 MiB in PSRAM so multiple widgets and
+# windows stay cached simultaneously. The compact Korvo Editor profile limits
+# each cache to 256 KiB for the second Editor window.
 DESKTOP_CACHE_BYTES := 1048576
+DESKTOP_WINDOW_CACHE_BYTES := $(DESKTOP_CACHE_BYTES)
+ifeq ($(DESKTOP_BOARD),esp32_p4x_function_ev_board)
+DESKTOP_WINDOW_CACHE_BYTES := 4194304
+endif
 ifeq ($(SURFACE_S31_COMPACT_TRACKER)$(SURFACE_S31_EDITOR_KIT),11)
 DESKTOP_CACHE_BYTES := 262144
+DESKTOP_WINDOW_CACHE_BYTES := 262144
 endif
 DESKTOP_LIMITS := -DTIKU_TRK_POSES_MAX=256 -DTIKU_STATE_UPDATE_BYTES=262144 \
     -DTIKU_TRK_NATIVE_ENTRIES_MAX=128 -DTIKU_TRK_RESOURCE_PROVIDERS=128 \
     -DTIKU_REMOTE_PACKET_ONLY=1 -DTIKU_REMOTE_SESSIONS=$(if $(filter 1,$(SURFACE_APP_PROCESSES)),4,2) -DTIKU_EVENTS_MAX=32 -DTIKU_SHELL_POLL_SCALE=10 \
     -DTIKU_TRK_RECORD_AUTOSAVE_MS=3600000 \
-    -DTIKU_TRK_NAV_DEPTH=4 -DTIKU_WINDOW_CACHE_BYTES=$(DESKTOP_CACHE_BYTES) \
+    -DTIKU_TRK_NAV_DEPTH=4 -DTIKU_WINDOW_CACHE_BYTES=$(DESKTOP_WINDOW_CACHE_BYTES) \
     -DTIKU_TRK_KEPT_PIXELS_BYTES=$(DESKTOP_CACHE_BYTES)
 # 1: a mark under the finger, a slop before the pointer moves and double taps
 # landing on the first tap (desktop/gesture.h); 0: raw touch contacts.
@@ -98,15 +105,20 @@ $(DESKTOP_BUILD)/kits/application/tiku_remote.o: private DESKTOP_CFLAGS += \
     -include $(DESKTOP_ROOT)/system/product/surface_panel.h '-DTIKU_REMOTE_FRAME_RESERVE_PIXELS=(SURFACE_DESKTOP_W * SURFACE_DESKTOP_H)'
 $(DESKTOP_BUILD)/kits/application/tiku_remote.o: $(DESKTOP_ROOT)/desktop/desktop.mk
 endif
-# These loops paint each visible pixel or row during a Deskbar presentation.
-P4X_RASTER_OBJECTS := $(addprefix $(DESKTOP_BUILD)/,kits/interface/tiku_gfx.o \
-    kits/translation/tiku_iconpaint.o shell/system/deskbar/bar/tiku_trk_deskbar_draw.o)
-$(P4X_RASTER_OBJECTS): private DESKTOP_CFLAGS += -O2
-$(P4X_RASTER_OBJECTS): $(DESKTOP_ROOT)/desktop/desktop.mk
-$(DESKTOP_BUILD)/kits/translation/tiku_iconpaint.o: private DESKTOP_CFLAGS += -DTIKU_ICON_RASTER_ROWS=1
 endif
 else
 DESKTOP_PLATFORM_SRCS := $(filter-out %/app_session.c %/app_files.c,$(DESKTOP_PLATFORM_SRCS))
+endif
+ifeq ($(DESKTOP_BOARD),esp32_p4x_function_ev_board)
+# Hot pixel/window compositing loops run in PSRAM at -O2 on P4X for both
+# flash-boot and process builds, with opaque-band overdraw avoidance.
+P4X_RASTER_OBJECTS := $(addprefix $(DESKTOP_BUILD)/,kits/interface/tiku_gfx.o \
+    kits/interface/tiku_window.o kits/translation/tiku_iconpaint.o \
+    shell/system/deskbar/bar/tiku_trk_deskbar_draw.o)
+$(P4X_RASTER_OBJECTS): private DESKTOP_CFLAGS += -O2
+$(P4X_RASTER_OBJECTS): $(DESKTOP_ROOT)/desktop/desktop.mk
+$(DESKTOP_BUILD)/kits/interface/tiku_window.o: private DESKTOP_CFLAGS += -DTIKU_WINDOW_OPAQUE_BANDS=1
+$(DESKTOP_BUILD)/kits/translation/tiku_iconpaint.o: private DESKTOP_CFLAGS += -DTIKU_ICON_RASTER_ROWS=1
 endif
 ifeq ($(SURFACE_PACKAGES),1)
 DESKTOP_CFLAGS += -DTIKU_SHELL_PACKAGE_HOST=1

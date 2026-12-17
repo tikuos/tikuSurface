@@ -167,12 +167,36 @@ int main(int argc, char **argv)
     assert(st.nearest_dist_m > 3000u);
     tiku_workspace_draw(ws);
 
-    /* 2. Sync button tap repaints without resizing widget. */
+    /* 2. Sync button tap repaints via bounded damage (no full-screen dirty=1). */
     tiku_rect_t c = tiku_window_content(w);
     int prev_damage = damage_calls;
+    dirty = 0;
     tap(w, c.x + c.w - 30, c.y + 24);
     assert(w->frame.h == 282);
     assert(damage_calls > prev_damage);
+    assert(dirty == 0);
+
+    /* 2b. Body drag moves window without setting full-screen dirty=1. */
+    {
+        int x0 = w->frame.x, y0 = w->frame.y;
+        tiku_event_t ev = { .type = TIKU_EVENT_POINTER_DOWN, .button = 1u,
+                            .x = c.x + 60, .y = c.y + 120 };
+        dirty = 0;
+        prev_damage = damage_calls;
+        w->event(w, &ev, NULL);
+        ev.type = TIKU_EVENT_POINTER_MOVE;
+        ev.x = c.x + 95;
+        ev.y = c.y + 145;
+        w->event(w, &ev, NULL);
+        ev.x = c.x + 115;
+        ev.y = c.y + 160;
+        w->event(w, &ev, NULL);
+        ev.type = TIKU_EVENT_POINTER_UP;
+        w->event(w, &ev, NULL);
+        assert(w->frame.x == x0 + 55 && w->frame.y == y0 + 40);
+        assert(dirty == 0);
+        assert(damage_calls == prev_damage);
+    }
 
     /* 3. Postal code updates (driven from Settings -> Widgets / VFS). */
     assert(surface_dengue_widget_set_postal("560609") == 1);
