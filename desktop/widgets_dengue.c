@@ -1,8 +1,8 @@
 /*
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * widgets_dengue.c - floating Dengue (Singapore) desktop widget with inline
- *                    6-digit postal input, BeOS 3D touch keypad, nearest
- *                    cluster distance calculation, and SG weekly/YTD totals.
+ * widgets_dengue.c - floating Dengue (Singapore) desktop widget showing
+ *                    nearest active NEA cluster distance and SG weekly/YTD
+ *                    case counts.  Postal code is configured in Settings -> Widgets.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -24,9 +24,8 @@ extern ssize_t tiku_posix_read(int fd, void *buf, size_t n) __attribute__((weak)
 extern ssize_t tiku_posix_write(int fd, const void *buf, size_t n) __attribute__((weak));
 extern int tiku_posix_close(int fd) __attribute__((weak));
 
-#define DENGUE_W      298
-#define DENGUE_H      316
-#define DENGUE_H_PAD  428
+#define DENGUE_W      296
+#define DENGUE_H      282
 
 static const char dengue_store_path[] = "/data/ts/dengue";
 
@@ -36,9 +35,6 @@ static int                     *dengue_dirty;
 static wmore_drag_t             dengue_drag;
 static surface_dengue_snapshot_t dengue_snap;
 static int                      dengue_loaded;
-static int                      dengue_editing;
-static char                     dengue_edit_buf[8];
-static char                     dengue_err_msg[32];
 #if SURFACE_NET_PREFS
 static uint32_t                 dengue_last_sync_seq;
 static uint8_t                  dengue_last_sync_state;
@@ -96,51 +92,6 @@ static void dengue_redraw(void)
         tiku_trk_builtin_damage(dengue_win, dengue_win->frame);
     }
     if (dengue_dirty) *dengue_dirty = 1;
-}
-
-static void dengue_apply_height(void)
-{
-    int target_h;
-    tiku_surface_t *ws_s;
-
-    if (!dengue_win || !dengue_win->open) return;
-    target_h = dengue_editing ? DENGUE_H_PAD : DENGUE_H;
-    if (dengue_win->frame.h != target_h) {
-        tiku_trk_builtin_damage(dengue_win, dengue_win->frame);
-        dengue_win->frame.h = target_h;
-        ws_s = dengue_ws ? tiku_workspace_surface(dengue_ws) : NULL;
-        if (ws_s && dengue_win->frame.y + target_h > ws_s->h - 8) {
-            int ny = ws_s->h - 8 - target_h;
-            dengue_win->frame.y = ny < 20 ? 20 : ny;
-        }
-        if (dengue_ws) tiku_workspace_cache_forget(dengue_ws, dengue_win);
-        (void)tiku_trk_builtin_shell_window_frame(
-            (uint32_t)dengue_win->generation, dengue_win->frame);
-    }
-    dengue_redraw();
-}
-
-static void dengue_notify_sync_postal(const char *postal)
-{
-#if SURFACE_NET_PREFS
-    if ((uintptr_t)tiku_posix_open == 0u ||
-        (uintptr_t)tiku_posix_write == 0u ||
-        (uintptr_t)tiku_posix_close == 0u) {
-        return;
-    }
-    int fd = tiku_posix_open("/surface/sync/dengue/postal", O_WRONLY);
-    if (fd >= 0) {
-        (void)tiku_posix_write(fd, postal, strlen(postal));
-        (void)tiku_posix_close(fd);
-    }
-    fd = tiku_posix_open("/surface/sync/refresh", O_WRONLY);
-    if (fd >= 0) {
-        (void)tiku_posix_write(fd, "dengue", 6u);
-        (void)tiku_posix_close(fd);
-    }
-#else
-    (void)postal;
-#endif
 }
 
 static void dengue_request_sync(void)
@@ -257,15 +208,8 @@ typedef struct {
     tiku_rect_t hero;
     tiku_rect_t banner;
     tiku_rect_t sync_btn;
-    tiku_rect_t postal_box;
-    tiku_rect_t edit_btn;
     tiku_rect_t card_now;
     tiku_rect_t card_year;
-    tiku_rect_t pad_box;
-    tiku_rect_t digit_btn[10]; /* index 0..9 -> '1'..'9','0' */
-    tiku_rect_t clr_btn;
-    tiku_rect_t bs_btn;
-    tiku_rect_t apply_btn;
 } dengue_layout_t;
 
 static dengue_layout_t dengue_layout(tiku_rect_t r)
@@ -276,39 +220,13 @@ static dengue_layout_t dengue_layout(tiku_rect_t r)
     int half = (cw - 6) / 2;
 
     memset(&l, 0, sizeof l);
-    l.hero = (tiku_rect_t){ r.x + pad, r.y + 7, cw, 184 };
+    l.hero = (tiku_rect_t){ r.x + pad, r.y + 7, cw, 154 };
     l.banner = (tiku_rect_t){ l.hero.x, l.hero.y, l.hero.w, 38 };
     l.sync_btn = (tiku_rect_t){ l.banner.x + l.banner.w - 64,
                                 l.banner.y + 6, 58, 26 };
-    l.postal_box = (tiku_rect_t){ l.hero.x + 50, l.hero.y + 44, 72, 26 };
-    l.edit_btn = (tiku_rect_t){ l.hero.x + l.hero.w - 64,
-                                l.hero.y + 44, 58, 26 };
-    l.card_now = (tiku_rect_t){ l.hero.x, l.hero.y + l.hero.h + 7, half, 85 };
+    l.card_now = (tiku_rect_t){ l.hero.x, l.hero.y + l.hero.h + 7, half, 84 };
     l.card_year = (tiku_rect_t){ l.card_now.x + half + 6, l.card_now.y,
-                                 cw - half - 6, 85 };
-
-    l.pad_box = (tiku_rect_t){ l.hero.x, l.card_now.y + l.card_now.h + 7,
-                               cw, 104 };
-    {
-        int kx0 = l.pad_box.x + 6;
-        int kgap = 5;
-        int kw = (l.pad_box.w - 12 - 4 * kgap) / 5;
-        int kh = 28;
-        int ky0 = l.pad_box.y + 6;
-        int ky1 = ky0 + kh + 5;
-        int ky2 = ky1 + kh + 5;
-
-        for (int i = 0; i < 5; i++) {
-            l.digit_btn[i] = (tiku_rect_t){ kx0 + i * (kw + kgap), ky0, kw, kh };
-            l.digit_btn[5 + i] = (tiku_rect_t){ kx0 + i * (kw + kgap), ky1, kw, kh };
-        }
-        l.clr_btn = (tiku_rect_t){ kx0, ky2, 74, kh };
-        l.bs_btn = (tiku_rect_t){ l.clr_btn.x + l.clr_btn.w + kgap, ky2, 74, kh };
-        l.apply_btn = (tiku_rect_t){ l.bs_btn.x + l.bs_btn.w + kgap, ky2,
-                                     (l.pad_box.x + l.pad_box.w - 6) -
-                                         (l.bs_btn.x + l.bs_btn.w + kgap),
-                                     kh };
-    }
+                                 cw - half - 6, 84 };
     return l;
 }
 
@@ -380,52 +298,7 @@ static void dengue_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
     }
     tiku_ui_button(s, l.sync_btn, "Sync", d_btn_pressed(l.sync_btn));
 
-    /* Postal code row: label, sunken input box, resolved SG area, Edit/Done button. */
-    tiku_text(s, sf, l.hero.x + 10,
-              l.postal_box.y + (l.postal_box.h - sf->height) / 2 + sf->ascent,
-              "Postal", quiet);
-    tiku_ui_sunken(s, l.postal_box, TIKU_C_DOC);
-    if (dengue_editing) {
-        tiku_frame(s, l.postal_box, TIKU_C_FOCUS);
-    }
-    {
-        const char *shown = dengue_editing ? dengue_edit_buf : dengue_snap.postal;
-        int tx = l.postal_box.x + 8;
-        int ty = l.postal_box.y + (l.postal_box.h - bold->height) / 2 + bold->ascent;
-        tiku_text(s, bold, tx, ty, shown, TIKU_C_TEXT);
-        if (dengue_editing) {
-            int cw = tiku_text_width(bold, shown);
-            int cx = tx + cw + 1;
-            if (cx < l.postal_box.x + l.postal_box.w - 4) {
-                tiku_vline(s, cx, l.postal_box.y + 5, l.postal_box.h - 10,
-                           TIKU_C_FOCUS);
-            }
-        }
-    }
-    {
-        int ax = l.postal_box.x + l.postal_box.w + 8;
-        int aw = l.edit_btn.x - ax - 6;
-        const char *sub = (dengue_err_msg[0] != '\0') ? dengue_err_msg
-                                                      : dengue_snap.area;
-        tiku_rgb_t scol = (dengue_err_msg[0] != '\0')
-                              ? wmore_color(TIKU_C_DANGER)
-                              : TIKU_C_TEXT;
-        if (aw > 12) {
-            char fitted[40];
-            d_fit_text(sf, sub, aw, fitted, sizeof fitted);
-            tiku_text(s, sf, ax,
-                      l.postal_box.y + (l.postal_box.h - sf->height) / 2 + sf->ascent,
-                      fitted, scol);
-        }
-    }
-    tiku_ui_button(s, l.edit_btn, dengue_editing ? "Done" : "Edit",
-                   (dengue_editing ? TIKU_S_ON : 0u) | d_btn_pressed(l.edit_btn));
-
-    /* Nearest cluster section. */
-    tiku_hline(s, l.hero.x + 10, l.hero.y + 76, l.hero.w - 20, sep);
-    tiku_text(s, sf, l.hero.x + 10, l.hero.y + 81 + sf->ascent,
-              "Nearest Dengue Cluster", quiet);
-
+    /* Postal code & area strip (configured in Settings -> Widgets) + sync time. */
 #if SURFACE_NET_PREFS
     {
         surface_sync_feed_status_t fst;
@@ -452,9 +325,22 @@ static void dengue_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
     }
     {
         int uw = tiku_text_width(sf, upd_s);
+        int max_lw = l.hero.w - 26 - uw;
+        char loc_line[56], fitted[56];
+        snprintf(loc_line, sizeof loc_line, "SG %s - %s",
+                 dengue_snap.postal,
+                 dengue_snap.area[0] ? dengue_snap.area : "Singapore");
+        d_fit_text(sf, loc_line, max_lw, fitted, sizeof fitted);
+        tiku_text(s, sf, l.hero.x + 10, l.hero.y + 44 + sf->ascent,
+                  fitted, TIKU_C_TEXT);
         tiku_text(s, sf, l.hero.x + l.hero.w - 10 - uw,
-                  l.hero.y + 81 + sf->ascent, upd_s, quiet);
+                  l.hero.y + 44 + sf->ascent, upd_s, quiet);
     }
+
+    /* Nearest cluster section. */
+    tiku_hline(s, l.hero.x + 10, l.hero.y + 62, l.hero.w - 20, sep);
+    tiku_text(s, sf, l.hero.x + 10, l.hero.y + 67 + sf->ascent,
+              "Nearest Dengue Cluster", quiet);
 
     if (dengue_snap.cluster_count > 0u) {
         const surface_dengue_cluster_t *n0 = &dengue_snap.clusters[0];
@@ -467,7 +353,7 @@ static void dengue_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
         char cbadge[28];
 
         surface_dengue_format_dist(n0->dist_m, dist_s, sizeof dist_s);
-        tiku_text(s, big, l.hero.x + 10, l.hero.y + 98 + big->ascent,
+        tiku_text(s, big, l.hero.x + 10, l.hero.y + 82 + big->ascent,
                   dist_s, TIKU_C_TEXT);
 
         snprintf(cbadge, sizeof cbadge, is_red ? "%u cases (RED)" : "%u cases",
@@ -475,7 +361,7 @@ static void dengue_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
         {
             int pw = tiku_text_width(sf, cbadge) + 14;
             tiku_rect_t pill = { l.hero.x + l.hero.w - 10 - pw,
-                                 l.hero.y + 103, pw, 20 };
+                                 l.hero.y + 87, pw, 20 };
             tiku_fill_round(s, pill, 4, TIKU_CORNER_ALL, c_bg);
             tiku_text_centered(s, sf, pill, cbadge, c_ink);
         }
@@ -483,22 +369,22 @@ static void dengue_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
         {
             char fitted[SURFACE_DENGUE_LOCALITY_MAX];
             d_fit_text(bold, n0->locality, l.hero.w - 20, fitted, sizeof fitted);
-            tiku_text(s, bold, l.hero.x + 10, l.hero.y + 132 + bold->ascent,
+            tiku_text(s, bold, l.hero.x + 10, l.hero.y + 114 + bold->ascent,
                       fitted, accent_ink);
         }
     } else {
-        tiku_text(s, big, l.hero.x + 10, l.hero.y + 98 + big->ascent,
+        tiku_text(s, big, l.hero.x + 10, l.hero.y + 82 + big->ascent,
                   "Clear", accent_ink);
-        tiku_text(s, sf, l.hero.x + 10, l.hero.y + 134 + sf->ascent,
+        tiku_text(s, sf, l.hero.x + 10, l.hero.y + 116 + sf->ascent,
                   "No active clusters reported", quiet);
     }
 
     /* Active clusters summary footer inside hero card. */
-    tiku_hline(s, l.hero.x + 10, l.hero.y + 154, l.hero.w - 20, sep);
+    tiku_hline(s, l.hero.x + 10, l.hero.y + 132, l.hero.w - 20, sep);
     snprintf(info_s, sizeof info_s, "%u active (%u red)",
              (unsigned)dengue_snap.active_clusters,
              (unsigned)dengue_snap.red_clusters);
-    tiku_text(s, sf, l.hero.x + 10, l.hero.y + 161 + sf->ascent,
+    tiku_text(s, sf, l.hero.x + 10, l.hero.y + 137 + sf->ascent,
               info_s, TIKU_C_TEXT);
     if (dengue_snap.cluster_count >= 2u) {
         char d2[16], next_s[40];
@@ -507,7 +393,7 @@ static void dengue_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
                  d2, (unsigned)dengue_snap.clusters[1].cases);
         int nw = tiku_text_width(sf, next_s);
         tiku_text(s, sf, l.hero.x + l.hero.w - 10 - nw,
-                  l.hero.y + 161 + sf->ascent, next_s, quiet);
+                  l.hero.y + 137 + sf->ascent, next_s, quiet);
     }
 
     /* Bottom row: Singapore overall cases now (left) and year total (right). */
@@ -564,196 +450,26 @@ static void dengue_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
                                       l.card_year.w - 8, sf->height },
                        info_s, quiet);
     tiku_clip_set(s, saved);
-
-    /* Optional inline BeOS 3D touch numeric keypad when editing postal code. */
-    if (dengue_editing && r.h >= 390) {
-        static const char *const klbl[10] = {
-            "1", "2", "3", "4", "5", "6", "7", "8", "9", "0"
-        };
-        int can_apply = surface_dengue_valid_postal(
-            dengue_edit_buf, strlen(dengue_edit_buf), NULL);
-
-        tiku_fill_round(s, l.pad_box, 5, TIKU_CORNER_ALL, card_bg);
-        tiku_frame_round(s, l.pad_box, 5, TIKU_CORNER_ALL, border);
-        for (int i = 0; i < 10; i++) {
-            tiku_ui_button(s, l.digit_btn[i], klbl[i],
-                           d_btn_pressed(l.digit_btn[i]));
-        }
-        tiku_ui_button(s, l.clr_btn, "Clear", d_btn_pressed(l.clr_btn));
-        tiku_ui_button(s, l.bs_btn, "Bksp", d_btn_pressed(l.bs_btn));
-        tiku_ui_button(s, l.apply_btn, "Set Postal",
-                       (can_apply ? TIKU_S_DEFAULT : TIKU_S_DISABLED) |
-                       (can_apply ? d_btn_pressed(l.apply_btn) : 0u));
-    }
-}
-
-static void dengue_begin_edit(void)
-{
-    dengue_editing = 1;
-    snprintf(dengue_edit_buf, sizeof dengue_edit_buf, "%s", dengue_snap.postal);
-    dengue_err_msg[0] = '\0';
-    dengue_apply_height();
-}
-
-static void dengue_commit_edit(void)
-{
-    if (surface_dengue_widget_set_postal(dengue_edit_buf)) {
-        dengue_editing = 0;
-        dengue_err_msg[0] = '\0';
-        dengue_notify_sync_postal(dengue_snap.postal);
-        dengue_apply_height();
-    } else {
-        snprintf(dengue_err_msg, sizeof dengue_err_msg, "Use 6-digit SG code");
-        dengue_redraw();
-    }
-}
-
-static void dengue_push_digit(char d)
-{
-    size_t n = strlen(dengue_edit_buf);
-
-    if (n >= SURFACE_DENGUE_POSTAL_LEN) {
-        /* Fresh entry after 6 digits already shown: start new code cleanly. */
-        dengue_edit_buf[0] = d;
-        dengue_edit_buf[1] = '\0';
-    } else {
-        dengue_edit_buf[n] = d;
-        dengue_edit_buf[n + 1u] = '\0';
-    }
-    dengue_err_msg[0] = '\0';
-    dengue_redraw();
-}
-
-static int dengue_any_btn_pressed(const dengue_layout_t *l)
-{
-    if (d_btn_pressed(l->sync_btn) || d_btn_pressed(l->edit_btn)) return 1;
-    if (dengue_editing) {
-        for (int i = 0; i < 10; i++) {
-            if (d_btn_pressed(l->digit_btn[i])) return 1;
-        }
-        if (d_btn_pressed(l->clr_btn) || d_btn_pressed(l->bs_btn) ||
-            d_btn_pressed(l->apply_btn)) {
-            return 1;
-        }
-    }
-    return 0;
 }
 
 static int dengue_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
 {
     tiku_rect_t r = tiku_window_content(w);
     dengue_layout_t l = dengue_layout(r);
-    int had_press;
+    int had_press = (d_btn_pressed(l.sync_btn) != 0u);
 
     (void)ctx;
-    if (ev->type == TIKU_EVENT_KEY_DOWN) {
-        if (ev->key == TIKU_KEY_ESCAPE) {
-            if (dengue_editing) {
-                dengue_editing = 0;
-                dengue_err_msg[0] = '\0';
-                dengue_apply_height();
-                return 0;
-            }
-            return 1;
-        }
-        if (ev->key == TIKU_KEY_RETURN) {
-            if (dengue_editing) dengue_commit_edit();
-            return 0;
-        }
-        if (ev->key == TIKU_KEY_BACKSPACE) {
-            if (!dengue_editing) dengue_begin_edit();
-            size_t n = strlen(dengue_edit_buf);
-            if (n > 0u) dengue_edit_buf[n - 1u] = '\0';
-            dengue_err_msg[0] = '\0';
-            dengue_redraw();
-            return 0;
-        }
-        if (ev->text[0] >= '0' && ev->text[0] <= '9') {
-            if (!dengue_editing) {
-                dengue_editing = 1;
-                dengue_edit_buf[0] = '\0';
-                dengue_apply_height();
-            }
-            dengue_push_digit(ev->text[0]);
-            return 0;
-        }
-        if (ev->key >= '0' && ev->key <= '9') {
-            if (!dengue_editing) {
-                dengue_editing = 1;
-                dengue_edit_buf[0] = '\0';
-                dengue_apply_height();
-            }
-            dengue_push_digit((char)ev->key);
-            return 0;
-        }
-        return 0;
-    }
-
-    had_press = dengue_any_btn_pressed(&l);
     if (!wmore_drag_step(dengue_ws, &dengue_drag, w, ev, dengue_dirty)) {
-        int now_press = dengue_any_btn_pressed(&l);
+        int now_press = (d_btn_pressed(l.sync_btn) != 0u);
         if (had_press != now_press) dengue_redraw();
         return 0;
     }
-
     if (wmore_pt_in(l.sync_btn, dengue_drag.start_x, dengue_drag.start_y) &&
         wmore_pt_in(l.sync_btn, ev->x, ev->y)) {
         dengue_request_sync();
         dengue_redraw();
         return 0;
     }
-    if ((wmore_pt_in(l.edit_btn, dengue_drag.start_x, dengue_drag.start_y) &&
-         wmore_pt_in(l.edit_btn, ev->x, ev->y)) ||
-        (wmore_pt_in(l.postal_box, dengue_drag.start_x, dengue_drag.start_y) &&
-         wmore_pt_in(l.postal_box, ev->x, ev->y))) {
-        if (dengue_editing) {
-            if (surface_dengue_valid_postal(dengue_edit_buf,
-                                            strlen(dengue_edit_buf), NULL)) {
-                dengue_commit_edit();
-            } else {
-                dengue_editing = 0;
-                dengue_err_msg[0] = '\0';
-                dengue_apply_height();
-            }
-        } else {
-            dengue_begin_edit();
-        }
-        return 0;
-    }
-
-    if (dengue_editing) {
-        static const char kdig[10] = {
-            '1', '2', '3', '4', '5', '6', '7', '8', '9', '0'
-        };
-        for (int i = 0; i < 10; i++) {
-            if (wmore_pt_in(l.digit_btn[i], dengue_drag.start_x, dengue_drag.start_y) &&
-                wmore_pt_in(l.digit_btn[i], ev->x, ev->y)) {
-                dengue_push_digit(kdig[i]);
-                return 0;
-            }
-        }
-        if (wmore_pt_in(l.clr_btn, dengue_drag.start_x, dengue_drag.start_y) &&
-            wmore_pt_in(l.clr_btn, ev->x, ev->y)) {
-            dengue_edit_buf[0] = '\0';
-            dengue_err_msg[0] = '\0';
-            dengue_redraw();
-            return 0;
-        }
-        if (wmore_pt_in(l.bs_btn, dengue_drag.start_x, dengue_drag.start_y) &&
-            wmore_pt_in(l.bs_btn, ev->x, ev->y)) {
-            size_t n = strlen(dengue_edit_buf);
-            if (n > 0u) dengue_edit_buf[n - 1u] = '\0';
-            dengue_err_msg[0] = '\0';
-            dengue_redraw();
-            return 0;
-        }
-        if (wmore_pt_in(l.apply_btn, dengue_drag.start_x, dengue_drag.start_y) &&
-            wmore_pt_in(l.apply_btn, ev->x, ev->y)) {
-            dengue_commit_edit();
-            return 0;
-        }
-    }
-
     if (had_press) dengue_redraw();
     return 0;
 }
@@ -762,7 +478,6 @@ static void dengue_destroy(tiku_window_t *w, void *ctx)
 {
     (void)ctx;
     wmore_drag_cancel(dengue_ws, &dengue_drag, w);
-    dengue_editing = 0;
     dengue_win = NULL;
 }
 
@@ -775,14 +490,13 @@ tiku_window_t *surface_dengue_widget_open(tiku_workspace_t *workspace,
     dengue_dirty = dirty;
     dengue_ensure_loaded();
     if (!dengue_win || !dengue_win->open) {
-        int h = dengue_editing ? DENGUE_H_PAD : DENGUE_H;
         int x = area.x + area.w - DENGUE_W - 28;
         int y = area.y + 38;
         tiku_rect_t frame;
 
         if (x < area.x + 8) x = area.x + 8;
-        if (y + h > area.y + area.h - 8) y = area.y + 12;
-        frame = (tiku_rect_t){ x, y, DENGUE_W, h };
+        if (y + DENGUE_H > area.y + area.h - 8) y = area.y + 12;
+        frame = (tiku_rect_t){ x, y, DENGUE_W, DENGUE_H };
         dengue_win = wmore_open_win(workspace, "Dengue (SG)", frame,
                                     dengue_paint, dengue_event, dengue_destroy);
         if (!dengue_win) return NULL;

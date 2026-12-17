@@ -25,6 +25,7 @@
 #include "widgets.h"
 #include "widgets_dengue.h"
 #include "widgets_more.h"
+#include "widgets_preferences.h"
 #include "task_manager.h"
 #include "tiku_posix.h"
 #include <fcntl.h>
@@ -315,6 +316,10 @@ int tiku_trk_builtin_tray_hit(const char *id)
         return tiku_trk_builtin_shell_embed_raise(surface_datetime_prefs_app.id) ||
                tiku_trk_builtin_shell_launch("datetime-prefs");
     }
+    if (strcmp(id, "widgets-prefs") == 0) {
+        return tiku_trk_builtin_shell_embed_raise(surface_widgets_prefs_app.id) ||
+               tiku_trk_builtin_shell_launch("widgets-prefs");
+    }
 #if SURFACE_NET_PREFS
     if (strcmp(id, "network-prefs") == 0) {
         return tiku_trk_builtin_shell_embed_raise(surface_network_prefs_app.id) ||
@@ -478,6 +483,11 @@ const tiku_trk_builtin_t *tiku_trk_builtins(int *count)
          .icon = "app_clock",
          .category = "settings",
          .descriptor = &surface_datetime_prefs_app},
+        {.id = "widgets-prefs",
+         .name = "Widgets",
+         .icon = "app_sensors",
+         .category = "settings",
+         .descriptor = &surface_widgets_prefs_app},
         {.id = "mouse-prefs", .name = "Mouse", .icon = "folder_prefs",
          .category = "settings", .open = surface_mouse_preferences_open},
 #if SURFACE_TOUCH_MODE
