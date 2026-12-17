@@ -651,6 +651,22 @@ widgets-preferences-test: $(BUILD)/test-widgets-preferences
 	$(BUILD)/test-widgets-preferences
 test: widgets-preferences-test
 
+BROWSER_HTML_SRCS := $(addprefix foundation/kits/interface/, \
+    tiku_doc.c tiku_doc_paint.c tiku_html_document.c tiku_html_text.c \
+    tiku_html_view.c tiku_html_view_event.c tiku_html_view_paint.c \
+    tiku_text_layout_paint.c tiku_clipboard.c)
+$(BUILD)/test-browser: tests/test_browser.c desktop/browser.c desktop/browser.h \
+        desktop/browser_http.c desktop/browser_http.h $(BROWSER_HTML_SRCS) $(LIBS) | $(BUILD)
+	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) $(CFLAGS) -std=gnu11 -Wall -Wextra -Werror \
+	    -Wno-unused-parameter -fsanitize=address,undefined -fno-omit-frame-pointer \
+	    -Idesktop -Ifoundation/kits/application -Ifoundation/packages/shell/system/desktop \
+	    $(addprefix -Ifoundation/kits/,interface support translation storage) -ffunction-sections -fdata-sections \
+	    $(filter %.c,$^) $(SDK_LIBRARIES) -Wl,--gc-sections -lm -o $@
+.PHONY: browser-test
+browser-test: $(BUILD)/test-browser
+	$(BUILD)/test-browser
+test: browser-test
+
 $(BUILD)/test-task-manager-packages: private TASK_MANAGER_CFLAGS := -DSURFACE_APP_PROCESSES=1
 $(BUILD)/test-task-manager $(BUILD)/test-task-manager-packages: tests/test_task_manager.c desktop/task_manager.c desktop/task_manager.h desktop/task_snapshot.h $(LIBS) | $(BUILD)
 	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) $(CFLAGS) $(TASK_MANAGER_CFLAGS) -std=gnu11 -Wall -Wextra -Werror \

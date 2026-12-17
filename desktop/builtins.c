@@ -16,6 +16,7 @@
 #include "notes.h"
 #include "datetime_preferences.h"
 #if SURFACE_NET_PREFS
+#include "browser.h"
 #include "data_sources_preferences.h"
 #include "network_preferences.h"
 #endif
@@ -228,6 +229,11 @@ void surface_builtins_tray_sync(const tiku_trk_builtin_shell_snapshot_t *shell)
     sync_tray_utility("media", "sound_recorder", "Now Playing", media.open);
     sync_tray_utility("smarthome", "section_power", "Smart Home", home.open);
     sync_tray_utility("telemetry", "tool_monitor", "Telemetry", tele.open);
+#if SURFACE_NET_PREFS
+    sync_tray_utility("browser", "reader", "TikuBrowser",
+                      tiku_trk_builtin_shell_embed_running(
+                          surface_browser_app.id));
+#endif
     sync_tray_utility("basic-launcher", "app_basic", "Basic Launcher",
                       snapshot_has_title(shell, "Basic Launcher"));
     sync_tray_utility("camera", "camera", "Camera",
@@ -324,6 +330,10 @@ int tiku_trk_builtin_tray_hit(const char *id)
     if (strcmp(id, "network-prefs") == 0) {
         return tiku_trk_builtin_shell_embed_raise(surface_network_prefs_app.id) ||
                tiku_trk_builtin_shell_launch("network-prefs");
+    }
+    if (strcmp(id, "browser") == 0) {
+        return tiku_trk_builtin_shell_embed_raise(surface_browser_app.id) ||
+               tiku_trk_builtin_shell_launch("browser");
     }
 #endif
 #if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD) && !SURFACE_EXTERNAL_EDITOR
@@ -467,6 +477,12 @@ const tiku_trk_builtin_t *tiku_trk_builtins(int *count)
          .tick = surface_bluetooth_tick},
 #endif
 #if SURFACE_NET_PREFS
+        {.id = "browser",
+         .name = "TikuBrowser",
+         .types = "text/html",
+         .icon = "reader",
+         .category = "applications",
+         .descriptor = &surface_browser_app},
         {.id = "network-prefs",
          .name = "Network",
          .icon = "wifi_connected",
