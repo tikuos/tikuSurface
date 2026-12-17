@@ -11,6 +11,7 @@
  */
 #include "browser.h"
 #include "browser_http.h"
+#include "rss_feed.h"
 #include "tiku_dialog.h"
 #include "tiku_field.h"
 #include "tiku_field_event.h"
@@ -585,6 +586,20 @@ static void handle_fetch_complete(br_state_t *st,
         snprintf(msg, sizeof msg, "Server returned HTTP %u with an empty body.",
                  (unsigned)fs->status_code);
         load_error_page(st, "Empty Response", st->cur_url_str, msg);
+    } else if (surface_rss_is_feed(fs->content_type, fs->body, fs->body_len)) {
+        surface_rss_feed_t *feed = malloc(sizeof *feed);
+        char *rendered = malloc(32768u);
+        if (feed != NULL && rendered != NULL &&
+            surface_rss_parse(fs->body, fs->body_len, st->cur_url_str, feed) &&
+            surface_rss_render_feed_html(feed, rendered, 32768u) > 0u) {
+            snprintf(st->status, sizeof st->status, "%s RSS/Atom - %d stories",
+                     proto, feed->item_count);
+            load_html_page(st, rendered, st->pending_scroll, NULL);
+        } else {
+            load_html_page(st, fs->body, st->pending_scroll, NULL);
+        }
+        free(rendered);
+        free(feed);
     } else if (fs->content_type[0] == '\0' ||
                ci_starts_with(fs->content_type, "text/html") ||
                ci_starts_with(fs->content_type, "application/xhtml")) {

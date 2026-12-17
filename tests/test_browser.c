@@ -557,6 +557,32 @@ static void test_browser_ui(const char *render_dir)
     surface_browser_app.tick(app, 1000000);
     surface_browser_app.tick(app, 1200000);
 
+    /* 7b. RSS/Atom feed response auto-renders into readable HTML stories. */
+    {
+        static const char rss_body[] =
+            "<?xml version=\"1.0\"?><rss version=\"2.0\"><channel>"
+            "<title>Test Wire</title>"
+            "<item><title>Story One</title><link>https://example.com/1</link>"
+            "<description>First item summary.</description></item>"
+            "<item><title>Story Two</title><link>https://example.com/2</link>"
+            "<description>Second item summary.</description></item>"
+            "</channel></rss>";
+        memset(&mf.next_result, 0, sizeof mf.next_result);
+        mf.next_result.state = SURFACE_BROWSER_FETCH_DONE;
+        mf.next_result.status_code = 200u;
+        mf.next_result.is_tls = 1u;
+        mf.next_result.body = rss_body;
+        mf.next_result.body_len = (uint32_t)strlen(rss_body);
+        snprintf(mf.next_result.final_url, sizeof mf.next_result.final_url,
+                 "https://example.com/rss.xml");
+        snprintf(mf.next_result.content_type, sizeof mf.next_result.content_type,
+                 "application/rss+xml");
+        surface_browser_open_url("https://example.com/rss.xml");
+        surface_browser_app.tick(app, 1300000);
+        surface_browser_app.tick(app, 1450000);
+        CHECK(surface_browser_is_loading() == 0);
+    }
+
     /* 8. Error response renders clean error page. */
     memset(&mf.next_result, 0, sizeof mf.next_result);
     mf.next_result.state = SURFACE_BROWSER_FETCH_ERROR;
@@ -565,8 +591,8 @@ static void test_browser_ui(const char *render_dir)
     send_click(app, 320, 20);
     send_text(app, "https://text.npr.org/");
     send_key(app, TIKU_KEY_RETURN, 0u);
-    surface_browser_app.tick(app, 1400000);
     surface_browser_app.tick(app, 1600000);
+    surface_browser_app.tick(app, 1800000);
 
     /* 9. Live surface_browser_open_url navigates an already-open browser. */
     {

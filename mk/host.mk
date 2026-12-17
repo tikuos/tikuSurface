@@ -694,7 +694,8 @@ BROWSER_HTML_SRCS := $(addprefix foundation/kits/interface/, \
     tiku_html_view.c tiku_html_view_event.c tiku_html_view_paint.c \
     tiku_text_layout_paint.c tiku_clipboard.c)
 $(BUILD)/test-browser: tests/test_browser.c desktop/browser.c desktop/browser.h \
-        desktop/browser_http.c desktop/browser_http.h $(BROWSER_HTML_SRCS) $(LIBS) | $(BUILD)
+        desktop/browser_http.c desktop/browser_http.h \
+        desktop/rss_feed.c desktop/rss_feed.h $(BROWSER_HTML_SRCS) $(LIBS) | $(BUILD)
 	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) $(CFLAGS) -std=gnu11 -Wall -Wextra -Werror \
 	    -Wno-unused-parameter -fsanitize=address,undefined -fno-omit-frame-pointer \
 	    -Idesktop -Ifoundation/kits/application -Ifoundation/packages/shell/system/desktop \
@@ -704,6 +705,23 @@ $(BUILD)/test-browser: tests/test_browser.c desktop/browser.c desktop/browser.h 
 browser-test: $(BUILD)/test-browser
 	$(BUILD)/test-browser
 test: browser-test
+
+$(BUILD)/test-news: tests/test_news.c desktop/news.c desktop/news.h \
+        desktop/rss_feed.c desktop/rss_feed.h desktop/browser_http.c desktop/browser_http.h \
+        product/include/tiku_app_http.h foundation/kits/translation/tiku_image.c \
+        foundation/kits/translation/tiku_png_write.c foundation/kits/translation/tiku_deflate.c \
+        foundation/kits/support/tiku_digest.c \
+        foundation/kits/translation/tiku_inflate.c foundation/kits/translation/tiku_jpeg.c \
+        foundation/kits/translation/tiku_iconpaint.c $(BROWSER_HTML_SRCS) $(LIBS) | $(BUILD)
+	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) $(CFLAGS) -std=gnu11 -Wall -Wextra -Werror \
+	    -Wno-unused-parameter -fsanitize=address,undefined -fno-omit-frame-pointer \
+	    -Iproduct/include -Idesktop -Ifoundation/kits/application -Ifoundation/packages/shell/system/desktop \
+	    $(addprefix -Ifoundation/kits/,interface support translation storage) -ffunction-sections -fdata-sections \
+	    $(filter %.c,$^) $(SDK_LIBRARIES) -Wl,--gc-sections -lm -o $@
+.PHONY: news-test
+news-test: $(BUILD)/test-news
+	$(BUILD)/test-news
+test: news-test
 
 $(BUILD)/test-task-manager-packages: private TASK_MANAGER_CFLAGS := -DSURFACE_APP_PROCESSES=1
 $(BUILD)/test-task-manager $(BUILD)/test-task-manager-packages: tests/test_task_manager.c desktop/task_manager.c desktop/task_manager.h desktop/task_snapshot.h $(LIBS) | $(BUILD)

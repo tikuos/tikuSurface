@@ -17,6 +17,7 @@
 #include "datetime_preferences.h"
 #if SURFACE_NET_PREFS
 #include "browser.h"
+#include "news.h"
 #include "data_sources_preferences.h"
 #include "network_preferences.h"
 #include "widgets_web.h"
@@ -257,6 +258,9 @@ void surface_builtins_tray_sync(const tiku_trk_builtin_shell_snapshot_t *shell)
     sync_tray_utility("browser", "reader", "TikuBrowser",
                       tiku_trk_builtin_shell_embed_running(
                           surface_browser_app.id));
+    sync_tray_utility("news", "doc_pages", "TikuNews",
+                      tiku_trk_builtin_shell_embed_running(
+                          surface_news_app.id));
 #endif
     sync_tray_utility("basic-launcher", "app_basic", "Basic Launcher",
                       snapshot_has_title(shell, "Basic Launcher"));
@@ -363,6 +367,10 @@ int tiku_trk_builtin_tray_hit(const char *id)
     if (strcmp(id, "browser") == 0) {
         return tiku_trk_builtin_shell_embed_raise(surface_browser_app.id) ||
                tiku_trk_builtin_shell_launch("browser");
+    }
+    if (strcmp(id, "news") == 0) {
+        return tiku_trk_builtin_shell_embed_raise(surface_news_app.id) ||
+               tiku_trk_builtin_shell_launch("news");
     }
 #endif
 #if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD) && !SURFACE_EXTERNAL_EDITOR
@@ -519,6 +527,12 @@ const tiku_trk_builtin_t *tiku_trk_builtins(int *count)
          .icon = "reader",
          .category = "applications",
          .descriptor = &surface_browser_app},
+        {.id = "news",
+         .name = "TikuNews",
+         .types = "application/rss+xml,application/atom+xml",
+         .icon = "doc_pages",
+         .category = "applications",
+         .descriptor = &surface_news_app},
         {.id = "network-prefs",
          .name = "Network",
          .icon = "wifi_connected",
