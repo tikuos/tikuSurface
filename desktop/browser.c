@@ -54,13 +54,14 @@ typedef struct {
 } br_bookmark_t;
 
 static const br_bookmark_t br_bookmarks[] = {
-    { "Start",   "about:home" },
-    { "CERN",    "http://info.cern.ch/" },
-    { "Example", "https://example.com/" },
-    { "NPR",     "https://text.npr.org/" },
-    { "CNN",     "https://lite.cnn.com/" },
-    { "HN",      "https://news.ycombinator.com/" },
-    { "68k",     "http://68k.news/" }
+    { "Start",    "about:home" },
+    { "CERN",     "http://info.cern.ch/" },
+    { "Example",  "https://example.com/" },
+    { "CNN",      "https://lite.cnn.com/" },
+    { "HN",       "https://news.ycombinator.com/" },
+    { "Lobsters", "https://lobste.rs/" },
+    { "FrogFind", "http://frogfind.com/" },
+    { "68k",      "http://68k.news/" }
 };
 
 #define BR_BM_COUNT ((int)(sizeof br_bookmarks / sizeof br_bookmarks[0]))
@@ -77,12 +78,14 @@ static const char br_home_html[] =
     " - info.cern.ch (HTTP)</li>"
     "<li><a href='https://example.com/'>Example Domain</a>"
     " - example.com (HTTPS)</li>"
-    "<li><a href='https://text.npr.org/'>NPR Text-Only News</a>"
-    " - text.npr.org (HTTPS)</li>"
     "<li><a href='https://lite.cnn.com/'>CNN Lite Headlines</a>"
     " - lite.cnn.com (HTTPS)</li>"
     "<li><a href='https://news.ycombinator.com/'>Hacker News</a>"
     " - news.ycombinator.com (HTTPS)</li>"
+    "<li><a href='https://lobste.rs/'>Lobsters Tech News</a>"
+    " - lobste.rs (HTTPS)</li>"
+    "<li><a href='http://frogfind.com/'>FrogFind Retro Search</a>"
+    " - frogfind.com (HTTP)</li>"
     "<li><a href='http://68k.news/'>68k News</a>"
     " - 68k.news (HTTP)</li>"
     "</ul>"
