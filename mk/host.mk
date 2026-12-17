@@ -640,9 +640,10 @@ test: datetime-preferences-test
 
 $(BUILD)/test-widgets-preferences: tests/test_widgets_preferences.c desktop/widgets_preferences.c \
         desktop/widgets_preferences.h desktop/dengue_sg.c desktop/dengue_sg.h \
+        desktop/browser_http.c desktop/browser_http.h \
         foundation/kits/interface/tiku_text_layout_paint.c $(LIBS) | $(BUILD)
 	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) $(CFLAGS) -std=gnu11 -Wall -Wextra -Werror \
-	    -fsanitize=address,undefined -fno-omit-frame-pointer \
+	    -DSURFACE_NET_PREFS=1 -fsanitize=address,undefined -fno-omit-frame-pointer \
 	    -Itests/posix_host -Idesktop -Ifoundation/kits/application -Ifoundation/packages/shell/system/desktop \
 	    $(addprefix -Ifoundation/kits/,interface support translation storage) -ffunction-sections -fdata-sections \
 	    $(filter %.c,$^) $(SDK_LIBRARIES) -Wl,--gc-sections -lm -o $@

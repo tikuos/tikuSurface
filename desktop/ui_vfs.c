@@ -16,6 +16,9 @@
 #include "widgets.h"
 #include "widgets_dengue.h"
 #include "widgets_more.h"
+#if SURFACE_NET_PREFS
+#include "widgets_web.h"
+#endif
 #include <stdio.h>
 #include <string.h>
 
@@ -147,6 +150,13 @@ typedef enum {
     UI_CMD_DENGUE_UPDATED,
     UI_CMD_DENGUE_CLUSTERS,
     UI_CMD_DENGUE_SNAPSHOT
+#if SURFACE_NET_PREFS
+    , UI_CMD_WEB_OPEN,
+    UI_CMD_WEB_URL,
+    UI_CMD_WEB_REFRESH_MIN,
+    UI_CMD_WEB_RELOAD,
+    UI_CMD_WEB_LAUNCH
+#endif
 } ui_cmd_kind_t;
 
 /** @brief One bounded command slot in the kernel-to-desktop SPSC ring. */
@@ -192,6 +202,9 @@ typedef struct {
     surface_weather_status_t    weather;
     surface_stocks_status_t     stocks;
     surface_dengue_status_t     dengue;
+#if SURFACE_NET_PREFS
+    surface_web_widget_status_t web;
+#endif
     surface_pomodoro_status_t   pomo;
     surface_worldclock_status_t wclk;
     surface_timer_status_t      timer;
@@ -760,6 +773,24 @@ static void exec_cmd(const ui_cmd_t *cmd)
     case UI_CMD_DENGUE_SNAPSHOT:
         (void)surface_dengue_widget_apply_snapshot(&dengue_stage[cmd->arg0 & 1]);
         break;
+#if SURFACE_NET_PREFS
+    case UI_CMD_WEB_OPEN:
+        if (cmd->arg0) (void)tiku_trk_builtin_shell_launch("web");
+        else surface_web_widget_close();
+        break;
+    case UI_CMD_WEB_URL:
+        (void)surface_web_widget_set_url(cmd->text);
+        break;
+    case UI_CMD_WEB_REFRESH_MIN:
+        (void)surface_web_widget_set_refresh_min(cmd->arg0);
+        break;
+    case UI_CMD_WEB_RELOAD:
+        surface_web_widget_reload();
+        break;
+    case UI_CMD_WEB_LAUNCH:
+        surface_web_widget_launch_browser();
+        break;
+#endif
     default:
         break;
     }
@@ -817,6 +848,9 @@ void surface_ui_vfs_poll(void)
     surface_weather_widget_status(&snap[next].weather);
     surface_stocks_widget_status(&snap[next].stocks);
     surface_dengue_widget_status(&snap[next].dengue);
+#if SURFACE_NET_PREFS
+    surface_web_widget_status(&snap[next].web);
+#endif
     surface_pomodoro_widget_status(&snap[next].pomo);
     surface_worldclock_widget_status(&snap[next].wclk);
     surface_timer_widget_status(&snap[next].timer);
@@ -907,6 +941,9 @@ static int cur_media_open(const ui_snapshot_t *s) { return s->media.open; }
 static int cur_home_open(const ui_snapshot_t *s) { return s->home.open; }
 static int cur_tele_open(const ui_snapshot_t *s) { return s->tele.open; }
 static int cur_dengue_open(const ui_snapshot_t *s) { return s->dengue.open; }
+#if SURFACE_NET_PREFS
+static int cur_web_open(const ui_snapshot_t *s) { return s->web.open; }
+#endif
 
 int surface_ui_read_theme(char *buf, size_t cap)
 {
@@ -3881,3 +3918,99 @@ int surface_ui_read_dengue_summary(char *buf, size_t cap)
     snap_release(slot);
     return n;
 }
+
+#if SURFACE_NET_PREFS
+int surface_ui_read_web_open(char *buf, size_t cap)
+{ return read_flag(buf, cap, cur_web_open); }
+
+int surface_ui_write_web_open(const char *buf, size_t len)
+{ return push_toggle_cmd(UI_CMD_WEB_OPEN, buf, len, cur_web_open); }
+
+int surface_ui_read_web_url(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap, "%s\n", s->web.url);
+    snap_release(slot);
+    return n;
+}
+
+int surface_ui_write_web_url(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    char tmp[UI_CMD_TEXT_MAX];
+    surface_browser_url_t parsed;
+
+    if (!trim_text(buf, len, &n) || n == 0u || n >= sizeof tmp) {
+        return SURFACE_UI_EINVAL;
+    }
+    memcpy(tmp, buf, n);
+    tmp[n] = '\0';
+    if (!surface_browser_url_parse(tmp, &parsed)) {
+        return SURFACE_UI_EINVAL;
+    }
+    return push_str_cmd(UI_CMD_WEB_URL, tmp, n, UI_CMD_TEXT_MAX, 0);
+}
+
+int surface_ui_read_web_refresh_min(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s);
+    unsigned m;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    m = s->web.refresh_min;
+    snap_release(slot);
+    return snprintf(buf, cap, "%u\n", m);
+}
+
+int surface_ui_write_web_refresh_min(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    uint32_t v = 0u;
+
+    if (!trim_text(buf, len, &n) || !parse_u32(buf, n, 60u, &v) ||
+        (v != 0u && v != 5u && v != 15u)) {
+        return SURFACE_UI_EINVAL;
+    }
+    return push_int_cmd(UI_CMD_WEB_REFRESH_MIN, (int)v);
+}
+
+int surface_ui_write_web_reload(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    if (!trim_text(buf, len, &n) || n == 0u) return SURFACE_UI_EINVAL;
+    return push_int_cmd(UI_CMD_WEB_RELOAD, 1);
+}
+
+int surface_ui_write_web_launch(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    if (!trim_text(buf, len, &n) || n == 0u) return SURFACE_UI_EINVAL;
+    return push_int_cmd(UI_CMD_WEB_LAUNCH, 1);
+}
+
+int surface_ui_read_web_status(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap, "%s\n", s->web.status);
+    snap_release(slot);
+    return n;
+}
+
+int surface_ui_read_web_summary(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap, "%s\n", s->web.summary);
+    snap_release(slot);
+    return n;
+}
+#endif

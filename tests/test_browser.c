@@ -144,6 +144,7 @@ static uint32_t h_open_drawn(void *ctx, const char *title, int w, int h,
 {
     host_ctx_t *hc = ctx;
     (void)title;
+    free(hc->px);
     hc->px = calloc((size_t)w * (size_t)h, sizeof *hc->px);
     if (!hc->px) return 0u;
     hc->surf.px = hc->px;
@@ -567,7 +568,17 @@ static void test_browser_ui(const char *render_dir)
     surface_browser_app.tick(app, 1400000);
     surface_browser_app.tick(app, 1600000);
 
-    /* 9. Close event cancels and returns 1. */
+    /* 9. Live surface_browser_open_url navigates an already-open browser. */
+    {
+        int before = mf.start_count;
+        surface_browser_open_url("http://info.cern.ch/");
+        CHECK(mf.start_count == before + 1);
+        CHECK(mf.last_url.scheme == SURFACE_BROWSER_SCHEME_HTTP);
+        CHECK(strcmp(mf.last_url.host, "info.cern.ch") == 0);
+        CHECK(surface_browser_is_loading() == 1);
+    }
+
+    /* 10. Close event cancels and returns 1. */
     {
         tiku_event_t ev;
         memset(&ev, 0, sizeof ev);
@@ -576,6 +587,19 @@ static void test_browser_ui(const char *render_dir)
     }
 
     surface_browser_app.stop(app);
+    CHECK(surface_browser_is_loading() == 0);
+
+    /* 11. Pending URL queued before launch opens directly on start(). */
+    {
+        void *app2 = NULL;
+        int before = mf.start_count;
+        surface_browser_open_url("https://lite.cnn.com/");
+        CHECK(surface_browser_app.start(&app2, &svc) == 0);
+        CHECK(mf.start_count == before + 1);
+        CHECK(strcmp(mf.last_url.host, "lite.cnn.com") == 0);
+        surface_browser_app.stop(app2);
+    }
+
     surface_browser_set_fetch_ops(NULL, NULL);
     free(hc.px);
 }

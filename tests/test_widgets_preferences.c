@@ -45,8 +45,13 @@ static mock_fd_t fds[8];
 static int  mock_open_dengue = 1;
 static int  mock_open_weather = 1;
 static int  mock_open_stocks = 0;
+static int  mock_open_web = 0;
 static int  mock_open_clock = 1;
 static int  mock_open_wclk = 0;
+static char mock_web_url[224] = "https://example.com/";
+static int  mock_web_refresh_min = 0;
+static int  mock_web_reload_count = 0;
+static int  mock_web_launch_count = 0;
 static char mock_dengue_postal[16] = "119077";
 static char mock_dengue_sync_postal[16] = "119077";
 static char mock_dengue_area[32] = "Queenstown";
@@ -87,6 +92,9 @@ int tiku_posix_open(const char *path, int flags)
         if (strcmp(path, "/surface/widgets/dengue/open") == 0) snprintf(d, cap, "%d\n", mock_open_dengue);
         else if (strcmp(path, "/surface/widgets/weather/open") == 0) snprintf(d, cap, "%d\n", mock_open_weather);
         else if (strcmp(path, "/surface/widgets/stocks/open") == 0) snprintf(d, cap, "%d\n", mock_open_stocks);
+        else if (strcmp(path, "/surface/widgets/web/open") == 0) snprintf(d, cap, "%d\n", mock_open_web);
+        else if (strcmp(path, "/surface/widgets/web/url") == 0) snprintf(d, cap, "%s\n", mock_web_url);
+        else if (strcmp(path, "/surface/widgets/web/refresh_min") == 0) snprintf(d, cap, "%d\n", mock_web_refresh_min);
         else if (strcmp(path, "/surface/widgets/clock/open") == 0) snprintf(d, cap, "%d\n", mock_open_clock);
         else if (strcmp(path, "/surface/widgets/worldclock/open") == 0) snprintf(d, cap, "%d\n", mock_open_wclk);
         else if (strstr(path, "/open") != NULL) snprintf(d, cap, "0\n");
@@ -166,6 +174,11 @@ ssize_t tiku_posix_write(int fd, const void *buf, size_t count)
     if (strcmp(p, "/surface/widgets/dengue/open") == 0) mock_open_dengue = (val[0] == '1');
     else if (strcmp(p, "/surface/widgets/weather/open") == 0) mock_open_weather = (val[0] == '1');
     else if (strcmp(p, "/surface/widgets/stocks/open") == 0) mock_open_stocks = (val[0] == '1');
+    else if (strcmp(p, "/surface/widgets/web/open") == 0) mock_open_web = (val[0] == '1');
+    else if (strcmp(p, "/surface/widgets/web/url") == 0) copy_str(mock_web_url, sizeof mock_web_url, val);
+    else if (strcmp(p, "/surface/widgets/web/refresh_min") == 0) mock_web_refresh_min = atoi(val);
+    else if (strcmp(p, "/surface/widgets/web/reload") == 0) mock_web_reload_count++;
+    else if (strcmp(p, "/surface/widgets/web/launch") == 0) mock_web_launch_count++;
     else if (strcmp(p, "/surface/widgets/clock/open") == 0) mock_open_clock = (val[0] == '1');
     else if (strcmp(p, "/surface/widgets/worldclock/open") == 0) mock_open_wclk = (val[0] == '1');
     else if (strcmp(p, "/surface/widgets/dengue/postal") == 0) {
@@ -421,19 +434,51 @@ int main(int argc, char **argv)
     click(state, 226 + 74 + 200, 100 + 88 + 12); /* Expanded */
     CHECK(mock_stocks_exp == 1);
 
-    /* 6. Select Clock (row 3) via Down key: toggle Analog & hide Seconds. */
+    /* 6. Select Web Page (row 3) via Down key: set URL via touch keyboard,
+     *    pick 5 min refresh, toggle Show ON, click Reload Now & Open Browser. */
+    key_down(state, TIKU_KEY_DOWN);
+    click(state, gx + 68 + 80, gy + 22 + 13); /* Website field */
+    CHECK(text_focus_active == 1);
+    for (int i = 0; i < 32; i++) key_down(state, TIKU_KEY_BACKSPACE);
+    type_str(state, "text.npr.org");
+    click(state, apply_cx, apply_cy); /* Apply */
+    CHECK(text_focus_active == 0);
+    CHECK(strcmp(mock_web_url, "https://text.npr.org/") == 0);
+    click(state, gx + 68 + 130, gy + 58 + 12); /* Refresh: 5 min (middle of 3) */
+    CHECK(mock_web_refresh_min == 5);
+    click(state, 216 + 370 - 30, 44 + 24); /* Show ON */
+    CHECK(mock_open_web == 1);
+    click(state, gx + 10 + 48, gy + 98 + 13); /* Reload Now */
+    CHECK(mock_web_reload_count == 1);
+    click(state, gx + 114 + 55, gy + 98 + 13); /* Open Browser */
+    CHECK(mock_web_launch_count == 1);
+
+    if (preview_dir) {
+        char p[256];
+        h_redraw(&hc, 1u);
+        snprintf(p, sizeof p, "%s/widgets_prefs_web_light.ppm", preview_dir);
+        save_ppm(&hc.surf, p);
+        tiku_theme_set(tiku_theme_dark());
+        h_redraw(&hc, 1u);
+        snprintf(p, sizeof p, "%s/widgets_prefs_web_dark.ppm", preview_dir);
+        save_ppm(&hc.surf, p);
+        tiku_theme_set(NULL);
+        h_redraw(&hc, 1u);
+    }
+
+    /* 7. Select Clock (row 4) via Down key: toggle Analog & hide Seconds. */
     key_down(state, TIKU_KEY_DOWN);
     click(state, 226 + 82 + 200, 100 + 24 + 12); /* Analog */
     CHECK(strcmp(mock_clock_mode, "analog") == 0);
     click(state, 226 + 82 + 40, 100 + 58 + 12); /* Hide seconds */
     CHECK(mock_clock_sec == 0);
 
-    /* 7. Select World Clock (row 4) via Down key: toggle 12-Hour. */
+    /* 8. Select World Clock (row 5) via Down key: toggle 12-Hour. */
     key_down(state, TIKU_KEY_DOWN);
     click(state, 226 + 68 + 130, 100 + 22 + 12); /* 12-Hour */
     CHECK(strcmp(mock_wclk_fmt, "12h") == 0);
 
-    /* 8. Scroll wheel and arrow down through remaining widgets cleanly. */
+    /* 9. Scroll wheel and arrow down through remaining widgets cleanly. */
     {
         tiku_event_t wev = { .type = TIKU_EVENT_WHEEL, .x = 80, .y = 160, .dy = 1 };
         surface_widgets_prefs_app.event(state, &wev);

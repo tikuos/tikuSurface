@@ -529,4 +529,27 @@ int surface_ui_write_dengue_clusters(const char *buf, size_t len);
 /** @brief Read single-line Dengue (Singapore) summary across all fields. */
 int surface_ui_read_dengue_summary(char *buf, size_t cap);
 
+#if SURFACE_NET_PREFS
+/** @brief Read whether the Web Page widget is open ("0" or "1"). */
+int surface_ui_read_web_open(char *buf, size_t cap);
+/** @brief Open ("1"), close ("0") or toggle ("t") the Web Page widget. */
+int surface_ui_write_web_open(const char *buf, size_t len);
+/** @brief Read configured Web Page widget URL. */
+int surface_ui_read_web_url(char *buf, size_t cap);
+/** @brief Set and persist configured Web Page widget URL. */
+int surface_ui_write_web_url(const char *buf, size_t len);
+/** @brief Read Web Page widget auto-refresh cadence in minutes (0, 5, 15). */
+int surface_ui_read_web_refresh_min(char *buf, size_t cap);
+/** @brief Set Web Page widget auto-refresh cadence in minutes (0, 5, 15). */
+int surface_ui_write_web_refresh_min(const char *buf, size_t len);
+/** @brief Trigger an immediate reload of the Web Page widget. */
+int surface_ui_write_web_reload(const char *buf, size_t len);
+/** @brief Open or raise TikuBrowser on the Web Page widget's configured URL. */
+int surface_ui_write_web_launch(const char *buf, size_t len);
+/** @brief Read latest Web Page widget fetch status string. */
+int surface_ui_read_web_status(char *buf, size_t cap);
+/** @brief Read single-line Web Page widget summary. */
+int surface_ui_read_web_summary(char *buf, size_t cap);
+#endif
+
 #endif /* SURFACE_UI_VFS_H_ */

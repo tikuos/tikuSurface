@@ -19,6 +19,7 @@
 #include "browser.h"
 #include "data_sources_preferences.h"
 #include "network_preferences.h"
+#include "widgets_web.h"
 #endif
 #include "recorder.h"
 #include "orbit.h"
@@ -153,6 +154,9 @@ void surface_builtins_tray_sync(const tiku_trk_builtin_shell_snapshot_t *shell)
     surface_weather_status_t weather;
     surface_stocks_status_t stocks;
     surface_dengue_status_t dengue;
+#if SURFACE_NET_PREFS
+    surface_web_widget_status_t web_w;
+#endif
     surface_pomodoro_status_t pomo;
     surface_worldclock_status_t wclk;
     surface_timer_status_t tmr;
@@ -186,6 +190,9 @@ void surface_builtins_tray_sync(const tiku_trk_builtin_shell_snapshot_t *shell)
     if (surface_tz_sync_desktop()) {
         surface_widgets_on_timezone_changed();
         surface_dengue_widget_on_timezone_changed();
+#if SURFACE_NET_PREFS
+        surface_web_widget_on_timezone_changed();
+#endif
     }
     (void)tiku_trk_builtin_shell_trayicon_set("recorder", "sound_recorder",
                                               "", "Sound Recorder");
@@ -200,6 +207,9 @@ void surface_builtins_tray_sync(const tiku_trk_builtin_shell_snapshot_t *shell)
     surface_weather_widget_status(&weather);
     surface_stocks_widget_status(&stocks);
     surface_dengue_widget_status(&dengue);
+#if SURFACE_NET_PREFS
+    surface_web_widget_status(&web_w);
+#endif
     surface_pomodoro_widget_status(&pomo);
     surface_worldclock_widget_status(&wclk);
     surface_timer_widget_status(&tmr);
@@ -219,6 +229,9 @@ void surface_builtins_tray_sync(const tiku_trk_builtin_shell_snapshot_t *shell)
     sync_tray_utility("weather", "app_sensors", "Weather", weather.open);
     sync_tray_utility("stocks", "tool_monitor", "Stocks", stocks.open);
     sync_tray_utility("dengue", "app_sensors", "Dengue (SG)", dengue.open);
+#if SURFACE_NET_PREFS
+    sync_tray_utility("web", "reader", "Web Page", web_w.open);
+#endif
     sync_tray_utility("pomodoro", "app_clock", "Pomodoro", pomo.open);
     sync_tray_utility("worldclock", "app_clock", "World Clock", wclk.open);
     sync_tray_utility("timer", "app_clock", "Timers", tmr.open);
@@ -297,6 +310,9 @@ int tiku_trk_builtin_tray_hit(const char *id)
         { "weather",        "Weather",           0 },
         { "stocks",         "Stocks",            0 },
         { "dengue",         "Dengue (SG)",       0 },
+#if SURFACE_NET_PREFS
+        { "web",            "Web Page",          0 },
+#endif
         { "pomodoro",       "Pomodoro",          0 },
         { "worldclock",     "World Clock",       0 },
         { "timer",          "Timers",            0 },
@@ -436,6 +452,11 @@ const tiku_trk_builtin_t *tiku_trk_builtins(int *count)
         {.id = "dengue", .name = "Dengue (Singapore)", .icon = "app_sensors",
          .category = "widgets", .open = surface_dengue_widget_open,
          .tick = surface_dengue_widget_tick},
+#if SURFACE_NET_PREFS
+        {.id = "web", .name = "Web Page", .icon = "reader",
+         .category = "widgets", .open = surface_web_widget_open,
+         .tick = surface_web_widget_tick},
+#endif
         {.id = "pomodoro", .name = "Pomodoro", .icon = "app_clock",
          .category = "widgets", .open = surface_pomodoro_widget_open,
          .tick = surface_pomodoro_widget_tick},

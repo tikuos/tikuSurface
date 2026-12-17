@@ -10,6 +10,9 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "widgets_preferences.h"
+#if SURFACE_NET_PREFS
+#include "browser_http.h"
+#endif
 #include "dengue_sg.h"
 #include "tiku_dialog.h"
 #include "tiku_field.h"
@@ -38,6 +41,9 @@ enum {
     WP_W_DENGUE = 0,
     WP_W_WEATHER,
     WP_W_STOCKS,
+#if SURFACE_NET_PREFS
+    WP_W_WEB,
+#endif
     WP_W_CLOCK,
     WP_W_WORLDCLOCK,
     WP_W_CALENDAR,
@@ -61,7 +67,12 @@ enum {
     WP_FIELD_WLOC   = 1,
     WP_FIELD_SSYM   = 2,
     WP_FIELD_WCLK   = 3,
+#if SURFACE_NET_PREFS
+    WP_FIELD_WEB    = 4,
+    WP_FIELD_COUNT  = 5
+#else
     WP_FIELD_COUNT  = 4
+#endif
 };
 
 enum {
@@ -72,9 +83,10 @@ enum {
 };
 
 enum {
-    CTL_SHOW_SWITCH = 10,
-    CTL_APPLY       = 11,
-    CTL_SYNC_NOW    = 12
+    CTL_SHOW_SWITCH  = 10,
+    CTL_APPLY        = 11,
+    CTL_SYNC_NOW     = 12,
+    CTL_OPEN_BROWSER = 13
 };
 
 typedef struct {
@@ -88,6 +100,9 @@ static const wp_item_t wp_items[WP_W_COUNT] = {
     { "dengue",     "Dengue (SG)",  "app_sensors",    "Nearest SG cluster & weekly cases" },
     { "weather",    "Weather",      "app_sensors",    "Current conditions & hourly forecast" },
     { "stocks",     "Stocks",       "tool_monitor",   "Market indices & ticker watchlist" },
+#if SURFACE_NET_PREFS
+    { "web",        "Web Page",     "reader",         "Pinned live website card & launcher" },
+#endif
     { "clock",      "Clock",        "app_clock",      "Digital or analog desktop clock" },
     { "worldclock", "World Clock",  "app_clock",      "Multi-city world time zones" },
     { "calendar",   "Calendar",     "doc_pages",      "Monthly desktop calendar" },
@@ -126,6 +141,11 @@ typedef struct {
     /* World Clock */
     char     wclk_format[8];
     char     wclk_cities[128];
+#if SURFACE_NET_PREFS
+    /* Web Page */
+    char     web_url[224];
+    uint16_t web_refresh_min;
+#endif
 } wp_snap_t;
 
 typedef struct {
@@ -164,7 +184,9 @@ typedef struct {
     int         active_field;
     tiku_rect_t r_apply;
     tiku_rect_t r_sync;
+    tiku_rect_t r_open;
     tiku_rect_t seg[WP_SEG_COUNT];
+    int         seg_n[WP_SEG_COUNT];
     tiku_rect_t footer;
 } wp_layout_t;
 
@@ -245,6 +267,11 @@ static void fit_text(const tiku_font_t *f, const char *src, int max_w,
 static void sync_text_focus(wp_prefs_t *st, int field)
 {
     int active = (field != WP_FIELD_NONE);
+    if (st->focus_field != WP_FIELD_NONE && st->focus_field != field) {
+        tiku_field_t *old = &st->fields[st->focus_field];
+        old->sel_a = old->caret;
+        old->sel_b = old->caret;
+    }
     st->focus_field = field;
     if (st->text_focus_sent != active) {
         st->text_focus_sent = active;
@@ -344,6 +371,17 @@ static void refresh_snapshot(wp_prefs_t *st)
                        sizeof next.wclk_cities);
     seed_field_if_needed(st, WP_FIELD_WCLK, next.wclk_cities);
 
+#if SURFACE_NET_PREFS
+    /* Web Page */
+    (void)vfs_read_str("/surface/widgets/web/url", next.web_url,
+                       sizeof next.web_url);
+    if (next.web_url[0] == '\0') {
+        snprintf(next.web_url, sizeof next.web_url, "https://example.com/");
+    }
+    next.web_refresh_min = (uint16_t)vfs_read_u32("/surface/widgets/web/refresh_min");
+    seed_field_if_needed(st, WP_FIELD_WEB, next.web_url);
+#endif
+
     st->snap = next;
 }
 
@@ -434,21 +472,49 @@ static void compute_layout(wp_prefs_t *st, wp_layout_t *L)
         tiku_dialog_add(&st->dialog, CTL_APPLY, L->r_apply,
                         TIKU_DIALOG_BUTTON, 1);
         L->seg[WP_SEG_A] = (tiku_rect_t){ gx + 74, gy + 56, gw - 84, 24 };
+        L->seg_n[WP_SEG_A] = 2;
         L->seg[WP_SEG_B] = (tiku_rect_t){ gx + 74, gy + 88, gw - 84, 24 };
+        L->seg_n[WP_SEG_B] = 2;
         L->r_sync = (tiku_rect_t){ gx + 10, gy + 122, 88, 26 };
         tiku_dialog_add(&st->dialog, CTL_SYNC_NOW, L->r_sync,
                         TIKU_DIALOG_BUTTON, can_sync);
+#if SURFACE_NET_PREFS
+    } else if (st->selected == WP_W_WEB) {
+        int gx = dx + 10;
+        int gw = dw - 20;
+        surface_browser_url_t parsed;
+        int can_apply = surface_browser_url_parse(st->fields[WP_FIELD_WEB].text,
+                                                  &parsed);
+
+        L->grp_cfg = (tiku_rect_t){ gx, gy, gw, 140 };
+        L->active_field = WP_FIELD_WEB;
+        L->field_rect = (tiku_rect_t){ gx + 68, gy + 22, gw - 152, 26 };
+        L->r_apply = (tiku_rect_t){ gx + gw - 76, gy + 22, 66, 26 };
+        tiku_dialog_add(&st->dialog, CTL_APPLY, L->r_apply,
+                        TIKU_DIALOG_BUTTON, can_apply);
+        L->seg[WP_SEG_A] = (tiku_rect_t){ gx + 68, gy + 58, gw - 78, 24 };
+        L->seg_n[WP_SEG_A] = 3;
+        L->r_sync = (tiku_rect_t){ gx + 10, gy + 98, 96, 26 };
+        L->r_open = (tiku_rect_t){ gx + 114, gy + 98, 114, 26 };
+        tiku_dialog_add(&st->dialog, CTL_SYNC_NOW, L->r_sync,
+                        TIKU_DIALOG_BUTTON, 1);
+        tiku_dialog_add(&st->dialog, CTL_OPEN_BROWSER, L->r_open,
+                        TIKU_DIALOG_BUTTON, 1);
+#endif
     } else if (st->selected == WP_W_CLOCK) {
         int gx = dx + 10;
         int gw = dw - 20;
         L->grp_cfg = (tiku_rect_t){ gx, gy, gw, 108 };
         L->seg[WP_SEG_A] = (tiku_rect_t){ gx + 82, gy + 24, gw - 94, 24 };
+        L->seg_n[WP_SEG_A] = 2;
         L->seg[WP_SEG_B] = (tiku_rect_t){ gx + 82, gy + 58, gw - 94, 24 };
+        L->seg_n[WP_SEG_B] = 2;
     } else if (st->selected == WP_W_WORLDCLOCK) {
         int gx = dx + 10;
         int gw = dw - 20;
         L->grp_cfg = (tiku_rect_t){ gx, gy, gw, 126 };
         L->seg[WP_SEG_A] = (tiku_rect_t){ gx + 68, gy + 22, 180, 24 };
+        L->seg_n[WP_SEG_A] = 2;
         L->active_field = WP_FIELD_WCLK;
         L->field_rect = (tiku_rect_t){ gx + 68, gy + 56, gw - 152, 26 };
         L->r_apply = (tiku_rect_t){ gx + gw - 76, gy + 56, 66, 26 };
@@ -703,6 +769,30 @@ static void wp_paint(void *app, uint32_t id, tiku_surface_t *s)
         draw_btn(s, &st->dialog, CTL_SYNC_NOW, "Sync Now", 0);
         tiku_text(s, font, L.r_sync.x + L.r_sync.w + 10,
                   L.r_sync.y + 17, "Space-separated tickers", quiet);
+#if SURFACE_NET_PREFS
+    } else if (st->selected == WP_W_WEB) {
+        static const char *const r_lbl[3] = { "Manual", "5 min", "15 min" };
+        int r_idx = (st->snap.web_refresh_min == 15u) ? 2
+                  : (st->snap.web_refresh_min == 5u)  ? 1 : 0;
+
+        (void)tiku_ui_group(s, L.grp_cfg, "Website Settings");
+        tiku_text(s, font, L.grp_cfg.x + 10,
+                  L.field_rect.y + (L.field_rect.h - font->height) / 2 + font->ascent,
+                  "Website:", TIKU_C_TEXT);
+        tiku_ui_textfield_field(s, L.field_rect, &st->fields[WP_FIELD_WEB],
+                                &st->finputs[WP_FIELD_WEB],
+                                st->focus_field == WP_FIELD_WEB ? TIKU_S_FOCUS : 0u);
+        draw_btn(s, &st->dialog, CTL_APPLY, "Apply", 1);
+
+        tiku_text(s, font, L.grp_cfg.x + 10, L.seg[WP_SEG_A].y + 16,
+                  "Refresh:", TIKU_C_TEXT);
+        tiku_ui_segmented(s, L.seg[WP_SEG_A], r_lbl, 3, r_idx,
+                          st->press_seg == WP_SEG_A ? st->press_idx : -1,
+                          TIKU_S_NORMAL);
+
+        draw_btn(s, &st->dialog, CTL_SYNC_NOW, "Reload Now", 0);
+        draw_btn(s, &st->dialog, CTL_OPEN_BROWSER, "Open Browser", 0);
+#endif
     } else if (st->selected == WP_W_CLOCK) {
         static const char *const c_lbl[2] = { "Digital", "Analog" };
         static const char *const s_lbl[2] = { "Hide", "Show" };
@@ -811,6 +901,26 @@ static void handle_apply(wp_prefs_t *st)
         set_notice(st, rc != 0,
                    rc == 0 ? "World Clock cities saved."
                            : "Use format: City:+8 City2:-5");
+#if SURFACE_NET_PREFS
+    } else if (st->selected == WP_W_WEB) {
+        surface_browser_url_t parsed;
+        char norm[224];
+        const char *raw = st->fields[WP_FIELD_WEB].text;
+        if (!surface_browser_url_parse(raw, &parsed) ||
+            !surface_browser_url_format(&parsed, norm, sizeof norm)) {
+            set_notice(st, 1, "Enter a valid http:// or https:// website URL.");
+            return;
+        }
+        if (vfs_write_str("/surface/widgets/web/url", norm) == 0) {
+            tiku_field_start(&st->fields[WP_FIELD_WEB], norm);
+            tiku_field_input_init(&st->finputs[WP_FIELD_WEB]);
+            st->fields[WP_FIELD_WEB].sel_a = st->fields[WP_FIELD_WEB].caret;
+            st->fields[WP_FIELD_WEB].sel_b = st->fields[WP_FIELD_WEB].caret;
+            set_notice(st, 0, "Website URL saved.");
+        } else {
+            set_notice(st, 1, "Could not save website URL.");
+        }
+#endif
     }
 }
 
@@ -829,6 +939,11 @@ static void handle_segment(wp_prefs_t *st, int seg, int idx)
         } else if (seg == WP_SEG_B) {
             (void)vfs_write_str("/surface/widgets/stocks/expanded", idx ? "1" : "0");
         }
+#if SURFACE_NET_PREFS
+    } else if (st->selected == WP_W_WEB && seg == WP_SEG_A) {
+        const char *mins = (idx == 2) ? "15" : (idx == 1) ? "5" : "0";
+        (void)vfs_write_str("/surface/widgets/web/refresh_min", mins);
+#endif
     } else if (st->selected == WP_W_CLOCK) {
         if (seg == WP_SEG_A) {
             (void)vfs_write_str("/surface/widgets/clock/mode", idx ? "analog" : "digital");
@@ -860,12 +975,36 @@ static void handle_activation(wp_prefs_t *st, int id)
     } else if (id == CTL_APPLY) {
         handle_apply(st);
     } else if (id == CTL_SYNC_NOW) {
-        const char *feed = (st->selected == WP_W_DENGUE) ? "dengue"
-                         : (st->selected == WP_W_WEATHER) ? "weather" : "stocks";
-        int rc = vfs_write_str("/surface/sync/refresh", feed);
+#if SURFACE_NET_PREFS
+        if (st->selected == WP_W_WEB) {
+            int rc = vfs_write_str("/surface/widgets/web/reload", "1");
+            set_notice(st, rc != 0,
+                       rc == 0 ? "Reloading website..."
+                               : "Could not reload website.");
+        } else
+#endif
+        {
+            const char *feed = (st->selected == WP_W_DENGUE) ? "dengue"
+                             : (st->selected == WP_W_WEATHER) ? "weather" : "stocks";
+            int rc = vfs_write_str("/surface/sync/refresh", feed);
+            set_notice(st, rc != 0,
+                       rc == 0 ? "Sync queued."
+                               : "Switch feed to Internet in Data Sources.");
+        }
+#if SURFACE_NET_PREFS
+    } else if (id == CTL_OPEN_BROWSER) {
+        /* Apply any valid edited URL first before opening in TikuBrowser. */
+        surface_browser_url_t parsed;
+        char norm[224];
+        if (surface_browser_url_parse(st->fields[WP_FIELD_WEB].text, &parsed) &&
+            surface_browser_url_format(&parsed, norm, sizeof norm)) {
+            (void)vfs_write_str("/surface/widgets/web/url", norm);
+        }
+        int rc = vfs_write_str("/surface/widgets/web/launch", "1");
         set_notice(st, rc != 0,
-                   rc == 0 ? "Sync queued."
-                           : "Switch feed to Internet in Data Sources.");
+                   rc == 0 ? "Opened in TikuBrowser."
+                           : "Could not open TikuBrowser.");
+#endif
     }
     refresh_snapshot(st);
 }
@@ -993,11 +1132,11 @@ static int wp_event(void *state, const tiku_event_t *ev)
         }
     }
 
-    /* Segmented controls (2 segments each). */
+    /* Segmented controls (2 or 3 segments each). */
     if (ev->type == TIKU_EVENT_POINTER_DOWN && ev->button == 1) {
         for (int g = 0; g < WP_SEG_COUNT; g++) {
-            if (L.seg[g].w <= 0) continue;
-            int idx = tiku_ui_segmented_hit(L.seg[g], 2, ev->x, ev->y);
+            if (L.seg[g].w <= 0 || L.seg_n[g] <= 0) continue;
+            int idx = tiku_ui_segmented_hit(L.seg[g], L.seg_n[g], ev->x, ev->y);
             if (idx >= 0) {
                 sync_text_focus(st, WP_FIELD_NONE);
                 st->press_seg = g;
@@ -1010,8 +1149,8 @@ static int wp_event(void *state, const tiku_event_t *ev)
     if (st->press_seg != WP_SEG_NONE &&
         ev->type == TIKU_EVENT_POINTER_UP && ev->button == 1) {
         int g = st->press_seg;
-        int idx = (L.seg[g].w > 0)
-                      ? tiku_ui_segmented_hit(L.seg[g], 2, ev->x, ev->y)
+        int idx = (L.seg[g].w > 0 && L.seg_n[g] > 0)
+                      ? tiku_ui_segmented_hit(L.seg[g], L.seg_n[g], ev->x, ev->y)
                       : -1;
         int want = st->press_idx;
         st->press_seg = WP_SEG_NONE;
@@ -1027,10 +1166,16 @@ static int wp_event(void *state, const tiku_event_t *ev)
     if (L.active_field != WP_FIELD_NONE &&
         ev->type == TIKU_EVENT_POINTER_DOWN && ev->button == 1 &&
         tiku_rect_contains(L.field_rect, ev->x, ev->y)) {
+        int was_focused = (st->focus_field == L.active_field);
         sync_text_focus(st, L.active_field);
-        (void)tiku_field_event(&st->fields[L.active_field],
-                               &st->finputs[L.active_field],
-                               ev, L.field_rect, 1);
+        if (!was_focused) {
+            (void)tiku_field_key(&st->fields[L.active_field],
+                                 TIKU_FIELD_SELECT_ALL, 0, 0);
+        } else {
+            (void)tiku_field_event(&st->fields[L.active_field],
+                                   &st->finputs[L.active_field],
+                                   ev, L.field_rect, 1);
+        }
         request_redraw(st);
         return 0;
     }

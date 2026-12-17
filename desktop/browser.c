@@ -147,6 +147,9 @@ typedef struct {
     tiku_rect_t status_bar;
 } br_layout_t;
 
+static br_state_t *active_browser;
+static char        pending_open_url[SURFACE_BROWSER_URL_MAX];
+
 static void navigate_url(br_state_t *st, const surface_browser_url_t *u,
                          int push_history, int restore_scroll);
 
@@ -1148,7 +1151,13 @@ static int browser_start(void **state, const tiku_app_services_t *services)
         services->sizeable(services->ctx, st->id);
     }
 
-    if (surface_browser_url_parse("about:home", &home)) {
+    active_browser = st;
+    if (pending_open_url[0] != '\0') {
+        char init_url[SURFACE_BROWSER_URL_MAX];
+        snprintf(init_url, sizeof init_url, "%s", pending_open_url);
+        pending_open_url[0] = '\0';
+        navigate_input(st, init_url);
+    } else if (surface_browser_url_parse("about:home", &home)) {
         load_about_page(st, &home, 1, 0);
     }
     *state = st;
@@ -1159,10 +1168,31 @@ static void browser_stop(void *state)
 {
     br_state_t *st = state;
     if (st == NULL) return;
+    if (active_browser == st) active_browser = NULL;
     sync_text_focus(st, 0);
     cancel_active_fetch(st);
     tiku_html_view_free(&st->view);
     free(st);
+}
+
+void surface_browser_open_url(const char *url)
+{
+    if (url == NULL || url[0] == '\0') return;
+    if (active_browser != NULL) {
+        if (active_browser->services && active_browser->services->raise_window &&
+            active_browser->id) {
+            (void)active_browser->services->raise_window(
+                active_browser->services->ctx, active_browser->id);
+        }
+        navigate_input(active_browser, url);
+        return;
+    }
+    snprintf(pending_open_url, sizeof pending_open_url, "%s", url);
+}
+
+int surface_browser_is_loading(void)
+{
+    return (active_browser != NULL && active_browser->loading) ? 1 : 0;
 }
 
 const tiku_app_descriptor_t surface_browser_app = {

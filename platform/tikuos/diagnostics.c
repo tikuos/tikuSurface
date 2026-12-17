@@ -1181,6 +1181,18 @@ static int dengue_upd_read(char *b, size_t c) { return ui_read(surface_ui_read_d
 static int dengue_upd_write(const char *b, size_t l) { return UI_DENGUE_DATA_WRITE(surface_ui_write_dengue_updated, b, l); }
 static int dengue_clusters_write(const char *b, size_t l) { return UI_DENGUE_DATA_WRITE(surface_ui_write_dengue_clusters, b, l); }
 static int dengue_sum_read(char *b, size_t c) { return ui_read(surface_ui_read_dengue_summary, b, c); }
+#if SURFACE_NET_PREFS
+static int web_open_read(char *b, size_t c) { return ui_read(surface_ui_read_web_open, b, c); }
+static int web_open_write(const char *b, size_t l) { return ui_write(surface_ui_write_web_open, b, l); }
+static int web_url_read(char *b, size_t c) { return ui_read(surface_ui_read_web_url, b, c); }
+static int web_url_write(const char *b, size_t l) { return ui_write(surface_ui_write_web_url, b, l); }
+static int web_refresh_read(char *b, size_t c) { return ui_read(surface_ui_read_web_refresh_min, b, c); }
+static int web_refresh_write(const char *b, size_t l) { return ui_write(surface_ui_write_web_refresh_min, b, l); }
+static int web_reload_write(const char *b, size_t l) { return ui_write(surface_ui_write_web_reload, b, l); }
+static int web_launch_write(const char *b, size_t l) { return ui_write(surface_ui_write_web_launch, b, l); }
+static int web_status_read(char *b, size_t c) { return ui_read(surface_ui_read_web_status, b, c); }
+static int web_sum_read(char *b, size_t c) { return ui_read(surface_ui_read_web_summary, b, c); }
+#endif
 
 static void win_dyn_list_dir(const char *prefix, tiku_vfs_dyn_list_cb cb, void *ctx)
 {
@@ -1525,7 +1537,31 @@ static const tiku_vfs_node_t dengue_children[] = {
      .desc = &desc_str}
 };
 
+#if SURFACE_NET_PREFS
+static const tiku_vfs_node_t web_children[] = {
+    {.name = "open", .type = TIKU_VFS_FILE, .read = web_open_read,
+     .write = web_open_write, .desc = &desc_bool, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "url", .type = TIKU_VFS_FILE, .read = web_url_read,
+     .write = web_url_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "refresh_min", .type = TIKU_VFS_FILE, .read = web_refresh_read,
+     .write = web_refresh_write, .desc = &desc_count, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "reload", .type = TIKU_VFS_FILE, .write = web_reload_write,
+     .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "launch", .type = TIKU_VFS_FILE, .write = web_launch_write,
+     .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "status", .type = TIKU_VFS_FILE, .read = web_status_read,
+     .desc = &desc_str},
+    {.name = "summary", .type = TIKU_VFS_FILE, .read = web_sum_read,
+     .desc = &desc_str}
+};
+#endif
+
 static const tiku_vfs_node_t widgets_children[] = {
+#if SURFACE_NET_PREFS
+    {.name = "web", .type = TIKU_VFS_DIR,
+     .children = web_children,
+     .child_count = sizeof web_children / sizeof web_children[0]},
+#endif
     {.name = "clock", .type = TIKU_VFS_DIR,
      .children = clock_children,
      .child_count = sizeof clock_children / sizeof clock_children[0]},
