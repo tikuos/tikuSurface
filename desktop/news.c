@@ -1,7 +1,8 @@
 /*
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  * news.c - TikuNews two-pane RSS/Atom magazine reader with top-bar source
- *          menus, progressive JPEG/PNG photo decoding, and editorial layout.
+ *          menus, worker-thread XML parsing and photo decoding, cached
+ *          editorial layout, and 1:1 opaque image blits.
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "news.h"
@@ -17,6 +18,7 @@
 #include "tiku_msg.h"
 #include "tiku_remote.h"
 #include "tiku_ui.h"
+#include "tiku_work.h"
 #include <ctype.h>
 #include <fcntl.h>
 #include <stdio.h>
@@ -36,27 +38,33 @@ ssize_t  tiku_posix_read(int fd, void *buf, size_t n) __attribute__((weak));
 ssize_t  tiku_posix_write(int fd, const void *buf, size_t n) __attribute__((weak));
 int      tiku_posix_close(int fd) __attribute__((weak));
 
-#define NEWS_WIN_W           820
-#define NEWS_WIN_H           476
-#define NEWS_PAD             8
-#define NEWS_ADD_H           30
-#define NEWS_STATUS_H        20
-#define NEWS_SB_W            16
-#define NEWS_CARD_H          76
-#define NEWS_THUMB_W         84
-#define NEWS_THUMB_H         50
-#define NEWS_POLL_US         60000
-#define NEWS_DRAG_THRESH     6
-#define NEWS_TAP_SLOP        14
+#define NEWS_WIN_W              820
+#define NEWS_WIN_H              476
+#define NEWS_PAD                8
+#define NEWS_ADD_H              30
+#define NEWS_STATUS_H           20
+#define NEWS_SB_W               16
+#define NEWS_CARD_H             76
+#define NEWS_THUMB_W            84
+#define NEWS_THUMB_H            50
+#define NEWS_POLL_US            30000
+#define NEWS_IDLE_POLL_US       120000
+#define NEWS_IMG_PACE_US        250000
+#define NEWS_INTERACT_QUIET_US  500000
+#define NEWS_DRAG_THRESH        6
+#define NEWS_TAP_SLOP           14
 
-#define NEWS_FEED_BYTES_MAX  (256u * 1024u)
-#define NEWS_IMG_BYTES_MAX   (256u * 1024u)
-#define NEWS_IMG_FIT_W       440
-#define NEWS_IMG_FIT_H       240
-#define NEWS_IMG_CACHE_MAX   12
-#define NEWS_CUSTOM_MAX      6
-#define NEWS_BUILTIN_COUNT   6
-#define NEWS_FEEDS_MAX       (NEWS_BUILTIN_COUNT + NEWS_CUSTOM_MAX)
+#define NEWS_FEED_BYTES_MAX     (256u * 1024u)
+#define NEWS_IMG_BYTES_MAX      (256u * 1024u)
+#define NEWS_IMG_FIT_W          440
+#define NEWS_IMG_FIT_H          225
+#define NEWS_IMG_CACHE_MAX      12
+#define NEWS_CUSTOM_MAX         6
+#define NEWS_BUILTIN_COUNT      6
+#define NEWS_FEEDS_MAX          (NEWS_BUILTIN_COUNT + NEWS_CUSTOM_MAX)
+#define NEWS_ART_QUOTES_MAX     32
+#define NEWS_WORK_PARSE_KEY     "news-parse"
+#define NEWS_WORK_IMG_KEY       "news-img"
 
 enum {
     CMD_REFRESH = 1,
@@ -99,13 +107,86 @@ typedef enum {
     IMG_NONE = 0,
     IMG_PENDING,
     IMG_LOADING,
+    IMG_DECODING,
     IMG_READY,
     IMG_FAILED
 } news_img_state_t;
 
+typedef enum {
+    ART_FONT_SMALL = 0,
+    ART_FONT_BODY,
+    ART_FONT_SUBHEAD,
+    ART_FONT_HEADLINE
+} news_art_font_t;
+
+typedef enum {
+    ART_COL_TEXT = 0,
+    ART_COL_QUIET
+} news_art_col_t;
+
+typedef struct {
+    int16_t  x_off;
+    int16_t  y;
+    int16_t  line_h;
+    uint8_t  font_id;
+    uint8_t  col_id;
+    uint8_t  has_bullet;
+    char     text[192];
+} news_art_line_t;
+
+typedef struct {
+    int16_t  y;
+    int16_t  h;
+} news_art_quote_bar_t;
+
+typedef struct {
+    int                  valid;
+    uint32_t             feed_gen;
+    int                  item_idx;
+    int                  vp_w;
+    int                  has_feed;
+    int                  is_loading;
+    news_img_state_t     img_state;
+    int                  font_h;
+    uint32_t             err_hash;
+    int                  col_x_off;
+    int                  col_w;
+    int                  total_h;
+    int                  has_story;
+    int                  pill_w;
+    int                  pill_h;
+    char                 pill_text[32];
+    int                  meta_inline;
+    int                  meta_x_off;
+    int                  meta_y;
+    char                 meta_text[112];
+    int                  rule_y;
+    int                  hero_kind; /* 0=none, 1=image, 2=loading placeholder */
+    int                  hero_x_off;
+    int                  hero_y;
+    int                  hero_w;
+    int                  hero_h;
+    news_art_line_t     *lines;
+    int                  line_count;
+    int                  line_cap;
+    news_art_quote_bar_t quote_bars[NEWS_ART_QUOTES_MAX];
+    int                  quote_bar_count;
+} news_art_cache_t;
+
+typedef struct {
+    int      valid;
+    uint32_t feed_gen;
+    int      vp_w;
+    int      font_h;
+    char     l1[SURFACE_RSS_ITEMS_MAX][96];
+    char     l2[SURFACE_RSS_ITEMS_MAX][96];
+} news_list_cache_t;
+
 typedef struct {
     const tiku_app_services_t *services;
     uint32_t                   id;
+    uint32_t                   session_gen;
+    uint32_t                   feed_gen;
     int                        w, h;
 
     /* Feed list (built-in + user-added sources saved in /data/ts/news_feeds). */
@@ -113,24 +194,35 @@ typedef struct {
     int                        feed_count;
     int                        active_feed;
 
-    /* Active feed stories and per-item decoded photo cache. */
+    /* Active feed stories and per-item pre-scaled opaque RGB photo cache. */
     surface_rss_feed_t         feed;
     int                        has_feed;
     int                        selected;
     news_img_state_t           img_state[SURFACE_RSS_ITEMS_MAX];
     tiku_image_t               images[SURFACE_RSS_ITEMS_MAX];
+    tiku_image_t               thumbs[SURFACE_RSS_ITEMS_MAX];
     int                        img_loaded_count;
     char                       error_msg[128];
 
-    /* Streaming HTTP transfer state (feed XML or background photo). */
+    /* Streaming HTTP transfer and worker-thread job state. */
     news_xfer_kind_t           xfer_kind;
     uint32_t                   req_id;
     int                        xfer_item;
     uint8_t                   *xfer_buf;
     size_t                     xfer_len;
     size_t                     xfer_cap;
+    int                        parse_pending;
+    int                        decode_pending;
+    int64_t                    last_now_us;
     int64_t                    last_poll_us;
+    int64_t                    next_img_allowed_us;
+    int64_t                    interact_until_us;
+    int                        interact_dirty;
     char                       status[112];
+
+    /* Cached O(N) text wrapping and editorial layout (rebuilt only on change). */
+    news_list_cache_t          list_cache;
+    news_art_cache_t           art;
 
     /* Optional top Add Third-Party Source drawer (opened from top menu). */
     int                        add_open;
@@ -173,7 +265,35 @@ typedef struct {
     tiku_rect_t status_bar;
 } news_layout_t;
 
+typedef struct {
+    news_state_t       *owner;
+    uint32_t            session_gen;
+    uint32_t            feed_gen;
+    uint8_t            *raw;
+    size_t              raw_len;
+    uint16_t            status_code;
+    char                base_url[SURFACE_RSS_LINK_MAX];
+    surface_rss_feed_t *out_feed;
+    int                 ok;
+} news_parse_job_t;
+
+typedef struct {
+    news_state_t *owner;
+    uint32_t      session_gen;
+    uint32_t      feed_gen;
+    int           item_idx;
+    int           hero_max_w;
+    int           hero_max_h;
+    tiku_rgb_t    bg_rgb;
+    uint8_t      *raw;
+    size_t        raw_len;
+    tiku_image_t  hero;
+    tiku_image_t  thumb;
+    int           ok;
+} news_img_job_t;
+
 static news_state_t                  *active_news;
+static uint32_t                       next_session_gen;
 static char                           pending_feed_url[SURFACE_RSS_LINK_MAX];
 static const surface_news_http_ops_t *custom_http_ops;
 static void                          *custom_http_ctx;
@@ -235,7 +355,7 @@ static void news_http_cancel(uint32_t req_id)
 }
 
 /*---------------------------------------------------------------------------*/
-/* FONTS, GEOMETRY & PERSISTENCE                                             */
+/* FONTS, UTF-8, GEOMETRY & PERSISTENCE                                      */
 /*---------------------------------------------------------------------------*/
 
 static const tiku_font_t *news_headline_font(void)
@@ -254,6 +374,51 @@ static const tiku_font_t *news_body_font(void)
 {
     const tiku_font_t *f = tiku_font_at(14);
     return f ? f : tiku_font_plain();
+}
+
+static const tiku_font_t *art_font_for(uint8_t id)
+{
+    switch ((news_art_font_t)id) {
+    case ART_FONT_SMALL:    return tiku_font_small();
+    case ART_FONT_SUBHEAD:  return news_subhead_font();
+    case ART_FONT_HEADLINE: return news_headline_font();
+    default:                return news_body_font();
+    }
+}
+
+/** @brief Decode one UTF-8 code point and advance @p text past it. */
+static unsigned news_utf8_next(const char **text)
+{
+    const unsigned char *p = (const unsigned char *)*text;
+    unsigned cp = *p;
+    int extra;
+
+    if (cp < 0x80u) {
+        extra = 0;
+    } else if ((cp & 0xE0u) == 0xC0u) {
+        cp &= 0x1Fu; extra = 1;
+    } else if ((cp & 0xF0u) == 0xE0u) {
+        cp &= 0x0Fu; extra = 2;
+    } else if ((cp & 0xF8u) == 0xF0u) {
+        cp &= 0x07u; extra = 3;
+    } else {
+        extra = 0;
+    }
+    while (extra-- > 0 && (p[1] & 0xC0u) == 0x80u) {
+        cp = (cp << 6) | (unsigned)(*++p & 0x3Fu);
+    }
+    *text = (const char *)(p + 1);
+    return cp;
+}
+
+static uint32_t str_fnv1a(const char *s)
+{
+    uint32_t h = 2166136261u;
+    if (!s) return h;
+    while (*s != '\0') {
+        h = (h ^ (unsigned char)*s++) * 16777619u;
+    }
+    return h;
 }
 
 static int pt_in(tiku_rect_t r, int x, int y)
@@ -276,6 +441,19 @@ static void request_redraw(news_state_t *st)
     if (st->services && st->services->redraw && st->id) {
         st->services->redraw(st->services->ctx, st->id);
     }
+}
+
+static void note_interaction(news_state_t *st)
+{
+    st->interact_dirty = 1;
+    if (st->last_now_us > 0) {
+        st->interact_until_us = st->last_now_us + NEWS_INTERACT_QUIET_US;
+    }
+}
+
+static int user_is_dragging(const news_state_t *st)
+{
+    return st->list_down || st->doc_down || st->list_sb_drag || st->doc_sb_drag;
 }
 
 static void sync_text_focus(news_state_t *st, int focused)
@@ -423,6 +601,7 @@ static void publish_menus(news_state_t *st)
     tiku_menu_list_t *m0, *m1;
     int has_custom = 0;
     int can_remove;
+    int feed_busy;
 
     if (!st->services || !st->services->menus || !st->id) return;
     set = calloc(1u, sizeof *set);
@@ -431,13 +610,14 @@ static void publish_menus(news_state_t *st)
     can_remove = (st->active_feed >= NEWS_BUILTIN_COUNT &&
                   st->active_feed < st->feed_count &&
                   st->feeds[st->active_feed].custom);
+    feed_busy = (st->xfer_kind == XFER_FEED || st->parse_pending);
 
     set->nmenu = 2;
 
     /* Menu 0: News actions. */
     m0 = &set->menu[0];
     snprintf(m0->title, sizeof m0->title, "News");
-    menu_add_item(m0, st->xfer_kind == XFER_FEED ? "Stop Loading" : "Refresh",
+    menu_add_item(m0, feed_busy ? "Stop Loading" : "Refresh",
                   CMD_REFRESH, 'R', TIKU_MENU_MOD_CMD, 1, 0);
     menu_add_sep(m0);
     menu_add_item(m0, "Add Custom Source...",
@@ -557,6 +737,27 @@ static int doc_clamp_scroll(news_state_t *st, const news_layout_t *L)
     return max_s;
 }
 
+static void list_visible_range(const news_state_t *st, const news_layout_t *L,
+                               int *first_out, int *last_out)
+{
+    int first = st->list_scroll / NEWS_CARD_H;
+    int last = (st->list_scroll + L->list_vp.h - 1) / NEWS_CARD_H;
+    if (first < 0) first = 0;
+    if (last >= st->feed.item_count) last = st->feed.item_count - 1;
+    *first_out = first;
+    *last_out = last;
+}
+
+static int story_is_visible(const news_state_t *st, int idx)
+{
+    news_layout_t L;
+    int first, last;
+    if (idx < 0 || idx >= st->feed.item_count) return 0;
+    compute_layout(st, &L);
+    list_visible_range(st, &L, &first, &last);
+    return (idx >= first && idx <= last) ? 1 : 0;
+}
+
 static void list_ensure_visible(news_state_t *st)
 {
     news_layout_t L;
@@ -573,13 +774,133 @@ static void list_ensure_visible(news_state_t *st)
 }
 
 /*---------------------------------------------------------------------------*/
-/* TRANSFER ENGINE (STREAMING RSS/ATOM + PROGRESSIVE PHOTOS)                 */
+/* WORKER-THREAD IMAGE RESAMPLING (OPAQUE 0x00RRGGBB FOR FAST 1:1 BLITS)     */
+/*---------------------------------------------------------------------------*/
+
+/** @brief Composite one 0xAARRGGBB source pixel over @p bg into 0x00RRGGBB. */
+static uint32_t argb_over_bg(uint32_t px, tiku_rgb_t bg)
+{
+    unsigned a = px >> 24;
+    unsigned r, g, b, br, bgc, bb, ia;
+    if (a == 255u) return px & 0x00ffffffu;
+    if (a == 0u) return bg & 0x00ffffffu;
+    r = (px >> 16) & 0xffu;
+    g = (px >> 8) & 0xffu;
+    b = px & 0xffu;
+    br = (bg >> 16) & 0xffu;
+    bgc = (bg >> 8) & 0xffu;
+    bb = bg & 0xffu;
+    ia = 255u - a;
+    return (((r * a + br * ia + 127u) / 255u) << 16) |
+           (((g * a + bgc * ia + 127u) / 255u) << 8) |
+           ((b * a + bb * ia + 127u) / 255u);
+}
+
+/**
+ * @brief Scale @p src to (@p dw, @p dh) opaque 0x00RRGGBB on a worker thread.
+ *
+ * Uses area box averaging when downscaling (for crisp thumbnails) and bilinear
+ * filtering when upscaling (for smooth editorial hero photos).
+ */
+static int resample_to_rgb(const tiku_image_t *src, int dw, int dh,
+                           tiku_rgb_t bg, tiku_image_t *out)
+{
+    uint32_t *dst;
+
+    if (!src || !src->px || src->w <= 0 || src->h <= 0 || dw <= 0 || dh <= 0) {
+        return 0;
+    }
+    dst = malloc((size_t)dw * (size_t)dh * sizeof *dst);
+    if (!dst) return 0;
+
+    if (dw <= src->w && dh <= src->h) {
+        /* Area box average for crisp downscaled thumbnails. */
+        for (int y = 0; y < dh; y++) {
+            int sy0 = (int)(((int64_t)y * src->h) / dh);
+            int sy1 = (int)(((int64_t)(y + 1) * src->h) / dh);
+            if (sy1 <= sy0) sy1 = sy0 + 1;
+            if (sy1 > src->h) sy1 = src->h;
+            for (int x = 0; x < dw; x++) {
+                int sx0 = (int)(((int64_t)x * src->w) / dw);
+                int sx1 = (int)(((int64_t)(x + 1) * src->w) / dw);
+                uint32_t sr = 0u, sg = 0u, sb = 0u, cnt = 0u;
+                if (sx1 <= sx0) sx1 = sx0 + 1;
+                if (sx1 > src->w) sx1 = src->w;
+                for (int sy = sy0; sy < sy1; sy++) {
+                    const uint32_t *row = src->px + (size_t)sy * (size_t)src->w;
+                    for (int sx = sx0; sx < sx1; sx++) {
+                        uint32_t c = argb_over_bg(row[sx], bg);
+                        sr += (c >> 16) & 0xffu;
+                        sg += (c >> 8) & 0xffu;
+                        sb += c & 0xffu;
+                        cnt++;
+                    }
+                }
+                dst[(size_t)y * (size_t)dw + (size_t)x] =
+                    ((sr / cnt) << 16) | ((sg / cnt) << 8) | (sb / cnt);
+            }
+        }
+    } else {
+        /* Fixed-point bilinear upscale for clean hero images. */
+        for (int y = 0; y < dh; y++) {
+            uint32_t fy = (dh > 1)
+                              ? (uint32_t)(((int64_t)y * (src->h - 1) * 256) / (dh - 1))
+                              : 0u;
+            int sy0 = (int)(fy >> 8);
+            int sy1 = (sy0 + 1 < src->h) ? sy0 + 1 : sy0;
+            uint32_t wy = fy & 255u;
+            uint32_t iwy = 256u - wy;
+            const uint32_t *r0 = src->px + (size_t)sy0 * (size_t)src->w;
+            const uint32_t *r1 = src->px + (size_t)sy1 * (size_t)src->w;
+            for (int x = 0; x < dw; x++) {
+                uint32_t fx = (dw > 1)
+                                  ? (uint32_t)(((int64_t)x * (src->w - 1) * 256) / (dw - 1))
+                                  : 0u;
+                int sx0 = (int)(fx >> 8);
+                int sx1 = (sx0 + 1 < src->w) ? sx0 + 1 : sx0;
+                uint32_t wx = fx & 255u;
+                uint32_t iwx = 256u - wx;
+                uint32_t c00 = argb_over_bg(r0[sx0], bg);
+                uint32_t c10 = argb_over_bg(r0[sx1], bg);
+                uint32_t c01 = argb_over_bg(r1[sx0], bg);
+                uint32_t c11 = argb_over_bg(r1[sx1], bg);
+                uint32_t w00 = iwx * iwy;
+                uint32_t w10 = wx * iwy;
+                uint32_t w01 = iwx * wy;
+                uint32_t w11 = wx * wy;
+                uint32_t rr = ((((c00 >> 16) & 0xffu) * w00 +
+                                ((c10 >> 16) & 0xffu) * w10 +
+                                ((c01 >> 16) & 0xffu) * w01 +
+                                ((c11 >> 16) & 0xffu) * w11) >> 16);
+                uint32_t gg = ((((c00 >> 8) & 0xffu) * w00 +
+                                ((c10 >> 8) & 0xffu) * w10 +
+                                ((c01 >> 8) & 0xffu) * w01 +
+                                ((c11 >> 8) & 0xffu) * w11) >> 16);
+                uint32_t bb = (((c00 & 0xffu) * w00 +
+                                (c10 & 0xffu) * w10 +
+                                (c01 & 0xffu) * w01 +
+                                (c11 & 0xffu) * w11) >> 16);
+                dst[(size_t)y * (size_t)dw + (size_t)x] =
+                    (rr << 16) | (gg << 8) | bb;
+            }
+        }
+    }
+
+    out->px = dst;
+    out->w = dw;
+    out->h = dh;
+    return 1;
+}
+
+/*---------------------------------------------------------------------------*/
+/* TRANSFER ENGINE & WORKER-THREAD JOBS (PARSE + IMAGE DECODE)               */
 /*---------------------------------------------------------------------------*/
 
 static void clear_images(news_state_t *st)
 {
     for (int i = 0; i < SURFACE_RSS_ITEMS_MAX; i++) {
         tiku_image_free(&st->images[i]);
+        tiku_image_free(&st->thumbs[i]);
         st->img_state[i] = IMG_NONE;
     }
     st->img_loaded_count = 0;
@@ -620,40 +941,84 @@ static void update_idle_status(news_state_t *st)
     }
 }
 
-static int pick_next_image_item(const news_state_t *st)
+/** @brief Evict the farthest off-screen cached image when the cache is full. */
+static int evict_farthest_image(news_state_t *st, const news_layout_t *L)
 {
-    int first_vis;
+    int first, last, mid, best = -1, best_dist = -1;
 
-    if (!st->has_feed || st->img_loaded_count >= NEWS_IMG_CACHE_MAX) return -1;
+    list_visible_range(st, L, &first, &last);
+    mid = (first + last) / 2;
+    for (int i = 0; i < st->feed.item_count; i++) {
+        int dist;
+        if (st->img_state[i] != IMG_READY || i == st->selected) continue;
+        if (i >= first && i <= last) continue;
+        dist = i > mid ? (i - mid) : (mid - i);
+        if (dist > best_dist) {
+            best_dist = dist;
+            best = i;
+        }
+    }
+    if (best < 0) return 0;
+    tiku_image_free(&st->images[best]);
+    tiku_image_free(&st->thumbs[best]);
+    st->img_state[best] = IMG_PENDING;
+    if (st->img_loaded_count > 0) st->img_loaded_count--;
+    return 1;
+}
+
+/**
+ * @brief Pick the next image to fetch: selected story first, otherwise only
+ *        cards currently visible in the story list viewport.
+ */
+static int pick_next_image_item(news_state_t *st, int allow_background)
+{
+    news_layout_t L;
+    int first, last;
+
+    if (!st->has_feed || st->feed.item_count <= 0) return -1;
+    compute_layout(st, &L);
+
+    /* Priority 1: selected story hero photo (always fetched promptly). */
     if (st->selected >= 0 && st->selected < st->feed.item_count &&
         st->img_state[st->selected] == IMG_PENDING) {
-        return st->selected;
+        if (st->img_loaded_count < NEWS_IMG_CACHE_MAX ||
+            evict_farthest_image(st, &L)) {
+            return st->selected;
+        }
+        return -1;
     }
-    first_vis = st->list_scroll / NEWS_CARD_H;
-    if (first_vis < 0) first_vis = 0;
-    for (int i = first_vis; i < st->feed.item_count; i++) {
-        if (st->img_state[i] == IMG_PENDING) return i;
-    }
-    for (int i = 0; i < first_vis && i < st->feed.item_count; i++) {
-        if (st->img_state[i] == IMG_PENDING) return i;
+    if (!allow_background) return -1;
+
+    /* Priority 2: thumbnails currently visible in the left list viewport. */
+    list_visible_range(st, &L, &first, &last);
+    for (int i = first; i <= last; i++) {
+        if (st->img_state[i] == IMG_PENDING) {
+            if (st->img_loaded_count < NEWS_IMG_CACHE_MAX ||
+                evict_farthest_image(st, &L)) {
+                return i;
+            }
+            return -1;
+        }
     }
     return -1;
 }
 
-static void start_next_image_if_idle(news_state_t *st)
+static void start_next_image_if_idle(news_state_t *st, int allow_background)
 {
     int idx;
     uint32_t id;
 
-    if (st->xfer_kind != XFER_NONE) return;
-    idx = pick_next_image_item(st);
+    if (st->xfer_kind != XFER_NONE || st->parse_pending || st->decode_pending) {
+        return;
+    }
+    idx = pick_next_image_item(st, allow_background);
     if (idx < 0) {
-        update_idle_status(st);
         return;
     }
     id = news_http_start(st->feed.items[idx].image_url);
     if (id == 0u) {
         st->img_state[idx] = IMG_FAILED;
+        if (idx == st->selected) st->art.valid = 0;
         update_idle_status(st);
         return;
     }
@@ -674,6 +1039,11 @@ static void start_feed_fetch(news_state_t *st, int feed_idx)
 
     if (feed_idx < 0 || feed_idx >= st->feed_count) return;
     cancel_xfer(st);
+    (void)tiku_work_cancel(NEWS_WORK_PARSE_KEY);
+    (void)tiku_work_cancel(NEWS_WORK_IMG_KEY);
+    st->parse_pending = 0;
+    st->decode_pending = 0;
+    st->feed_gen++;
     clear_images(st);
     st->active_feed = feed_idx;
     st->has_feed = 0;
@@ -681,6 +1051,8 @@ static void start_feed_fetch(news_state_t *st, int feed_idx)
     st->list_scroll = 0;
     st->doc_scroll = 0;
     st->doc_total_h = 0;
+    st->list_cache.valid = 0;
+    st->art.valid = 0;
     st->error_msg[0] = '\0';
     memset(&st->feed, 0, sizeof st->feed);
     url = st->feeds[feed_idx].url;
@@ -725,6 +1097,81 @@ static int xfer_append(news_state_t *st, const uint8_t *src, size_t n,
     return 1;
 }
 
+/*---------------------------------------------------------------------------*/
+/* WORKER CALLBACKS: RSS/ATOM XML PARSING                                    */
+/*---------------------------------------------------------------------------*/
+
+/** @brief Parse RSS/Atom XML on a worker thread (touches only @p ctx). */
+static void parse_job_run(void *ctx)
+{
+    news_parse_job_t *j = ctx;
+
+    if (!j || !j->raw || j->raw_len == 0u || tiku_work_cancelled(ctx)) {
+        return;
+    }
+    j->out_feed = calloc(1u, sizeof *j->out_feed);
+    if (j->out_feed != NULL) {
+        if (surface_rss_parse((const char *)j->raw, j->raw_len,
+                              j->base_url, j->out_feed) &&
+            j->out_feed->item_count > 0) {
+            j->ok = 1;
+        }
+    }
+    free(j->raw);
+    j->raw = NULL;
+}
+
+/** @brief Apply parsed feed on the desktop loop thread. */
+static void parse_job_done(void *ctx)
+{
+    news_parse_job_t *j = ctx;
+    news_state_t *st = j ? j->owner : NULL;
+
+    if (!st || active_news != st ||
+        st->session_gen != j->session_gen ||
+        st->feed_gen != j->feed_gen) {
+        return;
+    }
+    st->parse_pending = 0;
+
+    if (!j->ok || !j->out_feed) {
+        snprintf(st->error_msg, sizeof st->error_msg,
+                 "No readable RSS or Atom stories found (HTTP %u, %u bytes).",
+                 (unsigned)j->status_code, (unsigned)j->raw_len);
+        snprintf(st->status, sizeof st->status, "No RSS/Atom stories found");
+        st->art.valid = 0;
+        publish_menus(st);
+        request_redraw(st);
+        return;
+    }
+
+    st->feed = *j->out_feed;
+    st->has_feed = 1;
+    st->selected = 0;
+    st->list_scroll = 0;
+    st->doc_scroll = 0;
+    st->list_cache.valid = 0;
+    st->art.valid = 0;
+    st->error_msg[0] = '\0';
+    for (int i = 0; i < st->feed.item_count; i++) {
+        st->img_state[i] = (st->feed.items[i].image_url[0] != '\0')
+                               ? IMG_PENDING : IMG_NONE;
+    }
+    update_idle_status(st);
+    start_next_image_if_idle(st, 1);
+    publish_menus(st);
+    request_redraw(st);
+}
+
+static void parse_job_free(void *ctx)
+{
+    news_parse_job_t *j = ctx;
+    if (!j) return;
+    free(j->raw);
+    free(j->out_feed);
+    free(j);
+}
+
 static void finish_feed_xfer(news_state_t *st, const tiku_app_http_status_t *hs)
 {
     const char *base_url = (hs->final_url[0] != '\0')
@@ -732,6 +1179,8 @@ static void finish_feed_xfer(news_state_t *st, const tiku_app_http_status_t *hs)
                                : st->feeds[st->active_feed].url;
     uint8_t *raw = st->xfer_buf;
     size_t raw_len = st->xfer_len;
+    news_parse_job_t *job;
+    tiku_work_job_t work;
 
     st->xfer_buf = NULL;
     st->xfer_len = 0u;
@@ -743,38 +1192,175 @@ static void finish_feed_xfer(news_state_t *st, const tiku_app_http_status_t *hs)
         const char *err = hs->error[0] ? hs->error : "Could not download feed";
         snprintf(st->error_msg, sizeof st->error_msg, "%.120s", err);
         snprintf(st->status, sizeof st->status, "Error: %.80s", err);
+        st->art.valid = 0;
         free(raw);
         publish_menus(st);
         request_redraw(st);
         return;
     }
 
-    if (!surface_rss_parse((const char *)raw, raw_len, base_url, &st->feed) ||
-        st->feed.item_count == 0) {
+    job = calloc(1u, sizeof *job);
+    if (!job) {
+        free(raw);
         snprintf(st->error_msg, sizeof st->error_msg,
-                 "No readable RSS or Atom stories found (HTTP %u, %u bytes).",
-                 (unsigned)hs->status_code, (unsigned)raw_len);
-        snprintf(st->status, sizeof st->status, "No RSS/Atom stories found");
-        free(raw);
+                 "Out of memory while parsing feed.");
+        snprintf(st->status, sizeof st->status, "Out of memory");
+        st->art.valid = 0;
         publish_menus(st);
         request_redraw(st);
         return;
     }
-    free(raw);
+    job->owner = st;
+    job->session_gen = st->session_gen;
+    job->feed_gen = st->feed_gen;
+    job->raw = raw;
+    job->raw_len = raw_len;
+    job->status_code = hs->status_code;
+    snprintf(job->base_url, sizeof job->base_url, "%.319s", base_url);
 
-    st->has_feed = 1;
-    st->selected = 0;
-    st->list_scroll = 0;
-    st->doc_scroll = 0;
-    st->error_msg[0] = '\0';
-    for (int i = 0; i < st->feed.item_count; i++) {
-        st->img_state[i] = (st->feed.items[i].image_url[0] != '\0')
-                               ? IMG_PENDING : IMG_NONE;
+    memset(&work, 0, sizeof work);
+    work.run = parse_job_run;
+    work.done = parse_job_done;
+    work.free = parse_job_free;
+    work.ctx = job;
+    snprintf(work.key, sizeof work.key, "%s", NEWS_WORK_PARSE_KEY);
+
+    if (tiku_work_post_slow(&work) != 0) {
+        parse_job_free(job);
+        snprintf(st->error_msg, sizeof st->error_msg,
+                 "Background worker queue busy; try refreshing.");
+        snprintf(st->status, sizeof st->status, "Worker busy");
+        st->art.valid = 0;
+        publish_menus(st);
+        request_redraw(st);
+        return;
     }
-    update_idle_status(st);
-    start_next_image_if_idle(st);
-    publish_menus(st);
+
+    st->parse_pending = 1;
+    snprintf(st->status, sizeof st->status, "Parsing %.48s...",
+             st->feeds[st->active_feed].label);
     request_redraw(st);
+}
+
+/*---------------------------------------------------------------------------*/
+/* WORKER CALLBACKS: PHOTO DECODE & PRE-SCALING                              */
+/*---------------------------------------------------------------------------*/
+
+/** @brief Decode and pre-scale hero + thumbnail bitmaps on a worker thread. */
+static void img_job_run(void *ctx)
+{
+    news_img_job_t *j = ctx;
+    tiku_image_t dec;
+    int tw, th, hw, hh, target_w;
+
+    if (!j || !j->raw || j->raw_len <= 32u || tiku_work_cancelled(ctx)) {
+        return;
+    }
+    memset(&dec, 0, sizeof dec);
+    if (tiku_image_decode_fit(j->raw, j->raw_len, j->hero_max_w,
+                              j->hero_max_h, &dec) != TIKU_IMG_OK) {
+        free(j->raw);
+        j->raw = NULL;
+        return;
+    }
+    free(j->raw);
+    j->raw = NULL;
+
+    if (dec.w <= 16 || dec.h <= 16 || tiku_work_cancelled(ctx)) {
+        tiku_image_free(&dec);
+        return;
+    }
+
+    /* Pre-scale crisp 1:1 opaque RGB thumbnail for fast story-list blits. */
+    tiku_image_fit_size(dec.w, dec.h, NEWS_THUMB_W, NEWS_THUMB_H, &tw, &th);
+    if (!resample_to_rgb(&dec, tw, th, j->bg_rgb, &j->thumb)) {
+        tiku_image_free(&dec);
+        return;
+    }
+
+    /* Pre-scale editorial hero photo (gentle upscale up to 2x) to opaque RGB. */
+    target_w = dec.w * 2;
+    if (target_w > j->hero_max_w) target_w = j->hero_max_w;
+    if (target_w < dec.w) target_w = dec.w;
+    tiku_image_fit_size(dec.w, dec.h, target_w, j->hero_max_h, &hw, &hh);
+
+    if (hw == dec.w && hh == dec.h) {
+        size_t n = (size_t)dec.w * (size_t)dec.h;
+        for (size_t i = 0u; i < n; i++) {
+            dec.px[i] = argb_over_bg(dec.px[i], j->bg_rgb);
+        }
+        j->hero = dec;
+        j->ok = 1;
+    } else if (resample_to_rgb(&dec, hw, hh, j->bg_rgb, &j->hero)) {
+        tiku_image_free(&dec);
+        j->ok = 1;
+    } else {
+        tiku_image_free(&dec);
+        tiku_image_free(&j->thumb);
+    }
+}
+
+/** @brief Install decoded photo on the desktop loop thread and redraw if visible. */
+static void img_job_done(void *ctx)
+{
+    news_img_job_t *j = ctx;
+    news_state_t *st = j ? j->owner : NULL;
+    int idx, visible = 0;
+
+    if (!st || active_news != st ||
+        st->session_gen != j->session_gen ||
+        st->feed_gen != j->feed_gen) {
+        return;
+    }
+    st->decode_pending = 0;
+    idx = j->item_idx;
+
+    if (idx >= 0 && idx < st->feed.item_count) {
+        if (j->ok && j->hero.px != NULL && j->thumb.px != NULL) {
+            tiku_image_free(&st->images[idx]);
+            tiku_image_free(&st->thumbs[idx]);
+            st->images[idx] = j->hero;
+            st->thumbs[idx] = j->thumb;
+            j->hero.px = NULL;
+            j->thumb.px = NULL;
+            st->img_state[idx] = IMG_READY;
+            st->img_loaded_count++;
+        } else {
+            st->img_state[idx] = IMG_FAILED;
+        }
+        if (idx == st->selected) {
+            st->art.valid = 0;
+            visible = 1;
+        } else if (story_is_visible(st, idx)) {
+            visible = 1;
+        }
+    }
+
+    if (st->last_now_us > 0) {
+        st->next_img_allowed_us = st->last_now_us + NEWS_IMG_PACE_US;
+    }
+
+    /* Start the selected story's photo immediately if user switched mid-decode. */
+    if (st->selected >= 0 && st->selected < st->feed.item_count &&
+        st->img_state[st->selected] == IMG_PENDING) {
+        start_next_image_if_idle(st, 0);
+    } else {
+        update_idle_status(st);
+    }
+
+    if (visible) {
+        request_redraw(st);
+    }
+}
+
+static void img_job_free(void *ctx)
+{
+    news_img_job_t *j = ctx;
+    if (!j) return;
+    free(j->raw);
+    tiku_image_free(&j->hero);
+    tiku_image_free(&j->thumb);
+    free(j);
 }
 
 static void finish_image_xfer(news_state_t *st, const tiku_app_http_status_t *hs)
@@ -782,6 +1368,8 @@ static void finish_image_xfer(news_state_t *st, const tiku_app_http_status_t *hs
     int idx = st->xfer_item;
     uint8_t *raw = st->xfer_buf;
     size_t raw_len = st->xfer_len;
+    news_layout_t L;
+    int col_w, hero_w;
 
     st->xfer_buf = NULL;
     st->xfer_len = 0u;
@@ -790,32 +1378,64 @@ static void finish_image_xfer(news_state_t *st, const tiku_app_http_status_t *hs
     st->xfer_item = -1;
     st->req_id = 0u;
 
-    if (idx >= 0 && idx < st->feed.item_count) {
-        if (hs->state == TIKU_APP_HTTP_DONE && hs->status_code == 200u &&
-            raw != NULL && raw_len > 32u) {
-            tiku_image_t dec;
-            memset(&dec, 0, sizeof dec);
-            if (tiku_image_decode_fit(raw, raw_len, NEWS_IMG_FIT_W,
-                                      NEWS_IMG_FIT_H, &dec) == TIKU_IMG_OK) {
-                if (dec.w > 16 && dec.h > 16) {
-                    tiku_image_free(&st->images[idx]);
-                    st->images[idx] = dec;
-                    st->img_state[idx] = IMG_READY;
-                    st->img_loaded_count++;
-                } else {
-                    tiku_image_free(&dec);
-                    st->img_state[idx] = IMG_FAILED;
-                }
-            } else {
-                st->img_state[idx] = IMG_FAILED;
-            }
-        } else {
+    if (idx < 0 || idx >= st->feed.item_count ||
+        hs->state != TIKU_APP_HTTP_DONE || hs->status_code != 200u ||
+        raw == NULL || raw_len <= 32u) {
+        free(raw);
+        if (idx >= 0 && idx < st->feed.item_count) {
             st->img_state[idx] = IMG_FAILED;
+            if (idx == st->selected) st->art.valid = 0;
         }
+        if (st->last_now_us > 0) {
+            st->next_img_allowed_us = st->last_now_us + NEWS_IMG_PACE_US;
+        }
+        update_idle_status(st);
+        if (idx == st->selected || story_is_visible(st, idx)) {
+            request_redraw(st);
+        }
+        return;
     }
-    free(raw);
-    start_next_image_if_idle(st);
-    request_redraw(st);
+
+    compute_layout(st, &L);
+    col_w = L.reader_vp.w - 44;
+    if (col_w < 100) col_w = L.reader_vp.w > 20 ? L.reader_vp.w - 20 : 100;
+    hero_w = col_w > NEWS_IMG_FIT_W ? NEWS_IMG_FIT_W : col_w;
+
+    news_img_job_t *job = calloc(1u, sizeof *job);
+    if (!job) {
+        free(raw);
+        st->img_state[idx] = IMG_FAILED;
+        if (idx == st->selected) st->art.valid = 0;
+        update_idle_status(st);
+        return;
+    }
+    job->owner = st;
+    job->session_gen = st->session_gen;
+    job->feed_gen = st->feed_gen;
+    job->item_idx = idx;
+    job->hero_max_w = hero_w;
+    job->hero_max_h = NEWS_IMG_FIT_H;
+    job->bg_rgb = TIKU_C_DOC;
+    job->raw = raw;
+    job->raw_len = raw_len;
+
+    tiku_work_job_t work;
+    memset(&work, 0, sizeof work);
+    work.run = img_job_run;
+    work.done = img_job_done;
+    work.free = img_job_free;
+    work.ctx = job;
+    snprintf(work.key, sizeof work.key, "%s", NEWS_WORK_IMG_KEY);
+
+    if (tiku_work_post_slow(&work) != 0) {
+        img_job_free(job);
+        st->img_state[idx] = IMG_FAILED;
+        if (idx == st->selected) st->art.valid = 0;
+        update_idle_status(st);
+        return;
+    }
+    st->decode_pending = 1;
+    st->img_state[idx] = IMG_DECODING;
 }
 
 static void poll_xfer(news_state_t *st)
@@ -824,15 +1444,18 @@ static void poll_xfer(news_state_t *st)
     uint8_t chunk[4096];
     size_t max_bytes;
     int overflow = 0;
+    int reads = 0;
 
     if (st->xfer_kind == XFER_NONE || st->req_id == 0u) return;
     max_bytes = (st->xfer_kind == XFER_FEED) ? NEWS_FEED_BYTES_MAX
                                              : NEWS_IMG_BYTES_MAX;
     news_http_poll(st->req_id, &hs);
 
-    for (;;) {
+    /* Cap per-tick drain to 32 KB so UI turns stay short and smooth. */
+    while (reads < 8) {
         size_t got = news_http_read(st->req_id, chunk, sizeof chunk);
         if (got == 0u) break;
+        reads++;
         if (!xfer_append(st, chunk, got, max_bytes)) {
             overflow = 1;
             break;
@@ -849,14 +1472,22 @@ static void poll_xfer(news_state_t *st)
             cancel_xfer(st);
             if (idx >= 0 && idx < st->feed.item_count) {
                 st->img_state[idx] = IMG_FAILED;
+                if (idx == st->selected) st->art.valid = 0;
             }
-            start_next_image_if_idle(st);
-            request_redraw(st);
+            if (st->last_now_us > 0) {
+                st->next_img_allowed_us = st->last_now_us + NEWS_IMG_PACE_US;
+            }
+            update_idle_status(st);
+            if (idx == st->selected || story_is_visible(st, idx)) {
+                request_redraw(st);
+            }
         }
         return;
     }
 
-    if (hs.state == TIKU_APP_HTTP_DONE || hs.state == TIKU_APP_HTTP_ERROR) {
+    /* Finish only after ring is fully drained. */
+    if ((hs.state == TIKU_APP_HTTP_DONE || hs.state == TIKU_APP_HTTP_ERROR) &&
+        reads < 8) {
         if (st->xfer_kind == XFER_FEED) finish_feed_xfer(st, &hs);
         else finish_image_xfer(st, &hs);
         return;
@@ -865,17 +1496,29 @@ static void poll_xfer(news_state_t *st)
     if (st->xfer_kind == XFER_FEED) {
         const char *lbl = (st->active_feed >= 0 && st->active_feed < st->feed_count)
                               ? st->feeds[st->active_feed].label : "feed";
+        char next_status[112];
+        next_status[0] = '\0';
         if (hs.state == TIKU_APP_HTTP_DNS) {
-            snprintf(st->status, sizeof st->status, "Resolving %.48s...", lbl);
+            snprintf(next_status, sizeof next_status, "Resolving %.48s...", lbl);
         } else if (hs.state == TIKU_APP_HTTP_CONNECT) {
-            snprintf(st->status, sizeof st->status, "Connecting %.48s...", lbl);
+            snprintf(next_status, sizeof next_status, "Connecting %.48s...", lbl);
         } else if (hs.state == TIKU_APP_HTTP_TLS) {
-            snprintf(st->status, sizeof st->status, "Securing %.48s...", lbl);
+            snprintf(next_status, sizeof next_status, "Securing %.48s...", lbl);
         } else if (hs.state == TIKU_APP_HTTP_READING) {
-            snprintf(st->status, sizeof st->status, "Downloading %.40s (%u KB)...",
-                     lbl, (unsigned)(st->xfer_len / 1024u));
+            unsigned kb16 = (unsigned)((st->xfer_len / 1024u) & ~15u);
+            if (kb16 > 0u) {
+                snprintf(next_status, sizeof next_status,
+                         "Downloading %.40s (%u KB)...", lbl, kb16);
+            } else {
+                snprintf(next_status, sizeof next_status,
+                         "Downloading %.48s...", lbl);
+            }
         }
-        request_redraw(st);
+        /* Redraw only when status text actually changes (prevents 16 Hz storms). */
+        if (next_status[0] != '\0' && strcmp(st->status, next_status) != 0) {
+            snprintf(st->status, sizeof st->status, "%s", next_status);
+            request_redraw(st);
+        }
     }
 }
 
@@ -885,12 +1528,13 @@ static void select_story(news_state_t *st, int idx)
     if (st->selected == idx) return;
     st->selected = idx;
     st->doc_scroll = 0;
+    st->art.valid = 0;
     list_ensure_visible(st);
     if (st->img_state[idx] == IMG_PENDING) {
         if (st->xfer_kind == XFER_IMAGE && st->xfer_item != idx) {
             cancel_xfer(st);
         }
-        start_next_image_if_idle(st);
+        start_next_image_if_idle(st, 0);
     }
     request_redraw(st);
 }
@@ -969,17 +1613,45 @@ static void delete_active_custom_feed(news_state_t *st)
 }
 
 /*---------------------------------------------------------------------------*/
-/* EDITORIAL ARTICLE TYPOGRAPHY & PHOTO LAYOUT                               */
+/* CACHED O(N) EDITORIAL ARTICLE LAYOUT & FAST VIEWPORT PAINTING             */
 /*---------------------------------------------------------------------------*/
 
-/** @brief Word-wrap and optionally paint @p text at (@p x, @p y); return height. */
-static int flow_wrapped_text(tiku_surface_t *s, const tiku_font_t *f,
-                             int x, int y, int max_w, int extra_lead,
-                             const char *text, tiku_rgb_t col)
+static int art_push_line(news_art_cache_t *c, int x_off, int y, int line_h,
+                         news_art_font_t font_id, news_art_col_t col_id,
+                         int has_bullet, const char *text, size_t len)
 {
+    news_art_line_t *ln;
+    if (c->line_count >= c->line_cap) {
+        int next_cap = c->line_cap ? c->line_cap * 2 : 64;
+        if (next_cap > 512) return 0;
+        news_art_line_t *nl = realloc(c->lines, (size_t)next_cap * sizeof *nl);
+        if (!nl) return 0;
+        c->lines = nl;
+        c->line_cap = next_cap;
+    }
+    ln = &c->lines[c->line_count++];
+    ln->x_off = (int16_t)x_off;
+    ln->y = (int16_t)y;
+    ln->line_h = (int16_t)line_h;
+    ln->font_id = (uint8_t)font_id;
+    ln->col_id = (uint8_t)col_id;
+    ln->has_bullet = (uint8_t)(has_bullet ? 1u : 0u);
+    if (len >= sizeof ln->text) len = sizeof ln->text - 1u;
+    memcpy(ln->text, text, len);
+    ln->text[len] = '\0';
+    return 1;
+}
+
+/** @brief O(N) word-wrap @p text into @p c using tiku_text_advance(); return height. */
+static int wrap_text_cached(news_art_cache_t *c, news_art_font_t font_id,
+                            news_art_col_t col_id, int x_off, int y, int max_w,
+                            int extra_lead, int first_bullet, const char *text)
+{
+    const tiku_font_t *f = art_font_for((uint8_t)font_id);
     const char *p = text;
     int line_h = f->height + extra_lead;
     int cur_y = y;
+    int line_idx = 0;
 
     if (!text || !text[0] || max_w < 24) return 0;
 
@@ -987,38 +1659,44 @@ static int flow_wrapped_text(tiku_surface_t *s, const tiku_font_t *f,
         char line[192];
         size_t len = 0u;
         size_t last_sp = 0u;
-        const char *start = p;
+        int cur_w = 0;
+        const char *start;
 
         while (*p == ' ' || *p == '\t') p++;
         start = p;
         if (*p == '\0') break;
 
-        while (*p != '\0' && *p != '\n' && len + 1u < sizeof line) {
-            line[len] = *p;
-            line[len + 1u] = '\0';
-            if (tiku_text_width(f, line) > max_w) {
+        while (*p != '\0' && *p != '\n') {
+            const char *next = p;
+            unsigned cp = news_utf8_next(&next);
+            size_t clen = (size_t)(next - p);
+            int adv = tiku_text_advance(f, cp);
+
+            if (len + clen >= sizeof line) break;
+            if (cur_w + adv > max_w) {
                 if (last_sp > 0u) {
                     len = last_sp;
                     p = start + last_sp;
                 } else if (len == 0u) {
-                    len = 1u;
-                    p++;
+                    memcpy(line, p, clen);
+                    len = clen;
+                    p = next;
                 }
                 break;
             }
-            if (*p == ' ') last_sp = len;
-            len++;
-            p++;
+            if (cp == ' ') last_sp = len;
+            memcpy(line + len, p, clen);
+            len += clen;
+            cur_w += adv;
+            p = next;
         }
         while (len > 0u && line[len - 1u] == ' ') len--;
-        line[len] = '\0';
         if (*p == '\n') p++;
 
-        if (s != NULL && cur_y + line_h >= s->clip.y &&
-            cur_y <= s->clip.y + s->clip.h) {
-            tiku_text(s, f, x, cur_y + f->ascent, line, col);
-        }
+        (void)art_push_line(c, x_off, cur_y, line_h, font_id, col_id,
+                            (first_bullet && line_idx == 0), line, len);
         cur_y += line_h;
+        line_idx++;
     }
     return cur_y - y;
 }
@@ -1086,9 +1764,9 @@ static void decode_body_entities(const char *src, size_t len,
     out[pos] = '\0';
 }
 
-static int flush_article_block(tiku_surface_t *s, art_block_kind_t kind,
-                               const char *raw, size_t raw_len,
-                               int x, int y, int col_w, tiku_rgb_t quiet)
+static int flush_article_block_cached(news_art_cache_t *c, art_block_kind_t kind,
+                                      const char *raw, size_t raw_len,
+                                      int y, int col_w)
 {
     char text[1024];
     int h;
@@ -1097,34 +1775,30 @@ static int flush_article_block(tiku_surface_t *s, art_block_kind_t kind,
     if (text[0] == '\0') return y;
 
     if (kind == BLK_HEADING) {
-        const tiku_font_t *hf = news_subhead_font();
         y += 6;
-        h = flow_wrapped_text(s, hf, x, y, col_w, 4, text, TIKU_C_TEXT);
+        h = wrap_text_cached(c, ART_FONT_SUBHEAD, ART_COL_TEXT,
+                             0, y, col_w, 4, 0, text);
         return y + h + 8;
     }
     if (kind == BLK_QUOTE) {
-        const tiku_font_t *bf = news_body_font();
-        int qx = x + 16;
         int qw = col_w > 24 ? col_w - 20 : col_w;
-        h = flow_wrapped_text(s, bf, qx, y + 2, qw, 5, text, quiet);
-        if (s != NULL && h > 0) {
-            tiku_fill(s, (tiku_rect_t){ x + 4, y + 2, 3, h - 2 }, TIKU_C_SELECT);
+        h = wrap_text_cached(c, ART_FONT_BODY, ART_COL_QUIET,
+                             16, y + 2, qw, 5, 0, text);
+        if (h > 2 && c->quote_bar_count < NEWS_ART_QUOTES_MAX) {
+            c->quote_bars[c->quote_bar_count].y = (int16_t)(y + 2);
+            c->quote_bars[c->quote_bar_count].h = (int16_t)(h - 2);
+            c->quote_bar_count++;
         }
         return y + h + 12;
     }
     if (kind == BLK_BULLET) {
-        const tiku_font_t *bf = news_body_font();
-        int bx = x + 16;
         int bw = col_w > 24 ? col_w - 18 : col_w;
-        if (s != NULL && y + bf->height >= s->clip.y &&
-            y <= s->clip.y + s->clip.h) {
-            tiku_fill_circle(s, x + 7, y + bf->ascent - 4, 2, TIKU_C_SELECT);
-        }
-        h = flow_wrapped_text(s, bf, bx, y, bw, 5, text, TIKU_C_TEXT);
+        h = wrap_text_cached(c, ART_FONT_BODY, ART_COL_TEXT,
+                             16, y, bw, 5, 1, text);
         return y + h + 8;
     }
-    /* Standard editorial paragraph. */
-    h = flow_wrapped_text(s, news_body_font(), x, y, col_w, 5, text, TIKU_C_TEXT);
+    h = wrap_text_cached(c, ART_FONT_BODY, ART_COL_TEXT,
+                         0, y, col_w, 5, 0, text);
     return y + h + 12;
 }
 
@@ -1140,38 +1814,71 @@ static int tag_eq_ci(const char *s, size_t n, const char *lit)
     return (i == n && lit[i] == '\0') ? 1 : 0;
 }
 
-/** @brief Layout and optionally paint the full editorial article; return total height. */
-static int layout_article(const news_state_t *st, tiku_surface_t *s,
-                          tiku_rect_t vp, int scroll_y)
+/** @brief Build or reuse cached editorial layout for the active story. */
+static void ensure_art_cache(news_state_t *st, tiku_rect_t vp)
 {
+    news_art_cache_t *c = &st->art;
+    int is_loading = (st->xfer_kind == XFER_FEED || st->parse_pending) ? 1 : 0;
+    news_img_state_t cur_img = (st->has_feed && st->selected >= 0 &&
+                                st->selected < st->feed.item_count)
+                                   ? st->img_state[st->selected]
+                                   : IMG_NONE;
+    int font_h = news_body_font()->height;
+    uint32_t err_h = str_fnv1a(st->error_msg);
+
+    if (c->valid &&
+        c->feed_gen == st->feed_gen &&
+        c->item_idx == st->selected &&
+        c->vp_w == vp.w &&
+        c->has_feed == st->has_feed &&
+        c->is_loading == is_loading &&
+        c->img_state == cur_img &&
+        c->font_h == font_h &&
+        c->err_hash == err_h) {
+        return;
+    }
+
     const tiku_font_t *sf = tiku_font_small();
-    const tiku_font_t *bold = tiku_font_bold();
-    const tiku_font_t *hf = news_headline_font();
-    tiku_rgb_t border = tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_2);
-    tiku_rgb_t quiet = tiku_dim(TIKU_C_TEXT, TIKU_C_DOC);
-    tiku_rgb_t subtle_rule = tiku_rgb_mix(TIKU_C_DOC, border, 110u);
     int pad_x = 22;
-    int col_x = vp.x + pad_x;
     int col_w = vp.w - 2 * pad_x;
-    int y0 = vp.y + 18 - scroll_y;
-    int y = y0;
+    int y = 0;
 
-    if (col_w < 100) { col_x = vp.x + 10; col_w = vp.w - 20; }
+    if (col_w < 100) { pad_x = 10; col_w = vp.w > 20 ? vp.w - 20 : 100; }
 
-    /* Loading or error state. */
+    c->valid = 1;
+    c->feed_gen = st->feed_gen;
+    c->item_idx = st->selected;
+    c->vp_w = vp.w;
+    c->has_feed = st->has_feed;
+    c->is_loading = is_loading;
+    c->img_state = cur_img;
+    c->font_h = font_h;
+    c->err_hash = err_h;
+    c->col_x_off = pad_x;
+    c->col_w = col_w;
+    c->line_count = 0;
+    c->quote_bar_count = 0;
+    c->has_story = 0;
+    c->hero_kind = 0;
+    c->meta_inline = 0;
+    c->meta_text[0] = '\0';
+    c->pill_text[0] = '\0';
+
     if (!st->has_feed || st->feed.item_count == 0 ||
         st->selected < 0 || st->selected >= st->feed.item_count) {
         const char *hdr = st->error_msg[0]
                               ? "Unable to Load Source"
-                              : (st->xfer_kind == XFER_FEED ? "Loading Stories..."
-                                                            : "TikuNews");
+                              : (is_loading ? "Loading Stories..." : "TikuNews");
         const char *msg = st->error_msg[0]
                               ? st->error_msg
                               : "Use the Sources menu above to switch news feeds "
                                 "or add a third-party RSS/Atom source.";
-        y += flow_wrapped_text(s, hf, col_x, y, col_w, 4, hdr, TIKU_C_TEXT) + 10;
-        y += flow_wrapped_text(s, news_body_font(), col_x, y, col_w, 5, msg, quiet);
-        return (y - y0) + 32;
+        y += wrap_text_cached(c, ART_FONT_HEADLINE, ART_COL_TEXT,
+                              0, y, col_w, 4, 0, hdr) + 10;
+        y += wrap_text_cached(c, ART_FONT_BODY, ART_COL_QUIET,
+                              0, y, col_w, 5, 0, msg);
+        c->total_h = y + 36;
+        return;
     }
 
     const surface_rss_item_t *it = &st->feed.items[st->selected];
@@ -1179,102 +1886,77 @@ static int layout_article(const news_state_t *st, tiku_surface_t *s,
                                ? st->feeds[st->active_feed].label
                                : (st->feed.title[0] ? st->feed.title : "News");
 
-    /* 1. Editorial kicker pill (source name) + published date / author byline. */
-    {
-        int pill_w = tiku_text_width(sf, src_name) + 16;
-        int pill_h = sf->height + 6;
-        tiku_rgb_t pill_bg = tiku_rgb_mix(TIKU_C_DOC, TIKU_C_SELECT, 44u);
-        int dark = tiku_theme_is_dark();
-        tiku_rgb_t pill_fg = dark ? tiku_rgb_mix(TIKU_C_SELECT, 0xffffff, 130u)
-                                  : TIKU_C_SELECT;
-        char meta[112] = "";
+    c->has_story = 1;
 
-        if (s != NULL) {
-            tiku_rect_t pill = { col_x, y, pill_w, pill_h };
-            tiku_fill_round(s, pill, 4, TIKU_CORNER_ALL, pill_bg);
-            tiku_text_centered(s, sf, pill, src_name, pill_fg);
-        }
-        if (it->published[0] && it->author[0]) {
-            snprintf(meta, sizeof meta, "%s  \xC2\xB7  %s",
-                     it->published, it->author);
-        } else if (it->published[0]) {
-            snprintf(meta, sizeof meta, "%s", it->published);
-        } else if (it->author[0]) {
-            snprintf(meta, sizeof meta, "%s", it->author);
-        }
-        if (meta[0] != '\0') {
-            int mx = col_x + pill_w + 10;
-            int mw = col_x + col_w - mx;
-            if (mw >= tiku_text_width(sf, meta)) {
-                if (s != NULL) {
-                    tiku_text(s, sf, mx, y + (pill_h - sf->height) / 2 + sf->ascent,
-                              meta, quiet);
-                }
-                y += pill_h + 10;
-            } else {
-                y += pill_h + 6;
-                y += flow_wrapped_text(s, sf, col_x, y, col_w, 2, meta, quiet) + 8;
-            }
+    /* 1. Editorial kicker pill + date/author byline. */
+    snprintf(c->pill_text, sizeof c->pill_text, "%.31s", src_name);
+    c->pill_w = tiku_text_width(sf, c->pill_text) + 16;
+    c->pill_h = sf->height + 6;
+    if (it->published[0] && it->author[0]) {
+        snprintf(c->meta_text, sizeof c->meta_text, "%s  \xC2\xB7  %s",
+                 it->published, it->author);
+    } else if (it->published[0]) {
+        snprintf(c->meta_text, sizeof c->meta_text, "%s", it->published);
+    } else if (it->author[0]) {
+        snprintf(c->meta_text, sizeof c->meta_text, "%s", it->author);
+    }
+    if (c->meta_text[0] != '\0') {
+        int mx_off = c->pill_w + 10;
+        int mw = col_w - mx_off;
+        if (mw >= tiku_text_width(sf, c->meta_text)) {
+            c->meta_inline = 1;
+            c->meta_x_off = mx_off;
+            c->meta_y = (c->pill_h - sf->height) / 2 + sf->ascent;
+            y += c->pill_h + 10;
         } else {
-            y += pill_h + 10;
+            y += c->pill_h + 6;
+            y += wrap_text_cached(c, ART_FONT_SMALL, ART_COL_QUIET,
+                                  0, y, col_w, 2, 0, c->meta_text) + 8;
         }
+    } else {
+        y += c->pill_h + 10;
     }
 
-    /* 2. Large 18px Bold Editorial Headline. */
-    y += flow_wrapped_text(s, hf, col_x, y, col_w, 5, it->title, TIKU_C_TEXT);
+    /* 2. 18px Bold Editorial Headline. */
+    y += wrap_text_cached(c, ART_FONT_HEADLINE, ART_COL_TEXT,
+                          0, y, col_w, 5, 0, it->title);
     y += 10;
 
     /* 3. Editorial accent rule. */
-    if (s != NULL && y >= s->clip.y - 4 && y <= s->clip.y + s->clip.h + 4) {
-        tiku_hline(s, col_x, y + 1, col_w, subtle_rule);
-        tiku_fill(s, (tiku_rect_t){ col_x, y, 44, 2 }, TIKU_C_SELECT);
-    }
+    c->rule_y = y;
     y += 14;
 
-    /* 4. Full-width centered hero photo (or clean loading card). */
-    if (st->img_state[st->selected] == IMG_READY &&
-        st->images[st->selected].px != NULL) {
+    /* 4. Hero photo (1:1 pre-scaled) or loading placeholder. */
+    if (cur_img == IMG_READY && st->images[st->selected].px != NULL) {
         const tiku_image_t *im = &st->images[st->selected];
         int max_w = col_w > NEWS_IMG_FIT_W ? NEWS_IMG_FIT_W : col_w;
-        int max_h = 225;
-        int dw, dh;
-        /* Allow gentle upscale (up to 2x) so compact 240px news thumbnails fill
-         * the editorial column cleanly without turning into postage stamps. */
-        int target_w = im->w * 2;
-        if (target_w > max_w) target_w = max_w;
-        if (target_w < im->w) target_w = im->w;
-        tiku_image_fit_size(im->w, im->h, target_w, max_h, &dw, &dh);
-        int px = col_x + (col_w - dw) / 2;
-        tiku_rect_t frame = { px - 2, y, dw + 4, dh + 4 };
-        tiku_rect_t dst = { px, y + 2, dw, dh };
-        if (s != NULL && frame.y + frame.h >= s->clip.y &&
-            frame.y <= s->clip.y + s->clip.h) {
-            tiku_fill_round(s, frame, 4, TIKU_CORNER_ALL,
-                            tiku_rgb_mix(TIKU_C_DOC, TIKU_C_PANEL, 120u));
-            tiku_paint_image(s, im, dst, clip_isect(s->clip, dst));
-            tiku_frame(s, frame, border);
+        int dw = im->w, dh = im->h;
+        if (dw > max_w || dh > NEWS_IMG_FIT_H) {
+            tiku_image_fit_size(im->w, im->h, max_w, NEWS_IMG_FIT_H, &dw, &dh);
         }
-        y += frame.h + 16;
-    } else if (st->img_state[st->selected] == IMG_LOADING ||
-               st->img_state[st->selected] == IMG_PENDING) {
-        tiku_rect_t ph = { col_x, y, col_w, 132 };
-        if (s != NULL && ph.y + ph.h >= s->clip.y &&
-            ph.y <= s->clip.y + s->clip.h) {
-            tiku_rgb_t bg = tiku_rgb_mix(TIKU_C_DOC, TIKU_C_PANEL, 110u);
-            tiku_fill_round(s, ph, 5, TIKU_CORNER_ALL, bg);
-            tiku_frame_round(s, ph, 5, TIKU_CORNER_ALL, subtle_rule);
-            tiku_text_centered(s, sf, ph, "Loading photo...", quiet);
-        }
-        y += ph.h + 16;
+        c->hero_kind = 1;
+        c->hero_w = dw;
+        c->hero_h = dh;
+        c->hero_x_off = (col_w - dw) / 2;
+        c->hero_y = y;
+        y += dh + 4 + 16;
+    } else if (cur_img == IMG_LOADING || cur_img == IMG_PENDING ||
+               cur_img == IMG_DECODING) {
+        c->hero_kind = 2;
+        c->hero_x_off = 0;
+        c->hero_y = y;
+        c->hero_w = col_w;
+        c->hero_h = 132;
+        y += 132 + 16;
     }
 
-    /* 5. Clean editorial body paragraphs parsed from body_html (or summary). */
+    /* 5. Editorial body blocks parsed from body_html (or summary). */
     {
         const char *src = it->body_html[0] ? it->body_html : it->summary;
         if (!src || !src[0]) {
-            y += flow_wrapped_text(s, news_body_font(), col_x, y, col_w, 5,
-                                   "No article text provided in this feed.",
-                                   quiet);
+            y += wrap_text_cached(c, ART_FONT_BODY, ART_COL_QUIET,
+                                  0, y, col_w, 5, 0,
+                                  "No article text provided in this feed.");
         } else {
             const char *p = src;
             char acc[1024];
@@ -1300,8 +1982,8 @@ static int layout_article(const news_state_t *st, tiku_surface_t *s,
                     if (tag_eq_ci(ts, tlen, "p") || tag_eq_ci(ts, tlen, "br") ||
                         tag_eq_ci(ts, tlen, "div") || tag_eq_ci(ts, tlen, "hr")) {
                         if (acc_len > 0u) {
-                            y = flush_article_block(s, cur_kind, acc, acc_len,
-                                                    col_x, y, col_w, quiet);
+                            y = flush_article_block_cached(c, cur_kind, acc,
+                                                           acc_len, y, col_w);
                             acc_len = 0u;
                         }
                         cur_kind = in_quote ? BLK_QUOTE : BLK_PARA;
@@ -1309,24 +1991,24 @@ static int layout_article(const news_state_t *st, tiku_surface_t *s,
                                tag_eq_ci(ts, tlen, "h3") ||
                                tag_eq_ci(ts, tlen, "h4")) {
                         if (acc_len > 0u) {
-                            y = flush_article_block(s, cur_kind, acc, acc_len,
-                                                    col_x, y, col_w, quiet);
+                            y = flush_article_block_cached(c, cur_kind, acc,
+                                                           acc_len, y, col_w);
                             acc_len = 0u;
                         }
                         cur_kind = closing ? (in_quote ? BLK_QUOTE : BLK_PARA)
                                            : BLK_HEADING;
                     } else if (tag_eq_ci(ts, tlen, "blockquote")) {
                         if (acc_len > 0u) {
-                            y = flush_article_block(s, cur_kind, acc, acc_len,
-                                                    col_x, y, col_w, quiet);
+                            y = flush_article_block_cached(c, cur_kind, acc,
+                                                           acc_len, y, col_w);
                             acc_len = 0u;
                         }
                         in_quote = !closing;
                         cur_kind = in_quote ? BLK_QUOTE : BLK_PARA;
                     } else if (tag_eq_ci(ts, tlen, "li")) {
                         if (acc_len > 0u) {
-                            y = flush_article_block(s, cur_kind, acc, acc_len,
-                                                    col_x, y, col_w, quiet);
+                            y = flush_article_block_cached(c, cur_kind, acc,
+                                                           acc_len, y, col_w);
                             acc_len = 0u;
                         }
                         cur_kind = closing ? (in_quote ? BLK_QUOTE : BLK_PARA)
@@ -1341,77 +2023,215 @@ static int layout_article(const news_state_t *st, tiku_surface_t *s,
                 p++;
             }
             if (acc_len > 0u) {
-                y = flush_article_block(s, cur_kind, acc, acc_len,
-                                        col_x, y, col_w, quiet);
+                y = flush_article_block_cached(c, cur_kind, acc,
+                                               acc_len, y, col_w);
             }
         }
     }
 
-    (void)bold;
-    return (y - y0) + 28;
+    c->total_h = y + 36;
+}
+
+/** @brief Paint only the visible slice of the cached editorial article. */
+static void paint_article_cached(const news_state_t *st, tiku_surface_t *s,
+                                 tiku_rect_t vp, int scroll_y)
+{
+    const news_art_cache_t *c = &st->art;
+    const tiku_font_t *sf = tiku_font_small();
+    tiku_rgb_t border = tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_2);
+    tiku_rgb_t quiet = tiku_dim(TIKU_C_TEXT, TIKU_C_DOC);
+    tiku_rgb_t subtle_rule = tiku_rgb_mix(TIKU_C_DOC, border, 110u);
+    int col_x = vp.x + c->col_x_off;
+    int y0 = vp.y + 18 - scroll_y;
+    int clip_top = s->clip.y;
+    int clip_bot = s->clip.y + s->clip.h;
+
+    if (c->has_story) {
+        /* 1. Kicker pill + optional inline metadata. */
+        if (y0 + c->pill_h >= clip_top && y0 <= clip_bot) {
+            tiku_rgb_t pill_bg = tiku_rgb_mix(TIKU_C_DOC, TIKU_C_SELECT, 44u);
+            tiku_rgb_t pill_fg = tiku_theme_is_dark()
+                                     ? tiku_rgb_mix(TIKU_C_SELECT, 0xffffff, 130u)
+                                     : TIKU_C_SELECT;
+            tiku_rect_t pill = { col_x, y0, c->pill_w, c->pill_h };
+            tiku_fill_round(s, pill, 4, TIKU_CORNER_ALL, pill_bg);
+            tiku_text_centered(s, sf, pill, c->pill_text, pill_fg);
+            if (c->meta_inline) {
+                tiku_text(s, sf, col_x + c->meta_x_off, y0 + c->meta_y,
+                          c->meta_text, quiet);
+            }
+        }
+
+        /* 2. Editorial accent rule. */
+        {
+            int ry = y0 + c->rule_y;
+            if (ry + 4 >= clip_top && ry - 2 <= clip_bot) {
+                tiku_hline(s, col_x, ry + 1, c->col_w, subtle_rule);
+                tiku_fill(s, (tiku_rect_t){ col_x, ry, 44, 2 }, TIKU_C_SELECT);
+            }
+        }
+
+        /* 3. Hero photo (1:1 opaque RGB memcpy blit) or loading card. */
+        if (c->hero_kind == 1 && st->selected >= 0 &&
+            st->selected < st->feed.item_count &&
+            st->images[st->selected].px != NULL) {
+            const tiku_image_t *im = &st->images[st->selected];
+            int px = col_x + c->hero_x_off;
+            int py = y0 + c->hero_y;
+            tiku_rect_t frame = { px - 2, py, c->hero_w + 4, c->hero_h + 4 };
+            tiku_rect_t dst = { px, py + 2, c->hero_w, c->hero_h };
+            if (frame.y + frame.h >= clip_top && frame.y <= clip_bot) {
+                tiku_fill_round(s, frame, 4, TIKU_CORNER_ALL,
+                                tiku_rgb_mix(TIKU_C_DOC, TIKU_C_PANEL, 120u));
+                tiku_paint_rgb_image(s, im->px, im->w, im->h, dst,
+                                     clip_isect(s->clip, dst));
+                tiku_frame(s, frame, border);
+            }
+        } else if (c->hero_kind == 2) {
+            tiku_rect_t ph = { col_x + c->hero_x_off, y0 + c->hero_y,
+                               c->hero_w, c->hero_h };
+            if (ph.y + ph.h >= clip_top && ph.y <= clip_bot) {
+                tiku_rgb_t bg = tiku_rgb_mix(TIKU_C_DOC, TIKU_C_PANEL, 110u);
+                tiku_fill_round(s, ph, 5, TIKU_CORNER_ALL, bg);
+                tiku_frame_round(s, ph, 5, TIKU_CORNER_ALL, subtle_rule);
+                tiku_text_centered(s, sf, ph, "Loading photo...", quiet);
+            }
+        }
+    }
+
+    /* 4. Blockquote accent bars. */
+    for (int i = 0; i < c->quote_bar_count; i++) {
+        int qy = y0 + c->quote_bars[i].y;
+        int qh = c->quote_bars[i].h;
+        if (qy + qh < clip_top) continue;
+        if (qy > clip_bot) break;
+        tiku_fill(s, (tiku_rect_t){ col_x + 4, qy, 3, qh }, TIKU_C_SELECT);
+    }
+
+    /* 5. Visible cached text lines (sorted by y for early exit). */
+    for (int i = 0; i < c->line_count; i++) {
+        const news_art_line_t *ln = &c->lines[i];
+        int ly = y0 + ln->y;
+        if (ly + ln->line_h < clip_top) continue;
+        if (ly > clip_bot) break;
+        const tiku_font_t *f = art_font_for(ln->font_id);
+        tiku_rgb_t col = (ln->col_id == ART_COL_QUIET) ? quiet : TIKU_C_TEXT;
+        if (ln->has_bullet) {
+            tiku_fill_circle(s, col_x + 7, ly + f->ascent - 4, 2, TIKU_C_SELECT);
+        }
+        tiku_text(s, f, col_x + ln->x_off, ly + f->ascent, ln->text, col);
+    }
 }
 
 /*---------------------------------------------------------------------------*/
-/* LEFT STORY LIST & WINDOW PAINTING                                         */
+/* CACHED O(N) LEFT STORY LIST & WINDOW PAINTING                             */
 /*---------------------------------------------------------------------------*/
 
-static void draw_wrapped_2lines(tiku_surface_t *s, const tiku_font_t *f,
-                                int x, int y, int max_w,
-                                const char *text, tiku_rgb_t col)
+/** @brief O(N) wrap @p text into at most two lines using tiku_text_advance(). */
+static void wrap_2lines_fast(const tiku_font_t *f, int max_w, const char *text,
+                             char out1[96], char out2[96])
 {
-    char line1[96], line2[96];
     const char *p = text;
     size_t len1 = 0u, last_sp = 0u;
+    int cur_w = 0;
 
+    out1[0] = '\0';
+    out2[0] = '\0';
     if (!text || !text[0] || max_w < 16) return;
 
-    while (*p != '\0' && len1 + 1u < sizeof line1) {
-        line1[len1] = *p;
-        line1[len1 + 1u] = '\0';
-        if (tiku_text_width(f, line1) > max_w) {
+    while (*p != '\0') {
+        const char *next = p;
+        unsigned cp = news_utf8_next(&next);
+        size_t clen = (size_t)(next - p);
+        int adv = tiku_text_advance(f, cp);
+
+        if (len1 + clen >= 95u) break;
+        if (cur_w + adv > max_w) {
             if (last_sp > 0u) {
                 len1 = last_sp;
                 p = text + last_sp;
                 while (*p == ' ') p++;
+            } else if (len1 == 0u) {
+                memcpy(out1, p, clen);
+                len1 = clen;
+                p = next;
             }
             break;
         }
-        if (*p == ' ') last_sp = len1;
-        len1++;
-        p++;
+        if (cp == ' ') last_sp = len1;
+        memcpy(out1 + len1, p, clen);
+        len1 += clen;
+        cur_w += adv;
+        p = next;
     }
-    while (len1 > 0u && line1[len1 - 1u] == ' ') len1--;
-    line1[len1] = '\0';
-    tiku_text(s, f, x, y + f->ascent, line1, col);
+    while (len1 > 0u && out1[len1 - 1u] == ' ') len1--;
+    out1[len1] = '\0';
 
-    if (*p == '\0') return;
     while (*p == ' ') p++;
     if (*p == '\0') return;
 
-    size_t len2 = 0u;
-    int cut = 0;
-    while (*p != '\0' && len2 + 4u < sizeof line2) {
-        line2[len2] = *p;
-        line2[len2 + 1u] = '\0';
-        if (tiku_text_width(f, line2) > max_w) {
-            cut = 1;
-            break;
+    {
+        size_t len2 = 0u;
+        int w2 = 0, cut = 0;
+        int dots_w = tiku_text_width(f, "...");
+        while (*p != '\0') {
+            const char *next = p;
+            unsigned cp = news_utf8_next(&next);
+            size_t clen = (size_t)(next - p);
+            int adv = tiku_text_advance(f, cp);
+
+            if (len2 + clen + 3u >= 95u || w2 + adv > max_w) {
+                cut = 1;
+                break;
+            }
+            memcpy(out2 + len2, p, clen);
+            len2 += clen;
+            w2 += adv;
+            p = next;
         }
-        len2++;
-        p++;
-    }
-    if (*p != '\0') cut = 1;
-    if (cut) {
-        while (len2 > 0u) {
-            line2[len2] = '.'; line2[len2 + 1u] = '.';
-            line2[len2 + 2u] = '.'; line2[len2 + 3u] = '\0';
-            if (tiku_text_width(f, line2) <= max_w) break;
-            len2--;
+        if (*p != '\0') cut = 1;
+        if (cut) {
+            /* Trim back until "..." fits within max_w (UTF-8 safe). */
+            while (len2 > 0u && w2 + dots_w > max_w) {
+                while (len2 > 0u && (((unsigned char)out2[len2 - 1u] & 0xC0u) == 0x80u)) {
+                    len2--;
+                }
+                if (len2 > 0u) {
+                    const char *ch = out2 + len2 - 1u;
+                    w2 -= tiku_text_advance(f, news_utf8_next(&ch));
+                    len2--;
+                }
+            }
+            out2[len2] = '.';
+            out2[len2 + 1u] = '.';
+            out2[len2 + 2u] = '.';
+            out2[len2 + 3u] = '\0';
+        } else {
+            out2[len2] = '\0';
         }
-    } else {
-        line2[len2] = '\0';
     }
-    tiku_text(s, f, x, y + f->height + 2 + f->ascent, line2, col);
+}
+
+static void ensure_list_cache(news_state_t *st, const news_layout_t *L)
+{
+    const tiku_font_t *bold = tiku_font_bold();
+    news_list_cache_t *lc = &st->list_cache;
+
+    if (!st->has_feed || st->feed.item_count <= 0) return;
+    if (lc->valid && lc->feed_gen == st->feed_gen &&
+        lc->vp_w == L->list_vp.w && lc->font_h == bold->height) {
+        return;
+    }
+    lc->valid = 1;
+    lc->feed_gen = st->feed_gen;
+    lc->vp_w = L->list_vp.w;
+    lc->font_h = bold->height;
+    for (int i = 0; i < st->feed.item_count; i++) {
+        int has_thumb = (st->feed.items[i].image_url[0] != '\0');
+        int tx_off = has_thumb ? (9 + NEWS_THUMB_W + 9) : 10;
+        int tw = L->list_vp.w - 10 - tx_off;
+        wrap_2lines_fast(bold, tw, st->feed.items[i].title, lc->l1[i], lc->l2[i]);
+    }
 }
 
 static void draw_thumb_placeholder(tiku_surface_t *s, tiku_rect_t box,
@@ -1434,7 +2254,7 @@ static void draw_thumb_placeholder(tiku_surface_t *s, tiku_rect_t box,
     }
 }
 
-static void paint_story_list(const news_state_t *st, tiku_surface_t *s,
+static void paint_story_list(news_state_t *st, tiku_surface_t *s,
                              const news_layout_t *L)
 {
     const tiku_font_t *bold = tiku_font_bold();
@@ -1443,13 +2263,15 @@ static void paint_story_list(const news_state_t *st, tiku_surface_t *s,
     tiku_rgb_t sep = tiku_rgb_mix(TIKU_C_DOC, border, 100u);
     tiku_rgb_t quiet = tiku_dim(TIKU_C_TEXT, TIKU_C_DOC);
     tiku_rgb_t sel_bg = tiku_rgb_mix(TIKU_C_DOC, TIKU_C_SELECT, 40u);
+    tiku_rgb_t thumb_bg = tiku_rgb_mix(TIKU_C_DOC, TIKU_C_PANEL, 120u);
     tiku_rect_t saved = s->clip;
+    int first, last;
 
     tiku_ui_sunken(s, L->list_well, TIKU_C_DOC);
     tiku_clip_set(s, clip_isect(saved, L->list_vp));
 
     if (!st->has_feed || st->feed.item_count == 0) {
-        const char *msg = (st->xfer_kind == XFER_FEED)
+        const char *msg = (st->xfer_kind == XFER_FEED || st->parse_pending)
                               ? "Loading headlines..."
                               : "No stories";
         tiku_text_centered(s, tiku_font_plain(), L->list_vp, msg, quiet);
@@ -1457,11 +2279,11 @@ static void paint_story_list(const news_state_t *st, tiku_surface_t *s,
         return;
     }
 
-    for (int i = 0; i < st->feed.item_count; i++) {
-        int cy = L->list_vp.y + i * NEWS_CARD_H - st->list_scroll;
-        if (cy + NEWS_CARD_H <= L->list_vp.y) continue;
-        if (cy >= L->list_vp.y + L->list_vp.h) break;
+    ensure_list_cache(st, L);
+    list_visible_range(st, L, &first, &last);
 
+    for (int i = first; i <= last; i++) {
+        int cy = L->list_vp.y + i * NEWS_CARD_H - st->list_scroll;
         tiku_rect_t card = { L->list_vp.x, cy, L->list_vp.w, NEWS_CARD_H };
         int is_sel = (i == st->selected);
         int has_thumb = (st->feed.items[i].image_url[0] != '\0');
@@ -1476,37 +2298,41 @@ static void paint_story_list(const news_state_t *st, tiku_surface_t *s,
         if (has_thumb) {
             tiku_rect_t tb = { card.x + 9, card.y + 13,
                                NEWS_THUMB_W, NEWS_THUMB_H };
-            if (st->img_state[i] == IMG_READY && st->images[i].px != NULL) {
-                int fw = tb.w, fh = tb.h;
-                tiku_image_fit_size(st->images[i].w, st->images[i].h,
-                                    tb.w, tb.h, &fw, &fh);
+            if (st->img_state[i] == IMG_READY && st->thumbs[i].px != NULL) {
+                const tiku_image_t *th = &st->thumbs[i];
                 tiku_rect_t dst = {
-                    tb.x + (tb.w - fw) / 2, tb.y + (tb.h - fh) / 2, fw, fh
+                    tb.x + (tb.w - th->w) / 2, tb.y + (tb.h - th->h) / 2,
+                    th->w, th->h
                 };
-                tiku_fill(s, tb, tiku_rgb_mix(TIKU_C_DOC, TIKU_C_PANEL, 120u));
-                tiku_paint_image(s, &st->images[i], dst,
-                                 clip_isect(s->clip, tb));
+                if (th->w < tb.w || th->h < tb.h) {
+                    tiku_fill(s, tb, thumb_bg);
+                }
+                tiku_paint_rgb_image(s, th->px, th->w, th->h, dst,
+                                     clip_isect(s->clip, tb));
                 tiku_frame(s, tb, border);
             } else {
-                draw_thumb_placeholder(s, tb,
-                                       st->img_state[i] == IMG_LOADING ||
-                                       st->img_state[i] == IMG_PENDING,
-                                       border);
+                int loading = (st->img_state[i] == IMG_LOADING ||
+                               st->img_state[i] == IMG_DECODING ||
+                               st->img_state[i] == IMG_PENDING);
+                draw_thumb_placeholder(s, tb, loading, border);
             }
             tx = tb.x + tb.w + 9;
         }
 
-        {
-            int tw = card.x + card.w - 10 - tx;
-            draw_wrapped_2lines(s, bold, tx, card.y + 10, tw,
-                                st->feed.items[i].title, TIKU_C_TEXT);
-            if (st->feed.items[i].published[0] != '\0') {
-                tiku_text(s, sf, tx, card.y + card.h - 11,
-                          st->feed.items[i].published, quiet);
-            } else if (st->feed.items[i].author[0] != '\0') {
-                tiku_text(s, sf, tx, card.y + card.h - 11,
-                          st->feed.items[i].author, quiet);
-            }
+        if (st->list_cache.l1[i][0] != '\0') {
+            tiku_text(s, bold, tx, card.y + 10 + bold->ascent,
+                      st->list_cache.l1[i], TIKU_C_TEXT);
+        }
+        if (st->list_cache.l2[i][0] != '\0') {
+            tiku_text(s, bold, tx, card.y + 10 + bold->height + 2 + bold->ascent,
+                      st->list_cache.l2[i], TIKU_C_TEXT);
+        }
+        if (st->feed.items[i].published[0] != '\0') {
+            tiku_text(s, sf, tx, card.y + card.h - 11,
+                      st->feed.items[i].published, quiet);
+        } else if (st->feed.items[i].author[0] != '\0') {
+            tiku_text(s, sf, tx, card.y + card.h - 11,
+                      st->feed.items[i].author, quiet);
         }
         tiku_hline(s, card.x + 8, card.y + card.h - 1, card.w - 16, sep);
     }
@@ -1562,14 +2388,15 @@ static void news_paint(void *state, uint32_t id, tiku_surface_t *s)
         tiku_ui_scrollbar(s, L.list_sb, pos, frac, 0);
     }
 
-    /* Right editorial article pane: measure once, clamp scroll, then paint. */
-    st->doc_total_h = layout_article(st, NULL, L.reader_vp, 0);
+    /* Right editorial article pane: reuse cached layout and paint visible slice. */
+    ensure_art_cache(st, L.reader_vp);
+    st->doc_total_h = st->art.total_h;
     doc_max = doc_clamp_scroll(st, &L);
 
     tiku_ui_sunken(s, L.reader_well, TIKU_C_DOC);
     saved = s->clip;
     tiku_clip_set(s, clip_isect(saved, L.reader_vp));
-    (void)layout_article(st, s, L.reader_vp, st->doc_scroll);
+    paint_article_cached(st, s, L.reader_vp, st->doc_scroll);
     tiku_clip_set(s, saved);
 
     {
@@ -1610,9 +2437,13 @@ static int news_pick(void *state, uint32_t window, int command)
     (void)window;
     if (command == CMD_CLOSE) return 1;
     if (command == CMD_REFRESH) {
-        if (st->xfer_kind == XFER_FEED) {
+        if (st->xfer_kind == XFER_FEED || st->parse_pending) {
             cancel_xfer(st);
+            (void)tiku_work_cancel(NEWS_WORK_PARSE_KEY);
+            st->parse_pending = 0;
+            st->feed_gen++;
             snprintf(st->status, sizeof st->status, "Stopped");
+            st->art.valid = 0;
             publish_menus(st);
             request_redraw(st);
         } else {
@@ -1657,6 +2488,12 @@ static int news_event(void *state, const tiku_event_t *ev)
         }
         request_redraw(st);
         return 0;
+    }
+
+    if (ev->type == TIKU_EVENT_POINTER_DOWN ||
+        ev->type == TIKU_EVENT_WHEEL ||
+        ev->type == TIKU_EVENT_KEY_DOWN) {
+        note_interaction(st);
     }
 
     compute_layout(st, &L);
@@ -1709,30 +2546,34 @@ static int news_event(void *state, const tiku_event_t *ev)
         pt_in(L.list_sb, ev->x, ev->y)) {
         int max_s = list_clamp_scroll(st, &L);
         if (max_s > 0 && L.list_sb.h > 36) {
+            int prev = st->list_scroll;
             int track = L.list_sb.h - 36;
             int rel = ev->y - (L.list_sb.y + 18);
             if (rel < 0) rel = 0;
             if (rel > track) rel = track;
             st->list_scroll = (rel * max_s) / track;
             st->list_sb_drag = 1;
-            request_redraw(st);
+            if (st->list_scroll != prev) request_redraw(st);
         }
         return 0;
     }
     if (ev->type == TIKU_EVENT_POINTER_MOVE && st->list_sb_drag) {
         int max_s = list_clamp_scroll(st, &L);
+        note_interaction(st);
         if (max_s > 0 && L.list_sb.h > 36) {
+            int prev = st->list_scroll;
             int track = L.list_sb.h - 36;
             int rel = ev->y - (L.list_sb.y + 18);
             if (rel < 0) rel = 0;
             if (rel > track) rel = track;
             st->list_scroll = (rel * max_s) / track;
-            request_redraw(st);
+            if (st->list_scroll != prev) request_redraw(st);
         }
         return 0;
     }
     if (ev->type == TIKU_EVENT_POINTER_UP && st->list_sb_drag) {
         st->list_sb_drag = 0;
+        note_interaction(st);
         return 0;
     }
 
@@ -1741,45 +2582,51 @@ static int news_event(void *state, const tiku_event_t *ev)
         pt_in(L.reader_sb, ev->x, ev->y)) {
         int max_s = doc_clamp_scroll(st, &L);
         if (max_s > 0 && L.reader_sb.h > 36) {
+            int prev = st->doc_scroll;
             int track = L.reader_sb.h - 36;
             int rel = ev->y - (L.reader_sb.y + 18);
             if (rel < 0) rel = 0;
             if (rel > track) rel = track;
             st->doc_scroll = (rel * max_s) / track;
             st->doc_sb_drag = 1;
-            request_redraw(st);
+            if (st->doc_scroll != prev) request_redraw(st);
         }
         return 0;
     }
     if (ev->type == TIKU_EVENT_POINTER_MOVE && st->doc_sb_drag) {
         int max_s = doc_clamp_scroll(st, &L);
+        note_interaction(st);
         if (max_s > 0 && L.reader_sb.h > 36) {
+            int prev = st->doc_scroll;
             int track = L.reader_sb.h - 36;
             int rel = ev->y - (L.reader_sb.y + 18);
             if (rel < 0) rel = 0;
             if (rel > track) rel = track;
             st->doc_scroll = (rel * max_s) / track;
-            request_redraw(st);
+            if (st->doc_scroll != prev) request_redraw(st);
         }
         return 0;
     }
     if (ev->type == TIKU_EVENT_POINTER_UP && st->doc_sb_drag) {
         st->doc_sb_drag = 0;
+        note_interaction(st);
         return 0;
     }
 
     /* Wheel scroll over either pane. */
     if (ev->type == TIKU_EVENT_WHEEL) {
         if (pt_in(L.list_well, ev->x, ev->y)) {
+            int prev = st->list_scroll;
             st->list_scroll -= ev->dy * 36;
             (void)list_clamp_scroll(st, &L);
-            request_redraw(st);
+            if (st->list_scroll != prev) request_redraw(st);
             return 0;
         }
         if (pt_in(L.reader_well, ev->x, ev->y)) {
+            int prev = st->doc_scroll;
             st->doc_scroll -= ev->dy * 36;
             (void)doc_clamp_scroll(st, &L);
-            request_redraw(st);
+            if (st->doc_scroll != prev) request_redraw(st);
             return 0;
         }
     }
@@ -1797,13 +2644,15 @@ static int news_event(void *state, const tiku_event_t *ev)
     }
     if (ev->type == TIKU_EVENT_POINTER_MOVE && st->list_down) {
         int dy = ev->y - st->list_down_y;
+        note_interaction(st);
         if (dy < -NEWS_DRAG_THRESH || dy > NEWS_DRAG_THRESH) {
             st->list_dragged = 1;
         }
         if (st->list_dragged) {
+            int prev = st->list_scroll;
             st->list_scroll = st->list_down_scroll - dy;
             (void)list_clamp_scroll(st, &L);
-            request_redraw(st);
+            if (st->list_scroll != prev) request_redraw(st);
         }
         return 0;
     }
@@ -1814,6 +2663,7 @@ static int news_event(void *state, const tiku_event_t *ev)
         if (dy < 0) dy = -dy;
         st->list_down = 0;
         st->list_dragged = 0;
+        note_interaction(st);
         if (!dragged && dy <= NEWS_TAP_SLOP && idx >= 0 &&
             idx < st->feed.item_count) {
             select_story(st, idx);
@@ -1833,19 +2683,22 @@ static int news_event(void *state, const tiku_event_t *ev)
     }
     if (ev->type == TIKU_EVENT_POINTER_MOVE && st->doc_down) {
         int dy = ev->y - st->doc_down_y;
+        note_interaction(st);
         if (dy < -NEWS_DRAG_THRESH || dy > NEWS_DRAG_THRESH) {
             st->doc_dragged = 1;
         }
         if (st->doc_dragged) {
+            int prev = st->doc_scroll;
             st->doc_scroll = st->doc_down_scroll - dy;
             (void)doc_clamp_scroll(st, &L);
-            request_redraw(st);
+            if (st->doc_scroll != prev) request_redraw(st);
         }
         return 0;
     }
     if (ev->type == TIKU_EVENT_POINTER_UP && st->doc_down) {
         st->doc_down = 0;
         st->doc_dragged = 0;
+        note_interaction(st);
         return 0;
     }
 
@@ -1860,15 +2713,17 @@ static int news_event(void *state, const tiku_event_t *ev)
             return 0;
         }
         if (ev->key == TIKU_KEY_PAGE_DOWN) {
+            int prev = st->doc_scroll;
             st->doc_scroll += L.reader_vp.h - 40;
             (void)doc_clamp_scroll(st, &L);
-            request_redraw(st);
+            if (st->doc_scroll != prev) request_redraw(st);
             return 0;
         }
         if (ev->key == TIKU_KEY_PAGE_UP) {
+            int prev = st->doc_scroll;
             st->doc_scroll -= L.reader_vp.h - 40;
             (void)doc_clamp_scroll(st, &L);
-            request_redraw(st);
+            if (st->doc_scroll != prev) request_redraw(st);
             return 0;
         }
     }
@@ -1883,12 +2738,41 @@ static int news_event(void *state, const tiku_event_t *ev)
 static void news_tick(void *state, int64_t now_us)
 {
     news_state_t *st = state;
-    if (st->xfer_kind == XFER_NONE) return;
-    if (now_us - st->last_poll_us < NEWS_POLL_US && now_us >= st->last_poll_us) {
+
+    st->last_now_us = now_us;
+    if (st->interact_dirty) {
+        st->interact_dirty = 0;
+        st->interact_until_us = now_us + NEWS_INTERACT_QUIET_US;
+    }
+
+    if (st->xfer_kind != XFER_NONE) {
+        if (now_us - st->last_poll_us < NEWS_POLL_US && now_us >= st->last_poll_us) {
+            return;
+        }
+        st->last_poll_us = now_us;
+        poll_xfer(st);
+        return;
+    }
+
+    if (!st->has_feed || st->parse_pending || st->decode_pending) return;
+    if (now_us - st->last_poll_us < NEWS_IDLE_POLL_US && now_us >= st->last_poll_us) {
         return;
     }
     st->last_poll_us = now_us;
-    poll_xfer(st);
+
+    /* Selected story loads without waiting for the background pacing window. */
+    if (st->selected >= 0 && st->selected < st->feed.item_count &&
+        st->img_state[st->selected] == IMG_PENDING) {
+        start_next_image_if_idle(st, 0);
+        return;
+    }
+
+    /* Defer background thumbnails while scrolling/dragging or pacing CPU1. */
+    if (user_is_dragging(st)) return;
+    if (now_us < st->interact_until_us || now_us < st->next_img_allowed_us) {
+        return;
+    }
+    start_next_image_if_idle(st, 1);
 }
 
 static int news_start(void **state, const tiku_app_services_t *services)
@@ -1897,6 +2781,8 @@ static int news_start(void **state, const tiku_app_services_t *services)
 
     if (!st) return -1;
     st->services = services;
+    st->session_gen = ++next_session_gen;
+    if (st->session_gen == 0u) st->session_gen = ++next_session_gen;
     st->w = NEWS_WIN_W;
     st->h = NEWS_WIN_H;
     st->press_btn = NBTN_NONE;
@@ -1936,10 +2822,14 @@ static void news_stop(void *state)
 {
     news_state_t *st = state;
     if (!st) return;
+    st->feed_gen++;
     if (active_news == st) active_news = NULL;
     sync_text_focus(st, 0);
     cancel_xfer(st);
+    (void)tiku_work_cancel(NEWS_WORK_PARSE_KEY);
+    (void)tiku_work_cancel(NEWS_WORK_IMG_KEY);
     clear_images(st);
+    free(st->art.lines);
     free(st);
 }
 
@@ -1961,7 +2851,10 @@ void surface_news_open_feed(const char *url)
 
 int surface_news_is_loading(void)
 {
-    return (active_news != NULL && active_news->xfer_kind != XFER_NONE) ? 1 : 0;
+    return (active_news != NULL &&
+            (active_news->xfer_kind != XFER_NONE ||
+             active_news->parse_pending ||
+             active_news->decode_pending)) ? 1 : 0;
 }
 
 const tiku_app_descriptor_t surface_news_app = {

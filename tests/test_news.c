@@ -1,8 +1,8 @@
 /*
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  * test_news.c - Host ASan/UBSan tests for RSS/Atom parser (rss_feed.c) and
- *               TikuNews top-bar source menus, progressive photo decoding,
- *               and editorial article layout.
+ *               TikuNews top-bar source menus, worker-thread XML parsing and
+ *               photo decoding, layout caching, and redraw throttling.
  * SPDX-License-Identifier: Apache-2.0
  */
 #include "news.h"
@@ -13,6 +13,7 @@
 #include "tiku_msg.h"
 #include "tiku_remote.h"
 #include "tiku_ui.h"
+#include "tiku_work.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -50,6 +51,114 @@ const tiku_font_t *tiku_font_styled(const tiku_font_t *f, unsigned style)
 }
 
 /*---------------------------------------------------------------------------*/
+/* DETERMINISTIC WORKER POOL MOCK FOR ASYNC PARSE & PHOTO DECODE TESTS       */
+/*---------------------------------------------------------------------------*/
+
+#define TEST_WORK_MAX 16
+
+typedef struct {
+    tiku_work_job_t job;
+    int             used;
+    int             cancelled;
+} test_work_slot_t;
+
+static test_work_slot_t g_work[TEST_WORK_MAX];
+static int g_work_posted;
+static int g_work_parse_posted;
+static int g_work_img_posted;
+static int g_work_cancelled_total;
+
+static void test_work_reset(void)
+{
+    memset(g_work, 0, sizeof g_work);
+    g_work_posted = 0;
+    g_work_parse_posted = 0;
+    g_work_img_posted = 0;
+    g_work_cancelled_total = 0;
+}
+
+int tiku_work_post(const tiku_work_job_t *job)
+{
+    if (!job || !job->run) return -1;
+    for (int i = 0; i < TEST_WORK_MAX; i++) {
+        if (!g_work[i].used) {
+            g_work[i].job = *job;
+            g_work[i].used = 1;
+            g_work[i].cancelled = 0;
+            g_work_posted++;
+            if (strcmp(job->key, "news-parse") == 0) g_work_parse_posted++;
+            if (strcmp(job->key, "news-img") == 0) g_work_img_posted++;
+            return 0;
+        }
+    }
+    return -1;
+}
+
+int tiku_work_post_slow(const tiku_work_job_t *job)
+{
+    return tiku_work_post(job);
+}
+
+int tiku_work_cancel(const char *key)
+{
+    int n = 0;
+    if (!key) return 0;
+    for (int i = 0; i < TEST_WORK_MAX; i++) {
+        if (g_work[i].used && !g_work[i].cancelled &&
+            strcmp(g_work[i].job.key, key) == 0) {
+            g_work[i].cancelled = 1;
+            g_work_cancelled_total++;
+            n++;
+        }
+    }
+    return n;
+}
+
+int tiku_work_cancelled(const void *ctx)
+{
+    for (int i = 0; i < TEST_WORK_MAX; i++) {
+        if (g_work[i].used && g_work[i].job.ctx == ctx) {
+            return g_work[i].cancelled;
+        }
+    }
+    return 0;
+}
+
+/** @brief Run and collect all currently queued worker jobs (simulating CPU1). */
+static int test_work_drain(void)
+{
+    int ran = 0;
+    for (int i = 0; i < TEST_WORK_MAX; i++) {
+        if (!g_work[i].used) continue;
+        tiku_work_job_t j = g_work[i].job;
+        int cancelled = g_work[i].cancelled;
+        g_work[i].used = 0;
+        if (!cancelled) {
+            j.run(j.ctx);
+            if (j.done) j.done(j.ctx);
+        }
+        if (j.free) j.free(j.ctx);
+        ran++;
+    }
+    return ran;
+}
+
+/** @brief Run the first queued job's run() and done() even if later cancelled. */
+static int test_work_finish_stale_one(void)
+{
+    for (int i = 0; i < TEST_WORK_MAX; i++) {
+        if (!g_work[i].used) continue;
+        tiku_work_job_t j = g_work[i].job;
+        g_work[i].used = 0;
+        j.run(j.ctx);
+        if (j.done) j.done(j.ctx);
+        if (j.free) j.free(j.ctx);
+        return 1;
+    }
+    return 0;
+}
+
+/*---------------------------------------------------------------------------*/
 /* SYNTHETIC PNG GENERATOR FOR IN-MEMORY IMAGE DECODE TESTS                  */
 /*---------------------------------------------------------------------------*/
 
@@ -66,7 +175,6 @@ static uint8_t *make_test_png(int w, int h, uint32_t c1, uint32_t c2,
     if (!px) return NULL;
     for (int y = 0; y < h; y++) {
         for (int x = 0; x < w; x++) {
-            /* Clean landscape sky-and-horizon gradient photo for preview tests. */
             int horizon = (h * 55) / 100;
             uint32_t col = (y < horizon) ? c1 : c2;
             if (y >= horizon - 3 && y <= horizon + 3) col = 0xF8FAFCu;
@@ -304,6 +412,7 @@ typedef struct {
     size_t      src_len;
     size_t      src_off;
     uint16_t    status_code;
+    int         stall_tls_polls;
     char        last_url[320];
     int         start_count;
     int         cancel_count;
@@ -319,14 +428,14 @@ static uint32_t mhttp_start(void *ctx, const char *url)
     m->src_off = 0u;
     m->status_code = 200u;
 
-    if (strstr(url, "photo0.png") != NULL || strstr(url, "photo2.png") != NULL) {
-        m->img_fetches++;
-        m->src = m->img_good;
-        m->src_len = m->img_good_len;
-    } else if (strstr(url, "tiny1.png") != NULL) {
+    if (strstr(url, "tiny1.png") != NULL) {
         m->img_fetches++;
         m->src = m->img_tiny;
         m->src_len = m->img_tiny_len;
+    } else if (strstr(url, "photo") != NULL) {
+        m->img_fetches++;
+        m->src = m->img_good;
+        m->src_len = m->img_good_len;
     } else if (strstr(url, "bbci.co.uk") != NULL) {
         m->src = (const uint8_t *)m->bbc_xml;
         m->src_len = strlen(m->bbc_xml);
@@ -351,9 +460,14 @@ static void mhttp_poll(void *ctx, uint32_t req_id, tiku_app_http_status_t *out)
     }
     out->status_code = m->status_code;
     out->is_tls = 1u;
+    snprintf(out->final_url, sizeof out->final_url, "%.255s", m->last_url);
+    if (m->stall_tls_polls > 0) {
+        m->stall_tls_polls--;
+        out->state = TIKU_APP_HTTP_TLS;
+        return;
+    }
     out->body_len = (uint32_t)m->src_len;
     out->avail_bytes = (uint32_t)(m->src_len - m->src_off);
-    snprintf(out->final_url, sizeof out->final_url, "%.255s", m->last_url);
     out->state = (m->src_off >= m->src_len)
                      ? TIKU_APP_HTTP_DONE : TIKU_APP_HTTP_READING;
 }
@@ -362,7 +476,9 @@ static size_t mhttp_read(void *ctx, uint32_t req_id, void *buf, size_t cap)
 {
     mock_http_t *m = ctx;
     size_t rem, take;
-    if (req_id != m->active_id || m->src == NULL) return 0u;
+    if (req_id != m->active_id || m->src == NULL || m->stall_tls_polls > 0) {
+        return 0u;
+    }
     rem = m->src_len - m->src_off;
     if (rem == 0u) return 0u;
     take = rem < cap ? rem : cap;
@@ -412,6 +528,16 @@ static void send_text(void *app, const char *s)
     }
 }
 
+static void pump_until_idle(void *app, int64_t *now, int steps)
+{
+    for (int k = 0; k < steps; k++) {
+        *now += 150000;
+        (void)test_work_drain();
+        surface_news_app.tick(app, *now);
+    }
+    (void)test_work_drain();
+}
+
 static void test_news_app_flow(const char *render_dir)
 {
     static const char mock_rss[] =
@@ -450,12 +576,20 @@ static void test_news_app_flow(const char *render_dir)
         "</channel></rss>";
 
     static const char bbc_rss[] =
-        "<?xml version=\"1.0\"?><rss version=\"2.0\"><channel>"
+        "<?xml version=\"1.0\"?><rss version=\"2.0\" "
+        "xmlns:media=\"http://search.yahoo.com/mrss/\"><channel>"
         "<title>BBC World</title>"
-        "<item><title>Global Climate Talks Reach Grid Pact</title>"
-        "  <pubDate>Thu, 17 Dec 2026 15:00:00 GMT</pubDate>"
-        "  <description>Ministers signed a cross-border renewable transmission agreement.</description>"
-        "</item></channel></rss>";
+        "<item><title>Story 0</title><description>Body 0</description><media:thumbnail url=\"https://cdn.example.sg/photo0.png\"/></item>"
+        "<item><title>Story 1</title><description>Body 1</description><media:thumbnail url=\"https://cdn.example.sg/photo1.png\"/></item>"
+        "<item><title>Story 2</title><description>Body 2</description><media:thumbnail url=\"https://cdn.example.sg/photo2.png\"/></item>"
+        "<item><title>Story 3</title><description>Body 3</description><media:thumbnail url=\"https://cdn.example.sg/photo3.png\"/></item>"
+        "<item><title>Story 4</title><description>Body 4</description><media:thumbnail url=\"https://cdn.example.sg/photo4.png\"/></item>"
+        "<item><title>Story 5</title><description>Body 5</description><media:thumbnail url=\"https://cdn.example.sg/photo5.png\"/></item>"
+        "<item><title>Story 6 Offscreen</title><description>Body 6</description><media:thumbnail url=\"https://cdn.example.sg/photo6.png\"/></item>"
+        "<item><title>Story 7 Offscreen</title><description>Body 7</description><media:thumbnail url=\"https://cdn.example.sg/photo7.png\"/></item>"
+        "<item><title>Story 8 Offscreen</title><description>Body 8</description><media:thumbnail url=\"https://cdn.example.sg/photo8.png\"/></item>"
+        "<item><title>Story 9 Offscreen</title><description>Body 9</description><media:thumbnail url=\"https://cdn.example.sg/photo9.png\"/></item>"
+        "</channel></rss>";
 
     static const char custom_atom[] =
         "<?xml version=\"1.0\"?><feed xmlns=\"http://www.w3.org/2005/Atom\">"
@@ -476,10 +610,12 @@ static void test_news_app_flow(const char *render_dir)
     int64_t now = 100000;
     uint32_t thumb_before, hero_before, thumb_after, hero_after;
     const tiku_menu_entry_t *ent;
+    int redraws_before_stall;
 
     memset(&mh, 0, sizeof mh);
     memset(&mhttp, 0, sizeof mhttp);
     memset(&svc, 0, sizeof svc);
+    test_work_reset();
 
     mhttp.feed_xml = mock_rss;
     mhttp.bbc_xml = bbc_rss;
@@ -499,6 +635,8 @@ static void test_news_app_flow(const char *render_dir)
 
     surface_news_set_http_ops(&ops, &mhttp);
 
+    /* Stall TLS for 12 polls to verify redraw-storm suppression during XFER_FEED. */
+    mhttp.stall_tls_polls = 12;
     CHECK(surface_news_app.start(&app, &svc) == 0);
     CHECK(surface_news_is_loading() == 1);
     CHECK(mh.menu_updates >= 1);
@@ -508,28 +646,67 @@ static void test_news_app_flow(const char *render_dir)
     ent = find_menu_entry(&mh.last_menus, "Sources", "CNA Singapore");
     CHECK(ent != NULL && ent->marked == 1u);
 
-    /* Pump initial feed XML until parsed and first photo starts. */
-    while (mhttp.img_fetches == 0 && now < 2000000) {
-        now += 100000;
+    redraws_before_stall = mh.redraw_count;
+    for (int k = 0; k < 12; k++) {
+        now += 50000;
         surface_news_app.tick(app, now);
     }
+    /* Unchanged "Securing CNA Singapore..." status must redraw at most once. */
+    CHECK(mh.redraw_count - redraws_before_stall <= 1);
+
+    /* Drain feed bytes; XML parsing must be queued onto the worker pool, not inline. */
+    for (int k = 0; k < 8 && g_work_parse_posted == 0; k++) {
+        now += 50000;
+        surface_news_app.tick(app, now);
+    }
+    CHECK(g_work_parse_posted == 1);
+    CHECK(mhttp.img_fetches == 0); /* not parsed yet until worker runs */
+    CHECK(surface_news_is_loading() == 1);
+
+    /* Complete worker parse job -> story list appears & first photo fetch begins. */
+    CHECK(test_work_drain() == 1);
     CHECK(mhttp.img_fetches == 1);
 
-    thumb_before = region_hash(&mh.surf, 18, 18, 78, 58);
+    thumb_before = region_hash(&mh.surf, 18, 18, 84, 50);
     hero_before = region_hash(&mh.surf, 360, 110, 320, 160);
 
-    /* Pump progressive photos (photo0 -> tiny1 rejected -> photo2). */
-    for (int k = 0; k < 24; k++) {
-        now += 100000;
+    /* Drain photo0 transfer: decode must be posted to worker pool, not inline. */
+    for (int k = 0; k < 6 && g_work_img_posted == 0; k++) {
+        now += 50000;
         surface_news_app.tick(app, now);
     }
+    CHECK(g_work_img_posted == 1);
+
+    /* Pump all three visible photos (photo0 -> tiny1 rejected -> photo2). */
+    pump_until_idle(app, &now, 32);
     CHECK(mhttp.img_fetches == 3);
+    CHECK(g_work_img_posted == 3);
     CHECK(surface_news_is_loading() == 0);
 
-    thumb_after = region_hash(&mh.surf, 18, 18, 78, 58);
+    thumb_after = region_hash(&mh.surf, 18, 18, 84, 50);
     hero_after = region_hash(&mh.surf, 360, 110, 320, 160);
     CHECK(thumb_after != thumb_before);
     CHECK(hero_after != hero_before);
+
+    /* Scroll article down and back up; clamped scroll must not emit useless redraws. */
+    {
+        tiku_event_t wev;
+        memset(&wev, 0, sizeof wev);
+        wev.type = TIKU_EVENT_WHEEL;
+        wev.x = 500;
+        wev.y = 200;
+        wev.dy = -2;
+        int rc0 = mh.redraw_count;
+        (void)surface_news_app.event(app, &wev);
+        int rc1 = mh.redraw_count;
+        CHECK(rc1 == rc0 + 1);
+        /* Scrolling up when already at top (after scrolling back) does zero redraws. */
+        wev.dy = 20;
+        (void)surface_news_app.event(app, &wev);
+        int rc2 = mh.redraw_count;
+        (void)surface_news_app.event(app, &wev);
+        CHECK(mh.redraw_count == rc2);
+    }
 
     if (render_dir) {
         char path[256];
@@ -543,17 +720,18 @@ static void test_news_app_flow(const char *render_dir)
         mh_redraw(&mh, 1u);
     }
 
-    /* Switch feed via the top 'Sources' dropdown menu -> 'BBC World'. */
+    /* Switch feed via 'Sources' -> 'BBC World' (10 stories, only ~6 visible). */
+    mhttp.img_fetches = 0;
     ent = find_menu_entry(&mh.last_menus, "Sources", "BBC World");
     CHECK(ent != NULL && ent->marked == 0u);
     CHECK(surface_news_app.pick(app, 1u, ent->command) == 0);
     CHECK(strstr(mhttp.last_url, "bbci.co.uk/news/world/rss.xml") != NULL);
     ent = find_menu_entry(&mh.last_menus, "Sources", "BBC World");
     CHECK(ent != NULL && ent->marked == 1u);
-    for (int k = 0; k < 8; k++) {
-        now += 100000;
-        surface_news_app.tick(app, now);
-    }
+    pump_until_idle(app, &now, 48);
+    /* Visible-only rule: must NOT fetch all 10 stories when scrolled at top! */
+    CHECK(mhttp.img_fetches >= 5 && mhttp.img_fetches <= 7);
+    CHECK(surface_news_is_loading() == 0);
 
     /* Add a third-party source via 'Sources' -> 'Add Third-Party Source...'. */
     ent = find_menu_entry(&mh.last_menus, "Sources", "Add Third-Party Source...");
@@ -564,18 +742,20 @@ static void test_news_app_flow(const char *render_dir)
     send_key(app, TIKU_KEY_RETURN);
     CHECK(g_text_focus_state == 0);
     CHECK(strstr(mhttp.last_url, "custom.example/atom.xml") != NULL);
-    for (int k = 0; k < 8; k++) {
-        now += 100000;
-        surface_news_app.tick(app, now);
-    }
+    pump_until_idle(app, &now, 10);
     ent = find_menu_entry(&mh.last_menus, "Sources", "Custom");
     CHECK(ent != NULL && ent->marked == 1u);
     ent = find_menu_entry(&mh.last_menus, "News", "Remove Active Source");
     CHECK(ent != NULL && ent->enabled == 1u);
 
-    /* Remove custom source via 'News' -> 'Remove Active Source'. */
+    /* Remove custom source and verify stale worker job completing after stop is safe. */
     CHECK(surface_news_app.pick(app, 1u, ent->command) == 0);
     CHECK(find_menu_entry(&mh.last_menus, "Sources", "Custom") == NULL);
+    /* Drain transfer until parse job is queued, then close app before worker completes. */
+    for (int k = 0; k < 8; k++) {
+        now += 50000;
+        surface_news_app.tick(app, now);
+    }
 
     /* Close command via 'News' -> 'Close' returns 1. */
     ent = find_menu_entry(&mh.last_menus, "News", "Close");
@@ -598,6 +778,9 @@ static void test_news_app_flow(const char *render_dir)
 
     surface_news_app.stop(app);
     CHECK(surface_news_is_loading() == 0);
+    /* Stale worker job landing after stop() must not crash or leak under ASan. */
+    (void)test_work_finish_stale_one();
+    (void)test_work_drain();
 
     surface_news_set_http_ops(NULL, NULL);
     free(mhttp.img_good);
