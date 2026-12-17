@@ -74,10 +74,7 @@ enum {
 enum {
     CTL_SHOW_SWITCH = 10,
     CTL_APPLY       = 11,
-    CTL_SYNC_NOW    = 12,
-    CTL_KEY_BASE    = 20, /* +0..9 -> '1'..'9','0' */
-    CTL_KEY_CLEAR   = 30,
-    CTL_KEY_BKSP    = 31
+    CTL_SYNC_NOW    = 12
 };
 
 typedef struct {
@@ -180,10 +177,6 @@ typedef struct {
     tiku_rect_t r_apply;
     tiku_rect_t r_sync;
     tiku_rect_t seg[WP_SEG_COUNT];
-    tiku_rect_t key_btn[10];
-    tiku_rect_t key_clr;
-    tiku_rect_t key_bs;
-    tiku_rect_t key_preview;
     tiku_rect_t footer;
 } wp_layout_t;
 
@@ -448,46 +441,17 @@ static void compute_layout(wp_prefs_t *st, wp_layout_t *L)
             st->fields[WP_FIELD_POSTAL].text,
             strlen(st->fields[WP_FIELD_POSTAL].text), NULL);
 
-        L->grp_cfg = (tiku_rect_t){ gx, gy, gw, 184 };
+        L->grp_cfg = (tiku_rect_t){ gx, gy, gw, 118 };
         L->active_field = WP_FIELD_POSTAL;
-        L->field_rect = (tiku_rect_t){ gx + 58, gy + 22, 114, 26 };
-        L->r_apply = (tiku_rect_t){ gx + 178, gy + 22, 72, 26 };
-        L->r_sync = (tiku_rect_t){ gx + gw - 74, gy + 22, 64, 26 };
+        L->field_rect = (tiku_rect_t){ gx + 64, gy + 22, gw - 148, 26 };
+        L->r_apply = (tiku_rect_t){ gx + gw - 76, gy + 22, 66, 26 };
+        L->r_sync = (tiku_rect_t){ gx + 10, gy + 82, 88, 26 };
         tiku_dialog_add(&st->dialog, CTL_APPLY, L->r_apply,
                         TIKU_DIALOG_BUTTON, can_apply);
         tiku_dialog_add(&st->dialog, CTL_SYNC_NOW, L->r_sync,
                         TIKU_DIALOG_BUTTON, can_sync);
 
-        /* Compact 3-row touch numeric keypad inside Settings -> Widgets -> Dengue. */
-        {
-            int kx0 = gx + 10;
-            int kgap = 6;
-            int kw = (gw - 20 - 4 * kgap) / 5;
-            int kh = 28;
-            int ky0 = gy + 58;
-            int ky1 = ky0 + kh + 6;
-            int ky2 = ky1 + kh + 6;
-
-            for (int i = 0; i < 5; i++) {
-                L->key_btn[i] = (tiku_rect_t){ kx0 + i * (kw + kgap), ky0, kw, kh };
-                L->key_btn[5 + i] = (tiku_rect_t){ kx0 + i * (kw + kgap), ky1, kw, kh };
-                tiku_dialog_add(&st->dialog, CTL_KEY_BASE + i, L->key_btn[i],
-                                TIKU_DIALOG_BUTTON, 1);
-                tiku_dialog_add(&st->dialog, CTL_KEY_BASE + 5 + i, L->key_btn[5 + i],
-                                TIKU_DIALOG_BUTTON, 1);
-            }
-            L->key_clr = (tiku_rect_t){ kx0, ky2, 68, kh };
-            L->key_bs = (tiku_rect_t){ kx0 + 68 + kgap, ky2, 68, kh };
-            L->key_preview = (tiku_rect_t){ L->key_bs.x + L->key_bs.w + 8, ky2,
-                                            (gx + gw - 10) - (L->key_bs.x + L->key_bs.w + 8),
-                                            kh };
-            tiku_dialog_add(&st->dialog, CTL_KEY_CLEAR, L->key_clr,
-                            TIKU_DIALOG_BUTTON, 1);
-            tiku_dialog_add(&st->dialog, CTL_KEY_BKSP, L->key_bs,
-                            TIKU_DIALOG_BUTTON, 1);
-        }
-
-        L->grp_status = (tiku_rect_t){ gx, gy + 192, gw, main_h - (gy - main_y) - 202 };
+        L->grp_status = (tiku_rect_t){ gx, gy + 128, gw, main_h - (gy - main_y) - 138 };
     } else if (st->selected == WP_W_WEATHER || st->selected == WP_W_STOCKS) {
         int gx = dx + 10;
         int gw = dw - 20;
@@ -690,13 +654,12 @@ static void wp_paint(void *app, uint32_t id, tiku_surface_t *s)
     tiku_hline(s, L.detail.x + 10, L.detail.y + 48, L.detail.w - 20, border);
 
     if (st->selected == WP_W_DENGUE) {
-        static const char *const klbl[10] = {
-            "1", "2", "3", "4", "5", "6", "7", "8", "9", "0"
-        };
-        char norm[8], preview_area[32], preview_txt[48];
+        char norm[8], preview_area[32], preview_txt[64];
         char dist_s[20], now_s[20], year_s[20];
         const char *ptxt = st->fields[WP_FIELD_POSTAL].text;
         int valid = surface_dengue_valid_postal(ptxt, strlen(ptxt), norm);
+        int py = L.field_rect.y + L.field_rect.h + 8;
+        int pw = (L.grp_cfg.x + L.grp_cfg.w - 10) - L.field_rect.x;
 
         (void)tiku_ui_group(s, L.grp_cfg, "Singapore Postal Code");
         tiku_text(s, font, L.grp_cfg.x + 10,
@@ -706,35 +669,31 @@ static void wp_paint(void *app, uint32_t id, tiku_surface_t *s)
                                 &st->finputs[WP_FIELD_POSTAL],
                                 st->focus_field == WP_FIELD_POSTAL ? TIKU_S_FOCUS : 0u);
         draw_btn(s, &st->dialog, CTL_APPLY, "Apply", 1);
-        draw_btn(s, &st->dialog, CTL_SYNC_NOW, "Sync", 0);
-
-        for (int i = 0; i < 10; i++) {
-            draw_btn(s, &st->dialog, CTL_KEY_BASE + i, klbl[i], 0);
-        }
-        draw_btn(s, &st->dialog, CTL_KEY_CLEAR, "Clear", 0);
-        draw_btn(s, &st->dialog, CTL_KEY_BKSP, "Bksp", 0);
 
         if (valid && surface_dengue_sector_lookup(norm, NULL, NULL,
                                                   preview_area,
                                                   sizeof preview_area)) {
-            fit_text(bold, preview_area, L.key_preview.w,
-                     preview_txt, sizeof preview_txt);
-            tiku_text(s, bold, L.key_preview.x,
-                      L.key_preview.y + (L.key_preview.h - bold->height) / 2 + bold->ascent,
+            char area_line[56];
+            snprintf(area_line, sizeof area_line, "District: %s", preview_area);
+            fit_text(bold, area_line, pw, preview_txt, sizeof preview_txt);
+            tiku_text(s, bold, L.field_rect.x, py + bold->ascent,
                       preview_txt, TIKU_C_SUCCESS);
         } else if (strlen(ptxt) >= 6u) {
-            fit_text(font, "Invalid SG code", L.key_preview.w,
+            fit_text(font, "Invalid Singapore postal code", pw,
                      preview_txt, sizeof preview_txt);
-            tiku_text(s, font, L.key_preview.x,
-                      L.key_preview.y + (L.key_preview.h - font->height) / 2 + font->ascent,
+            tiku_text(s, font, L.field_rect.x, py + font->ascent,
                       preview_txt, TIKU_C_DANGER);
         } else {
-            fit_text(font, "Enter 6 SG digits", L.key_preview.w,
+            fit_text(font, "Enter a 6-digit Singapore postal code", pw,
                      preview_txt, sizeof preview_txt);
-            tiku_text(s, font, L.key_preview.x,
-                      L.key_preview.y + (L.key_preview.h - font->height) / 2 + font->ascent,
+            tiku_text(s, font, L.field_rect.x, py + font->ascent,
                       preview_txt, quiet);
         }
+
+        draw_btn(s, &st->dialog, CTL_SYNC_NOW, "Sync Now", 0);
+        tiku_text(s, font, L.r_sync.x + L.r_sync.w + 10,
+                  L.r_sync.y + (L.r_sync.h - font->height) / 2 + font->ascent,
+                  "NEA live clusters & weekly cases", quiet);
 
         (void)tiku_ui_group(s, L.grp_status, "Current Dengue Status");
         snprintf(line, sizeof line, "Active: %s (%s)   %s",
@@ -745,7 +704,7 @@ static void wp_paint(void *app, uint32_t id, tiku_surface_t *s)
             char f1[96];
             fit_text(font, line, L.grp_status.w - 20, f1, sizeof f1);
             tiku_text(s, font, L.grp_status.x + 10,
-                      L.grp_status.y + 22 + font->ascent, f1, TIKU_C_TEXT);
+                      L.grp_status.y + 24 + font->ascent, f1, TIKU_C_TEXT);
         }
         surface_dengue_format_dist(st->snap.dengue_nearest_dist_m, dist_s, sizeof dist_s);
         snprintf(line, sizeof line, "Nearest: %s (%uc) - %s",
@@ -755,7 +714,7 @@ static void wp_paint(void *app, uint32_t id, tiku_surface_t *s)
             char f2[96];
             fit_text(bold, line, L.grp_status.w - 20, f2, sizeof f2);
             tiku_text(s, bold, L.grp_status.x + 10,
-                      L.grp_status.y + 42 + bold->ascent, f2, TIKU_C_TEXT);
+                      L.grp_status.y + 48 + bold->ascent, f2, TIKU_C_TEXT);
         }
         surface_dengue_format_commas(st->snap.dengue_cases_now, now_s, sizeof now_s);
         surface_dengue_format_commas(st->snap.dengue_cases_year, year_s, sizeof year_s);
@@ -765,7 +724,15 @@ static void wp_paint(void *app, uint32_t id, tiku_surface_t *s)
             char f3[96];
             fit_text(font, line, L.grp_status.w - 20, f3, sizeof f3);
             tiku_text(s, font, L.grp_status.x + 10,
-                      L.grp_status.y + 62 + font->ascent, f3, quiet);
+                      L.grp_status.y + 72 + font->ascent, f3, quiet);
+        }
+        snprintf(line, sizeof line, "Source: %s (change in Data Sources)",
+                 st->snap.dengue_sync_eff[0] ? st->snap.dengue_sync_eff : "internet");
+        {
+            char f4[96];
+            fit_text(font, line, L.grp_status.w - 20, f4, sizeof f4);
+            tiku_text(s, font, L.grp_status.x + 10,
+                      L.grp_status.y + 98 + font->ascent, f4, quiet);
         }
     } else if (st->selected == WP_W_WEATHER) {
         static const char *const u_lbl[2] = { "Celsius (C)", "Fahrenheit (F)" };
@@ -899,25 +866,6 @@ static void wp_paint(void *app, uint32_t id, tiku_surface_t *s)
     }
 }
 
-static void postal_push_digit(wp_prefs_t *st, char digit)
-{
-    char buf[16];
-    const char *cur = st->fields[WP_FIELD_POSTAL].text;
-    size_t n = strlen(cur);
-
-    if (n >= SURFACE_DENGUE_POSTAL_LEN) {
-        buf[0] = digit;
-        buf[1] = '\0';
-    } else {
-        memcpy(buf, cur, n);
-        buf[n] = digit;
-        buf[n + 1u] = '\0';
-    }
-    tiku_field_start(&st->fields[WP_FIELD_POSTAL], buf);
-    tiku_field_input_init(&st->finputs[WP_FIELD_POSTAL]);
-    st->notice[0] = '\0';
-}
-
 static void handle_apply(wp_prefs_t *st)
 {
     if (st->selected == WP_W_DENGUE) {
@@ -1024,29 +972,6 @@ static void handle_activation(wp_prefs_t *st, int id)
         set_notice(st, rc != 0,
                    rc == 0 ? "Sync queued."
                            : "Switch feed to Internet in Data Sources.");
-    } else if (id >= CTL_KEY_BASE && id < CTL_KEY_BASE + 10) {
-        static const char kdig[10] = {
-            '1', '2', '3', '4', '5', '6', '7', '8', '9', '0'
-        };
-        postal_push_digit(st, kdig[id - CTL_KEY_BASE]);
-        return;
-    } else if (id == CTL_KEY_CLEAR) {
-        tiku_field_start(&st->fields[WP_FIELD_POSTAL], "");
-        tiku_field_input_init(&st->finputs[WP_FIELD_POSTAL]);
-        st->notice[0] = '\0';
-        return;
-    } else if (id == CTL_KEY_BKSP) {
-        char buf[16];
-        size_t n = strlen(st->fields[WP_FIELD_POSTAL].text);
-        if (n > 0u) {
-            if (n >= sizeof buf) n = sizeof buf - 1u;
-            memcpy(buf, st->fields[WP_FIELD_POSTAL].text, n - 1u);
-            buf[n - 1u] = '\0';
-            tiku_field_start(&st->fields[WP_FIELD_POSTAL], buf);
-            tiku_field_input_init(&st->finputs[WP_FIELD_POSTAL]);
-        }
-        st->notice[0] = '\0';
-        return;
     }
     refresh_snapshot(st);
 }
@@ -1228,6 +1153,7 @@ static int wp_event(void *state, const tiku_event_t *ev)
         }
         if (r == TIKU_FIELD_COMMITTED) {
             handle_apply(st);
+            if (!st->notice_err) sync_text_focus(st, WP_FIELD_NONE);
             refresh_snapshot(st);
             request_redraw(st);
             return 0;
@@ -1239,16 +1165,19 @@ static int wp_event(void *state, const tiku_event_t *ev)
         }
     }
 
-    /* Dialog controls (Show switch, Apply, Sync, Dengue keypad buttons). */
+    /* Dialog controls (Show switch, Apply, Sync Now). */
     {
         tiku_dialog_result_t res = tiku_dialog_event(&st->dialog, ev);
         if (res.taken) dirty = 1;
         if (res.activated != TIKU_DIALOG_NONE) {
-            if (ev->type == TIKU_EVENT_POINTER_UP &&
-                res.activated < CTL_KEY_BASE) {
+            if (ev->type == TIKU_EVENT_POINTER_UP) {
                 sync_text_focus(st, WP_FIELD_NONE);
             }
             handle_activation(st, res.activated);
+            dirty = 1;
+        } else if (!res.taken && ev->type == TIKU_EVENT_POINTER_DOWN &&
+                   ev->button == 1 && st->focus_field != WP_FIELD_NONE) {
+            sync_text_focus(st, WP_FIELD_NONE);
             dirty = 1;
         }
     }

@@ -226,9 +226,14 @@ int tiku_icon_paint(tiku_surface_t *s, const char *name, int x, int y, int size)
     return 1;
 }
 
+static int text_focus_active = 0;
+static int text_focus_calls  = 0;
+
 int tiku_app_text_focus(const tiku_app_services_t *services, uint32_t id, int active)
 {
-    (void)services; (void)id; (void)active;
+    (void)services; (void)id;
+    text_focus_active = active;
+    text_focus_calls++;
     return 0;
 }
 
@@ -286,6 +291,17 @@ static void key_down(void *state, uint32_t key)
     surface_widgets_prefs_app.event(state, &ev);
 }
 
+/* Matches desktop/touch_keyboard.c event format for printable characters. */
+static void type_str(void *state, const char *s)
+{
+    for (; *s != '\0'; s++) {
+        tiku_event_t ev = { .type = TIKU_EVENT_KEY_DOWN, .key = (uint32_t)(unsigned char)*s };
+        ev.text[0] = *s;
+        ev.text[1] = '\0';
+        surface_widgets_prefs_app.event(state, &ev);
+    }
+}
+
 static void save_ppm(const tiku_surface_t *s, const char *path)
 {
     FILE *f = fopen(path, "wb");
@@ -321,23 +337,23 @@ int main(int argc, char **argv)
     CHECK(surface_widgets_prefs_app.start(&state, &svcs) == 0);
     CHECK(state != NULL && hc.px != NULL);
 
-    /* 1. Dengue (SG) selected by default: tap keypad 5,6,0,6,0,9 then Apply. */
-    /* Right detail panel starts at x = 10 + 196 + 10 = 216, grp_cfg at (226, 100), w = 350.
-     * Keypad row1 y = 158+14 = 172, row2 y = 192+14 = 206; kw = (350-20-24)/5 = 61. */
-    int gx = 226, gy = 100, kw = 61, kgap = 6;
-    int col_cx[5];
-    for (int i = 0; i < 5; i++) col_cx[i] = gx + 10 + i * (kw + kgap) + kw / 2;
-    int r1 = gy + 58 + 14;
-    int r2 = gy + 58 + 28 + 6 + 14;
-    int r3 = gy + 58 + 2 * (28 + 6) + 14;
+    /* 1. Dengue (SG) selected by default: tap Postal field to raise the
+     *    uniform touch keyboard, replace 119077 with 560609, then Apply.
+     *    Right detail starts at x=216, grp_cfg at (226, 100), gw=350;
+     *    field_rect=(290, 122, 202, 26), Apply=(500, 122, 66, 26). */
+    int gx = 226, gy = 100, gw = 350;
+    int field_cx = gx + 64 + 100;
+    int field_cy = gy + 22 + 13;
+    int apply_cx = gx + gw - 76 + 33;
+    int apply_cy = gy + 22 + 13;
 
-    click(state, col_cx[4], r1); /* 5 */
-    click(state, col_cx[0], r2); /* 6 */
-    click(state, col_cx[4], r2); /* 0 */
-    click(state, col_cx[0], r2); /* 6 */
-    click(state, col_cx[4], r2); /* 0 */
-    click(state, col_cx[3], r2); /* 9 */
-    click(state, gx + 178 + 36, gy + 22 + 13); /* Apply */
+    CHECK(text_focus_active == 0);
+    click(state, field_cx, field_cy);
+    CHECK(text_focus_active == 1);
+    for (int i = 0; i < 8; i++) key_down(state, TIKU_KEY_BACKSPACE);
+    type_str(state, "560609");
+    click(state, apply_cx, apply_cy);
+    CHECK(text_focus_active == 0);
     CHECK(strcmp(mock_dengue_postal, "560609") == 0);
     CHECK(strcmp(mock_dengue_sync_postal, "560609") == 0);
     CHECK(strcmp(mock_dengue_area, "Ang Mo Kio") == 0);
@@ -355,15 +371,25 @@ int main(int argc, char **argv)
         h_redraw(&hc, 1u);
     }
 
-    /* 2. Invalid sector 74 rejected; Apply stays disabled and postal unchanged. */
-    click(state, gx + 10 + 34, r3); /* Clear */
-    click(state, col_cx[1], r2); /* 7 */
-    click(state, col_cx[3], r1); /* 4 */
-    click(state, col_cx[4], r2); /* 0 */
-    click(state, col_cx[0], r1); /* 1 */
-    click(state, col_cx[1], r1); /* 2 */
-    click(state, col_cx[2], r1); /* 3 */
-    click(state, gx + 178 + 36, gy + 22 + 13); /* Apply -> disabled */
+    /* 2. Invalid sector 74 rejected; Apply stays disabled (keyboard stays up
+     *    so user can fix typo) and tapping empty background dismisses focus. */
+    click(state, field_cx, field_cy);
+    CHECK(text_focus_active == 1);
+    for (int i = 0; i < 8; i++) key_down(state, TIKU_KEY_BACKSPACE);
+    type_str(state, "740123");
+    click(state, apply_cx, apply_cy); /* Apply disabled */
+    CHECK(strcmp(mock_dengue_postal, "560609") == 0);
+    CHECK(text_focus_active == 1);
+    click(state, gx + 100, gy + 160); /* empty background dismisses keyboard */
+    CHECK(text_focus_active == 0);
+
+    /* Re-focus and commit a valid postal via Return from the touch keyboard. */
+    click(state, field_cx, field_cy);
+    CHECK(text_focus_active == 1);
+    for (int i = 0; i < 8; i++) key_down(state, TIKU_KEY_BACKSPACE);
+    type_str(state, "560609");
+    key_down(state, TIKU_KEY_RETURN);
+    CHECK(text_focus_active == 0);
     CHECK(strcmp(mock_dengue_postal, "560609") == 0);
 
     /* 3. Toggle Dengue Show switch off & back on. */
