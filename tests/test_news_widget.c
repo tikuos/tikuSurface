@@ -599,8 +599,9 @@ int main(int argc, char **argv)
         }
     }
 
-    /* Switch to Large View: grows height to fill P4X screen and persists. */
-    surface_news_widget_set_large(1);
+    /* Tap the small expand toggle button in the top-right masthead:
+     * grows height to fill P4X screen and persists large=1. */
+    click_in(win, 324, 22);
     c = tiku_window_content(win);
     CHECK(c.w == 352 && c.h >= 490 && c.h <= 560);
     CHECK(win->frame.y >= area.y && win->frame.y + win->frame.h <= screen.h);
@@ -673,8 +674,8 @@ int main(int argc, char **argv)
         pump(&now, 16);
     }
 
-    /* Switch back to Compact View: shrinks cleanly back to 310px height. */
-    surface_news_widget_set_large(0);
+    /* Tap the toggle button again -> shrinks cleanly back to Compact (310px). */
+    click_in(win, 324, 22);
     c = tiku_window_content(win);
     CHECK(c.w == 352 && c.h == 310);
     surface_news_widget_status(&st);
@@ -684,12 +685,12 @@ int main(int argc, char **argv)
     /* Restore original feed_a for remaining interaction checks. */
     mhttp.feed_a = feed_cna;
 
-    /* Tapping old Sync / Open / Prev / Next spots must be no-ops (no buttons). */
+    /* Tapping masthead timestamp / old Sync spot must be no-ops. */
     g_launch_calls = 0;
     {
         int fetches_before = mhttp.feed_fetches;
-        click_in(win, 320, 22); /* top-right masthead timestamp area */
-        click_in(win, 260, 22); /* old Sync spot */
+        click_in(win, 290, 22); /* masthead timestamp */
+        click_in(win, 250, 22); /* old Sync spot */
         CHECK(mhttp.feed_fetches == fetches_before);
         CHECK(g_launch_calls == 0);
     }

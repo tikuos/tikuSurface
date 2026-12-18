@@ -85,6 +85,7 @@ typedef enum {
 enum {
     NWG_HIT_NONE = 0,
     NWG_HIT_SOURCE,
+    NWG_HIT_SIZE,
     NWG_HIT_HERO,
     NWG_HIT_ROW0 = 10
 };
@@ -93,6 +94,8 @@ typedef struct {
     tiku_rect_t card;
     tiku_rect_t source_btn;
     tiku_rect_t mast_right;
+    tiku_rect_t size_btn;
+    tiku_rect_t size_hit;
     int         mast_sep_y;
     tiku_rect_t hero_card;
     tiku_rect_t photo_box;
@@ -1012,7 +1015,7 @@ static void nwg_compute_layout(tiku_rect_t c, nwg_layout_t *L)
     if (L->card.h < 180) L->card.h = 180;
     inner_w = L->card.w - 2 * pad;
 
-    src_max_w = inner_w - 76;
+    src_max_w = inner_w - 100;
     if (src_max_w < 84) src_max_w = 84;
     src_w = tiku_text_width(tiku_font_bold(), nwg_label) + 22;
     if (src_w > src_max_w) src_w = src_max_w;
@@ -1022,10 +1025,22 @@ static void nwg_compute_layout(tiku_rect_t c, nwg_layout_t *L)
         src_w + 6,
         NWG_MAST_H - 12
     };
+    L->size_btn = (tiku_rect_t){
+        L->card.x + L->card.w - pad - 20,
+        L->card.y + (NWG_MAST_H - 18) / 2,
+        20,
+        18
+    };
+    L->size_hit = (tiku_rect_t){
+        L->size_btn.x - 4,
+        L->card.y + 3,
+        L->size_btn.w + 8,
+        NWG_MAST_H - 6
+    };
     L->mast_right = (tiku_rect_t){
         L->source_btn.x + L->source_btn.w + 4,
         L->card.y + 6,
-        (L->card.x + L->card.w - pad) - (L->source_btn.x + L->source_btn.w + 4),
+        (L->size_btn.x - 8) - (L->source_btn.x + L->source_btn.w + 4),
         NWG_MAST_H - 12
     };
     L->mast_sep_y = L->card.y + NWG_MAST_H;
@@ -1145,6 +1160,48 @@ static void nwg_round_photo_corners(tiku_surface_t *s, tiku_rect_t box,
     tiku_frame_round(s, box, 4, TIKU_CORNER_ALL, border);
 }
 
+static void nwg_draw_size_toggle(tiku_surface_t *s, tiku_rect_t box,
+                                 int large, int pressed,
+                                 tiku_rgb_t card_bg, tiku_rgb_t accent,
+                                 tiku_rgb_t border, tiku_rgb_t fg)
+{
+    int cx = box.x + box.w / 2;
+    int cy = box.y + box.h / 2;
+    tiku_rgb_t bg = pressed ? tiku_rgb_mix(card_bg, accent, 38u)
+                            : tiku_rgb_mix(card_bg, TIKU_C_PANEL, 90u);
+    tiku_rgb_t ink = pressed ? accent : fg;
+
+    tiku_fill_round(s, box, 4, TIKU_CORNER_ALL, bg);
+    tiku_frame_round(s, box, 4, TIKU_CORNER_ALL,
+                     pressed ? accent : border);
+
+    if (!large) {
+        /* Compact -> Large: outward diagonal expand arrows. */
+        tiku_hline(s, cx + 1, cy - 4, 4, ink);
+        tiku_vline(s, cx + 4, cy - 4, 4, ink);
+        tiku_hline(s, cx + 2, cy - 2, 1, ink);
+        tiku_hline(s, cx + 3, cy - 3, 1, ink);
+
+        tiku_hline(s, cx - 4, cy + 4, 4, ink);
+        tiku_vline(s, cx - 4, cy + 1, 4, ink);
+        tiku_hline(s, cx - 2, cy + 2, 1, ink);
+        tiku_hline(s, cx - 3, cy + 3, 1, ink);
+    } else {
+        /* Large -> Compact: inward diagonal collapse arrows. */
+        tiku_hline(s, cx + 1, cy - 1, 3, ink);
+        tiku_vline(s, cx + 1, cy - 3, 3, ink);
+        tiku_hline(s, cx + 2, cy - 2, 1, ink);
+        tiku_hline(s, cx + 3, cy - 3, 1, ink);
+        tiku_hline(s, cx + 4, cy - 4, 1, ink);
+
+        tiku_hline(s, cx - 3, cy + 1, 3, ink);
+        tiku_vline(s, cx - 1, cy + 1, 3, ink);
+        tiku_hline(s, cx - 2, cy + 2, 1, ink);
+        tiku_hline(s, cx - 3, cy + 3, 1, ink);
+        tiku_hline(s, cx - 4, cy + 4, 1, ink);
+    }
+}
+
 static void nwg_draw_photo_placeholder(tiku_surface_t *s, tiku_rect_t box,
                                        int loading, tiku_rgb_t card_bg,
                                        tiku_rgb_t border)
@@ -1230,6 +1287,9 @@ static void nwg_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t c,
             wmore_text_right(s, sf, L.mast_right, right_text, quiet);
             tiku_clip_set(s, saved);
         }
+        nwg_draw_size_toggle(s, L.size_btn, nwg_large,
+                             nwg_press_hit == NWG_HIT_SIZE,
+                             card_bg, accent_fg, sep, quiet);
         tiku_hline(s, L.card.x + NWG_CARD_PAD, L.mast_sep_y,
                    L.card.w - 2 * NWG_CARD_PAD, sep);
     }
@@ -1327,6 +1387,7 @@ static void nwg_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t c,
 static int nwg_hit_test(const nwg_layout_t *L, int x, int y)
 {
     if (wmore_pt_in(L->source_btn, x, y)) return NWG_HIT_SOURCE;
+    if (wmore_pt_in(L->size_hit, x, y)) return NWG_HIT_SIZE;
     if (wmore_pt_in(L->hero_card, x, y)) return NWG_HIT_HERO;
     for (int r = 0; r < nwg_cache.row_count && r < L->visible_rows; r++) {
         if (wmore_pt_in(L->rows[r], x, y)) {
@@ -1384,6 +1445,8 @@ static int nwg_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
         if (hit != NWG_HIT_NONE && hit == pressed) {
             if (hit == NWG_HIT_SOURCE) {
                 surface_news_widget_cycle_source();
+            } else if (hit == NWG_HIT_SIZE) {
+                surface_news_widget_set_large(!nwg_large);
             } else if (hit == NWG_HIT_HERO) {
                 if (!nwg_has_feed && nwg_xfer_kind == NWG_XFER_NONE &&
                     !nwg_parse_pending) {
