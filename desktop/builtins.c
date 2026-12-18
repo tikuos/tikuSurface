@@ -27,6 +27,7 @@
 #include "orbit.h"
 #include "timezone.h"
 #include "widgets.h"
+#include "widget_session.h"
 #if !SURFACE_EXTERNAL_WIDGETS
 #include "widgets_dengue.h"
 #include "widgets_more.h"
@@ -310,6 +311,7 @@ void surface_builtins_tray_sync(const tiku_trk_builtin_shell_snapshot_t *shell)
     sync_tray_utility("mouse-prefs", "folder_prefs", "Mouse Preferences",
                       snapshot_has_title(shell, "Mouse Preferences"));
 #endif
+    surface_widget_session_sync(shell);
 }
 
 /** @brief Raise or launch the utility behind Deskbar tray icon @p id. */

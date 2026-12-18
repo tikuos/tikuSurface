@@ -30,6 +30,7 @@ extern int surface_keyboard_height(void) __attribute__((weak));
 /* Provided when built-in desktop applications are linked into the desktop. */
 extern void surface_builtins_tray_sync(
     const tiku_trk_builtin_shell_snapshot_t *shell) __attribute__((weak));
+extern void surface_widget_session_reset(void) __attribute__((weak));
 
 #define UI_CMD_SLOTS    24u
 #define UI_CMD_TEXT_MAX 224u
@@ -963,6 +964,9 @@ void surface_ui_vfs_reset(void)
     memset(dengue_stage, 0, sizeof dengue_stage);
     dengue_stage_idx = 0u;
 #endif
+    if ((uintptr_t)surface_widget_session_reset != 0u) {
+        surface_widget_session_reset();
+    }
 }
 
 static int cur_widget_mode(const ui_snapshot_t *s) { return s->shell.widget_mode; }

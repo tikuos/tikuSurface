@@ -741,6 +741,19 @@ news-widget-test: $(BUILD)/test-news-widget
 	$(BUILD)/test-news-widget
 test: news-widget-test
 
+$(BUILD)/test-widget-session: tests/test_widget_session.c desktop/widget_session.c desktop/widget_session.h \
+        $(LIBS) | $(BUILD)
+	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) $(CFLAGS) -std=gnu11 -Wall -Wextra -Werror \
+	    -Wno-unused-parameter -DSURFACE_NET_PREFS=1 -DSURFACE_EXTERNAL_WIDGETS=1 \
+	    -DTIKU_SHELL_PACKAGE_HOST=1 -fsanitize=address,undefined -fno-omit-frame-pointer \
+	    -Idesktop -Ifoundation/kits/application -Ifoundation/packages/shell/system/desktop \
+	    $(addprefix -Ifoundation/kits/,interface support storage) -ffunction-sections -fdata-sections \
+	    $(filter %.c,$^) $(SDK_LIBRARIES) -Wl,--gc-sections -lm -o $@
+.PHONY: widget-session-test
+widget-session-test: $(BUILD)/test-widget-session
+	$(BUILD)/test-widget-session
+test: widget-session-test
+
 $(BUILD)/test-task-manager-packages: private TASK_MANAGER_CFLAGS := -DSURFACE_APP_PROCESSES=1
 $(BUILD)/test-task-manager $(BUILD)/test-task-manager-packages: tests/test_task_manager.c desktop/task_manager.c desktop/task_manager.h desktop/task_snapshot.h $(LIBS) | $(BUILD)
 	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) $(CFLAGS) $(TASK_MANAGER_CFLAGS) -std=gnu11 -Wall -Wextra -Werror \

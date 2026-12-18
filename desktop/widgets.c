@@ -62,9 +62,11 @@ typedef struct {
 
 static tiku_workspace_t *widget_ws;
 
+static const char clock_store_path[] = "/data/ts/clock";
 static tiku_window_t *clock_win;
 static int *clock_dirty;
 static widget_drag_t clock_drag;
+static int clock_loaded;
 static int clock_analog;
 static int clock_seconds = 1;
 static time_t clock_shown = (time_t)-1;
@@ -178,6 +180,61 @@ static void draw_line_seg(tiku_surface_t *s, int x0, int y0, int x1, int y1,
                           int thick, tiku_rgb_t color)
 {
     tiku_line(s, x0, y0, x1, y1, thick, color);
+}
+
+/** @brief Persist Clock mode and seconds preference to /data/ts/clock. */
+static void clock_save(void)
+{
+    char buf[48];
+    int n, fd;
+
+    if ((uintptr_t)tiku_posix_open == 0u ||
+        (uintptr_t)tiku_posix_write == 0u ||
+        (uintptr_t)tiku_posix_close == 0u) {
+        return;
+    }
+    n = snprintf(buf, sizeof buf, "analog=%d\nseconds=%d\n",
+                 clock_analog ? 1 : 0, clock_seconds ? 1 : 0);
+    if (n <= 0 || (size_t)n >= sizeof buf) return;
+    fd = tiku_posix_open(clock_store_path, O_WRONLY | O_CREAT | O_TRUNC);
+    if (fd < 0) return;
+    (void)tiku_posix_write(fd, buf, (size_t)n);
+    (void)tiku_posix_close(fd);
+}
+
+/** @brief Load persisted Clock mode and seconds preference once. */
+static void clock_ensure_loaded(void)
+{
+    char buf[64];
+    ssize_t got;
+    int fd;
+    char *line;
+
+    if (clock_loaded) return;
+    clock_loaded = 1;
+    if ((uintptr_t)tiku_posix_open == 0u ||
+        (uintptr_t)tiku_posix_read == 0u ||
+        (uintptr_t)tiku_posix_close == 0u) {
+        return;
+    }
+    fd = tiku_posix_open(clock_store_path, O_RDONLY);
+    if (fd < 0) return;
+    got = tiku_posix_read(fd, buf, sizeof buf - 1u);
+    (void)tiku_posix_close(fd);
+    if (got <= 0) return;
+    buf[got] = '\0';
+    line = buf;
+    while (*line != '\0') {
+        char *nl = strchr(line, '\n');
+        if (nl) *nl = '\0';
+        if (strncmp(line, "analog=", 7u) == 0) {
+            clock_analog = (atoi(line + 7) != 0);
+        } else if (strncmp(line, "seconds=", 8u) == 0) {
+            clock_seconds = (atoi(line + 8) != 0);
+        }
+        if (!nl) break;
+        line = nl + 1;
+    }
 }
 
 /** @brief Clock widget toggle button rectangles inside content rect @p r. */
@@ -313,6 +370,7 @@ static int clock_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
         pt_in(mode_pill, ev->x, ev->y)) {
         clock_analog = !clock_analog;
         clock_shown = (time_t)-1;
+        clock_save();
         tiku_trk_builtin_damage(w, w->frame);
         return 0;
     }
@@ -321,6 +379,7 @@ static int clock_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
         pt_in(sec_pill, ev->x, ev->y)) {
         clock_seconds = !clock_seconds;
         clock_shown = (time_t)-1;
+        clock_save();
         tiku_trk_builtin_damage(w, w->frame);
         return 0;
     }
@@ -346,6 +405,7 @@ tiku_window_t *surface_clock_widget_open(tiku_workspace_t *workspace,
     (void)path;
     widget_ws = workspace;
     clock_dirty = dirty;
+    clock_ensure_loaded();
     if (!clock_win || !clock_win->open) {
         int x = area.x + area.w - CLOCK_W - 24;
         int y = area.y + 20;
@@ -386,6 +446,7 @@ void surface_clock_widget_tick(int64_t now)
 
 void surface_clock_widget_status(int *open, int *analog, int *seconds)
 {
+    clock_ensure_loaded();
     if (open) *open = (clock_win != NULL && clock_win->open);
     if (analog) *analog = clock_analog;
     if (seconds) *seconds = clock_seconds;
@@ -393,8 +454,10 @@ void surface_clock_widget_status(int *open, int *analog, int *seconds)
 
 void surface_clock_widget_set_mode(int analog)
 {
+    clock_ensure_loaded();
     clock_analog = analog != 0;
     clock_shown = (time_t)-1;
+    clock_save();
     if (clock_win && clock_win->open) {
         tiku_trk_builtin_damage(clock_win, clock_win->frame);
     }
@@ -402,8 +465,10 @@ void surface_clock_widget_set_mode(int analog)
 
 void surface_clock_widget_set_seconds(int seconds)
 {
+    clock_ensure_loaded();
     clock_seconds = seconds != 0;
     clock_shown = (time_t)-1;
+    clock_save();
     if (clock_win && clock_win->open) {
         tiku_trk_builtin_damage(clock_win, clock_win->frame);
     }

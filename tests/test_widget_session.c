@@ -1,0 +1,349 @@
+/*
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ * test_widget_session.c - Host ASan/UBSan tests for widget session persistence
+ *                         and reboot restoration (fused + .tsp widgets).
+ * SPDX-License-Identifier: Apache-2.0
+ */
+#include "tiku_trk_builtin.h"
+#include "tiku_trk_package.h"
+#include "widget_session.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int g_checks;
+static int g_fails;
+
+#define CHECK(cond) do {                                                 \
+    g_checks++;                                                          \
+    if (!(cond)) {                                                       \
+        fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);  \
+        g_fails++;                                                       \
+    }                                                                    \
+} while (0)
+
+/*---------------------------------------------------------------------------*/
+/* MOCK PERSISTENT STORE, PACKAGE CATALOG & SHELL                            */
+/*---------------------------------------------------------------------------*/
+
+static char   g_store[2048];
+static size_t g_store_len;
+static int    g_store_exists;
+static int    g_store_writes;
+
+int tiku_posix_open(const char *path, int flags, ...)
+{
+    (void)flags;
+    if (!path || strcmp(path, "/data/ts/widget_session") != 0) return -1;
+    if ((flags & 3) == 0 && !g_store_exists) return -1;
+    if ((flags & 3) != 0) {
+        g_store_len = 0u;
+        g_store[0] = '\0';
+        g_store_exists = 1;
+    }
+    return 9;
+}
+
+ssize_t tiku_posix_read(int fd, void *buf, size_t n)
+{
+    size_t take;
+    if (fd != 9 || !g_store_exists || g_store_len == 0u) return 0;
+    take = g_store_len < n ? g_store_len : n;
+    memcpy(buf, g_store, take);
+    return (ssize_t)take;
+}
+
+ssize_t tiku_posix_write(int fd, const void *buf, size_t n)
+{
+    if (fd != 9) return -1;
+    if (n >= sizeof g_store) n = sizeof g_store - 1u;
+    memcpy(g_store, buf, n);
+    g_store[n] = '\0';
+    g_store_len = n;
+    g_store_exists = 1;
+    g_store_writes++;
+    return (ssize_t)n;
+}
+
+int tiku_posix_close(int fd)
+{
+    return fd == 9 ? 0 : -1;
+}
+
+/* Installed .tsp package mocks. */
+unsigned tiku_trk_package_generation(void)
+{
+    return 1u;
+}
+
+int tiku_trk_package_manifest(unsigned index, tiku_manifest_t *out)
+{
+    if (!out) return 0;
+    memset(out, 0, sizeof *out);
+    if (index == 0u) {
+        snprintf(out->id, sizeof out->id, "org.tikuos.widget.dengue");
+        snprintf(out->name, sizeof out->name, "Dengue (Singapore)");
+        snprintf(out->category, sizeof out->category, "widgets");
+        return 1;
+    }
+    if (index == 1u) {
+        snprintf(out->id, sizeof out->id, "org.tikuos.widget.pomodoro");
+        snprintf(out->name, sizeof out->name, "Pomodoro");
+        snprintf(out->category, sizeof out->category, "widgets");
+        return 1;
+    }
+    if (index == 2u) {
+        snprintf(out->id, sizeof out->id, "org.tikuos.edit");
+        snprintf(out->name, sizeof out->name, "Editor");
+        snprintf(out->category, sizeof out->category, "applications");
+        return 1;
+    }
+    return 0;
+}
+
+int surface_package_resource_read(const char *id, const char *name,
+                                  void *out, size_t capacity, size_t *size)
+{
+    static const char dengue_prefs[] =
+        "title=Dengue (SG)\nicon=app_sensors\ndesc=Nearest SG cluster\n";
+    if (!id || !name || !out || !size) return -1;
+    if (strcmp(id, "org.tikuos.widget.dengue") == 0 &&
+        strcmp(name, "widget.prefs") == 0) {
+        size_t n = strlen(dengue_prefs);
+        if (n > capacity) n = capacity;
+        memcpy(out, dengue_prefs, n);
+        *size = n;
+        return 0;
+    }
+    return -1;
+}
+
+static int g_notes_open;
+void surface_notes_status(int *open, int *count)
+{
+    if (open) *open = g_notes_open;
+    if (count) *count = g_notes_open ? 1 : 0;
+}
+
+/* Mock desktop shell snapshot & window table. */
+static tiku_trk_builtin_shell_snapshot_t g_shell;
+static uint32_t g_next_wid = 100u;
+static char g_launched[16][64];
+static int  g_launch_count;
+static int  g_move_count;
+static int  g_pending_dengue_turns;
+static int  g_pending_pomo_turns;
+
+static tiku_trk_builtin_win_t *add_win(const char *title, int x, int y,
+                                       int w, int h, int resizable)
+{
+    tiku_trk_builtin_win_t *win;
+    if (g_shell.win_count >= TIKU_WINDOW_MAX) return NULL;
+    win = &g_shell.wins[g_shell.win_count++];
+    memset(win, 0, sizeof *win);
+    win->id = g_next_wid++;
+    win->frame = (tiku_rect_t){ x, y, w, h };
+    win->resizable = (uint8_t)resizable;
+    snprintf(win->title, sizeof win->title, "%s", title);
+    return win;
+}
+
+static tiku_trk_builtin_win_t *find_win(const char *title)
+{
+    for (int i = 0; i < g_shell.win_count; i++) {
+        if (strcmp(g_shell.wins[i].title, title) == 0) return &g_shell.wins[i];
+    }
+    return NULL;
+}
+
+int tiku_trk_builtin_shell_launch(const char *id)
+{
+    if (!id || g_launch_count >= 16) return 0;
+    snprintf(g_launched[g_launch_count++], 64, "%s", id);
+    if (strcmp(id, "weather") == 0) {
+        add_win("Weather", 714, 180, 296, 262, 0);
+        return 1;
+    }
+    if (strcmp(id, "news-widget") == 0) {
+        add_win("News", 40, 60, 362, 536, 0);
+        return 1;
+    }
+    if (strcmp(id, "clock") == 0) {
+        add_win("Clock", 772, 20, 238, 156, 0);
+        return 1;
+    }
+    if (strcmp(id, "notes") == 0) {
+        g_notes_open = 1;
+        return 1;
+    }
+    if (strcmp(id, "org.tikuos.widget.dengue") == 0) {
+        /* Simulate async .tsp package load completing 2 turns later. */
+        g_pending_dengue_turns = 2;
+        return 1;
+    }
+    if (strcmp(id, "org.tikuos.widget.pomodoro") == 0) {
+        g_pending_pomo_turns = 1;
+        return 1;
+    }
+    return 0;
+}
+
+int tiku_trk_builtin_shell_window_frame(uint32_t id, tiku_rect_t frame)
+{
+    for (int i = 0; i < g_shell.win_count; i++) {
+        if (g_shell.wins[i].id == id) {
+            g_shell.wins[i].frame.x = frame.x;
+            g_shell.wins[i].frame.y = frame.y;
+            if (g_shell.wins[i].resizable) {
+                g_shell.wins[i].frame.w = frame.w;
+                g_shell.wins[i].frame.h = frame.h;
+            }
+            g_move_count++;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void step_turn(int64_t *now, int64_t dt_us)
+{
+    *now += dt_us;
+    if (g_pending_dengue_turns > 0) {
+        g_pending_dengue_turns--;
+        if (g_pending_dengue_turns == 0) {
+            add_win("Dengue (SG)", 50, 50, 274, 252, 0);
+        }
+    }
+    if (g_pending_pomo_turns > 0) {
+        g_pending_pomo_turns--;
+        if (g_pending_pomo_turns == 0) {
+            add_win("Pomodoro", 60, 60, 256, 200, 0);
+        }
+    }
+    surface_widget_session_sync_at(&g_shell, *now);
+}
+
+int main(void)
+{
+    int64_t now = 1000000LL;
+    tiku_trk_builtin_win_t *w;
+
+    /* 1. Virgin boot (no saved file): no launches, no spurious writes. */
+    memset(&g_shell, 0, sizeof g_shell);
+    g_shell.screen_w = 1024;
+    g_shell.screen_h = 600;
+    surface_widget_session_reset();
+
+    step_turn(&now, 20000);
+    step_turn(&now, 20000);
+    step_turn(&now, 2000000);
+    CHECK(g_launch_count == 0);
+    CHECK(g_store_writes == 0);
+
+    /* 2. User opens fused + .tsp widgets plus a non-widget app (TikuNews),
+     *    drags them continuously, then settles -> single debounced save. */
+    add_win("Weather", 680, 42, 296, 262, 0);
+    add_win("News", 310, 34, 362, 536, 0);
+    add_win("Dengue (SG)", 18, 34, 274, 252, 0);
+    add_win("TikuNews", 100, 80, 820, 476, 1); /* non-widget app: must ignore */
+    g_notes_open = 1;
+
+    step_turn(&now, 50000);
+    CHECK(g_store_writes == 0);
+
+    /* Drag News widget in 5 steps (200ms apart) -> zero writes during drag. */
+    w = find_win("News");
+    CHECK(w != NULL);
+    for (int i = 1; i <= 5; i++) {
+        w->frame.x = 310 + i * 8;
+        step_turn(&now, 200000);
+        CHECK(g_store_writes == 0);
+    }
+
+    /* Wait 1.1s after drag settles -> single flash write with final coords. */
+    step_turn(&now, 1100000);
+    CHECK(g_store_writes == 1);
+    CHECK(strstr(g_store, "version=1") != NULL);
+    CHECK(strstr(g_store, "widget=weather 680 42 296 262") != NULL);
+    CHECK(strstr(g_store, "widget=news-widget 350 34 362 536") != NULL);
+    CHECK(strstr(g_store, "widget=org.tikuos.widget.dengue 18 34 274 252") != NULL);
+    CHECK(strstr(g_store, "widget=notes 0 0 0 0") != NULL);
+    CHECK(strstr(g_store, "TikuNews") == NULL);
+
+    /* Idle desktop produces zero additional writes. */
+    step_turn(&now, 5000000);
+    CHECK(g_store_writes == 1);
+
+    /* 3. Simulate reboot: clear desktop windows and reset session tracker. */
+    memset(&g_shell, 0, sizeof g_shell);
+    g_shell.screen_w = 1024;
+    g_shell.screen_h = 600;
+    g_notes_open = 0;
+    g_launch_count = 0;
+    g_move_count = 0;
+    g_pending_dengue_turns = 0;
+    g_pending_pomo_turns = 0;
+    surface_widget_session_reset();
+
+    /* Boot settle turns + restore turns (including async .tsp Dengue load). */
+    for (int i = 0; i < 8; i++) {
+        step_turn(&now, 50000);
+    }
+    CHECK(g_launch_count == 4);
+    CHECK(g_notes_open == 1);
+    CHECK(g_store_writes == 1); /* restore must not clobber saved file */
+
+    w = find_win("Weather");
+    CHECK(w != NULL && w->frame.x == 680 && w->frame.y == 42);
+    w = find_win("News");
+    CHECK(w != NULL && w->frame.x == 350 && w->frame.y == 34);
+    w = find_win("Dengue (SG)");
+    CHECK(w != NULL && w->frame.x == 18 && w->frame.y == 34);
+
+    /* Idle after restore must not trigger any write. */
+    step_turn(&now, 2000000);
+    CHECK(g_store_writes == 1);
+
+    /* 4. Off-screen clamping when rebooting onto a smaller 800x480 screen. */
+    snprintf(g_store, sizeof g_store,
+             "version=1\nwidget=clock 920 520 238 156\n");
+    g_store_len = strlen(g_store);
+    g_store_exists = 1;
+    memset(&g_shell, 0, sizeof g_shell);
+    g_shell.screen_w = 800;
+    g_shell.screen_h = 480;
+    g_launch_count = 0;
+    g_move_count = 0;
+    surface_widget_session_reset();
+
+    for (int i = 0; i < 6; i++) {
+        step_turn(&now, 50000);
+    }
+    w = find_win("Clock");
+    CHECK(w != NULL);
+    CHECK(w->frame.x == 800 - 238);
+    CHECK(w->frame.y == 480 - 156);
+
+    /* 5. Closing all widgets saves empty session -> next reboot stays empty. */
+    g_shell.win_count = 0;
+    g_notes_open = 0;
+    step_turn(&now, 50000);
+    step_turn(&now, 1200000);
+    CHECK(g_store_writes == 2);
+    CHECK(strcmp(g_store, "version=1\n") == 0);
+
+    g_launch_count = 0;
+    surface_widget_session_reset();
+    for (int i = 0; i < 6; i++) {
+        step_turn(&now, 50000);
+    }
+    CHECK(g_launch_count == 0);
+
+    if (g_fails != 0) {
+        fprintf(stderr, "test_widget_session: %d/%d checks failed\n",
+                g_fails, g_checks);
+        return 1;
+    }
+    printf("test_widget_session: %d/%d checks passed\n", g_checks, g_checks);
+    return 0;
+}
