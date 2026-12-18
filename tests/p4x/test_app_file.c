@@ -1,17 +1,39 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_app_file.c - TFS snapshot lifetime during native module loading.
+ *
+ * test_app_file.c - Module file ownership tests
+ *
+ * Checks that a TFS snapshot stays valid while the loader reads the native
+ * image.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "app_module.h"
 #include <kernel/fs/tiku_tfs.h>
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
 
+/*---------------------------------------------------------------------------*/
+/* STATIC DATA                                                               */
+/*---------------------------------------------------------------------------*/
+
 static tiku_tfs_t store;
 static int elf_result, calls;
 static const char original[] = "original";
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
 
 static int write_bytes(tiku_nvm_backend_t *be, size_t offset, const void *src, size_t n)
 {
@@ -37,6 +59,10 @@ int surface_app_module_load(surface_app_module_t *module, const tiku_elf_reader_
     assert(reader->read(reader->ctx, 1, bytes, sizeof bytes));
     return elf_result;
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(void)
 {

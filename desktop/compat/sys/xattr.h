@@ -1,14 +1,31 @@
 /*
- * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * sys/xattr.h - extended attributes for the desktop on TikuOS.
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
  *
- * desktop/posix.c answers them, with Linux's signatures, for Stomme's state
- * kit built with TIKU_STATE_XATTR.
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * xattr.h - Extended file attributes
+ *
+ * Declares the Linux attribute calls provided by desktop/posix.c for Stomme
+ * builds with TIKU_STATE_XATTR.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_COMPAT_SYS_XATTR_H
 #define SURFACE_COMPAT_SYS_XATTR_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <sys/types.h>
+
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS AND MACROS                                                      */
+/*---------------------------------------------------------------------------*/
+
 #define XATTR_CREATE  1
 #define XATTR_REPLACE 2
 ssize_t getxattr(const char *path, const char *name, void *value, size_t size);

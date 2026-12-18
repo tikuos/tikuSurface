@@ -1,15 +1,38 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * app_worker.h - kernel ownership and input queues for application sessions.
+ *
+ * app_worker.h - Worker ownership and input
+ *
+ * Declares the process, worker and input queue operations for applications
+ * running on TikuOS.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_APP_WORKER_H
 #define SURFACE_APP_WORKER_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <stddef.h>
 #include <stdint.h>
 
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS AND MACROS                                                      */
+/*---------------------------------------------------------------------------*/
+
 #define SURFACE_APP_WORKERS 2
 #define SURFACE_APP_INPUT_BYTES 640
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 /** One-based application slot on its worker, zero in other contexts. */
 unsigned surface_app_worker_id(void);
@@ -25,6 +48,10 @@ void *surface_app_malloc(size_t size);
 void *surface_app_calloc(size_t count, size_t size);
 void *surface_app_realloc(void *ptr, size_t size);
 void *surface_app_reallocf(void *ptr, size_t size);
+
+/*---------------------------------------------------------------------------*/
+/* TYPES                                                                     */
+/*---------------------------------------------------------------------------*/
 
 typedef struct {
     uint32_t code_bytes, data_bytes, package_bytes, heap_bytes;

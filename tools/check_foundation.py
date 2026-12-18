@@ -1,6 +1,18 @@
 #!/usr/bin/env python3
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# check_foundation.py - Foundation verification
+#
+# Checks the submodule revision and the source content hash against the
+# product lock.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 """Verify the product gitlink, foundation revision and source-content lock."""
 import importlib.util
 import json

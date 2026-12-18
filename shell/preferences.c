@@ -1,18 +1,42 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * preferences.c - retained desktop choices and compatible document defaults.
+ *
+ * preferences.c - Desktop preferences
+ *
+ * Retains desktop choices and applies compatible defaults when opening
+ * documents.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "surface_internal.h"
 #include "tiku_font.h"
 #include "tiku_ui.h"
 #include <string.h>
 #include "tiku_text_layout.h"
+
+/*---------------------------------------------------------------------------*/
+/* STATIC DATA                                                               */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Audited device setting labels, paths and input guidance. */
 static const char *device_names[]={"Device name","UTC time (epoch seconds)","CPU target (Hz)","Cryptography mode","Radio transmit power (dBm)","Available CPU rates (Hz)"};
 static const char *device_paths[]={"/sys/device/name","/sys/time","/sys/cpu/freq_target","/sys/crypto/mode","/sys/radio/txpower","/sys/cpu/freq_available"};
 static const char *device_help[]={"1 to 31 letters, digits, underscore or hyphen.","Unsigned seconds since the Unix epoch; the clock continues advancing.","Choose an advertised rate. Firmware may require a reboot.","auto selects hardware when available; sw selects software.","An integer in dBm. The radio driver validates its supported range.","Read-only rates advertised by this firmware."};
 static const uint32_t colors[]={0x336698,0x287878,0x606060,0x703848,0x687038,0x202020};
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 void surface_preferences_refresh(surface_t *s)
 {
     surface_preferences_t p={0};

@@ -1,18 +1,34 @@
 /*
- * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * host.c - the desktop's display host on TikuOS: the S31 panel and touch.
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
  *
- * tiku_host_present() hands the damaged rectangle of the desktop's surface
- * to the kernel runtime and waits until that rectangle is on the panel, so
- * the desktop never draws into pixels the runtime is still converting.
- * tiku_host_poll() takes pointer events the runtime made from touch reports,
- * keeping only the latest of consecutive moves;
- * tiku_host_wait() blocks the desktop thread until one arrives.
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * host.c - Desktop display and input
+ *
+ * Connects the shell's host calls to the panel, touch input and presentation
+ * services on TikuOS.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "tiku_host.h"
 #include "bridge.h"
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
+
+/*
+ * The desktop waits for presentation before reusing pixels in the damaged
+ * rectangle. Consecutive pointer moves coalesce to the latest position.
+ */
 
 struct tiku_host {
     int width, height;
@@ -24,7 +40,15 @@ struct tiku_host {
     const tiku_surface_t *surface;
 };
 
+/*---------------------------------------------------------------------------*/
+/* STATIC DATA                                                               */
+/*---------------------------------------------------------------------------*/
+
 static struct tiku_host panel;
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 tiku_host_t *tiku_host_open(int width, int height, const char *title)
 {

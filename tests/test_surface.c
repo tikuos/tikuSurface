@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_surface.c - behavioral, ownership and independent pixel expectations.
+ *
+ * test_surface.c - Shell behaviour tests
+ *
+ * Checks shell operations, storage ownership and rendered pixels against
+ * independent expectations.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "tiku_event.h"
 #include "host.h"
 #include "surface_internal.h"
@@ -10,6 +24,10 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Take a copied view after advancing one bounded owner turn. */
 static surface_view_t step(surface_t *shell)
@@ -454,6 +472,10 @@ static void retained_word(void)
     assert(!strcmp(step(shell).hex, "AB"));
     finish(&host, &shell);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(int argc, char **argv)
 {

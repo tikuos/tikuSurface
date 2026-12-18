@@ -1,10 +1,28 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * app_descriptor.c - validate application data before dispatch.
+ *
+ * app_descriptor.c - Application descriptor checks
+ *
+ * Validates the data exported by a loaded application before the desktop calls
+ * its entry points.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "app_descriptor.h"
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Initialized bytes remaining in the containing segment. */
 static size_t available(const tiku_elf_image_t *image, const void *ptr)

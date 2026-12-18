@@ -1,14 +1,22 @@
 /*
- * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * desktop_bindings.c - TikuOS calls for the desktop thread and its runtime.
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
  *
- * The desktop runs on one preemptible TikuOS worker whose stack lies in the
- * runtime's PSRAM span.  It blocks on one wait queue, which the kernel
- * runtime wakes when touch input arrives or a frame reaches the panel.  The
- * desktop's zero-initialized statics live in a PSRAM section the linker
- * script places at the top of PSRAM.
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * desktop_bindings.c - Desktop firmware bindings
+ *
+ * Implements the kernel operations requested by the desktop worker and its
+ * runtime.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "../../desktop/bridge_os.h"
 #include <hal/tiku_cpu.h>
 #include <kernel/cpu/tiku_rtc.h>
@@ -39,12 +47,27 @@ extern char __surface_psram_bss_end[] __attribute__((weak));
 #if TIKU_P4X_PSRAM_BOOT
 #include "p4x_services.h"
 #endif
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
+/*
+ * The preemptible desktop worker waits on a single queue for touch reports
+ * and frame completion. Its stack lies in the runtime's PSRAM span. The
+ * linker places its zero-initialized statics at the top of PSRAM.
+ */
+
 #if TIKU_P4X_PSRAM_BOOT || (defined(TIKU_BOARD_EK_RA8P1) && TIKU_PROCESS_RESOURCES_ENABLE)
 tiku_thread_t surface_desktop_worker;
 #else
 static tiku_thread_t surface_desktop_worker;
 #endif
 static tiku_waitq_t desktop_queue;
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 int surface_os_desktop_start(void (*entry)(void *), void *arg, void *stack, size_t bytes)
 {

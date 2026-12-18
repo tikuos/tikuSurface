@@ -1,5 +1,17 @@
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# tikuos-test.mk - Firmware adapter tests
+#
+# Builds the TikuOS adapter tests and their host substitutes for board
+# services.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 BUILD ?= build/tikuos-test
 include mk/host.mk
 .DEFAULT_GOAL := diagnostics-test

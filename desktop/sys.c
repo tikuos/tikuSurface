@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * sys.c - the system facts the support kit asks of TikuOS.
+ *
+ * sys.c - System information
+ *
+ * Answers desktop support kit queries with system information supplied by
+ * TikuOS.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "tiku_sys.h"
 #include "bridge.h"
 #include "bridge_os.h"
@@ -15,6 +29,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 /** @brief The first line of kernel node @p path, without its newline, in
  *  @p out.  @return its length, or -1 */

@@ -1,10 +1,25 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * services.h - bounded, read-only connected-service presentation.
+ *
+ * services.h - Device information records
+ *
+ * Provides read access to the radio and transfer state collected for the
+ * desktop.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_SERVICES_H
 #define SURFACE_SERVICES_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <stddef.h>
 #if SURFACE_TRANSFERS
 #include "../../shell/transfer_contract.h"

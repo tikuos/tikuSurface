@@ -1,10 +1,30 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_patch.c - native patch output, create-only publication and borrowed-buffer retirement.
+ *
+ * test_patch.c - Patch output tests
+ *
+ * Checks file creation and the lifetime of borrowed input data while writing a
+ * patch.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define SURFACE_DIFF_MAIN diff_fixture_main
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "test_diff.c"
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Read an entire persisted patch through a snapshot reader. */
 static size_t read_patch(const char *name,char *out,size_t capacity)
 {

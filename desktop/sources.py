@@ -1,6 +1,18 @@
 #!/usr/bin/env python3
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# sources.py - Desktop source list
+#
+# Prints the Stomme source paths that the product build compiles for the
+# native desktop.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 """Print the Stomme sources the TikuSurface desktop compiles for TikuOS.
 
 The shell sources are the shell package's manifest less the parts TikuOS

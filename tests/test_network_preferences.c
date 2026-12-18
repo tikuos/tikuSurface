@@ -1,9 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_network_preferences.c - host tests for Network Preferences, tray
- * status, capability-driven controls, stale-scan guard, and passive reads.
+ *
+ * test_network_preferences.c - Network preferences tests
+ *
+ * Supplies board network observations to the host build of the Settings
+ * window.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "network_preferences.h"
 #include "bridge_os.h"
 #include "tiku_gfx.h"
@@ -18,7 +31,7 @@
 #include <string.h>
 
 /*---------------------------------------------------------------------------*/
-/* MODELLED /sys/net VFS FIXTURE                                             */
+/* NETWORK VFS FIXTURE                                                       */
 /*---------------------------------------------------------------------------*/
 
 typedef struct {
@@ -378,6 +391,10 @@ static int log_contains(const char *needle)
     return 0;
 }
 
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 int main(void)
 {
     void *st = NULL;
@@ -479,7 +496,7 @@ int main(void)
     /* Click Join... (bottom-right: x=406..508, y=352..386). */
     click(st, 457, 369, 5900000);
     assert(text_focus_state == 1); /* touch keyboard requested */
-    /* Click Connect immediately -> must NOT join EvilTwin because stale selection cleared! */
+    /* A rescan clears the selection. Connect must leave the new SSID alone. */
     reset_counts();
     click(st, 457, 369, 6200000);
     assert(net_write_count == 0);

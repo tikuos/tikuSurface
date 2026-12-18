@@ -1,14 +1,39 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_hex.c - binary publication, stale identity, draft lifetime and touch input.
+ *
+ * test_hex.c - Binary editor tests
+ *
+ * Exercises byte edits, draft lifetime and publication with a stale file
+ * identity.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define main media_fixture_main
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "tiku_event.h"
 #include "test_media.c"
 #undef main
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static tiku_storage_provider_t backing;
 static unsigned file_reads;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Count admitted read slices while retaining the real queued media provider. */
 static tiku_resource_error_t counted_submit(void *ctx,tiku_paged_storage_t *owner,const tiku_storage_request_t *r)
 {file_reads+=r->operation==TIKU_STORAGE_READ;return backing.ops->submit(backing.context,owner,r);}
@@ -52,6 +77,11 @@ static void painting(surface_t *s)
     surface_paint(&a,&v);for(int y=0;y<480;y+=2){b.clip=(tiku_rect_t){0,y,800,2};surface_paint(&b,&v);}
     assert(!memcmp(whole,sliced,sizeof whole));
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 int main(void)
 {
     disk=calloc(1,DISK_BYTES);assert(disk);block=(tiku_block_t){NULL,DISK_BYTES/512,read_disk,write_disk,sync_disk};

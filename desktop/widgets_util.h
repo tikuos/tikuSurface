@@ -1,11 +1,24 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * widgets_util.h - shared layout, touch drag and vector painting helpers for
- * TikuSurface floating desktop widgets.
+ *
+ * widgets_util.h - Widget drawing and input
+ *
+ * Shares layout calculations, touch dragging and vector drawing operations
+ * between desktop widgets.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_WIDGETS_UTIL_H_
 #define SURFACE_WIDGETS_UTIL_H_
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
 
 #include "tiku_font.h"
 #include "tiku_gfx.h"
@@ -17,16 +30,28 @@
 #include <stdlib.h>
 #include <string.h>
 
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS AND MACROS                                                      */
+/*---------------------------------------------------------------------------*/
+
 #define WMORE_DRAG_SLOP 5
 #define WMORE_PI        3.14159265f
 
+/*---------------------------------------------------------------------------*/
+/* TYPES                                                                     */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Body-drag state shared across floating widget event handlers. */
 typedef struct {
-    int down;
-    int dragging;
-    int start_x;
-    int start_y;
+    int down;       /**< Contact is active */
+    int dragging;   /**< Movement has crossed the drag threshold */
+    int start_x;    /**< Initial horizontal position in pixels */
+    int start_y;    /**< Initial vertical position in pixels */
 } wmore_drag_t;
+
+/*---------------------------------------------------------------------------*/
+/* INLINE FUNCTIONS                                                          */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Smaller plain face one step below the active UI font size. */
 static inline const tiku_font_t *wmore_small_font(void)

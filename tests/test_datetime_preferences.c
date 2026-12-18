@@ -1,11 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_datetime_preferences.c - Host ASan/UBSan UI tests for Settings ->
- * Date & Time: interactive world map picking, synchronized dropdown picker,
- * steppers, keyboard navigation, persistence, and light/dark/mono rendering.
+ *
+ * test_datetime_preferences.c - Date and time settings tests
+ *
+ * Exercises time zone selection from the map and checks the corresponding
+ * controls in Settings.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "datetime_preferences.h"
 #include "bridge_os.h"
 #include "timezone.h"
@@ -21,6 +32,10 @@
 
 static int checks;
 static int fails;
+
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 #define CHECK(expr) do { \
     checks++; \
@@ -244,6 +259,10 @@ static void maybe_dump_ppm(const tiku_surface_t *s, const char *name)
     }
     fclose(fp);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(void)
 {

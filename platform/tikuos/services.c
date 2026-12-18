@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * services.c - cached radio and transfer observations for device information.
+ *
+ * services.c - Connected service status
+ *
+ * Caches radio and transfer observations for display in the device information
+ * view.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "services.h"
 #include "runtime.h"
 #include <interfaces/wireless/tiku_wireless.h>
@@ -10,6 +24,11 @@
 #include <stdio.h>
 #if SURFACE_TRANSFERS
 #include <services/storage/tiku_media_transfer_service.h>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE FUNCTIONS                                                         */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Normalize service outcomes without exposing firmware enums to the desktop. */
 static int transfer_result(int rc)
 {
@@ -54,6 +73,11 @@ static int transfer_take(void *context,uint64_t token,int *result)
     if(!result)return SURFACE_TRANSFER_INVALID;
     int outcome;int rc=tiku_mt_service_take(token,&outcome);if(!rc)*result=transfer_result(outcome);return transfer_result(rc);
 }
+
+/*---------------------------------------------------------------------------*/
+/* PUBLIC FUNCTIONS                                                          */
+/*---------------------------------------------------------------------------*/
+
 surface_transfer_provider_t surface_os_transfers(void)
 { return (surface_transfer_provider_t){NULL,transfer_observe,transfer_submit,transfer_take}; }
 #endif

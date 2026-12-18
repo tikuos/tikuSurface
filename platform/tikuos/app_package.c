@@ -1,10 +1,28 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * app_package.c - read an SDK bundle without running its module.
+ *
+ * app_package.c - Application package reader
+ *
+ * Reads the manifest, native image and assets from an SDK bundle before the
+ * module runs.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "app_package.h"
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE FUNCTIONS                                                         */
+/*---------------------------------------------------------------------------*/
 
 static uint32_t word(const uint8_t *p)
 {
@@ -57,6 +75,10 @@ static int read_manifest(const void *prefix, size_t prefix_bytes, size_t file_by
     *elf_bytes = elf;
     return 0;
 }
+
+/*---------------------------------------------------------------------------*/
+/* PUBLIC FUNCTIONS                                                          */
+/*---------------------------------------------------------------------------*/
 
 int surface_app_package_manifest(const void *prefix, size_t prefix_bytes, size_t file_bytes,
                                  tiku_manifest_t *out, uint32_t *elf_offset, uint32_t *elf_bytes)

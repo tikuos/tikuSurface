@@ -1,13 +1,38 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_preferences.c - independent records, explicit save and compatible document defaults.
+ *
+ * test_preferences.c - Desktop preferences tests
+ *
+ * Checks independent settings records, explicit saves and defaults for
+ * existing documents.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define main media_fixture_main
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "test_media.c"
 #undef main
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static surface_preferences_t saved,requested;
 static unsigned state=SURFACE_SETTINGS_DEFAULT,saves;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Copy applied preferences while retaining independent request state. */
 static unsigned read_preferences(void *p,surface_preferences_t *out){*out=saved;return state;}
 /** @brief Copy a pending update without changing applied preferences. */
@@ -44,6 +69,11 @@ static void painting(surface_t *s,surface_host_t *host)
     tiku_surface_t a={.px=whole,.w=800,.h=480,.clip={0,0,800,480}},b=a;b.px=sliced;
     surface_paint(&a,&v);for(int y=0;y<480;y+=2){b.clip=(tiku_rect_t){0,y,800,2};surface_paint(&b,&v);}assert(!memcmp(whole,sliced,sizeof whole));file_capture(s,host,"desktop-preferences");
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 int main(void)
 {
     records();disk=calloc(1,DISK_BYTES);assert(disk);block=(tiku_block_t){NULL,DISK_BYTES/512,read_disk,write_disk,sync_disk};reset();document("a.html","<h1>Hello</h1>");document("b.unknown","opaque");

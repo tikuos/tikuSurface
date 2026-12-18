@@ -1,14 +1,38 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * terminal.h - native Terminal session and its kernel shell lease.
+ *
+ * terminal.h - Terminal and shell ownership
+ *
+ * Declares the local Terminal session and the lease that controls its access
+ * to the kernel shell.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_TERMINAL_H
 #define SURFACE_TERMINAL_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <stddef.h>
+
+/*---------------------------------------------------------------------------*/
+/* TYPES                                                                     */
+/*---------------------------------------------------------------------------*/
 
 struct tiku_remote_listener;
 struct tiku_process;
+
+/*---------------------------------------------------------------------------*/
+/* WINDOW AND SHELL SESSION                                                  */
+/*---------------------------------------------------------------------------*/
+
 #if SURFACE_EXTERNAL_TERMINAL
 static inline void surface_terminal_bind(struct tiku_remote_listener *listener) { (void)listener; }
 static inline int surface_terminal_run(const char *command) { (void)command; return 0; }

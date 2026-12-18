@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * orbit.c - orbiting satellites and the desktop's presented frame rate.
+ *
+ * orbit.c - Orbit animation
+ *
+ * Draws orbiting satellites and reports the rate at which the desktop presents
+ * frames.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "orbit.h"
 #include "bridge.h"
 #include "tiku_font.h"
@@ -10,6 +24,10 @@
 #include "tiku_ui.h"
 #include <math.h>
 #include <stdio.h>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
 
 static tiku_window_t *window;
 static int64_t sample_start, last_step;
@@ -21,6 +39,10 @@ static const float speeds[] = {1.4f, -0.85f, 0.6f};
 static const tiku_rgb_t colors[] = {0x64ddd2, 0xff9696, 0xa3b9ff};
 static struct { int x, y; } points[3][6];
 static tiku_rect_t previous_bounds;
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 static int dot_radius(int trail)
 {

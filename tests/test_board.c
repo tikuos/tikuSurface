@@ -1,10 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_board.c - desktop/board.c over a fake kernel namespace: the manifest,
- * values, a change reader, the file store and the library's authority, as
- * TikuOS compat/posix presents them.
+ *
+ * test_board.c - Tracker namespace tests
+ *
+ * Runs the board backend over a simulated kernel namespace and checks its file
+ * operations.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <assert.h>
 #include <dirent.h>
 #include <errno.h>
@@ -296,6 +308,10 @@ static void record(const char *line)
 {
     snprintf(records[record_count++], sizeof records[0], "%s", line);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(void)
 {

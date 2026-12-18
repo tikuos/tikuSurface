@@ -1,7 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * p4x_services.c - P4X desktop startup
+ *
+ * Mounts onboard storage and starts the board services required by the desktop
+ * worker.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "p4x_services.h"
 #include "boot.h"
 #include "sync_service.h"
@@ -25,7 +40,16 @@ _Static_assert(sizeof(tiku_process_image_owner_t) == 16 &&
 static const uint8_t image_storage[sizeof(tiku_process_image_t)]
     __attribute__((used, section(".process_image"))) = {0};
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static tiku_tfs_t files;
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 tiku_tfs_t *tiku_vfs_tree_data_store(void) { return &files; }
 int surface_os_settings_read(unsigned char *out, size_t cap, size_t *n)
 {

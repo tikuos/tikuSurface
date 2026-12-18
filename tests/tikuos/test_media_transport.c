@@ -1,18 +1,42 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_media_transport.c - CID-bound asynchronous media sessions and extent checks.
+ *
+ * test_media_transport.c - Media transport tests
+ *
+ * Exercises card identity checks and extent access during asynchronous media
+ * sessions.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #define TIKU_S31_SD_ASYNC_ENABLE 1
 #include <arch/esp32s31/tiku_mfs_block_arch.c>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static unsigned opened,closed,begins,reads,refuse,fail_io,wrong_card;
 static unsigned writes,syncs,authorized,cancel_busy;
 static uint32_t physical;
 static void *destination;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 int tiku_s31_sd_open_begin(tiku_s31_sd_async_t *op,tiku_s31_sdcard_t *card)
 {
     assert(!opened);opened=1;++begins;*op=(tiku_s31_sd_async_t){.state=1,.card=card};
@@ -54,6 +78,11 @@ int tiku_s31_sdcard_write(uint32_t lba,const void *in,tiku_s31_sdcard_t *card)
 { (void)lba;(void)in;(void)card;assert(0);return -1; }
 int tiku_s31_sdcard_sync(tiku_s31_sdcard_t *card) { (void)card;assert(0);return -1; }
 void tiku_watchdog_arch_kick(void) { assert(0); }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 int main(void)
 {
     tiku_s31_mfs_block_t backend;tiku_s31_mfs_async_t op;

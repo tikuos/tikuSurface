@@ -1,14 +1,36 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * app_media.c - read pinned card versions and publish by expected object ID.
+ *
+ * app_media.c - Package media access
+ *
+ * Reads a pinned version of a package and checks the expected version before
+ * publishing a change.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "app_media.h"
 #include <errno.h>
 #include <string.h>
 
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 #define PREFIX "apps/"
 #define STAGE PREFIX ".incoming"
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE FUNCTIONS                                                         */
+/*---------------------------------------------------------------------------*/
 
 static int fail(int error)
 {
@@ -35,6 +57,10 @@ static uint64_t open_version(const tiku_posix_media_t *volume, const tiku_posix_
     }
     return reader;
 }
+
+/*---------------------------------------------------------------------------*/
+/* PUBLIC FUNCTIONS                                                          */
+/*---------------------------------------------------------------------------*/
 
 int surface_app_media_scan_begin(surface_app_media_scan_t *scan)
 {

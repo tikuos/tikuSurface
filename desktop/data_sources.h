@@ -1,12 +1,24 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * data_sources.h - Data Sources policy, persistence, worker parsers, and
- *                  producer-gated publication for Weather and Stocks.
+ *
+ * data_sources.h - Data source settings and results
+ *
+ * Defines the policy, saved records and parsed readings shared by Settings and
+ * the desktop widgets.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_DATA_SOURCES_H
 #define SURFACE_DATA_SOURCES_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
 
 #if !SURFACE_EXTERNAL_WIDGETS
 #include "../packages/widgets/dengue/dengue_sg.h"
@@ -69,22 +81,22 @@ typedef enum {
 } surface_sync_rc_t;
 
 typedef struct {
-    uint8_t  global_mode; /* SURFACE_SYNC_SRC_INTERNET..MANUAL */
-    uint8_t  feed_mode[SURFACE_SYNC_FEED_COUNT]; /* INHERIT..MANUAL */
-    uint32_t interval_sec; /* 0 = manual-only, or 60..86400 */
+    uint8_t  global_mode;   /**< SURFACE_SYNC_SRC_INTERNET..MANUAL */
+    uint8_t  feed_mode[SURFACE_SYNC_FEED_COUNT];   /**< INHERIT..MANUAL */
+    uint32_t interval_sec;   /**< 0 = manual-only, or 60..86400 */
     char     weather_location[SURFACE_SYNC_LOC_MAX];
     char     stocks_symbols[SURFACE_SYNC_SYM_MAX];
     char     dengue_postal[SURFACE_SYNC_POSTAL_MAX];
 } surface_sync_config_t;
 
 typedef struct {
-    uint8_t  mode;               /* configured per-feed mode */
-    uint8_t  effective_mode;     /* resolved INTERNET/AGENT/MANUAL */
-    uint8_t  state;              /* surface_sync_state_t */
-    uint8_t  last_source;        /* surface_sync_source_t */
-    uint32_t seq;                /* monotonic publication sequence */
-    uint32_t last_success_epoch; /* UTC epoch of last valid snapshot */
-    uint32_t last_success_mono_s;/* monotonic seconds of last valid snapshot */
+    uint8_t  mode;   /**< configured per-feed mode */
+    uint8_t  effective_mode;        /**< resolved INTERNET/AGENT/MANUAL */
+    uint8_t  state;   /**< surface_sync_state_t */
+    uint8_t  last_source;           /**< surface_sync_source_t */
+    uint32_t seq;   /**< monotonic publication sequence */
+    uint32_t last_success_epoch;    /**< UTC epoch of last valid snapshot */
+    uint32_t last_success_mono_s;   /**< monotonic seconds of last valid snapshot */
     uint32_t inflight_req_id;
     uint32_t inflight_cfg_rev;
     uint32_t inflight_link_gen;

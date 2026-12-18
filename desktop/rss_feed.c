@@ -1,9 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * rss_feed.c - RSS 2.0 / Atom 1.0 XML parser, media image selector, and HTML
- *              reader formatter for TikuNews and TikuBrowser.
+ *
+ * rss_feed.c - RSS and Atom feeds
+ *
+ * Parses RSS 2.0 and Atom 1.0 entries, selects image URLs and extracts text
+ * from HTML.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "rss_feed.h"
 #include "browser_http.h"
 #include <ctype.h>

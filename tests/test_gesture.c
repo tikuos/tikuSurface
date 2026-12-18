@@ -1,19 +1,45 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_gesture.c - touch slop, release point and double-tap landing.
+ *
+ * test_gesture.c - Gesture tests
+ *
+ * Checks movement tolerance, release positions and the positions of successive
+ * taps.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "gesture.h"
 #include <assert.h>
 #include <stdio.h>
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static surface_gesture_t g;
 static int x, y;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
 
 /** @brief A contact report at (@p cx, @p cy) at @p now; return the event. */
 static int at(int cx, int cy, uint64_t now) { return surface_gesture_contact(&g, cx, cy, now, &x, &y); }
 /** @brief A lift at @p now; return the event. */
 static int lift(uint64_t now) { return surface_gesture_lift(&g, now, &x, &y); }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(void)
 {

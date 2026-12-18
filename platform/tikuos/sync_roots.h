@@ -1,29 +1,37 @@
 /*
- * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * sync_roots.h - Built-in X.509 trust roots for Data Sources and TikuBrowser
- *                HTTPS (DigiCert G2/G3, GTS R1/R4, ISRG X1/X2, Amazon Root 1,
- *                SSL.com ECC/RSA 2022, GlobalSign E46/R5/R3, USERTrust ECC/RSA).
- * SPDX-License-Identifier: Apache-2.0
- */
-#ifndef SURFACE_SYNC_ROOTS_H_
-#define SURFACE_SYNC_ROOTS_H_
-
-#include <tikukits/net/tls/x509/tiku_kits_crypto_x509.h>
-#include <stdint.h>
-
-/*
  * Tiku Operating System v0.06
  * Simple. Persistent. Intelligent.
  * http://tiku-os.org
  *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  *
- * roots_generated.inl - generated RSA and elliptic-curve trust store
- * Include this array from a translation unit that needs embedded roots.
- * Source: Mozilla CA bundle (curl.se/ca/cacert.pem), filtered to the
- * algorithms the tiku verify kit supports.
- * Regenerate: python3 tools/gen_roots.py --to-inl roots.bin -o roots_generated.inl
+ * sync_roots.h - HTTPS trust roots
+ *
+ * Supplies the built-in X.509 certificates for Data Sources and browser
+ * requests.
+ *
  * SPDX-License-Identifier: Apache-2.0
+ */
+
+#ifndef SURFACE_SYNC_ROOTS_H_
+#define SURFACE_SYNC_ROOTS_H_
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
+#include <tikukits/net/tls/x509/tiku_kits_crypto_x509.h>
+#include <stdint.h>
+
+/*---------------------------------------------------------------------------*/
+/* TRUST ROOTS                                                               */
+/*---------------------------------------------------------------------------*/
+
+/*
+ * The DER array comes from Mozilla's CA bundle at curl.se/ca/cacert.pem,
+ * filtered for the algorithms supported by the verification kit. Generate
+ * the array from the selected roots in the TikuOS checkout with
+ * python3 tools/gen_roots.py --to-inl roots.bin -o roots_generated.inl
  */
 static const unsigned char tiku_https_roots_der[] = {
   0x30,0x82,0x03,0x8e,0x30,0x82,0x02,0x76,0xa0,0x03,0x02,0x01,0x02,0x02,0x10,0x03,
@@ -811,5 +819,10 @@ static const tiku_kits_crypto_x509_root_t tiku_https_roots[] = {
   { tiku_https_roots_der+10095, 659, tiku_https_roots_der+10309, 139 },
   { tiku_https_roots_der+10754, 1506, tiku_https_roots_der+10971, 139 },
 };
+
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS AND MACROS                                                      */
+/*---------------------------------------------------------------------------*/
+
 #define TIKU_HTTPS_NROOTS 14
 #endif /* SURFACE_SYNC_ROOTS_H_ */

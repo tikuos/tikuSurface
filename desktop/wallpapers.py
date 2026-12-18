@@ -1,5 +1,17 @@
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# wallpapers.py - Board wallpaper data
+#
+# Emits byte arrays for the selected pictures in filename order for inclusion
+# in the board file system.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 """Pack the product's stock pictures into the board filesystem image."""
 from pathlib import Path
 import json

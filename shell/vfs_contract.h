@@ -1,10 +1,25 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * vfs_contract.h - copied local namespace metadata and reviewed value writes.
+ *
+ * vfs_contract.h - VFS observation records
+ *
+ * Describes copies of local node metadata and requests to write values after
+ * review.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_VFS_CONTRACT_H
 #define SURFACE_VFS_CONTRACT_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <stddef.h>
 #include <stdint.h>
 enum { SURFACE_NODE_DIRECTORY=1,SURFACE_NODE_READ=2,SURFACE_NODE_WRITE=4,

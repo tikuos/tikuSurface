@@ -1,10 +1,25 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * vfs_io.h - local VFS inspection and checked device-setting writes.
+ *
+ * vfs_io.h - VFS inspection interface
+ *
+ * Defines the operations for reading local metadata and applying checked
+ * settings changes.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_VFS_IO_H
 #define SURFACE_VFS_IO_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "vfs_contract.h"
 /** @brief List up to six static/mounted children without invoking a node handler. */
 int surface_os_vfs_list(void *,const char *,unsigned,surface_vfs_node_t *,size_t,size_t *,int *,int *);

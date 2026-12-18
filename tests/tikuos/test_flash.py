@@ -1,6 +1,18 @@
 #!/usr/bin/env python3
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# test_flash.py - Flash runner tests
+#
+# Simulates the steps that install a firmware image and restore the previous
+# contents.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 """Exercise the firmware flash/restore orchestration with simulated hardware."""
 import hashlib
 import importlib.util

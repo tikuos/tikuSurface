@@ -1,5 +1,17 @@
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# test_recover_calibration.py - Calibration recovery tests
+#
+# Checks the choices required to inspect and restore touch calibration
+# records.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 """Operator recovery uses explicit writes and requires observed completion."""
 import json
 from pathlib import Path

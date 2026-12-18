@@ -1,6 +1,18 @@
 #!/usr/bin/env python3
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# install_p4x.py - P4X desktop installation
+#
+# Installs a standalone desktop image on the ESP32-P4X and verifies the stored
+# image.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 """Install and verify a standalone TikuSurface desktop on an ESP32-P4X."""
 import argparse
 import hashlib

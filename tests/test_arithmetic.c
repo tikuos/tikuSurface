@@ -1,14 +1,33 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_arithmetic.c - separate arithmetic task, touch keypad and clipboard.
+ *
+ * test_arithmetic.c - Arithmetic calculator tests
+ *
+ * Exercises the touch keypad and clipboard with the arithmetic calculator
+ * running as a separate task.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "tiku_event.h"
 #include "host.h"
 #include "surface_internal.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Copy the current shell view. */
 static surface_view_t view(surface_t *s)
 { surface_view_t v;surface_view(s,&v);return v; }
@@ -26,6 +45,11 @@ static void key(surface_t *s,unsigned key,unsigned mods)
 /** @brief Type a sequence through the public event queue. */
 static void type(surface_t *s,const char *p)
 { while(*p)key(s,(unsigned char)*p++,0); }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Check discovery, desktop arithmetic, retained tasks and bounded painting. */
 int main(int argc,char **argv)
 {

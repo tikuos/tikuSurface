@@ -1,12 +1,31 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_tracker_directories.c - persistent folders through the Tracker controls.
+ *
+ * test_tracker_directories.c - Tracker directory tests
+ *
+ * Creates and reopens persistent directories through the Tracker controls.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define main media_fixture_main
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "tiku_event.h"
 #include "test_media.c"
 #undef main
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Dispatch a key and complete its owner turn. */
 static void key(surface_t *s,unsigned value,unsigned modifiers)
 {tiku_input_event_t e={.type=TIKU_EVENT_KEY_DOWN,.key=value,.modifiers=modifiers};assert(surface_post(s,&e));surface_step(s);}

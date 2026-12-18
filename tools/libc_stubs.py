@@ -1,6 +1,17 @@
 #!/usr/bin/env python3
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# libc_stubs.py - C library stub checks
+#
+# Rejects linked images that retain system call stubs from the C library.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 """Refuse an image that runs a C-library system call from libnosys, or whose
 heap hooks come from anywhere but TikuOS's library and the C library.
 

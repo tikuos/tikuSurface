@@ -1,10 +1,30 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_editor_documents.c - retained drafts across file handoff and close.
+ *
+ * test_editor_documents.c - Draft lifetime tests
+ *
+ * Switches files and closes documents while checking which drafts remain in
+ * Editor.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define SURFACE_EDITOR_MAIN editor_fixture_main
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "test_editor.c"
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Open a file through the selected filesystem identity. */
 static int open_document(surface_t *s,surface_media_t *media,const char *name)
 {

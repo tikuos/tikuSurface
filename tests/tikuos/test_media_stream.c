@@ -1,10 +1,30 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_media_stream.c - paced upload prefixes, extent growth and publication.
+ *
+ * test_media_stream.c - Upload growth tests
+ *
+ * Appends data in steps and checks allocation of extents and publication of
+ * the file.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define SURFACE_MUTATION_QUEUE_FIXTURE 1
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "test_media_mutation.c"
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Complete one admitted operation without synchronous I/O or large hash steps. */
 static int run_stream(int admission)
 {
@@ -178,6 +198,11 @@ static void stream_corruption(void)
     assert(tiku_mfs_mutation_append_begin(&fs,mutation,NULL,1)==TIKU_MFS_ARG);
     assert(!run_stream(tiku_mfs_mutation_flush_begin(&fs,mutation,1)));reboot();verify_stream("empty",0);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 int main(void)
 {
     stable=calloc(1,BYTES);cache=calloc(1,BYTES);snapshot=calloc(1,BYTES);

@@ -1,16 +1,22 @@
 /*
- * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * board.c - the board's own namespace as a Tracker device.
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
  *
- * Stomme's backend calls answered from the kernel's VFS through TikuOS's
- * compat/posix: the manifest (/sys/vfs/manifest) names the static nodes
- * with their descriptors, capabilities and identities; /data's files come
- * from the file store.  A descriptor on /sys/vfs/events is this backend's
- * own reader of the kernel's change ring, so the console's reader keeps
- * every record.  A write is checked against the policy below before the
- * kernel checks the library's authority.
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * board.c - Tracker access to the board
+ *
+ * Reads static nodes from /sys/vfs/manifest and files from /data. A separate
+ * /sys/vfs/events reader tracks changes for Tracker.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "board.h"
 #include "bridge_os.h"
 #include "tiku_model.h"
@@ -25,28 +31,46 @@
 #include <time.h>
 #include <unistd.h>
 
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
+
+/*
+ * Tracker has its own reader on /sys/vfs/events. Reading a change here
+ * leaves the console's copy in the ring. Writes pass the desktop policy
+ * before the kernel checks the library's authority.
+ */
+
 #define BOARD_PATH_MAX 64u        /* the kernel's TIKU_VFS_PATH_MAX */
 #define BOARD_VALUE_MAX 512u      /* a value one read or write carries */
 #define BOARD_STORE "/data"
 #define BOARD_ROOT_ID 1u          /* the device root's id; no node's address */
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
 
 typedef struct {
     char path[BOARD_PATH_MAX];
     char meta[TIKU_META_MAX];
     char cap[24];
     uint32_t id;
-    unsigned char dir, perm;      /* perm: TIKU_P_READ, TIKU_P_WRITE */
+    unsigned char dir, perm;   /**< perm: TIKU_P_READ, TIKU_P_WRITE */
 } board_node_t;
 
 typedef struct {
-    pthread_mutex_t lock;          /* the table, the reader and the store */
+    pthread_mutex_t lock;   /**< the table, the reader and the store */
     board_node_t *nodes;
     int count;
-    int events;                    /* the change reader, a library descriptor */
-    unsigned long lost;            /* its lost count at the last ask */
+    int events;             /**< the change reader, a library descriptor */
+    unsigned long lost;     /**< its lost count at the last ask */
     char name[64];
     struct tiku_store *store;
 } board_t;
+
+/*---------------------------------------------------------------------------*/
+/* STATIC DATA                                                               */
+/*---------------------------------------------------------------------------*/
 
 /* The settings the desktop changes: each is a reviewed value with a typed
  * descriptor the editor checks.  Other kernel nodes are read-only here. */
@@ -54,6 +78,10 @@ static const char *const settings[] = {
     "/sys/device/name", "/sys/cpu/freq_target", "/sys/crypto/mode",
     "/sys/radio/txpower", "/sys/time",
 };
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Wi-Fi operations exposed by the local board device. */
 static int wifi_control(const char *path)

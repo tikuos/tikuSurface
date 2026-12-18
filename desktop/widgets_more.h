@@ -1,24 +1,38 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * widgets_more.h - ten additional touch-first, VFS-backed desktop widgets:
- * Pomodoro, World Clock, Checklist, Timers, Tally, Stopwatch, Sketchpad,
- * Now Playing, Smart Home and Telemetry.
+ *
+ * widgets_more.h - Desktop widget controls and state
+ *
+ * Defines the snapshots and commands for the time, desk, media, home and
+ * telemetry widgets.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_WIDGETS_MORE_H_
 #define SURFACE_WIDGETS_MORE_H_
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
 
 #include "tiku_window.h"
 #include <stddef.h>
 #include <stdint.h>
 
-/* 1. Pomodoro / Focus Timer ------------------------------------------------ */
+/*---------------------------------------------------------------------------*/
+/* POMODORO / FOCUS TIMER                                                    */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Snapshot of the floating Pomodoro widget state. */
 typedef struct {
     int open;
-    int mode;          /* 0=focus, 1=short, 2=long */
-    int state;         /* 0=idle, 1=running, 2=paused, 3=done */
+    int mode;    /**< 0 focus, 1 short break, 2 long break */
+    int state;   /**< 0 idle, 1 running, 2 paused, 3 done */
     int remaining_sec;
     int total_sec;
     int completed;
@@ -43,7 +57,9 @@ void surface_pomodoro_widget_set_completed(int count);
 /** @brief Close the Pomodoro widget if open. */
 void surface_pomodoro_widget_close(void);
 
-/* 2. World Clock ----------------------------------------------------------- */
+/*---------------------------------------------------------------------------*/
+/* WORLD CLOCK                                                               */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Snapshot of the floating World Clock widget state. */
 typedef struct {
@@ -71,7 +87,9 @@ int surface_worldclock_widget_set_cities(const char *spec);
 /** @brief Close the World Clock widget if open. */
 void surface_worldclock_widget_close(void);
 
-/* 3. Kitchen / Lab Countdown Timers ---------------------------------------- */
+/*---------------------------------------------------------------------------*/
+/* KITCHEN / LAB COUNTDOWN TIMERS                                            */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Snapshot of the floating Timers widget state. */
 typedef struct {
@@ -100,12 +118,14 @@ int surface_timer_widget_apply_action(const char *cmd);
 /** @brief Close the Timers widget if open. */
 void surface_timer_widget_close(void);
 
-/* 4. Stopwatch & Lap Timer ------------------------------------------------- */
+/*---------------------------------------------------------------------------*/
+/* STOPWATCH AND LAP TIMER                                                   */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Snapshot of the floating Stopwatch widget state. */
 typedef struct {
     int      open;
-    int      state;      /* 0=idle, 1=running, 2=paused */
+    int      state;   /**< 0 idle, 1 running, 2 paused */
     int      lap_count;
     uint32_t elapsed_ms;
     char     laps[160];
@@ -124,7 +144,9 @@ void surface_stopwatch_widget_action(int act);
 /** @brief Close the Stopwatch widget if open. */
 void surface_stopwatch_widget_close(void);
 
-/* 5. Checklist / To-Do ----------------------------------------------------- */
+/*---------------------------------------------------------------------------*/
+/* CHECKLIST / TO-DO                                                         */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Snapshot of the floating Checklist widget state. */
 typedef struct {
@@ -153,13 +175,15 @@ void surface_todo_widget_clear_done(void);
 /** @brief Close the Checklist widget if open. */
 void surface_todo_widget_close(void);
 
-/* 6. Tally & Habit Counter ------------------------------------------------- */
+/*---------------------------------------------------------------------------*/
+/* TALLY AND HABIT COUNTER                                                   */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Snapshot of the floating Tally Counter widget state. */
 typedef struct {
     int  open;
-    int  active;     /* 1..4 */
-    int  step;       /* 1, 5 or 10 */
+    int  active;   /**< 1..4 */
+    int  step;     /**< 1, 5 or 10 */
     int  value;
     int  goal;
     char name[20];
@@ -187,13 +211,15 @@ int surface_counter_widget_set_slots(const char *spec);
 /** @brief Close the Tally Counter widget if open. */
 void surface_counter_widget_close(void);
 
-/* 7. Touch Sketchpad ------------------------------------------------------- */
+/*---------------------------------------------------------------------------*/
+/* TOUCH SKETCHPAD                                                           */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Snapshot of the floating Sketchpad widget state. */
 typedef struct {
     int      open;
-    int      color;      /* 0..5 */
-    int      brush;      /* 1=thin, 2=thick */
+    int      color;   /**< 0..5 */
+    int      brush;   /**< 1=thin, 2=thick */
     uint32_t strokes;
 } surface_sketch_status_t;
 
@@ -214,15 +240,17 @@ void surface_sketch_widget_clear(void);
 /** @brief Close the Sketchpad widget if open. */
 void surface_sketch_widget_close(void);
 
-/* 8. Now Playing / Media Controller ---------------------------------------- */
+/*---------------------------------------------------------------------------*/
+/* NOW PLAYING / MEDIA CONTROLLER                                            */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Snapshot of the floating Now Playing widget state. */
 typedef struct {
     int  open;
-    int  state;       /* 0=stopped, 1=playing, 2=paused */
+    int  state;    /**< 0 stopped, 1 playing, 2 paused */
     int  pos_sec;
     int  dur_sec;
-    int  volume;      /* 0..100 */
+    int  volume;   /**< 0..100 */
     char title[40];
     char artist[40];
     char command[24];
@@ -254,7 +282,9 @@ void surface_media_widget_command(const char *cmd);
 /** @brief Close the Now Playing widget if open. */
 void surface_media_widget_close(void);
 
-/* 9. Smart Home / Environment Control -------------------------------------- */
+/*---------------------------------------------------------------------------*/
+/* SMART HOME / ENVIRONMENT CONTROL                                          */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Snapshot of the floating Smart Home widget state. */
 typedef struct {
@@ -292,12 +322,14 @@ int surface_smarthome_widget_toggle(const char *target);
 /** @brief Close the Smart Home widget if open. */
 void surface_smarthome_widget_close(void);
 
-/* 10. Live Telemetry Sparkline / Sensor Monitor ---------------------------- */
+/*---------------------------------------------------------------------------*/
+/* LIVE TELEMETRY SPARKLINE / SENSOR MONITOR                                 */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Snapshot of the floating Telemetry widget state. */
 typedef struct {
     int  open;
-    int  channel;    /* 0=heap, 1=custom */
+    int  channel;   /**< 0=heap, 1=custom */
     int  count;
     int  latest;
     int  min_val;

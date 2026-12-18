@@ -1,9 +1,24 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_device.c - paced observations, missing values and retained history.
+ *
+ * test_device.c - Telemetry tests
+ *
+ * Simulates timed observations and missing readings and checks the retained
+ * sensor history.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define main terminal_fixture_main
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "test_terminal.c"
 #undef main
 /** @brief Finish one seven-endpoint observation cycle. */
@@ -11,6 +26,11 @@ static void cycle(surface_t *s){for(unsigned n=0;n<7;++n)surface_step(s);}
 /** @brief Inject an overflowing decimal reading into the public device provider. */
 static int oversized(void *p,const char *path,char *out,size_t cap)
 {(void)p;(void)path;assert(cap>20);memcpy(out,"18446744073709551616",20);return 20;}
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 int main(int argc,char **argv)
 {
     surface_host_t h;surface_config_t c=surface_host_config(&h);h.device_used=100;surface_t *s=surface_create(&c);assert(s);

@@ -1,23 +1,51 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_vfs_io.c - bounded namespace metadata and reviewed writes in the real VFS.
+ *
+ * test_vfs_io.c - Namespace binding tests
+ *
+ * Exercises metadata limits and reviewed writes through the kernel VFS.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "vfs_io.h"
 #include <kernel/vfs/tiku_vfs.h>
 #include <shell/tiku_shell_io.h>
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* STATIC DATA                                                               */
+/*---------------------------------------------------------------------------*/
+
 static int write_error;
 static int owner=1;static unsigned reads,writes,dynamic_lists;static char value[256]="board";
 const tiku_shell_io_t tiku_shell_io_uart={.cap=TIKU_VFS_CAP_SYS};
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 int surface_os_in_owner(void){return owner;}
 static int read_value(char *out,size_t capacity){++reads;return snprintf(out,capacity,"%s",value);}
 static int write_value(const char *text,size_t n){++writes;if(write_error)return TIKU_VFS_EIO;assert(n<sizeof value);memcpy(value,text,n);value[n]=0;return 0;}
 static int read_mode(char *out,size_t cap){return snprintf(out,cap,"reboot\n");}
 static int read_rates(char *out,size_t cap){return snprintf(out,cap,"40000000 80000000\n");}
 static void dynamic_list(tiku_vfs_dyn_list_cb cb,void *ctx){++dynamic_lists;cb("hidden",ctx);}
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 int main(void)
 {
     tiku_vfs_desc_t desc={.vtype=TIKU_VFS_T_STR,.fresh=TIKU_VFS_FRESH_CACHED};

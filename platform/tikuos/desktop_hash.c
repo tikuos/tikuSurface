@@ -1,8 +1,21 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * desktop_hash.c - report a desktop file's digest with the firmware SHA-256.
+ *
+ * desktop_hash.c - Desktop file hashing
+ *
+ * Reads a desktop file and reports the digest computed by the firmware.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "../../desktop/bridge_os.h"
 #include <tikukits/crypto/sha256/tiku_kits_crypto_sha256.h>
 #include <errno.h>

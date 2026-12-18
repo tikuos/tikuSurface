@@ -1,23 +1,39 @@
 /*
- * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * wifi_store.h - Device-bound AES-256-GCM Wi-Fi credential store.
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
  *
- * Persists up to four remembered Wi-Fi profiles in /data (TFS) encrypted with
- * a device-unique key derived from hardware identity and fresh TRNG salt and
- * nonce.  Supports stage-on-join / commit-on-ready semantics, MRU ordering,
- * selective forget, and zero heap allocation.
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * wifi_store.h - Remembered Wi-Fi networks
+ *
+ * Keeps up to four profiles in /data in order of recent use. A join stages
+ * credentials until the matching network is ready.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_TIKUOS_WIFI_STORE_H
 #define SURFACE_TIKUOS_WIFI_STORE_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
 
 #include <stddef.h>
 #include <stdint.h>
 
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS AND MACROS                                                      */
+/*---------------------------------------------------------------------------*/
+
 #define SURFACE_WIFI_STORE_MAX      4u
 #define SURFACE_WIFI_SSID_MAX      32u
 #define SURFACE_WIFI_PSK_MAX       64u
+
+/*---------------------------------------------------------------------------*/
+/* TYPES                                                                     */
+/*---------------------------------------------------------------------------*/
 
 enum {
     SURFACE_WIFI_AUTH_OPEN = 0u,
@@ -40,6 +56,10 @@ typedef struct {
     int (*device_id)(uint8_t *out, size_t len);
     int (*random_bytes)(uint8_t *out, size_t len);
 } surface_wifi_store_hooks_t;
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 void surface_wifi_store_wipe(void *ptr, size_t len);
 void surface_wifi_store_reset(void);

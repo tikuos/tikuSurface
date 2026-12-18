@@ -1,14 +1,22 @@
 /*
- * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * browser.c - TikuBrowser simple HTML web browser for TikuSurface.
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
  *
- * Renders simple HTTP and HTTPS websites using the Interface Kit HTML view,
- * backed by the platform cooperative fetch service.  Provides navigation
- * history, quick bookmarks, a touch-scrollable viewport, scrollbar, and an
- * address bar connected to the uniform bottom touch keyboard.
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * browser.c - Web browser
+ *
+ * Displays HTML from HTTP and HTTPS responses and handles links and navigation
+ * in a desktop window.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "browser.h"
 #include "browser_http.h"
 #include "rss_feed.h"
@@ -27,6 +35,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 #define BR_WIN_W         740
 #define BR_WIN_H         440
 #define BR_PAD           8
@@ -38,6 +50,10 @@
 #define BR_HIST_MAX      16
 #define BR_DRAG_THRESH   6
 #define BR_TAP_SLOP      14
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
 
 enum {
     BR_BTN_NONE = -1,
@@ -156,6 +172,10 @@ static char        pending_open_url[SURFACE_BROWSER_URL_MAX];
 
 static void navigate_url(br_state_t *st, const surface_browser_url_t *u,
                          int push_history, int restore_scroll);
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 static int ci_starts_with(const char *s, const char *prefix)
 {
@@ -819,7 +839,7 @@ static void browser_paint(void *ctx, uint32_t id, tiku_surface_t *s)
 }
 
 /*---------------------------------------------------------------------------*/
-/* EVENTS & LIFECYCLE                                                        */
+/* EVENTS AND LIFECYCLE                                                      */
 /*---------------------------------------------------------------------------*/
 
 static int hit_button(const br_layout_t *L, int x, int y)

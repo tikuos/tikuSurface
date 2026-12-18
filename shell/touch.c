@@ -1,11 +1,29 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * touch.c - bounded primary contact events for the product shell.
+ *
+ * touch.c - Primary touch events
+ *
+ * Tracks the first contact across board reports and delivers events to the
+ * shell.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "touch_map.h"
 #include "touch.h"
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 int surface_touch_map_valid(const surface_touch_map_t *m)
 {

@@ -1,12 +1,32 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_transfer_listener.c - framed streams, service cleanup and shared media ownership.
+ *
+ * test_transfer_listener.c - Transfer listener tests
+ *
+ * Exercises framed input and service cleanup while clients share the media
+ * transport.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define SURFACE_TRANSFER_MAIN packet_fixture_suite
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "test_media_transfer_async.c"
 #include <services/storage/tiku_media_transfer_control.c>
 #include <services/storage/tiku_media_transfer_listener.c>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Stream transport retains reservations through delayed disconnect cleanup. */
 typedef struct {
     unsigned owner,attached,calls,read_limit,send_limit,send_busy,unlisten_busy,retiring,cancel_calls;
@@ -14,12 +34,22 @@ typedef struct {
     uint8_t input[1060],output[1060];size_t in_size,in_at,out_size;
     unsigned connection;
 } listener_transport_t;
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static listener_transport_t net;
 static tiku_mt_listener_t *listener;
 static tiku_mt_control_t *controller;
 static tiku_mt_control_profile_t profile;
 static uint64_t generation;
 static uint32_t now_ms,sequence;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Expose a simulated serialized owner. */
 static int ls_owner(void *p){return ((listener_transport_t *)p)->owner;}
 /** @brief Reserve the endpoint or refuse without changing state. */
@@ -234,6 +264,11 @@ static void ls_write_cancel(void)
     assert(!result&&!transfer_store.writer&&transfer_store.failed&&!transport.buffer&&!transport.open);
     for(size_t i=0;i<sizeof listener->work;++i)assert(!((uint8_t *)&listener->work)[i]);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 int main(void)
 {
     (void)queue_drain;stable=calloc(1,BYTES);cache=calloc(1,BYTES);snapshot=calloc(1,BYTES);

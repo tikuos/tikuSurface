@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * text_entry.c - modal touch input using shared field selection and history.
+ *
+ * text_entry.c - Modal text entry
+ *
+ * Routes touch keyboard input to the active field and handles selection and
+ * edit history.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "surface_internal.h"
 #include "touch_key.h"
 #include "tiku_ui.h"
@@ -10,10 +24,19 @@
 #include "tiku_word_model.h"
 #include <string.h>
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Touch actions outside the character-key range. */
 enum { KEY_CHARACTER=1, KEY_ALL=50, KEY_CUT, KEY_COPY, KEY_PASTE, KEY_UNDO,
     KEY_REDO, KEY_ERASE, KEY_SHIFT, KEY_SYMBOLS, KEY_CANCEL, KEY_SPACE,
     KEY_LEFT, KEY_RIGHT, KEY_ACCEPT };
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Return fixed dialog geometry for one key. */
 static tiku_rect_t rect(int id)
 {

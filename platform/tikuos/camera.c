@@ -1,9 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * camera.c - the SC101IOT on the S31's DVP port, its stream of pictures,
- * and its JPEG encoder, for the desktop runtime's owner turns.
+ *
+ * camera.c - S31 camera capture
+ *
+ * Receives frames from the SC101IOT on the DVP port and makes the image stream
+ * available to the desktop.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "camera.h"
 #include "runtime.h"
 #include <arch/esp32s31/tiku_camera_arch.h>
@@ -12,6 +25,10 @@
 
 _Static_assert(SURFACE_CAMERA_FRAME_BYTES == TIKU_S31_CAM_FRAME_BYTES, "camera frame size");
 _Static_assert(SURFACE_CAMERA_PICTURE_H == TIKU_S31_CAM_PREVIEW_H, "camera picture height");
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 /** @brief A streamed picture's end, from the camera's interrupt: the owner
  *  process runs. */

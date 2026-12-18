@@ -1,20 +1,22 @@
 /*
- * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * runtime.c - the kernel side of the TikuDesktop shell on the S31 panel.
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
  *
- * Start reserves the two RGB565 frame buffers and opens the panel on them,
- * then reserves the rest of the runtime's PSRAM: the desktop and job
- * threads' stacks, the settings stages and the C-library heap; it mounts
- * the SD card without writing, opens touch and starts the desktop thread.
- * Each owner turn turns touch reports into pointer events, converts and
- * submits a frame the desktop handed over for a bounded time, advances the
- * desktop's card request on the media bridge, and prints what the desktop
- * wrote to its standard output and error.  The desktop's surface is read
- * only while the desktop waits for the frame.  The control file's
- * diagnostics (capture, samples, stacks, heap, report, hash, synthetic
- * touch) are served here.
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * runtime.c - Desktop runtime
+ *
+ * Starts the shell worker and coordinates panel updates and input on the
+ * kernel side of the desktop.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "bridge.h"
 #include "ui_vfs.h"
 #include "../platform/tikuos/runtime.h"
@@ -92,6 +94,16 @@ _Static_assert(sizeof(tiku_trk_nav_t) <= 24576, "packed navigation required for 
 #define BURST_US 20000u
 #define STATUS_US 2000000u      /* console status line period */
 
+/*---------------------------------------------------------------------------*/
+/* EXTERNAL DECLARATIONS                                                     */
+/*---------------------------------------------------------------------------*/
+
+/*
+ * Startup reserves both RGB565 buffers before assigning PSRAM to the
+ * worker stacks, settings and heap. The desktop waits while an owner
+ * turn reads its pixels. Each turn also advances input and card requests.
+ */
+
 int surface_desktop_main(int argc, char **argv);
 void surface_desktop_write_stats(uint32_t *console, uint32_t *files, uint32_t *calls,
                                  const char **last);
@@ -109,6 +121,10 @@ surface_desktop_bridge_t surface_desktop_bridge;
 __attribute__((section(".data.surface_statics")))
 #endif
 static uint8_t statics_cleared;
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Clear the desktop's PSRAM statics once, before any of them is read. */
 static void clear_statics(void)
@@ -142,42 +158,42 @@ static struct {
     uint32_t mouse_sequence;
     unsigned mouse_buttons;
     int mouse_connected, mouse_blocked, mouse_shape, mouse_visible;
-    int touch_held;           /* a finger placed by the control file: kept until lift */
+    int touch_held;   /**< a finger placed by the control file: kept until lift */
     uint64_t last_report, frame_started;
     surface_input_stats_t input;
     surface_frame_stats_t frame;
     uint32_t turns, max_turn_us, last_turn_us, overruns;
     uint32_t burst;
-    uint32_t *stack;          /* lowest word of the desktop thread's stack */
-    uint32_t stack_scan;      /* next word the high-water scan examines */
-    uint32_t stack_used;      /* deepest use found, in bytes */
-    uint32_t *jobs;           /* lowest word of the job threads' stacks */
-    uint32_t jobs_scan[TIKU_WORK_WORKERS];  /* next word examined in each slice */
-    uint32_t jobs_used[TIKU_WORK_WORKERS];  /* deepest use found in each slice */
-    unsigned jobs_slot;       /* slice scanned on this turn */
-    size_t psram, psram_below, psram_tier;  /* PSRAM, below the tier, the tier */
-    size_t psram_top_store;    /* mounted file store at the end of PSRAM */
-    size_t psram_spare;       /* the tier's bytes not reserved */
+    uint32_t *stack;   /**< lowest word of the desktop thread's stack */
+    uint32_t stack_scan;   /**< next word the high-water scan examines */
+    uint32_t stack_used;   /**< deepest use found, in bytes */
+    uint32_t *jobs;   /**< lowest word of the job threads' stacks */
+    uint32_t jobs_scan[TIKU_WORK_WORKERS];   /**< next word examined in each slice */
+    uint32_t jobs_used[TIKU_WORK_WORKERS];   /**< deepest use found in each slice */
+    unsigned jobs_slot;   /**< slice scanned on this turn */
+    size_t psram, psram_below, psram_tier;   /**< PSRAM, below the tier, the tier */
+    size_t psram_top_store;   /**< mounted file store at the end of PSRAM */
+    size_t psram_spare;   /**< the tier's bytes not reserved */
     uint64_t burst_start, last_status;
     int capturing;
     unsigned capture_row, capture_x;
-    uint32_t sample_head;     /* samples taken, the ring's next slot modulo SAMPLE_SLOTS */
-    uint32_t sample_idle;     /* turns that found the desktop thread blocked */
-    uint32_t wait_spent;      /* microseconds of polls since the frame was handed to the display */
-    uint32_t sample_dump;     /* next sample the dump prints, or UINT32_MAX */
-    uint32_t sample_end;      /* sample_head when the dump was asked for */
-    uint64_t phase_at;        /* when the presentation entered its current phase */
-    unsigned phase_seen;      /* that phase: 1 convert, 2 submit, 3 wait */
-    uint32_t phase_us[4];     /* the last frame's time in each phase */
-    uint32_t region_px;       /* the last frame's converted pixels */
-    uint32_t convert_cpu;     /* time inside conversion calls for this frame */
-    uint32_t convert_cpu_last; /* the same for the last frame */
+    uint32_t sample_head;   /**< samples taken, the ring's next slot modulo SAMPLE_SLOTS */
+    uint32_t sample_idle;   /**< turns that found the desktop thread blocked */
+    uint32_t wait_spent;   /**< microseconds of polls since the frame was handed to the display */
+    uint32_t sample_dump;   /**< next sample the dump prints, or UINT32_MAX */
+    uint32_t sample_end;    /**< sample_head when the dump was asked for */
+    uint64_t phase_at;   /**< when the presentation entered its current phase */
+    unsigned phase_seen;         /**< that phase: 1 convert, 2 submit, 3 wait */
+    uint32_t phase_us[4];        /**< the last frame's time in each phase */
+    uint32_t region_px;          /**< the last frame's converted pixels */
+    uint32_t convert_cpu;   /**< time inside conversion calls for this frame */
+    uint32_t convert_cpu_last;   /**< the same for the last frame */
     uint64_t input_at;        /* when a down event was posted, until a frame
                                * the desktop drew after taking it is shown */
-    uint32_t input_us;        /* that delay for the last down event */
-    int stacks_on;            /* stack samples are being taken */
-    uint32_t stacks_taken;    /* stack samples taken by this request */
-    uint32_t stacks_dump;     /* next stack sample the dump prints, or UINT32_MAX */
+    uint32_t input_us;           /**< that delay for the last down event */
+    int stacks_on;   /**< stack samples are being taken */
+    uint32_t stacks_taken;       /**< stack samples taken by this request */
+    uint32_t stacks_dump;   /**< next stack sample the dump prints, or UINT32_MAX */
 } rt;
 
 /* Each stack sample: the program counter, the return address, then words

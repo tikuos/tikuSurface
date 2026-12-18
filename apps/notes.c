@@ -1,8 +1,21 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * notes.c - retained notes, quiet autosave and queued catalog ownership.
+ *
+ * notes.c - Notes and autosave
+ *
+ * Keeps notes in memory during editing and queues a save when typing stops.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "surface_internal.h"
 #include "tiku_event.h"
 #include "tiku_ui.h"
@@ -11,7 +24,17 @@
 #include <stdio.h>
 #include <limits.h>
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 #define NOTE_COUNT 24
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
+
 /** @brief One independent model keeps its draft and save clock across selection. */
 typedef struct {
     surface_app_state_t session;
@@ -27,6 +50,11 @@ struct surface_notes {
     unsigned phase,submitted,loading,cursor,next_number,page,count;
     int selected,tools,confirm,new_pending,directory,allocation_error;
 };
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Return the selected retained document, or NULL on the overview. */
 surface_app_state_t *surface_notes_editor(surface_app_state_t *s)
 {

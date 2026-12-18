@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_ra8p1_display.c - model DRW registers, ownership and GLCDC handoff.
+ *
+ * test_ra8p1_display.c - RA8P1 display tests
+ *
+ * Models the drawing registers and checks buffer ownership during handoff to
+ * the GLCDC.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <assert.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -13,6 +27,11 @@
 #include "../../platform/tikuos/display.h"
 
 static _Alignas(64) uint8_t ram[8u * 1024u * 1024u];
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static uint32_t drw_regs[128], icu, iser, icer, icpr, mstp;
 static uint16_t prcr;
 static uint8_t power_control;
@@ -23,6 +42,10 @@ static const void *last_clean;
 static size_t last_clean_bytes;
 static uint16_t *panel;
 static uint64_t clock_us;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
 
 static volatile uint32_t *reg32(uintptr_t address)
 {
@@ -207,6 +230,10 @@ static void test_desktop(void)
     assert(!surface_os_display_paint(copy, 48u, NULL, 0, 32, 24, 0xfe19374fu));
     assert(surface_os_display_close());
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(void)
 {

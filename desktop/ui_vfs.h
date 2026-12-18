@@ -1,17 +1,34 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * ui_vfs.h - thread-safe snapshot and command bridge exposing desktop UI
- * state through the kernel VFS under /surface.
+ *
+ * ui_vfs.h - Desktop snapshots and commands
+ *
+ * Defines the records passed between the kernel VFS and the desktop through
+ * the snapshot and command queues.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_UI_VFS_H_
 #define SURFACE_UI_VFS_H_
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
 
 #if !SURFACE_EXTERNAL_WIDGETS
 #include "../packages/widgets/dengue/dengue_sg.h"
 #endif
 #include <stddef.h>
 #include <stdint.h>
+
+/*---------------------------------------------------------------------------*/
+/* TYPES                                                                     */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Status codes returned by desktop UI VFS handlers. */
 typedef enum {
@@ -25,6 +42,10 @@ typedef enum {
 
 /** @brief Per-entry callback for dynamic /surface/windows listings. */
 typedef void (*surface_ui_list_cb)(const char *name, void *ctx);
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Nonzero when queued UI VFS commands await desktop-thread execution. */
 int surface_ui_vfs_pending(void);

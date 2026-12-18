@@ -1,15 +1,39 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * editor_documents.c - retained Editor sessions and serial storage ownership.
+ *
+ * editor_documents.c - Editor sessions
+ *
+ * Keeps open documents and their selection state together and serializes their
+ * storage requests.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "surface_internal.h"
 #include "tiku_event.h"
 #include "tiku_ui.h"
 #include "tiku_font.h"
 #include "tiku_text_layout.h"
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 #define DOCUMENT_COUNT 8
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Child sessions retain independent models under the outer app lease. */
 struct surface_editor_documents {
     tiku_owned_buffer_t self;
@@ -18,6 +42,11 @@ struct surface_editor_documents {
     int selected,worker,page,list,confirm,opening,previous,allocated,error,notice;
     char opening_path[65];
 };
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 surface_app_state_t *surface_editor_session(surface_app_state_t *s)
 {
     if(!s||!s->documents)return s;

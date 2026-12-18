@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * widgets.c - floating Clock, Calendar, Slideshow, Weather and Stocks widgets.
+ *
+ * widgets.c - Clock, calendar, photos and data widgets
+ *
+ * Draws the floating widgets and handles input and updates for Clock,
+ * Calendar, Slideshow, Weather and Stocks.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "widgets.h"
 #if SURFACE_NET_PREFS
 #include "data_sources.h"
@@ -24,10 +38,18 @@
 #include <sys/types.h>
 #include <time.h>
 
+/*---------------------------------------------------------------------------*/
+/* EXTERNAL DECLARATIONS                                                     */
+/*---------------------------------------------------------------------------*/
+
 extern int tiku_posix_open(const char *path, int flags) __attribute__((weak));
 extern ssize_t tiku_posix_read(int fd, void *buf, size_t n) __attribute__((weak));
 extern ssize_t tiku_posix_write(int fd, const void *buf, size_t n) __attribute__((weak));
 extern int tiku_posix_close(int fd) __attribute__((weak));
+
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 #define CLOCK_W          228
 #define CLOCK_H          146
@@ -53,12 +75,20 @@ extern int tiku_posix_close(int fd) __attribute__((weak));
 #define WIDGET_PI        3.14159265f
 #define DRAG_SLOP        5
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
+
 typedef struct {
     int down;
     int dragging;
     int start_x;
     int start_y;
 } widget_drag_t;
+
+/*---------------------------------------------------------------------------*/
+/* STATIC DATA                                                               */
+/*---------------------------------------------------------------------------*/
 
 static tiku_workspace_t *widget_ws;
 
@@ -97,6 +127,10 @@ static int slide_fit_h;
 static int slide_fit_hit;
 static char slide_caption[64];
 #endif
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Smaller plain face one rung below the current UI size. */
 static const tiku_font_t *small_font(void)

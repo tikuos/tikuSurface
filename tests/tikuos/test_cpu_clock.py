@@ -1,6 +1,18 @@
 #!/usr/bin/env python3
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# test_cpu_clock.py - S31 clock checks
+#
+# Verifies the processor rates selected by the TikuOS build for startup on the
+# S31.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 """The S31 boot rates the TikuOS build accepts for the desktop.  The rate
 switch itself is TikuBench's test_esp32s31_clock, with the port."""
 import os

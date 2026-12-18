@@ -1,11 +1,29 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * media_io.c - the desktop media client's kernel context and permissions.
+ *
+ * media_io.c - Media service binding
+ *
+ * Dispatches desktop media requests in the kernel context with the client's
+ * permissions.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "media_io.h"
 #include "runtime.h"
 #include <services/storage/tiku_media_store.h>
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 size_t surface_os_media_size(void) { return tiku_posix_media_queue_size(); }
 

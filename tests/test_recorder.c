@@ -1,12 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_recorder.c - Sound Recorder over a fake microphone behind the POSIX
- * calls and a job runner the test drives: a take read each turn into the
- * scope and the heap, saved as a WAV in ~/Recordings, the list of
- * recordings, a recording's waveform, a refused start, a failing
- * microphone, and a window closed while recording.
+ *
+ * test_recorder.c - Recorder tests
+ *
+ * Provides microphone input through a host device fixture and checks Sound
+ * Recorder operations.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "../desktop/recorder.c"
 #include <assert.h>
 #include <unistd.h>
@@ -14,10 +24,25 @@
 /* The kernel's microphone: enable, dropped and /dev/mic, whose reads hand
  * out the next samples of a running count. */
 surface_desktop_bridge_t surface_desktop_bridge;
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
+
 enum { FD_ENABLE = 3, FD_MIC, FD_DROPPED };
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static int enabled, enable_err, mic_open, mic_fail, opened_path;
 static unsigned waiting, starts_seen, stops_seen, dropped;
 static int16_t next_sample;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 int tiku_posix_open(const char *path, int flags)
 {
     if (!strcmp(path, "/sys/audio/mic/enable") && flags == O_WRONLY) return FD_ENABLE;
@@ -134,6 +159,10 @@ static uint32_t check_wav(const char *path, int16_t first)
     assert(!memcmp(head, want, 44));
     return n;
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(void)
 {

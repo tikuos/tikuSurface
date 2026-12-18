@@ -1,13 +1,33 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * console_io.h - caller-owned local shell queues without SDK types.
+ *
+ * console_io.h - Console request interface
+ *
+ * Defines the caller-owned queues that exchange input and output with the
+ * local shell.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_CONSOLE_IO_H
 #define SURFACE_CONSOLE_IO_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <stddef.h>
 /** @brief Caller reservation for console output and owned BASIC state; aligned to sixteen bytes. */
 #define SURFACE_CONSOLE_BRIDGE_BYTES 4352u
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Return storage required for the aligned console bridge. */
 size_t surface_os_console_size(void);
 /** @brief Initialize caller storage before opening the console. */

@@ -1,14 +1,33 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_process_io.c - copied process observations with the production registry.
+ *
+ * test_process_io.c - Process binding tests
+ *
+ * Checks process observations copied from the production registry into desktop
+ * records.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "device_io.h"
 #include <kernel/process/tiku_process.h>
 #include <kernel/memory/tiku_mem.h>
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static int owner=1;
 static tiku_clock_time_t ticks;
 volatile uint8_t tiku_s31_in_trap,tiku_crit_held;
@@ -20,6 +39,11 @@ void tiku_sched_notify(void){}
 void tiku_vfs_unwatch_all(struct tiku_process *p){(void)p;}
 tiku_mem_err_t tiku_arena_stats(const tiku_arena_t *a,tiku_mem_stats_t *s)
 {(void)a;memset(s,0,sizeof *s);return TIKU_MEM_ERR_INVALID;}
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 int main(void)
 {
     tiku_process_init();surface_process_info_t info;memset(&info,0xa5,sizeof info);

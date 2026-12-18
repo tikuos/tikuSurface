@@ -1,11 +1,31 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * mouse.h - mouse movement and the desktop's tracking preferences.
+ *
+ * mouse.h - Mouse input and preferences
+ *
+ * Shares pointer tracking settings between the motion code and the Settings
+ * window.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_DESKTOP_MOUSE_H
 #define SURFACE_DESKTOP_MOUSE_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <stdint.h>
+
+/*---------------------------------------------------------------------------*/
+/* TYPES                                                                     */
+/*---------------------------------------------------------------------------*/
+
 enum { SURFACE_MOUSE_MIN = 50, SURFACE_MOUSE_NORMAL = 100, SURFACE_MOUSE_MAX = 400,
        SURFACE_MOUSE_STEP = 25, SURFACE_CURSOR_NORMAL = 16, SURFACE_CURSOR_SIZES = 5 };
 typedef struct { uint16_t speed; uint8_t size; } surface_mouse_settings_t;

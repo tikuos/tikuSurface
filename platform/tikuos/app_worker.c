@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * app_worker.c - process records, scheduled workers and session input in TikuOS.
+ *
+ * app_worker.c - Application workers
+ *
+ * Associates each scheduled application with a process record and queues input
+ * for its window session.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "app_worker.h"
 #include "../../foundation/kits/editor/tiku_editdoc_owner.h"
 #include <compat/posix/tiku_posix_app_heap.h>
@@ -16,6 +30,10 @@
 #include <kernel/timers/tiku_clock.h>
 #include <stdatomic.h>
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
 
 typedef struct {
     tiku_process_t process;
@@ -38,6 +56,10 @@ typedef struct {
 } app_worker_t;
 
 static app_worker_t owners[SURFACE_APP_WORKERS];
+
+/*---------------------------------------------------------------------------*/
+/* EXTERNAL DECLARATIONS                                                     */
+/*---------------------------------------------------------------------------*/
 
 /* The catalog runs on the kernel thread and releases the image lease. */
 void surface_app_package_retire(const void *descriptor);
@@ -84,6 +106,10 @@ struct start_request {
 
 /** The catalog owner holds the image arena until the desktop observes retirement. */
 const tiku_arena_t *surface_app_package_arena(const void *descriptor, surface_app_sizes_t *sizes);
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 unsigned surface_app_worker_id(void)
 {

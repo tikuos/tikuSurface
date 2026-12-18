@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * touch_preferences.c - touch magnification and calibration tiles in Settings.
+ *
+ * touch_preferences.c - Touch preferences
+ *
+ * Provides controls for touch magnification and calibration in the Settings
+ * window.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "touch_preferences.h"
 #include "tiku_dialog.h"
 #include "tiku_font.h"
@@ -12,15 +26,27 @@
 #include "tiku_ui.h"
 #include <fcntl.h>
 
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 #define TOUCH_WIN_W 360
 #define TOUCH_PAD 12
 #define TOUCH_GAP 8
+
+/*---------------------------------------------------------------------------*/
+/* STATIC DATA                                                               */
+/*---------------------------------------------------------------------------*/
 
 static const char magnifier_file[] = "/data/ts/touch";
 static int magnifier = 1;
 static int save_failed;
 static tiku_window_t *window;
 static tiku_dialog_t dialog;
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Load the saved touch magnifier setting from /data/ts/touch. */
 void surface_touch_preferences_load(void)

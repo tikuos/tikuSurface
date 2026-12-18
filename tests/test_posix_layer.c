@@ -1,11 +1,22 @@
 /*
- * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_posix_layer.c - the desktop's file layer on the host, under the sanitizers.
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
  *
- * Built with tests/posix_host/ ahead of the system headers and its rename.h
- * forced in, so these calls reach desktop/posix.c's tree.
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * test_posix_layer.c - Desktop file tests
+ *
+ * Places tests/posix_host ahead of system headers and includes rename.h to
+ * direct file calls to the in-memory tree in desktop/posix.c.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <assert.h>
 #include <dirent.h>
 #include <errno.h>
@@ -19,6 +30,10 @@
 #include <unistd.h>
 #include "bridge.h"
 #include "tiku_posix.h"
+
+/*---------------------------------------------------------------------------*/
+/* EXTERNAL DECLARATIONS                                                     */
+/*---------------------------------------------------------------------------*/
 
 int _open(const char *path, int flags, int mode);
 int _close(int fd);
@@ -42,6 +57,11 @@ char *realpath(const char *path, char *resolved);
 /* The desktop side the layer calls: no card, no log, a clock the test sets. */
 surface_desktop_bridge_t surface_desktop_bridge;
 char **environ;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 void surface_desktop_card(surface_media_io_t *io) { io->result = SURFACE_MEDIA_UNAVAILABLE; }
 unsigned surface_desktop_card_foreign(void) { return 0; }
 void surface_desktop_log(const void *bytes, size_t length) { (void)bytes; (void)length; }
@@ -485,6 +505,10 @@ static void test_session_settings(void)
     assert(fake_publishes == 0 && fake_renames == 0 && fake_dir_syncs == 0);
     puts("posix layer: appearance changes use the session when the board store is held");
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(int argc, char **argv)
 {

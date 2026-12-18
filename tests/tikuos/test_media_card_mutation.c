@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_media_card_mutation.c - card binding authorization and polled file jobs.
+ *
+ * test_media_card_mutation.c - Card mutation tests
+ *
+ * Checks write authority in the card adapter and advances file jobs by
+ * polling.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "../../platform/tikuos/media_io.h"
 #define SURFACE_MUTATION_QUEUE_FIXTURE 1
 #define service fixture_service
@@ -13,7 +27,17 @@
 #include <services/storage/tiku_media_mutation.c>
 #include <services/storage/tiku_media_async.c>
 #include <services/storage/tiku_media_card.c>
+
+/*---------------------------------------------------------------------------*/
+/* STATIC DATA                                                               */
+/*---------------------------------------------------------------------------*/
+
 static unsigned enabled,acquired,fail_enable,bad_arena,close_busy;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Model the bitmap arena's retained backing. */
 tiku_mem_err_t tiku_arena_stats(const tiku_arena_t *arena,tiku_mem_stats_t *stats)
 { assert(arena==&bitmap_arena);memset(stats,0,sizeof *stats);stats->used_bytes=bad_arena?0:2*bitmap_capacity;return TIKU_MEM_OK; }
@@ -55,6 +79,11 @@ static void card_drain(void *state,tiku_media_request_t *r)
     for(unsigned i=0;!r->done;++i){assert(i<20000);assert(tiku_media_card_mutation_step(state,&service)>=0);}
     assert(tiku_media_card_mutation_idle(state)&&!backend.active);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 int main(void)
 {
     assert(tiku_media_card_read_size()<=SURFACE_MEDIA_READ_BYTES);

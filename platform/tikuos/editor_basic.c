@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * editor_basic.c - run Editor BASIC jobs on the TikuOS kernel thread.
+ *
+ * editor_basic.c - Editor interpreter service
+ *
+ * Runs BASIC jobs on the kernel thread and makes interpreter output available
+ * to Editor.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "editor_basic.h"
 #include <kernel/threads/tiku_thread.h>
 #include <stdio.h>
@@ -10,11 +24,19 @@
 #include <basic/tiku_basic.h>
 #include <shell/tiku_shell_io.h>
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static void *owner;
 static tiku_basic_job_t job;
 static char output[2048];
 static size_t used, consumed;
 static int advanced, overflow;
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 static void capture(char ch)
 {

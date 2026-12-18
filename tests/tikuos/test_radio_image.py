@@ -1,6 +1,18 @@
 #!/usr/bin/env python3
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# test_radio_image.py - S31 radio image tests
+#
+# Exercises the firmware admission checks for radio support at the image
+# limits.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 """Exercise the real S31 radio admission function at mapped-image boundaries."""
 from pathlib import Path
 import os

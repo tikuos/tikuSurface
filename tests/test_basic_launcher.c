@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_basic_launcher.c - host tests for desktop/basic_launcher.c.
+ *
+ * test_basic_launcher.c - BASIC launcher tests
+ *
+ * Runs the desktop program selector with host substitutes for the board
+ * services.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "basic_launcher.h"
 #include "terminal.h"
 #include "tiku_font.h"
@@ -19,6 +33,10 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static char loaded_source[1024];
 static int load_calls;
 static int load_refuse;
@@ -34,6 +52,10 @@ static struct dirent kernel_entries[2];
 static int kernel_dir_idx;
 static int kernel_fd_open;
 static size_t kernel_read_off;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
 
 int surface_basic_load_program(const char *source, size_t length, char *note, size_t cap)
 {
@@ -160,6 +182,10 @@ static void save_ppm(const tiku_surface_t *s, const char *path)
     }
     fclose(f);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(int argc, char **argv)
 {

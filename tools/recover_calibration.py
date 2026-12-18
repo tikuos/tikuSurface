@@ -1,6 +1,18 @@
 #!/usr/bin/env python3
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# recover_calibration.py - Touch calibration recovery
+#
+# Inspects calibration records and restores defaults on request through the
+# selected UART.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 """Inspect or explicitly restore touch defaults over an operator-selected UART."""
 import argparse
 import json

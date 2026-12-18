@@ -1,12 +1,32 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * touch.h - primary contact tracking and explicit coordinate mapping.
+ *
+ * touch.h - Touch tracking interface
+ *
+ * Describes the active contact and the mapping from sensor values to screen
+ * coordinates.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_TOUCH_H
 #define SURFACE_TOUCH_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "surface.h"
 #include "touch_report.h"
+
+/*---------------------------------------------------------------------------*/
+/* TYPES                                                                     */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Caller-owned tracking state; after a cancellation an empty report rearms it, or
  *  100 ms without a report. */
 typedef struct {
@@ -15,6 +35,11 @@ typedef struct {
     int x, y;
     unsigned id, active, blocked;
 } surface_touch_t;
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Validate mapping bounds and boolean flags. */
 int surface_touch_map_valid(const surface_touch_map_t *);
 /** @brief Initialize tracking; invalid mapping refuses initialization. */

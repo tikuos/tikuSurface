@@ -1,9 +1,24 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_process_monitor.c - paced process pages, detail and retained selection.
+ *
+ * test_process_monitor.c - Process monitor tests
+ *
+ * Steps through process pages and checks the detail view and retained
+ * selection.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define main terminal_fixture_main
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "tiku_event.h"
 #include "test_terminal.c"
 #undef main

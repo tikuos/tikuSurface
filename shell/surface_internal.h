@@ -1,10 +1,25 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * surface_internal.h - product state shared by ownership, apps and painting.
+ *
+ * surface_internal.h - Internal shell state
+ *
+ * Shares the desktop, application and frame state with the shell's input and
+ * painting code.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_INTERNAL_H
 #define SURFACE_INTERNAL_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "surface.h"
 #include "tiku_static_app.h"
 #include "tiku_press.h"
@@ -14,6 +29,10 @@
 #if SURFACE_TEXT_INPUT
 #include "tiku_field_event.h"
 #endif
+
+/*---------------------------------------------------------------------------*/
+/* TYPES                                                                     */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Product action IDs shared by layout and input routing. */
 enum { ACTION_HOME = 1, ACTION_BACK, ACTION_APPLICATIONS, ACTION_CLOSE,
@@ -197,6 +216,11 @@ struct surface {
     tiku_press_t text_press;
 #endif
 };
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 #if SURFACE_TRANSFERS
 /** @brief Advance one copied observation or retained command result, including during shell retirement. */
 void surface_transfers_poll(surface_t *);

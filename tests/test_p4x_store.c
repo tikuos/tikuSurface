@@ -1,19 +1,46 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_p4x_store.c - reboot the P4X file store after interrupted NOR operations.
+ *
+ * test_p4x_store.c - P4X file store tests
+ *
+ * Restarts the onboard file store after interrupted writes and checks the
+ * recovered data.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "p4x_store.h"
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 #define FIRST 0x280000u
 #define DOCUMENTS 0x380000u
 #define BYTES (0x400000u - FIRST)
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static uint8_t flash[BYTES], baseline[BYTES], ram[BYTES];
 static unsigned calls, cut;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
 
 static uint8_t *sector(uint32_t offset, size_t size)
 {
@@ -128,6 +155,10 @@ static void package_recovery(void)
     printf("PASS P4X packages: %u interrupted staging operations, %u rename operations, "
            "full-store refusal, peer and document bytes preserved\n", staging_operations, operations);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(void)
 {

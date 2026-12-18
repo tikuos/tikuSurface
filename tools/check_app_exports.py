@@ -1,6 +1,18 @@
 #!/usr/bin/env python3
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# check_app_exports.py - Application export checks
+#
+# Compares the installed SDK with the function types and addresses retained in
+# the linked image.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 """Compare the installed SDK to the addresses and types retained by the firmware."""
 import argparse
 from pathlib import Path

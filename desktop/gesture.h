@@ -1,11 +1,30 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * gesture.h - a finger's contact as pointer events suited to touch.
+ *
+ * gesture.h - Gesture state and input
+ *
+ * Retains one contact across touch reports and emits the corresponding pointer
+ * events.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_GESTURE_H
 #define SURFACE_GESTURE_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <stdint.h>
+
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS AND MACROS                                                      */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Pixels a finger may wander from its press before the pointer moves. */
 #define SURFACE_TOUCH_SLOP 10
@@ -13,6 +32,10 @@
 #define SURFACE_TOUCH_TAP_SLOP 24
 /** @brief Microseconds after a tap's release within which the next press may land on it. */
 #define SURFACE_TOUCH_TAP_US 400000u
+
+/*---------------------------------------------------------------------------*/
+/* TYPES                                                                     */
+/*---------------------------------------------------------------------------*/
 
 /** @brief What a contact report or a lift asks the desktop for. */
 enum { SURFACE_GESTURE_NONE, SURFACE_GESTURE_DOWN, SURFACE_GESTURE_MOVE, SURFACE_GESTURE_UP };
@@ -25,11 +48,15 @@ enum { SURFACE_GESTURE_NONE, SURFACE_GESTURE_DOWN, SURFACE_GESTURE_MOVE, SURFACE
  * double tap meets the desktop's double-click distance.
  */
 typedef struct {
-    int down, travelled;   /* a finger is on the panel; it has left the slop */
-    int x0, y0, x, y;      /* where the press landed; where the pointer is */
-    int tap_x, tap_y;      /* the last tap that did not travel */
-    uint64_t tap_at;       /* when that tap was released, or 0 */
+    int down, travelled;   /**< a finger is on the panel; it has left the slop */
+    int x0, y0, x, y;      /**< where the press landed; where the pointer is */
+    int tap_x, tap_y;      /**< the last tap that did not travel */
+    uint64_t tap_at;       /**< when that tap was released, or 0 */
 } surface_gesture_t;
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 /**
  * @brief A report with the finger at (@p x, @p y) at @p now.

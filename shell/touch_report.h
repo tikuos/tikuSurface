@@ -1,10 +1,24 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * touch_report.h - raw contact records at the firmware boundary.
+ *
+ * touch_report.h - Board touch samples
+ *
+ * Defines the raw contact records passed from the board driver to the shell.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_TOUCH_REPORT_H
 #define SURFACE_TOUCH_REPORT_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <stdint.h>
 #define SURFACE_TOUCH_CONTACTS 10u
 /** @brief Raw contacts copied by the firmware adapter; cancel invalidates a gesture. */

@@ -1,25 +1,47 @@
 /*
- * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * heap_profile.c - live and peak heap bytes by allocating call site.
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
  *
- * Linked only in a profile build (SURFACE_HEAP_PROFILE=1), whose link wraps
- * malloc, calloc, realloc and free.  Each block the desktop allocates through
- * them is recorded with its size and the return address of the call that
- * made it.  Blocks the C library allocates internally (strdup, stdio
- * buffers) go through _malloc_r and are not recorded.
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * heap_profile.c - Heap usage by call site
+ *
+ * Tracks live and peak allocations for each call site in builds that enable
+ * heap profiling.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "bridge.h"
 #include "bridge_os.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
+
+/*
+ * SURFACE_HEAP_PROFILE wraps malloc, calloc, realloc and free at link time.
+ * Each record pairs the block size with the caller's return address.
+ * Internal newlib allocations through _malloc_r bypass these wrappers.
+ */
+
 #define TRACK_SLOTS 16384u           /* recorded blocks, a power of two */
 #define TRACK_PROBE 64u              /* slots examined before a block goes unrecorded */
 #define SITE_SLOTS 1024u             /* distinct call sites, a power of two */
 #define REPORT_SITES 32u             /* sites printed, by peak bytes */
 #define TOMBSTONE ((void *)1)
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
 
 typedef struct {
     void *ptr;
@@ -32,14 +54,26 @@ typedef struct {
     uint32_t live, peak, blocks;
 } site_t;
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static track_t tracks[TRACK_SLOTS];
 static site_t sites[SITE_SLOTS];
 static uint32_t unrecorded, live_total, peak_total;
+
+/*---------------------------------------------------------------------------*/
+/* EXTERNAL DECLARATIONS                                                     */
+/*---------------------------------------------------------------------------*/
 
 void *__real_malloc(size_t n);
 void *__real_calloc(size_t count, size_t size);
 void *__real_realloc(void *old, size_t n);
 void __real_free(void *p);
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE FUNCTIONS                                                         */
+/*---------------------------------------------------------------------------*/
 
 /** @brief The slot for call site @p pc, or SITE_SLOTS when the table is full. */
 static uint32_t site_of(uintptr_t pc)
@@ -108,6 +142,10 @@ static void forget(void *p)
     }
     surface_os_desktop_unlock();
 }
+
+/*---------------------------------------------------------------------------*/
+/* PUBLIC FUNCTIONS                                                          */
+/*---------------------------------------------------------------------------*/
 
 void *__wrap_malloc(size_t n)
 {

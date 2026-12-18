@@ -1,11 +1,29 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * apps.c - static application lifetime and queued media operations.
+ *
+ * apps.c - Bundled application lifetime
+ *
+ * Dispatches requests to the built-in applications and queues their work on
+ * the shared media service.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "surface_internal.h"
 #include "tiku_event.h"
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Queue a new browser listing and retire any provider-owned request. */
 static void listing(surface_app_state_t *state, uint64_t epoch, uint64_t after)

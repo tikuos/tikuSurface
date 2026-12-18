@@ -1,12 +1,32 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_tracker_directory_upgrade.c - informed volume-feature consent and scoped progression.
+ *
+ * test_tracker_directory_upgrade.c - Tracker volume upgrade tests
+ *
+ * Checks how Tracker requests consent for a change to the directory features
+ * of a volume.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define main media_fixture_main
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "tiku_event.h"
 #include "test_media.c"
 #undef main
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Replace the folder-name draft with individual owner-dispatched keys. */
 static void name_input(surface_t *s,const char *name)
 {
@@ -26,6 +46,11 @@ static void shutdown_ui(surface_t **s,surface_media_t *m,surface_host_t *h)
     surface_stop(*s);for(unsigned i=0;i<30000&&!surface_destroy(s);++i){surface_step(*s);surface_media_poll(m);}
     assert(!*s&&!h->memory.live&&!store.count&&!store.running);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 int main(void)
 {
     disk=calloc(1,DISK_BYTES);assert(disk);block=(tiku_block_t){NULL,DISK_BYTES/512,read_disk,write_disk,sync_disk};reset();file("kept");

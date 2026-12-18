@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * p4x_store.c - sector mirrors backing the desktop's onboard TikuOS file store.
+ *
+ * p4x_store.c - P4X file store backing
+ *
+ * Maintains sector mirrors for the TikuOS file store on the desktop's onboard
+ * flash.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "p4x_store.h"
 #include "documents.h"
 #include <kernel/threads/tiku_thread.h>
@@ -10,6 +24,10 @@
 #include <arch/esp32p4/tiku_boot_arch.h>
 #include <kernel/memory/tiku_nvm_mirror.h>
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 #if SURFACE_P4X_PACKAGE_STORE
 #define START 0x280000u
@@ -22,16 +40,29 @@
 #define PAIRS ((END - START) / (2u * SECTOR))
 #define PAYLOAD (SECTOR - TIKU_NVM_MIRROR_HDR_BYTES - 8u)
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
+
 typedef struct {
     uint32_t header[4], page, generation;
     uint8_t data[PAYLOAD];
 } page_t;
 _Static_assert(sizeof(page_t) == SECTOR, "onboard store sector geometry");
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static page_t page;
 static struct { uint32_t generation; int active; } pages[PAIRS];
 static tiku_nvm_backend_t backend;
 static int mounted, creating;
 _Static_assert(TIKU_TFS_NAME_MAX <= sizeof(surface_document_name_t), "document name capacity");
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 static uint32_t address(unsigned n, unsigned copy)
 {

@@ -1,16 +1,41 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_media_mutation_queue.c - queued mutations and retained transport ownership.
+ *
+ * test_media_mutation_queue.c - Queued catalog tests
+ *
+ * Checks ownership of the media transport while catalog changes wait for
+ * completion.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define SURFACE_MUTATION_QUEUE_FIXTURE 1
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "test_media_mutation.c"
 #include <services/storage/tiku_media_mutation.c>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Delayed transport with independent admission, polling and close refusals. */
 typedef struct {
     void *buffer;uint64_t lba;
     unsigned open,kind,delay,calls,busy,close_busy,poll_arg,fail;
 } queue_transport_t;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Acquire without touching disk or retaining a refused session. */
 static int queue_acquire(void *context,void *backend)
 {
@@ -114,6 +139,10 @@ static void queued_contents(void)
     r.id=o.id;r.buffer=NULL;r.length=0;assert(!tiku_media_store_submit(&s,&r));queue_drain(&a,&s,&t,&r);
     assert(!r.result&&!tiku_mfs_stat(&fs,"document",&o)&&!o.length);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(void)
 {

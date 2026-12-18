@@ -1,9 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * ui_vfs.c - lock-free snapshot and command ring connecting the kernel VFS
- * under /surface to the desktop worker thread.
+ *
+ * ui_vfs.c - Desktop VFS interface
+ *
+ * Publishes desktop snapshots under /surface and queues commands for the
+ * desktop thread.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "ui_vfs.h"
 #include "bridge.h"
 #include "mouse.h"
@@ -25,6 +38,10 @@
 #include <stdio.h>
 #include <string.h>
 
+/*---------------------------------------------------------------------------*/
+/* EXTERNAL DECLARATIONS                                                     */
+/*---------------------------------------------------------------------------*/
+
 /* Provided when the touch keyboard module is linked into the desktop. */
 extern int surface_keyboard_height(void) __attribute__((weak));
 /* Provided when built-in desktop applications are linked into the desktop. */
@@ -35,6 +52,10 @@ extern void surface_widget_session_request_snap(void) __attribute__((weak));
 extern int  surface_widget_session_auto_snap(void) __attribute__((weak));
 extern void surface_widget_session_set_auto_snap(int enabled) __attribute__((weak));
 
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 #define UI_CMD_SLOTS    24u
 #define UI_CMD_TEXT_MAX 224u
 #define UI_CMD_LBL_MAX  16u
@@ -42,6 +63,10 @@ extern void surface_widget_session_set_auto_snap(int enabled) __attribute__((wea
 #ifndef SURFACE_PPA_PAINT
 #define SURFACE_PPA_PAINT 0
 #endif
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Queued desktop-thread mutations submitted from kernel VFS writes. */
 typedef enum {
@@ -243,6 +268,10 @@ typedef struct {
     ui_pkg_entry_t pkgs[UI_PKG_MAX];
 } ui_snapshot_t;
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static ui_snapshot_t snap[2];
 static unsigned snap_active;
 static unsigned snap_readers[2];
@@ -261,6 +290,10 @@ static const char *const dock_names[] = {
     "right", "left", "right-mini", "left-mini", "top", "bottom"
 };
 static const int icon_steps[] = { 32, 40, 48, 64, 96, 128 };
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Reject embedded NUL bytes and strip one optional trailing newline. */
 static int trim_text(const char *buf, size_t len, size_t *out_len)
@@ -2903,7 +2936,9 @@ static int push_int_cmd(ui_cmd_kind_t kind, int a0)
 }
 
 #if !SURFACE_EXTERNAL_WIDGETS
-/* 1. Pomodoro VFS handlers ------------------------------------------------- */
+/*---------------------------------------------------------------------------*/
+/* POMODORO VFS HANDLERS                                                     */
+/*---------------------------------------------------------------------------*/
 
 int surface_ui_read_pomodoro_open(char *buf, size_t cap)
 { return read_flag(buf, cap, cur_pomo_open); }
@@ -3019,7 +3054,9 @@ int surface_ui_read_pomodoro_summary(char *buf, size_t cap)
     return n;
 }
 
-/* 2. World Clock VFS handlers ---------------------------------------------- */
+/*---------------------------------------------------------------------------*/
+/* WORLD CLOCK VFS HANDLERS                                                  */
+/*---------------------------------------------------------------------------*/
 
 int surface_ui_read_worldclock_open(char *buf, size_t cap)
 { return read_flag(buf, cap, cur_wclk_open); }
@@ -3088,7 +3125,9 @@ int surface_ui_read_worldclock_summary(char *buf, size_t cap)
     return n;
 }
 
-/* 3. Timers VFS handlers --------------------------------------------------- */
+/*---------------------------------------------------------------------------*/
+/* TIMERS VFS HANDLERS                                                       */
+/*---------------------------------------------------------------------------*/
 
 int surface_ui_read_timer_open(char *buf, size_t cap)
 { return read_flag(buf, cap, cur_timer_open); }
@@ -3138,7 +3177,9 @@ int surface_ui_read_timer_summary(char *buf, size_t cap)
     return n;
 }
 
-/* 4. Stopwatch VFS handlers ------------------------------------------------ */
+/*---------------------------------------------------------------------------*/
+/* STOPWATCH VFS HANDLERS                                                    */
+/*---------------------------------------------------------------------------*/
 
 int surface_ui_read_stopwatch_open(char *buf, size_t cap)
 { return read_flag(buf, cap, cur_sw_open); }
@@ -3211,7 +3252,9 @@ int surface_ui_read_stopwatch_summary(char *buf, size_t cap)
     return n;
 }
 
-/* 5. Checklist VFS handlers ------------------------------------------------ */
+/*---------------------------------------------------------------------------*/
+/* CHECKLIST VFS HANDLERS                                                    */
+/*---------------------------------------------------------------------------*/
 
 int surface_ui_read_todo_open(char *buf, size_t cap)
 { return read_flag(buf, cap, cur_todo_open); }
@@ -3286,7 +3329,9 @@ int surface_ui_read_todo_summary(char *buf, size_t cap)
     return n;
 }
 
-/* 6. Tally Counter VFS handlers -------------------------------------------- */
+/*---------------------------------------------------------------------------*/
+/* TALLY COUNTER VFS HANDLERS                                                */
+/*---------------------------------------------------------------------------*/
 
 int surface_ui_read_counter_open(char *buf, size_t cap)
 { return read_flag(buf, cap, cur_cnt_open); }
@@ -3393,7 +3438,9 @@ int surface_ui_read_counter_summary(char *buf, size_t cap)
     return n;
 }
 
-/* 7. Sketchpad VFS handlers ------------------------------------------------ */
+/*---------------------------------------------------------------------------*/
+/* SKETCHPAD VFS HANDLERS                                                    */
+/*---------------------------------------------------------------------------*/
 
 static const char *const sketch_color_names[6] = {
     "ink", "blue", "red", "green", "amber", "eraser"
@@ -3488,7 +3535,9 @@ int surface_ui_write_sketch_clear(const char *buf, size_t len)
     return push_int_cmd(UI_CMD_SKETCH_CLEAR, 1);
 }
 
-/* 8. Now Playing / Media VFS handlers -------------------------------------- */
+/*---------------------------------------------------------------------------*/
+/* NOW PLAYING / MEDIA VFS HANDLERS                                          */
+/*---------------------------------------------------------------------------*/
 
 int surface_ui_read_media_open(char *buf, size_t cap)
 { return read_flag(buf, cap, cur_media_open); }
@@ -3639,7 +3688,9 @@ int surface_ui_read_media_summary(char *buf, size_t cap)
     return n;
 }
 
-/* 9. Smart Home VFS handlers ----------------------------------------------- */
+/*---------------------------------------------------------------------------*/
+/* SMART HOME VFS HANDLERS                                                   */
+/*---------------------------------------------------------------------------*/
 
 int surface_ui_read_smarthome_open(char *buf, size_t cap)
 { return read_flag(buf, cap, cur_home_open); }
@@ -3728,7 +3779,9 @@ int surface_ui_read_smarthome_summary(char *buf, size_t cap)
     return n;
 }
 
-/* 10. Telemetry Sparkline VFS handlers ------------------------------------- */
+/*---------------------------------------------------------------------------*/
+/* TELEMETRY SPARKLINE VFS HANDLERS                                          */
+/*---------------------------------------------------------------------------*/
 
 int surface_ui_read_telemetry_open(char *buf, size_t cap)
 { return read_flag(buf, cap, cur_tele_open); }
@@ -3839,7 +3892,9 @@ int surface_ui_read_telemetry_summary(char *buf, size_t cap)
     return n;
 }
 
-/* 11. Dengue (Singapore) VFS handlers -------------------------------------- */
+/*---------------------------------------------------------------------------*/
+/* DENGUE (SINGAPORE) VFS HANDLERS                                           */
+/*---------------------------------------------------------------------------*/
 
 int surface_ui_apply_dengue_snapshot(const surface_dengue_snapshot_t *s)
 {

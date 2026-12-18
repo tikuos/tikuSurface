@@ -1,15 +1,39 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_media_mutation.c - paced catalog edits, atomic publication and recovery.
+ *
+ * test_media_mutation.c - Catalog change tests
+ *
+ * Advances catalog edits in steps and checks atomic publication and recovery.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define TIKU_MEDIA_NAMES_ENABLE 1
 #define TIKU_MEDIA_ASYNC_ENABLE 1
 #define main mfs_fixture_main
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <TikuBench/tests/host/kernel/test_mfs.c>
 #undef main
 #include <assert.h>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static tiku_mfs_mutation_t *mutation;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Advance without hidden block access and bound allocation traversal. */
 static int advance(void)
 {

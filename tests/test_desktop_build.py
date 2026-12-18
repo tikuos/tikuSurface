@@ -1,6 +1,17 @@
 #!/usr/bin/env python3
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# test_desktop_build.py - Desktop build tests
+#
+# Checks the font data copied into the product when the desktop is built.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 """The desktop build copies the font's sources again when any of them changes (tikuSurface#11)."""
 import os
 from pathlib import Path

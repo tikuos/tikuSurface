@@ -1,11 +1,31 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_media_subtrees.c - atomic recursive namespace publication and recovery.
+ *
+ * test_media_subtrees.c - Subtree publication tests
+ *
+ * Changes nested directories and checks atomic publication and recovery of the
+ * namespace.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define TIKU_MEDIA_DIRECTORIES_ENABLE 1
 #define SURFACE_MUTATION_QUEUE_FIXTURE 1
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "test_media_mutation.c"
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Complete a sector-paced operation without synchronous block access. */
 static int complete_tree(void)
 {for(unsigned n=0;advance();++n){assert(n<1000000);supply();}return tiku_mfs_mutation_result(mutation);}

@@ -1,13 +1,32 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * transfers.c - service-owned commands and retained desktop transfer controls.
+ *
+ * transfers.c - Desktop transfer controls
+ *
+ * Submits commands to the transfer service and retains the state shown in the
+ * desktop controls.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "surface_internal.h"
 #include "tiku_font.h"
 #include "tiku_ui.h"
 #include "tiku_word_model.h"
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 /** @brief A complete provider supports command submission and result retirement. */
 static int transfer_provider(const surface_t *s)
 { return s->config.transfers.observe&&s->config.transfers.submit&&s->config.transfers.take; }

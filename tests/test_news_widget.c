@@ -1,11 +1,21 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_news_widget.c - Host ASan/UBSan tests for the floating News desktop
- *                      widget derived from TikuNews (worker-thread RSS parse
- *                      and photo decode, prominent hero card, headline promo,
- *                      source cycling, and TikuNews story deep-link).
+ *
+ * test_news_widget.c - News widget tests
+ *
+ * Checks how the headline window processes feed and image results on the host.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "news.h"
 #include "rss_feed.h"
 #include "tiku_dl.h"
@@ -22,8 +32,16 @@
 #include <string.h>
 #include <time.h>
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static int g_checks;
 static int g_fails;
+
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 #define CHECK(cond) do {                                                 \
     g_checks++;                                                          \
@@ -231,7 +249,7 @@ static int work_finish_stale_one(void)
 }
 
 /*---------------------------------------------------------------------------*/
-/* PNG SYNTHESIZER & MOCK HTTP STREAM                                        */
+/* PNG SYNTHESIZER AND MOCK HTTP STREAM                                      */
 /*---------------------------------------------------------------------------*/
 
 static uint8_t *make_test_png(int w, int h, tiku_rgb_t c_top, tiku_rgb_t c_bot,
@@ -416,6 +434,10 @@ static void nah_redraw(void *ctx, uint32_t id)
     (void)id;
     h->redraws++;
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(int argc, char **argv)
 {

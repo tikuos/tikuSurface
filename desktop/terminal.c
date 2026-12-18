@@ -1,8 +1,21 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * terminal.c - Stomme Terminal on a local window session and a TikuOS shell.
+ *
+ * terminal.c - Local Terminal session
+ *
+ * Connects a Stomme Terminal window to a shell session on the board.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "terminal.h"
 #include "bridge_os.h"
 #if !SURFACE_EXTERNAL_TERMINAL
@@ -23,6 +36,11 @@
 
 #if !SURFACE_EXTERNAL_TERMINAL
 extern const tiku_app_descriptor_t tiku_term_app;
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static tiku_remote_listener_t *listener;
 static tiku_remote_session_t *session;
 static void *app;
@@ -36,6 +54,10 @@ static int refused;
 static unsigned lost_output;
 #if !SURFACE_EXTERNAL_TERMINAL
 static int width, height;
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 int tiku_term_stream_open(void)
 {

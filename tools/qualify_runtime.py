@@ -1,6 +1,18 @@
 #!/usr/bin/env python3
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# qualify_runtime.py - Runtime qualification
+#
+# Runs diagnostic checks against the installed image through the selected
+# UART.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 """Exercise an installed diagnostic image through an explicitly selected UART."""
 import argparse
 import hashlib

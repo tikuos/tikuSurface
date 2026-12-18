@@ -1,9 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_net_write_binding.c - host authority tests for surface_os_net_write()
- * and surface_os_desktop_authority() in platform/tikuos/desktop_bindings.c.
+ *
+ * test_net_write_binding.c - Network write authority tests
+ *
+ * Exercises the checks applied by surface_os_net_write before a setting
+ * reaches the kernel.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "bridge_os.h"
 #include <kernel/cpu/tiku_rtc.h>
 #include <kernel/memory/tiku_mem.h>
@@ -91,10 +104,13 @@ int tiku_vfs_write(const char *path, const char *buf, size_t len)
     return next_vfs_rc;
 }
 
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 int main(void)
 {
-    /* 1. Shared desktop authority must NEVER include TIKU_VFS_CAP_NET even with
-     *    TIKU_S31_WIFI_ENABLE=1 compiled in. */
+    /* The desktop lacks TIKU_VFS_CAP_NET even with TIKU_S31_WIFI_ENABLE=1. */
     in_kernel = 1;
     assert(surface_os_desktop_authority() == 0);
     assert((posix_auth_cap & TIKU_VFS_CAP_SYS) != 0u);
@@ -136,7 +152,7 @@ int main(void)
     assert(caller_cap == TIKU_VFS_CAP_SYS);
     next_vfs_rc = TIKU_VFS_OK;
 
-    /* 5. Unsupported, non-network, traversal, and malformed paths refused BEFORE VFS. */
+    /* Reject unsupported, malformed and non-network paths before VFS dispatch. */
     int writes_before = vfs_writes;
     assert(surface_os_net_write("/sys/device/name", "hack", 4u) == -EPERM);
     assert(surface_os_net_write("/data/secret", "x", 1u) == -EPERM);

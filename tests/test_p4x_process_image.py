@@ -1,6 +1,18 @@
 #!/usr/bin/env python3
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# test_p4x_process_image.py - Process image tests
+#
+# Checks the attribution of regions in the P4X image to the processes that own
+# them.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 """Check P4X process attribution across loaded and zero-initialized sections."""
 from pathlib import Path
 import sys

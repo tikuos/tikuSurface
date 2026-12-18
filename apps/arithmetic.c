@@ -1,14 +1,33 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * arithmetic.c - touch adaptation of the shared arithmetic calculator.
+ *
+ * arithmetic.c - Touch calculator
+ *
+ * Maps keypad touches to operations on the shared arithmetic model and
+ * displays its result.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "surface_internal.h"
 #include "tiku_ui.h"
 #include "tiku_font.h"
 #include <string.h>
 /** @brief Desktop calculator keys in touch keypad order. */
 static const char pad[]="cn%/789*456-123+0 .=";
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE FUNCTIONS                                                         */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Return the touch rectangle for a logical keypad character. */
 static tiku_rect_t rect(unsigned key)
 {
@@ -20,6 +39,11 @@ static tiku_rect_t rect(unsigned key)
 /** @brief Check one point against a half-open rectangle. */
 static int inside(tiku_rect_t r,int x,int y)
 { return x>=r.x && y>=r.y && x<r.x+r.w && y<r.y+r.h; }
+
+/*---------------------------------------------------------------------------*/
+/* PUBLIC FUNCTIONS                                                          */
+/*---------------------------------------------------------------------------*/
+
 int surface_arithmetic_hit(int x,int y)
 {
     if(inside((tiku_rect_t){548,208,220,46},x,y))return ACTION_ARITHMETIC_COPY;

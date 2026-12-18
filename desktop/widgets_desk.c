@@ -1,9 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * widgets_desk.c - floating Checklist, Tally Counter and Touch Sketchpad
- * desktop widgets with large finger targets and VFS state access.
+ *
+ * widgets_desk.c - Checklist, counter and sketchpad
+ *
+ * Handles task selection, tally changes and drawing with the pointer in the
+ * three desktop widgets.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "widgets_more.h"
 #include "widgets_util.h"
 #include <ctype.h>
@@ -11,9 +24,9 @@
 
 static tiku_workspace_t *desk_ws;
 
-/* ========================================================================= */
-/* 5. Checklist / To-Do                                                      */
-/* ========================================================================= */
+/*---------------------------------------------------------------------------*/
+/* CHECKLIST / TO-DO                                                         */
+/*---------------------------------------------------------------------------*/
 
 #define TODO_W        264
 #define TODO_H        284
@@ -37,11 +50,13 @@ static todo_item_t todo_items[TODO_MAX] = {
     { 0, "Prepare live demo"     }
 };
 
+/** @brief Return the drawing and touch bounds for one task. */
 static tiku_rect_t todo_row_rect(tiku_rect_t r, int idx)
 {
     return (tiku_rect_t){ r.x + 10, r.y + 42 + idx * 29, r.w - 20, 26 };
 }
 
+/** @brief Place the controls for unchecking and removing completed tasks. */
 static void todo_footer_rects(tiku_rect_t r, tiku_rect_t *btn_uncheck,
                               tiku_rect_t *btn_clear)
 {
@@ -52,6 +67,7 @@ static void todo_footer_rects(tiku_rect_t r, tiku_rect_t *btn_uncheck,
     *btn_clear = (tiku_rect_t){ r.x + 16 + bw, y, bw, 26 };
 }
 
+/** @brief Draw the tasks with completed items crossed out. */
 static void todo_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
                        void *ctx)
 {
@@ -127,6 +143,7 @@ static void todo_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
     wmore_button(s, b_clear, "Clear done", done > 0, TIKU_C_SELECT);
 }
 
+/** @brief Toggle a task, uncheck the list or remove completed entries. */
 static int todo_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
 {
     tiku_rect_t r = tiku_window_content(w);
@@ -157,6 +174,7 @@ static int todo_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
     return 0;
 }
 
+/** @brief Cancel a pending drag and clear the window reference. */
 static void todo_destroy(tiku_window_t *w, void *ctx)
 {
     (void)ctx;
@@ -280,9 +298,9 @@ void surface_todo_widget_close(void)
     }
 }
 
-/* ========================================================================= */
-/* 6. Tally & Habit Counter                                                  */
-/* ========================================================================= */
+/*---------------------------------------------------------------------------*/
+/* TALLY AND HABIT COUNTER                                                   */
+/*---------------------------------------------------------------------------*/
 
 #define CNT_W     276
 #define CNT_H     254
@@ -308,6 +326,7 @@ static cnt_slot_t cnt_slots[CNT_SLOTS] = {
     { "Builds", 12, 20 }
 };
 
+/** @brief Place the tabs, tally and step controls for drawing and hit tests. */
 static void cnt_layout(tiku_rect_t r, tiku_rect_t tabs[4],
                        tiku_rect_t *b_minus, tiku_rect_t *b_plus,
                        tiku_rect_t steps[3], tiku_rect_t *b_rst)
@@ -328,6 +347,7 @@ static void cnt_layout(tiku_rect_t r, tiku_rect_t tabs[4],
     *b_rst = (tiku_rect_t){ r.x + r.w - pad - 64, sy, 64, 26 };
 }
 
+/** @brief Draw the active tally, its goal and the selected increment. */
 static void cnt_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
                       void *ctx)
 {
@@ -398,6 +418,7 @@ static void cnt_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
     wmore_pill(s, b_rst, "Reset", 0, TIKU_C_SELECT);
 }
 
+/** @brief Select a tally or step and store changes to the count. */
 static int cnt_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
 {
     tiku_rect_t r = tiku_window_content(w);
@@ -446,6 +467,7 @@ static int cnt_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
     return 0;
 }
 
+/** @brief Cancel a pending drag and clear the window reference. */
 static void cnt_destroy(tiku_window_t *w, void *ctx)
 {
     (void)ctx;
@@ -493,6 +515,7 @@ void surface_counter_widget_status(surface_counter_status_t *out)
     }
 }
 
+/** @brief Decode one counter name, value and goal from a settings token. */
 static int cnt_parse_tok(const char *s, size_t n, cnt_slot_t *out)
 {
     const char *c1 = memchr(s, ':', n);
@@ -602,9 +625,9 @@ void surface_counter_widget_close(void)
     }
 }
 
-/* ========================================================================= */
-/* 7. Touch Sketchpad                                                        */
-/* ========================================================================= */
+/*---------------------------------------------------------------------------*/
+/* TOUCH SKETCHPAD                                                           */
+/*---------------------------------------------------------------------------*/
 
 #define SKETCH_W       292
 #define SKETCH_H       254
@@ -624,6 +647,7 @@ static int sketch_drawing;
 static int sketch_prev_x;
 static int sketch_prev_y;
 
+/** @brief Select the canvas background for the current theme. */
 static tiku_rgb_t sketch_paper_color(void)
 {
     if (tiku_theme_achromatic()) return TIKU_RGB(0xf4, 0xf4, 0xf4);
@@ -632,6 +656,7 @@ static tiku_rgb_t sketch_paper_color(void)
                : TIKU_RGB(0xfc, 0xfb, 0xf6);
 }
 
+/** @brief Resolve a pen or eraser selection to a drawing colour. */
 static tiku_rgb_t sketch_palette(int idx)
 {
     tiku_rgb_t c;
@@ -647,6 +672,7 @@ static tiku_rgb_t sketch_palette(int idx)
     return wmore_color(c);
 }
 
+/** @brief Store a pen mark within the canvas bounds. */
 static void sketch_set_px(int x, int y, uint8_t code)
 {
     if (x < 0 || y < 0 || x >= SKETCH_CW || y >= SKETCH_CH) return;
@@ -659,6 +685,7 @@ static void sketch_set_px(int x, int y, uint8_t code)
     }
 }
 
+/** @brief Read the stored mark at a canvas position. */
 static uint8_t sketch_get_px(int x, int y)
 {
     int pos = y * SKETCH_CW + x;
@@ -666,6 +693,7 @@ static uint8_t sketch_get_px(int x, int y)
     return (uint8_t)((pos & 1) ? (v >> 4) : (v & 0x0fu));
 }
 
+/** @brief Apply the current brush around one canvas point. */
 static void sketch_stamp(int cx, int cy, int rad, uint8_t code)
 {
     int r2 = rad * rad;
@@ -679,6 +707,7 @@ static void sketch_stamp(int cx, int cy, int rad, uint8_t code)
     }
 }
 
+/** @brief Join successive pointer samples with overlapping brush marks. */
 static void sketch_stroke(int x0, int y0, int x1, int y1)
 {
     uint8_t code = (sketch_color == 5) ? 0u : (uint8_t)(sketch_color + 1);
@@ -696,6 +725,7 @@ static void sketch_stroke(int x0, int y0, int x1, int y1)
     }
 }
 
+/** @brief Place the drawing area and tool controls. */
 static void sketch_layout(tiku_rect_t r, tiku_rect_t swatches[SKETCH_COLORS],
                           tiku_rect_t *b_brush, tiku_rect_t *b_clear,
                           tiku_rect_t *canvas)
@@ -709,6 +739,7 @@ static void sketch_layout(tiku_rect_t r, tiku_rect_t swatches[SKETCH_COLORS],
                              SKETCH_CW, SKETCH_CH };
 }
 
+/** @brief Render the stored canvas and highlight the current tools. */
 static void sketch_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
                          void *ctx)
 {
@@ -758,6 +789,7 @@ static void sketch_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
     tiku_frame(s, canvas, bd);
 }
 
+/** @brief Route pointer input to the tools or the active stroke. */
 static int sketch_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
 {
     tiku_rect_t r = tiku_window_content(w);
@@ -818,6 +850,7 @@ static int sketch_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
     return 0;
 }
 
+/** @brief Cancel a pending drag and clear the window reference. */
 static void sketch_destroy(tiku_window_t *w, void *ctx)
 {
     (void)ctx;

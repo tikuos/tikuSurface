@@ -1,8 +1,21 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * mouse_motion.c - scale relative counts into panel coordinates.
+ *
+ * mouse_motion.c - Mouse movement
+ *
+ * Scales relative device counts to pixel displacements on the desktop panel.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "../system/product/surface_panel.h"
 #include "mouse.h"
 

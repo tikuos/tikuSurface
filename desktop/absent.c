@@ -1,14 +1,22 @@
 /*
- * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * absent.c - shell services that TikuOS does not have, answered as absent.
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
  *
- * TikuSurface runs the desktop in one firmware image: there are no
- * application processes, sockets, signals or development drivers.  Each
- * function here gives the answer the shell already handles for a host where
- * the service failed to start: no listener, no sessions, no reports, no
- * resource endpoint, no sound device.
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * absent.c - Unavailable desktop services
+ *
+ * Returns the shell's unavailable results for host services omitted from the
+ * firmware image.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "tiku_conduct.h"
 #include "tiku_remote.h"
 #include "tiku_report.h"
@@ -20,6 +28,10 @@
 #include "tiku_trk_desktop_private.h"
 #include <stdio.h>
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 int tiku_remote_process_handle(const tiku_remote_session_t *session, long *pid)
 { (void)session; if (pid != NULL) *pid = -1; return -1; }

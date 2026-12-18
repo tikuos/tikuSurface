@@ -1,15 +1,39 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_input_binding.c - public touch and bus ownership refusal checks.
+ *
+ * test_input_binding.c - Touch binding tests
+ *
+ * Exercises refusal of touch requests when the provider or bus belongs to
+ * another user.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "input.h"
 #include <interfaces/bus/tiku_i2c_bus.h>
 #include <interfaces/input/tiku_touch.h>
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static unsigned budget;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 int tiku_i2c_budget_begin(uint32_t us) { assert(us == 3500 && !budget); budget = 1; return 0; }
 void tiku_i2c_budget_end(void) { assert(budget); budget = 0; }
 static int owner = 1, opened, fail, probes, closes;
@@ -35,6 +59,11 @@ int tiku_i2c_write_read(uint8_t addr, const uint8_t *tx, uint16_t n, uint8_t *rx
     if (fail == 5) rx[10] ^= 1;
     return 0;
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Verify fresh/borrowed buses, identity refusal and independent wire decoding. */
 int main(void)
 {

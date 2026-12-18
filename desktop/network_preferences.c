@@ -1,13 +1,22 @@
 /*
- * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * network_preferences.c - board-independent Network Preferences and tray view.
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
  *
- * Reads /sys/net passively with generation-consistency checks, shares one
- * cached snapshot with the Deskbar tray indicator, and submits all control
- * mutations through surface_os_net_write().  UI controls are driven solely by
- * /sys/net/transports and /sys/net/capabilities/<id>.
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * network_preferences.c - Network preferences
+ *
+ * Shares a generation-checked /sys/net snapshot with the Deskbar tray. The
+ * window submits changes through surface_os_net_write().
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "network_preferences.h"
 #include "bridge_os.h"
 #include "wifi_icons.h"
@@ -34,6 +43,10 @@
 #include <string.h>
 #include <time.h>
 
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 #define NET_WIN_W          520
 #define NET_WIN_H          396
 #define NET_PAD            12
@@ -45,7 +58,15 @@
 #define NET_DEBOUNCE_US    200000
 #define NET_SCAN_TMO_US    15000000LL
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static int wifi_icons_ready;
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 void surface_net_icons_init(void)
 {
@@ -584,7 +605,7 @@ typedef struct {
     int                        selected_tr;
     int                        tab;
     int                        modal;
-    int                        join_auth; /* 0=wpa2, 1=wpa3, 2=open */
+    int                        join_auth;   /**< 0=wpa2, 1=wpa3, 2=open */
     int                        join_remember;
     int                        cfg_mode_dhcp;
     int                        cfg_dirty;

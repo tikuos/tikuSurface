@@ -1,6 +1,18 @@
 #!/usr/bin/env python3
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# surface_packages.py - Desktop package management
+#
+# Lists, installs and removes application packages on a running TikuSurface
+# desktop.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 """List, install and remove application packages on a running TikuSurface desktop."""
 import argparse
 import hashlib

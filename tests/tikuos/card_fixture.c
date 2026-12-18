@@ -1,10 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * card_fixture.c - an SD card on the host: MFS on a RAM disk behind the
- * media service and the desktop's bridge, with the card's read and write
- * transports completing a sector one poll after it is asked for.
+ *
+ * card_fixture.c - Host card model
+ *
+ * Runs the media file system on a RAM disk behind the media service and the
+ * desktop adapter.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "card_fixture.h"
 #include "runtime.h"
 #include <services/storage/tiku_media_card.h>
@@ -14,7 +26,16 @@
 #include <stdlib.h>
 #include <string.h>
 
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 #define DISK_BYTES (64u * 1024u * 1024u)
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static unsigned char *disk;
 static unsigned char used[4096], mark[4096];
 static tiku_mfs_t fs;
@@ -25,6 +46,10 @@ static _Alignas(8) unsigned char bridge[SURFACE_MEDIA_BRIDGE_BYTES];
 static int writes_fail;
 static unsigned requests[32];
 static unsigned foreign_base;       /* the counts of bridges before a remount */
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
 
 static int read_disk(void *ctx, uint64_t lba, uint32_t n, void *out)
 { (void)ctx; if (lba + n > DISK_BYTES / 512u) return -1; memcpy(out, disk + lba * 512u, n * 512u); return 0; }

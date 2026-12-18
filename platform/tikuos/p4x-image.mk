@@ -1,6 +1,17 @@
-# Build the P4X desktop or its RAM qualification image from a TikuOS checkout.
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# p4x-image.mk - P4X image build
+#
+# Builds the desktop image or a RAM image for qualification on the ESP32-P4X.
+#
 # SPDX-License-Identifier: Apache-2.0
+
+# Build the P4X desktop or its RAM qualification image from a TikuOS checkout.
 MCU := esp32p4
 BOARD := esp32_p4x_function_ev_board
 ifdef P4X_FLASH_BOOT

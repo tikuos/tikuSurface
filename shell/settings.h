@@ -1,12 +1,37 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * settings.h - versioned touch settings and explicit persistence requests.
+ *
+ * settings.h - Touch settings interface
+ *
+ * Defines the versioned calibration record and the requests for reading and
+ * saving it.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_SETTINGS_H
 #define SURFACE_SETTINGS_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "touch_report.h"
+
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS AND MACROS                                                      */
+/*---------------------------------------------------------------------------*/
+
 #define SURFACE_SETTINGS_BYTES 32u
+
+/*---------------------------------------------------------------------------*/
+/* TYPES                                                                     */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Settings status distinguishes defaults, pending saves and refused records. */
 enum { SURFACE_SETTINGS_DEFAULT, SURFACE_SETTINGS_SAVED, SURFACE_SETTINGS_PENDING,
     SURFACE_SETTINGS_CORRUPT, SURFACE_SETTINGS_UNAVAILABLE, SURFACE_SETTINGS_FAILED,
@@ -25,6 +50,11 @@ typedef struct {
     unsigned (*read)(void *,surface_preferences_t *);
     int (*save)(void *,const surface_preferences_t *);
 } surface_preferences_provider_t;
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Validate palette and installed-handler choice indexes. */
 int surface_preferences_valid(const surface_preferences_t *);
 /** @brief Encode a checked version-1 desktop record with CRC and reserved bytes. */

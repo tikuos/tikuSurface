@@ -1,18 +1,40 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_runtime.c - firmware runtime reservation and retirement contracts.
+ *
+ * test_runtime.c - Runtime ownership tests
+ *
+ * Verifies reservation and release of memory held by the firmware runtime.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "runtime.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
 
 static _Alignas(64) unsigned char region[SURFACE_RUNTIME_BYTES];
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static int reserved, deny_reserve, deny_release;
 static unsigned reservations, releases;
 static uint64_t now, clock_step = 100;
 int surface_host_allocating;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
 
 void *surface_os_reserve(size_t bytes)
 {
@@ -143,6 +165,10 @@ static void app_failures(void)
         surface_runtime_fail_at(0);
     }
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Run the ownership contracts against the firmware runtime implementation. */
 int main(void)

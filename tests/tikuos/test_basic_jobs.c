@@ -1,8 +1,21 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_basic_jobs.c - test the native job service against controlled mode events.
+ *
+ * test_basic_jobs.c - Native BASIC job tests
+ *
+ * Supplies controlled interpreter mode events to the native BASIC job service.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <assert.h>
 #include <basic/tiku_basic.h>
 #include <shell/tiku_shell_io.h>
@@ -10,12 +23,22 @@
 #include <tiku_app_basic.h>
 
 extern int basic_consumer_check(void);
+
+/*---------------------------------------------------------------------------*/
+/* STATIC DATA                                                               */
+/*---------------------------------------------------------------------------*/
+
 static tiku_basic_job_t *job;
 static const tiku_shell_io_t *stream;
 static int depth, busy_loop;
 #if SURFACE_APP_PROCESSES
 #include "../../platform/tikuos/app_worker.h"
 static unsigned worker;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 unsigned surface_app_worker_id(void)
 {
     assert(!depth);
@@ -63,6 +86,10 @@ void tiku_basic_job_stop_owned(tiku_basic_job_t *requested)
         job = NULL;
     }
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(void)
 {

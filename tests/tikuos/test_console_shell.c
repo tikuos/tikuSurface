@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_console_shell.c - copied console input through the native shell parser.
+ *
+ * test_console_shell.c - Shell console tests
+ *
+ * Delivers copied input to the kernel shell through the desktop console
+ * interface.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "console_io.h"
 #include <shell/tiku_shell_parser.h>
 #include <shell/commands/tiku_shell_cmd_echo.h>
@@ -10,6 +24,11 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static unsigned char input[256];static size_t count,uart_count;
 static _Alignas(16) unsigned char bridge[4352];
 static tiku_vfs_cap_t capability;
@@ -20,6 +39,11 @@ int surface_os_in_owner(void){return 1;}
 tiku_vfs_cap_t tiku_vfs_caller_cap_set(tiku_vfs_cap_t cap){tiku_vfs_cap_t old=capability;capability=cap;return old;}
 size_t tiku_console_inject(const unsigned char *p,size_t n){if(n>sizeof input-count)n=sizeof input-count;memcpy(input+count,p,n);count+=n;return n;}
 void tiku_console_inject_clear(void){count=0;}
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 int main(void)
 {
     static const tiku_shell_cmd_t commands[]={{"echo","echo arguments",tiku_shell_cmd_echo},{NULL,NULL,NULL}};

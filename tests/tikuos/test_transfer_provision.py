@@ -1,6 +1,17 @@
 #!/usr/bin/env python3
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# test_transfer_provision.py - Transfer provisioning tests
+#
+# Exercises the provisioning commands and checks pending listener requests.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 """Provisioning and pending-listener commands over an isolated console fixture."""
 import contextlib
 import importlib.util

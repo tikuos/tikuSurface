@@ -1,6 +1,18 @@
 #!/usr/bin/env python3
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# test_placement.py - Firmware layout tests
+#
+# Supplies invalid image layouts to the placement checker and verifies that it
+# rejects them.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 """Exercise firmware placement refusals without requiring a cross compiler."""
 import importlib.util
 from pathlib import Path

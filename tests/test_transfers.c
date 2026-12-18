@@ -1,14 +1,33 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_transfers.c - typed commands, confirmation, navigation and retained completion ownership.
+ *
+ * test_transfers.c - Transfer controls tests
+ *
+ * Exercises commands, confirmation and navigation in the desktop transfer
+ * controls.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "host.h"
 #include "surface_internal.h"
 #include "tiku_event.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Independent service fixture with two retained completion slots. */
 typedef struct {
     surface_transfer_snapshot_t state;
@@ -17,6 +36,11 @@ typedef struct {
     unsigned submits,stops,takes,observes;
     int observe_error,submit_error;
 } transfer_fixture_t;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Copy state without advancing pending commands. */
 static int observe(void *p,surface_transfer_snapshot_t *out)
 { transfer_fixture_t *f=p;++f->observes;if(f->observe_error)return f->observe_error;*out=f->state;return 0; }
@@ -120,6 +144,11 @@ static void unavailable(void)
     f.observe_error=SURFACE_TRANSFER_UNAVAILABLE;turns(&h,s);surface_view(s,&v);assert(!v.transfer.available&&!v.transfer.ready);
     finish(&h,&s);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 int main(int argc,char **argv)
 {
     commands(argc==2?argv[1]:NULL);unavailable();

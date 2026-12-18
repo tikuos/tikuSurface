@@ -1,12 +1,31 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * settings.c - checked coordinate records independent of storage layout.
+ *
+ * settings.c - Touch calibration records
+ *
+ * Checks the stored coordinate values independently of the medium that holds
+ * them.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "../system/product/surface_panel.h"
 #include "settings.h"
 #include "touch.h"
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Compute the reflected CRC-32 of a settings prefix. */
 static uint32_t checksum(const unsigned char *p, unsigned n)
 {

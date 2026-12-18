@@ -1,9 +1,23 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_transfer_status.c - typed observations over the existing transfer-server fixture.
+ *
+ * test_transfer_status.c - Transfer observation tests
+ *
+ * Compares typed status records with the state held by the transfer service.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define main transfer_server_suite
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <TikuBench/tests/host/kernel/test_media_transfer_server.c>
 #undef main
 #include <assert.h>

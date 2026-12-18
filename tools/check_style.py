@@ -1,6 +1,18 @@
 #!/usr/bin/env python3
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# check_style.py - Product style checks
+#
+# Applies the pinned Stomme comment and prose rules to the product's tracked
+# files.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 """Apply the pinned foundation's prose and comment rules to tracked product files."""
 import importlib.util
 from pathlib import Path

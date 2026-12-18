@@ -1,12 +1,31 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * app_package.h - a manifest, native module and resources in one store file.
+ *
+ * app_package.h - Application package layout
+ *
+ * Describes the regions of a package occupied by the manifest, native module
+ * and named resources.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_APP_PACKAGE_H
 #define SURFACE_APP_PACKAGE_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "tiku_manifest.h"
 #include <stdint.h>
+
+/*---------------------------------------------------------------------------*/
+/* TYPES                                                                     */
+/*---------------------------------------------------------------------------*/
 
 typedef struct {
     tiku_manifest_t manifest;

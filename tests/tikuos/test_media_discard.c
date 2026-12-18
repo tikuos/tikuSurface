@@ -1,10 +1,30 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_media_discard.c - removing unfinished uploads and renaming over a file.
+ *
+ * test_media_discard.c - Upload discard tests
+ *
+ * Removes incomplete uploads and exercises replacement of an existing file by
+ * rename.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define SURFACE_MUTATION_QUEUE_FIXTURE 1
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "test_media_mutation.c"
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Run one paced mutation to its end. */
 static int finish(int rc)
 {
@@ -129,6 +149,10 @@ static void rename_cuts(void)
     }
     printf("Rename over: recovered across %u write/barrier cuts\n",count*3);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(void)
 {

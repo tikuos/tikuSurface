@@ -1,15 +1,40 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * display.h - firmware scanout operations without SDK types.
+ *
+ * display.h - Display operations
+ *
+ * Declares the board calls that start scanout, submit an image and report
+ * completion.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_DISPLAY_H
 #define SURFACE_DISPLAY_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <stdint.h>
 #include "../../system/product/surface_panel.h"
+
+/*---------------------------------------------------------------------------*/
+/* TYPES                                                                     */
+/*---------------------------------------------------------------------------*/
+
 /** @brief OK accepts/completes; ERROR refuses submit or proves failed DMA retirement. */
 enum { SURFACE_SCANOUT_OK = 0, SURFACE_SCANOUT_BUSY = 1,
     SURFACE_SCANOUT_ERROR = -1, SURFACE_SCANOUT_REFUSED = -2 };
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Open a paired board display; caller retains buffers until close succeeds. */
 int surface_os_display_open(uint16_t *front, uint16_t *back);
 /** @brief Submit the named back buffer; refusal retains no new request. */

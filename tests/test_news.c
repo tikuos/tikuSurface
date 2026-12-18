@@ -1,10 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_news.c - Host ASan/UBSan tests for RSS/Atom parser (rss_feed.c) and
- *               TikuNews top-bar source menus, worker-thread XML parsing and
- *               photo decoding, layout caching, and redraw throttling.
+ *
+ * test_news.c - News reader tests
+ *
+ * Exercises RSS and Atom parsing, source menus and worker results in the
+ * article and feed panes.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "news.h"
 #include "rss_feed.h"
 #include "tiku_font.h"
@@ -19,8 +31,16 @@
 #include <string.h>
 #include <unistd.h>
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static int g_checks;
 static int g_fails;
+
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 #define CHECK(cond) do {                                                 \
     g_checks++;                                                          \
@@ -32,6 +52,10 @@ static int g_fails;
 
 static int g_text_focus_state;
 static int g_text_focus_calls;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
 
 int tiku_app_text_focus(const tiku_app_services_t *services, uint32_t id,
                         int active)
@@ -51,7 +75,7 @@ const tiku_font_t *tiku_font_styled(const tiku_font_t *f, unsigned style)
 }
 
 /*---------------------------------------------------------------------------*/
-/* DETERMINISTIC WORKER POOL MOCK FOR ASYNC PARSE & PHOTO DECODE TESTS       */
+/* DETERMINISTIC WORKER POOL MOCK FOR ASYNC PARSE AND PHOTO DECODE TESTS     */
 /*---------------------------------------------------------------------------*/
 
 #define TEST_WORK_MAX 16
@@ -208,7 +232,7 @@ static uint8_t *make_test_png(int w, int h, uint32_t c1, uint32_t c2,
 }
 
 /*---------------------------------------------------------------------------*/
-/* RSS 2.0 & ATOM 1.0 PARSER TESTS                                           */
+/* RSS 2.0 AND ATOM 1.0 PARSER TESTS                                         */
 /*---------------------------------------------------------------------------*/
 
 static void test_rss_and_atom_parser(void)
@@ -321,7 +345,7 @@ static void test_rss_and_atom_parser(void)
 }
 
 /*---------------------------------------------------------------------------*/
-/* MOCK HOST, MENUS & STREAMING HTTP TRANSPORT FOR TIKUNEWS APP TESTS        */
+/* MOCK HOST, MENUS AND STREAMING HTTP TRANSPORT FOR TIKUNEWS APP TESTS      */
 /*---------------------------------------------------------------------------*/
 
 typedef struct {
@@ -860,7 +884,7 @@ static void test_news_app_flow(const char *render_dir)
     ent = find_menu_entry(&mh.last_menus, "Sources", "BBC World");
     CHECK(ent != NULL && ent->marked == 1u);
     pump_until_idle(app, &now, 48);
-    /* Visible-only rule: must NOT fetch all 10 stories when scrolled at top! */
+    /* At the top of the list, request photos for visible stories. */
     CHECK(mhttp.img_fetches >= 5 && mhttp.img_fetches <= 7);
     CHECK(surface_news_is_loading() == 0);
 
@@ -957,6 +981,10 @@ static void test_news_app_flow(const char *render_dir)
     free(mhttp.img_tiny);
     free(mh.px);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(int argc, char **argv)
 {

@@ -1,16 +1,24 @@
 /*
- * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * widgets_dengue.h - floating Dengue (Singapore) desktop widget.
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
  *
- * Tracks the nearest active NEA dengue cluster by distance from a 6-digit
- * Singapore postal code, plus Singapore-wide weekly and year-to-date case
- * totals.  Backends include live HTTPS sync (/surface/sync/dengue),
- * MCP/VFS writes (/surface/widgets/dengue), and offline sector lookup.
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * widgets_dengue.h - Dengue widget interface
+ *
+ * Shares the selected postal code, nearby clusters and Singapore case totals
+ * with desktop clients.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_WIDGETS_DENGUE_H_
 #define SURFACE_WIDGETS_DENGUE_H_
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
 
 #include "../packages/widgets/dengue/dengue_sg.h"
 #include "tiku_window.h"
@@ -29,7 +37,7 @@ typedef struct {
     char     nearest_name[SURFACE_DENGUE_LOCALITY_MAX];
     uint32_t nearest_dist_m;
     uint16_t nearest_cases;
-    uint16_t active_clusters;
+    uint16_t active_clusters;   /**< Total before limiting the nearby list */
     uint16_t red_clusters;
     uint16_t cluster_cases_total;
     uint16_t cases_now;

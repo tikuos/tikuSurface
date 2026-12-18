@@ -1,5 +1,16 @@
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# test_capabilities.py - Scheduling limit tests
+#
+# Compares published scheduling capabilities with the limits in the product.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 """Check published scheduling limits against the selected runtime."""
 import json
 from pathlib import Path

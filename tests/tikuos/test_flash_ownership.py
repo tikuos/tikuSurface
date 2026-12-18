@@ -1,6 +1,18 @@
 #!/usr/bin/env python3
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# test_flash_ownership.py - S31 flash ownership tests
+#
+# Models access to the S31 ROM flash operations and checks exclusion between
+# users.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 """Exercise S31 ROM flash exclusion with host models for the two IRQ instructions."""
 from pathlib import Path
 import os

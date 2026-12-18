@@ -1,9 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_ui_vfs.c - host tests for /surface desktop UI VFS nodes, dynamic
- * window directories, descriptors, capabilities and command dispatch.
+ *
+ * test_ui_vfs.c - Desktop VFS tests
+ *
+ * Checks window directories, node capabilities and command delivery under
+ * /surface.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "boot.h"
 #include "bridge.h"
 #include "mouse.h"
@@ -19,6 +32,10 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
 
 struct tiku_process { int unused; };
 
@@ -77,12 +94,20 @@ typedef struct {
     int wakes;
 } mock_desktop_t;
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static mock_desktop_t mock;
 static int owner = 1;
 
 struct tiku_process terminal_process;
 struct tiku_process draw_program_process;
 struct tiku_process gui_demo_process;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
 
 int tiku_process_is_running(const struct tiku_process *p) { (void)p; return 0; }
 void tiku_process_exit(struct tiku_process *p) { (void)p; }
@@ -798,6 +823,10 @@ static void collect_list(const tiku_vfs_node_t *node, void *ctx)
     if (node->type == TIKU_VFS_DIR) strcat(out, "/");
     strcat(out, "\n");
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(void)
 {

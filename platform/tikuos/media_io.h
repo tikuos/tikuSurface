@@ -1,11 +1,30 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * media_io.h - neutral queued media request and result records.
+ *
+ * media_io.h - Media request records
+ *
+ * Defines the messages exchanged by the desktop storage client and the kernel
+ * media service.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_MEDIA_IO_H
 #define SURFACE_MEDIA_IO_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <compat/posix/tiku_posix_media_io.h>
+
+/*---------------------------------------------------------------------------*/
+/* TYPES                                                                     */
+/*---------------------------------------------------------------------------*/
 
 typedef tiku_posix_media_io_t surface_media_io_t;
 #define SURFACE_MEDIA_BRIDGE_BYTES TIKU_POSIX_MEDIA_BRIDGE_BYTES
@@ -41,6 +60,10 @@ typedef tiku_posix_media_io_t surface_media_io_t;
 #define SURFACE_MEDIA_UNSUPPORTED TIKU_POSIX_MEDIA_UNSUPPORTED
 #define SURFACE_MEDIA_LIMIT TIKU_POSIX_MEDIA_LIMIT
 #define SURFACE_MEDIA_FULL TIKU_POSIX_MEDIA_FULL
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Size of the firmware queue bridge, stored in the product's PSRAM pool. */
 size_t surface_os_media_size(void);

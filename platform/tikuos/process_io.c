@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * process_io.c - owner-context process observations through kernel contracts.
+ *
+ * process_io.c - Process observations
+ *
+ * Collects process information in the owning context through the kernel's
+ * accounting interfaces.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "device_io.h"
 #include "runtime.h"
 #include <kernel/process/tiku_process.h>
@@ -13,6 +27,10 @@
 #include "../../desktop/task_snapshot.h"
 #include <kernel/process/tiku_process_resources.h>
 #endif
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Copy a terminated label within its presentation bound. */
 static void label(char *out, size_t capacity, const char *text)

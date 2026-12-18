@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_notes_widgets.c - host tests for desktop/notes.c and desktop/widgets.c.
+ *
+ * test_notes_widgets.c - Notes and widget tests
+ *
+ * Runs Sticky Notes and the floating desktop widgets against host window
+ * services.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "notes.h"
 #include "widgets.h"
 #include "tiku_font.h"
@@ -17,6 +31,10 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
 
 typedef struct {
     tiku_workspace_t *ws;
@@ -34,7 +52,15 @@ typedef struct {
     char clip[512];
 } host_stub_t;
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static host_stub_t host;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Workspace draw bridge invoking the app's open_drawn() callback. */
 static void host_draw_bridge(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
@@ -316,6 +342,10 @@ static void embed_key(const tiku_app_descriptor_t *desc, void *state,
     if (text) snprintf(ev.text, sizeof ev.text, "%s", text);
     (void)desc->event_in(state, id, &ev);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(int argc, char **argv)
 {

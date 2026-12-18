@@ -1,10 +1,25 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * surface.h - serialized local shell and static application ownership.
+ *
+ * surface.h - Local shell interface
+ *
+ * Declares the serialized shell operations and the lifetime of the built-in
+ * applications.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_H
 #define SURFACE_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "tiku_clock.h"
 #include "tiku_framebuffer.h"
 #include "tiku_paged_storage.h"
@@ -80,6 +95,11 @@
 #endif
 #if SURFACE_DEVICE
 #include "process_contract.h"
+
+/*---------------------------------------------------------------------------*/
+/* TYPES                                                                     */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Serialized local device observations; return copied bytes or a negative error. */
 typedef struct {void *context;int (*read)(void *,const char *,char *,size_t);
     int (*process)(void *,unsigned,surface_process_info_t *);} surface_device_provider_t;
@@ -115,6 +135,11 @@ typedef enum { SURFACE_HOME, SURFACE_CALCULATOR, SURFACE_BROWSER, SURFACE_SETTIN
 typedef enum { SURFACE_CLOSE_BUSY, SURFACE_CLOSE_ACCEPTED, SURFACE_CLOSE_CONFIRM } surface_close_result_t;
 /** @brief Opaque owner; call operations and provider completions on one thread. */
 typedef struct surface surface_t;
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Copy active task identity and status without constructing a presentation snapshot. */
 void surface_activity(const surface_t *,surface_app_t *,tiku_resource_error_t *);
 /** @brief Providers and their contexts outlive the shell and pending work. */

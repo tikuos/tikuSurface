@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * app_files.c - close newlib streams while their application still owns its files.
+ *
+ * app_files.c - Application file cleanup
+ *
+ * Closes newlib streams while the scheduled application still owns the
+ * underlying files.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "app_files.h"
 #include "../platform/tikuos/app_worker.h"
 #include <stdlib.h>
@@ -12,13 +26,25 @@
 #undef fdopen
 #undef fclose
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
+
 typedef struct stream_ref {
     FILE *stream;
     struct stream_ref *next;
 } stream_ref_t;
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 /* Each list is accessed on its application worker. The slot survives cleanup. */
 static stream_ref_t *streams[SURFACE_APP_WORKERS];
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 static FILE *open_stream(int fd, const char *path, const char *mode, int use_fd)
 {

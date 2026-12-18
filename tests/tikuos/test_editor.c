@@ -1,11 +1,31 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_editor.c - retained editing and complete file saves through native media.
+ *
+ * test_editor.c - Editor media tests
+ *
+ * Edits a document and verifies the complete file saved through the native
+ * media service.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define main media_fixture_main
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "test_media.c"
 #undef main
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Create a completed source file in private media. */
 static void document(const char *name,const char *text,size_t bytes)
 {

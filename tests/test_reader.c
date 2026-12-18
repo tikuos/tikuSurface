@@ -1,11 +1,31 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_reader.c - queued documents, navigation and retained painting lifetime.
+ *
+ * test_reader.c - Document reader tests
+ *
+ * Opens queued documents and checks navigation and repainting of the retained
+ * page.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define main terminal_fixture_main
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "test_terminal.c"
 #undef main
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 /** @brief One delayed storage operation and controllable document contents. */
 static struct {
     tiku_paged_storage_t *owner;
@@ -14,6 +34,11 @@ static struct {
     size_t bytes,reads;
     int cancelled,stale,missing;
 } io;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Retain the request until the explicit completion turn. */
 static tiku_resource_error_t submit(void *p,tiku_paged_storage_t *owner,const tiku_storage_request_t *r)
 {assert(!io.owner);io.owner=owner;io.request=r;io.cancelled=0;return TIKU_RESOURCE_OK;}
@@ -140,6 +165,11 @@ static void tools_workflow(const char *capture)
     assert(surface_reader_back(s->active.state));click(s,240,164);v=drain(s);assert(!strcmp(v.reader_path,"Help")&&!v.reader_tools&&v.reader_heading_count);
     cleanup(&h,&s);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 int main(int argc,char **argv)
 {
     searches(argc>=2?argv[1]:NULL);tools_workflow(argc==3?argv[2]:NULL);

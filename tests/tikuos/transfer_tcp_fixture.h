@@ -1,12 +1,32 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * transfer_tcp_fixture.h - isolated TCP peer controls for transfer-service checks.
+ *
+ * transfer_tcp_fixture.h - TCP peer controls
+ *
+ * Declares the operations that let transfer tests control the remote end of a
+ * connection.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_TRANSFER_TCP_FIXTURE_H
 #define SURFACE_TRANSFER_TCP_FIXTURE_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <stddef.h>
 #include <stdint.h>
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Reset the network fixture after owned TX segments retire. */
 void surface_tcp_fixture_reset(void);
 /** @brief Establish or stage a passive handshake inheriting the selected listener callbacks. */

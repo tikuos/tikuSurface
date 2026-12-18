@@ -1,14 +1,34 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * png_fixture.h - deterministic RGBA PNG fixtures with stored DEFLATE blocks.
+ *
+ * png_fixture.h - PNG test images
+ *
+ * Constructs repeatable RGBA images with stored DEFLATE blocks for the image
+ * tests.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_TEST_PNG_FIXTURE_H
 #define SURFACE_TEST_PNG_FIXTURE_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <assert.h>
 #include <stdint.h>
 #include <stddef.h>
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* INLINE FUNCTIONS                                                          */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Write a PNG big-endian word. */
 static inline void png_word(unsigned char *p,uint32_t v)
 {p[0]=(unsigned char)(v>>24);p[1]=(unsigned char)(v>>16);p[2]=(unsigned char)(v>>8);p[3]=(unsigned char)v;}

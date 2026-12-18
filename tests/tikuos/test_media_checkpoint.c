@@ -1,20 +1,44 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_media_checkpoint.c - checkpoint pacing, lease retirement and recovery cuts.
+ *
+ * test_media_checkpoint.c - Media checkpoint tests
+ *
+ * Checks checkpoint progress, lease release and recovery of the stored state.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define TIKU_MEDIA_NAMES_ENABLE 1
 #define TIKU_MEDIA_ASYNC_ENABLE 1
 #define main mfs_fixture_main
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <TikuBench/tests/host/kernel/test_mfs.c>
 #undef main
 #include <services/storage/tiku_media_checkpoint.c>
 #include <assert.h>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Delayed transport retaining borrowed sectors through completion. */
 typedef struct {
     const void *buffer;uint64_t lba;
     unsigned open,kind,delay,close_busy,calls,submitted,completed;
 } transport_t;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Acquire one simulated write session. */
 static int acquire(void *context,void *backend)
 { transport_t *t=context;(void)backend;assert(!t->open);t->open=1;t->kind=3;t->delay=2;++t->calls;return 1; }
@@ -103,6 +127,11 @@ static void cancellations(void)
         assert(!t.open&&!t.buffer&&!s.running);reboot();
     }
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 int main(void)
 {
     stable=calloc(1,BYTES);cache=calloc(1,BYTES);snapshot=calloc(1,BYTES);assert(stable&&cache&&snapshot);

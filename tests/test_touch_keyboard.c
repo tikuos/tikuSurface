@@ -1,7 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * test_touch_keyboard.c - Touch keyboard tests
+ *
+ * Sends taps to the panel and checks which touches produce keys, text and
+ * modifiers.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "touch_keyboard.h"
 #include "tiku_ui.h"
 #include <assert.h>
@@ -10,7 +25,15 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static int width, height;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
 
 static void press(int x, int y, unsigned key, char text, unsigned mods)
 {
@@ -177,6 +200,10 @@ static void run(void (*session)(void))
     int status;
     assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && !WEXITSTATUS(status));
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(void)
 {

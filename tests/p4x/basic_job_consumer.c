@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * basic_job_consumer.c - exercise the application SDK's BASIC job service.
+ *
+ * basic_job_consumer.c - BASIC job SDK consumer
+ *
+ * Exercises the installed application interface for submitting and collecting
+ * BASIC jobs.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <tiku_app_basic.h>
 #include <string.h>
 

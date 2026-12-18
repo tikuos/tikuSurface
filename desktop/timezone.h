@@ -1,27 +1,40 @@
 /*
- * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * timezone.h - System timezone catalog, persistence, and desktop TZ sync.
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
  *
- * Keeps /sys/time and TLS validation in UTC while letting the desktop's
- * localtime_r() callers (Deskbar clock, Clock, Calendar, widgets, recorder)
- * format wall-clock time in the selected timezone.
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * timezone.h - Time zone catalog and selection
+ *
+ * Declares the zone lookup and persistence calls for displaying board time in
+ * the selected zone.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_DESKTOP_TIMEZONE_H
 #define SURFACE_DESKTOP_TIMEZONE_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
 
 #include <stddef.h>
 #include <stdint.h>
 
+/*---------------------------------------------------------------------------*/
+/* TYPES                                                                     */
+/*---------------------------------------------------------------------------*/
+
 typedef struct {
-    const char *id;         /* Canonical IANA-style name, e.g. "Asia/Singapore" */
-    const char *label;      /* Display label, e.g. "Singapore (UTC+8)" */
-    const char *abbr;       /* Standard abbreviation, e.g. "SGT" */
-    const char *posix_tz;   /* POSIX TZ rule, e.g. "SGT-8" */
-    int         offset_min; /* Standard offset from UTC in minutes */
-    int16_t     lat_deg10;  /* Latitude in tenths of a degree (-900..+900) */
-    int16_t     lon_deg10;  /* Longitude in tenths of a degree (-1800..+1800) */
+    const char *id;   /**< Canonical IANA-style name, e.g. "Asia/Singapore" */
+    const char *label;        /**< Display label, e.g. "Singapore (UTC+8)" */
+    const char *abbr;         /**< Standard abbreviation, e.g. "SGT" */
+    const char *posix_tz;     /**< POSIX TZ rule, e.g. "SGT-8" */
+    int         offset_min;   /**< Standard offset from UTC in minutes */
+    int16_t     lat_deg10;   /**< Latitude in tenths of a degree (-900..+900) */
+    int16_t     lon_deg10;   /**< Longitude in tenths of a degree (-1800..+1800) */
 } surface_tz_entry_t;
 
 typedef struct {
@@ -29,6 +42,10 @@ typedef struct {
     int  (*persist_load)(char *out, size_t cap);
     void (*notify_vfs)(void);
 } surface_tz_hooks_t;
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 void surface_tz_init(const surface_tz_hooks_t *hooks);
 void surface_tz_reset(void);

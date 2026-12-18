@@ -1,14 +1,32 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * network_preferences.h - board-independent Network Preferences and tray state.
+ *
+ * network_preferences.h - Network settings and tray interface
+ *
+ * Shares network observations and controls between Settings and the desktop
+ * tray.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_NETWORK_PREFERENCES_H
 #define SURFACE_NETWORK_PREFERENCES_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
 
 #include "tiku_app.h"
 #include <stddef.h>
 #include <stdint.h>
+
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS AND MACROS                                                      */
+/*---------------------------------------------------------------------------*/
 
 /** Capability bits parsed from /sys/net/capabilities/<id>. */
 #define SURFACE_NET_CAP_STATIC        (1u << 0)
@@ -25,6 +43,10 @@
 #define SURFACE_NET_TRANSPORTS_MAX 4u
 #define SURFACE_NET_SCAN_MAX       16u
 #define SURFACE_NET_SAVED_MAX      4u
+
+/*---------------------------------------------------------------------------*/
+/* TYPES                                                                     */
+/*---------------------------------------------------------------------------*/
 
 /** Per-transport staged/committed view read from /sys/net/config/<id>. */
 typedef struct {
@@ -107,6 +129,10 @@ typedef struct {
 
 /** @brief Embedded Network Preferences application descriptor. */
 extern const tiku_app_descriptor_t surface_network_prefs_app;
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Read a generation-consistent snapshot passively from /sys/net.
  *  @return 0 on coherent read (available=0 if networking is absent), -1 on

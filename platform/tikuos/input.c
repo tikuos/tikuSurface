@@ -1,8 +1,21 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * input.c - serialized public touch provider binding.
+ *
+ * input.c - Touch provider binding
+ *
+ * Serializes access to the board touch provider while the desktop is running.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "input.h"
 #include "runtime.h"
 #include <interfaces/input/tiku_touch.h>
@@ -10,9 +23,23 @@
 #include <string.h>
 #if defined(TIKU_BOARD_EK_RA8P1)
 #include <arch/ra8p1/tiku_touch_ready_arch.h>
+
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 #define RA8P1_TOUCH_POLL_US 15000U
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static uint64_t next_touch_poll_us;
 #endif
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 int surface_os_input_open(unsigned *owned)
 {

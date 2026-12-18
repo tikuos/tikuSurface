@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * runtime_image.c - image admission through the firmware allocator.
+ *
+ * runtime_image.c - Image allocation tests
+ *
+ * Checks whether the firmware allocator can admit images of the requested
+ * size.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #if SURFACE_EDITOR_DOCUMENTS
 #include "runtime_documents.c"
 #else

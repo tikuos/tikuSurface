@@ -1,6 +1,18 @@
 #!/usr/bin/env python3
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# build_app_sdk.py - Board SDK generation
+#
+# Publishes the headers and tools for native applications and can compile the
+# firmware export table.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 """Publish the board app SDK and optionally compile the base's export table."""
 import argparse
 import json

@@ -1,5 +1,17 @@
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# Makefile - TikuSurface build and checks
+#
+# Builds the host preview and board targets against the pinned Stomme SDK.
+# Runs the product and dependency checks.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 PYTHON ?= python3
 CROSS_COMPILE ?= riscv32-esp-elf-
 # Keep product command-line variables out of foundation refusal-test inputs.

@@ -1,9 +1,24 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_transfer_service.c - independent service admission, scheduling and backing retirement.
+ *
+ * test_transfer_service.c - Transfer service tests
+ *
+ * Checks request admission and scheduling as the transfer service encounters
+ * backpressure.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define TIKUBENCH_HOST_PROCESS_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <kernel/timers/tiku_timer.h>
 #define SURFACE_TRANSFER_MAIN packet_fixture_suite
 #include "test_media_transfer_async.c"
@@ -18,11 +33,21 @@
 #include <services/storage/tiku_media_transfer_listener.c>
 #include <services/storage/tiku_media_transfer_tcp.c>
 #include <services/storage/tiku_media_transfer_service.c>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static unsigned owner_ok=1,allocation_fail,pump_fail,process_fail,reset_busy,destroy_busy,legacy_active;
 static unsigned pump_count,polls,timer_active;
 static tiku_shell_pump_fn pump_fn;
 static uint64_t simulated_us;
 volatile uint8_t tiku_s31_in_trap;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 int tiku_thread_in_kernel(void){return (int)owner_ok;}
 uint64_t tiku_s31_time(void){return simulated_us*16u;}
 tiku_clock_time_t tiku_clock_time(void){return (tiku_clock_time_t)(simulated_us*TIKU_CLOCK_SECOND/1000000u);}
@@ -148,6 +173,11 @@ static void console_commands(void)
     for(unsigned i=0;service_memory->console_stop;++i){assert(i<3000);owner_tick();}
     assert(!tiku_mt_service_stop()&&!tiku_mt_service_forget());
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 int main(void)
 {
     (void)queue_drain;stable=calloc(1,BYTES);cache=calloc(1,BYTES);snapshot=calloc(1,BYTES);

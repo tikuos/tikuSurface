@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * hex.c - retained binary edits and version-checked asynchronous file jobs.
+ *
+ * hex.c - Hexadecimal file editor
+ *
+ * Retains byte edits across asynchronous file operations and checks the file
+ * version on save.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "surface_internal.h"
 #include "tiku_byte_model.h"
 #include "tiku_word_model.h"
@@ -10,7 +24,17 @@
 #include "tiku_font.h"
 #include "tiku_event.h"
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 #define BYTE_LIMIT 8192
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Separate incoming bytes preserve the document across refused loads. */
 struct surface_hex {
     tiku_owned_buffer_t self;
@@ -23,6 +47,11 @@ struct surface_hex {
     int loaded,job,submitted,cancelled,dialog,search_result;
     int input_page,ascii,editing,high;
 };
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Validate a canonical bounded media path. */
 static int path_ok(const char *path)
 {

@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_mouse_settings.c - desktop pointer controls and their saved settings.
+ *
+ * test_mouse_settings.c - Mouse settings tests
+ *
+ * Exercises the pointer controls and checks how the desktop stores the
+ * selected values.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "mouse.h"
 #include "touch_preferences.h"
 #include "tiku_font.h"
@@ -13,10 +27,18 @@
 #include <string.h>
 #include <sys/types.h>
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static char saved[16], stage[16];
 static size_t saved_size, staged_size;
 static int writing, refuse_close, writes, calibrations;
 static const char *expected_path = "/data/ts/mouse";
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
 
 void surface_desktop_calibrate_touch(void) { ++calibrations; }
 tiku_window_t *surface_mouse_preferences_open(tiku_workspace_t *, tiku_rect_t, int *, const char *);
@@ -138,6 +160,10 @@ static void check_touch_window(void)
     tiku_workspace_deinit(ws);
     free(storage);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(void)
 {

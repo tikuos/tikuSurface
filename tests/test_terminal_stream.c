@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_terminal_stream.c - buffered input ownership across shell stream generations.
+ *
+ * test_terminal_stream.c - Terminal stream tests
+ *
+ * Tracks ownership of buffered input as the shell consumes it over successive
+ * calls.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "terminal.h"
 #include "bridge_os.h"
 #include "tiku_term_stream.h"
@@ -13,7 +27,17 @@
 
 #if SURFACE_APP_PROCESSES
 #include "../platform/tikuos/app_worker.h"
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static unsigned caller;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 unsigned surface_app_worker_id(void) { return caller; }
 #endif
 
@@ -61,6 +85,10 @@ int surface_terminal_read(int handle, void *out, size_t capacity, unsigned *lost
 
 int surface_terminal_interrupt(int handle) { return handle == active; }
 void surface_terminal_release(int handle) { if (handle == active) active = 0; }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(void)
 {

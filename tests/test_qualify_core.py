@@ -1,6 +1,18 @@
 #!/usr/bin/env python3
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# test_qualify_core.py - Core qualification tests
+#
+# Checks the identities and timing of requests observed by the desktop
+# qualification runner.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 """Check core request identity and latency decisions without board access."""
 import importlib.util
 from pathlib import Path

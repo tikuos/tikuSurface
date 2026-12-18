@@ -1,6 +1,18 @@
 #!/usr/bin/env python3
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# qualify_lcd.py - LCD lifecycle checks
+#
+# Supplies the display lifecycle checks for the firmware flash and restore
+# runner.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 """LCD lifecycle provider for the firmware flash/restore runner; physical touch is separate."""
 import importlib.util
 from pathlib import Path

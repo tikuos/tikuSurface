@@ -1,9 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * widgets_ambient.c - floating Now Playing, Smart Home and Telemetry
- * Sparkline desktop widgets for touchscreen dashboards and VFS/MCP control.
+ *
+ * widgets_ambient.c - Media, home and telemetry widgets
+ *
+ * Draws playback controls, device tiles and a history of measurements in
+ * floating desktop windows.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "widgets_more.h"
 #include "widgets_util.h"
 #include "bridge.h"
@@ -13,11 +26,15 @@
 extern void surface_desktop_memory(surface_desktop_memory_t *m)
     __attribute__((weak));
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static tiku_workspace_t *amb_ws;
 
-/* ========================================================================= */
-/* 8. Now Playing / Media Controller                                         */
-/* ========================================================================= */
+/*---------------------------------------------------------------------------*/
+/* NOW PLAYING / MEDIA CONTROLLER                                            */
+/*---------------------------------------------------------------------------*/
 
 #define MEDIA_W 284
 #define MEDIA_H 208
@@ -36,6 +53,7 @@ static char media_title[40] = "Midnight Groove";
 static char media_artist[40] = "Tiku Radio - Lo-Fi";
 static char media_cmd[24] = "none";
 
+/** @brief Compute playback and volume control rectangles for a given window. */
 static void media_layout(tiku_rect_t r, tiku_rect_t *prog_bar,
                          tiku_rect_t *b_prev, tiku_rect_t *b_play,
                          tiku_rect_t *b_next, tiku_rect_t *vol_bar)
@@ -51,6 +69,7 @@ static void media_layout(tiku_rect_t r, tiku_rect_t *prog_bar,
     *vol_bar = (tiku_rect_t){ r.x + 48, r.y + 170, r.w - 102, 18 };
 }
 
+/** @brief Draw the artwork for the selected track. */
 static void media_draw_art(tiku_surface_t *s, tiku_rect_t box)
 {
     tiku_rgb_t bg = wmore_color(TIKU_RGB(0x22, 0x2c, 0x42));
@@ -80,6 +99,7 @@ static void media_draw_art(tiku_surface_t *s, tiku_rect_t box)
     }
 }
 
+/** @brief Draw track details, progress and playback controls. */
 static void media_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
                         void *ctx)
 {
@@ -145,6 +165,7 @@ static void media_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
                     vstr, TIKU_C_TEXT);
 }
 
+/** @brief Handle track selection, playback and volume changes. */
 static int media_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
 {
     tiku_rect_t r = tiku_window_content(w);
@@ -177,6 +198,7 @@ static int media_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
     return 0;
 }
 
+/** @brief Cancel a pending drag and clear the window reference. */
 static void media_destroy(tiku_window_t *w, void *ctx)
 {
     (void)ctx;
@@ -338,9 +360,9 @@ void surface_media_widget_close(void)
     }
 }
 
-/* ========================================================================= */
-/* 9. Smart Home / Environment Control                                       */
-/* ========================================================================= */
+/*---------------------------------------------------------------------------*/
+/* SMART HOME / ENVIRONMENT CONTROL                                          */
+/*---------------------------------------------------------------------------*/
 
 #define HOME_W    284
 #define HOME_H    276
@@ -349,7 +371,7 @@ void surface_media_widget_close(void)
 typedef struct {
     char name[16];
     int  on;
-    int  level;     /* 0..100 */
+    int  level;   /**< 0..100 */
 } home_dev_t;
 
 static tiku_window_t *home_win;
@@ -366,6 +388,7 @@ static home_dev_t home_devs[HOME_DEVS] = {
     { "Desk Fan",  0,   0 }
 };
 
+/** @brief Return the drawing and touch bounds for one device. */
 static tiku_rect_t home_tile_rect(tiku_rect_t r, int idx)
 {
     int pad = 10, gap = 8;
@@ -377,6 +400,7 @@ static tiku_rect_t home_tile_rect(tiku_rect_t r, int idx)
                           r.y + 78 + row * (74 + gap), tw, 74 };
 }
 
+/** @brief Divide the footer between the group controls. */
 static void home_footer_rects(tiku_rect_t r, tiku_rect_t *b_on,
                               tiku_rect_t *b_off)
 {
@@ -388,6 +412,7 @@ static void home_footer_rects(tiku_rect_t r, tiku_rect_t *b_on,
     *b_off = (tiku_rect_t){ r.x + pad + bw + gap, y, bw, 26 };
 }
 
+/** @brief Draw room readings and the state of each device. */
 static void home_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
                        void *ctx)
 {
@@ -482,6 +507,7 @@ static void home_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
     wmore_button(s, b_off, "All Off", active > 0, TIKU_C_SELECT);
 }
 
+/** @brief Apply a device or group command and save the resulting settings. */
 static int home_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
 {
     tiku_rect_t r = tiku_window_content(w);
@@ -514,6 +540,7 @@ static int home_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
     return 0;
 }
 
+/** @brief Cancel a pending drag and clear the window reference. */
 static void home_destroy(tiku_window_t *w, void *ctx)
 {
     (void)ctx;
@@ -607,6 +634,7 @@ int surface_smarthome_validate_climate(const char *raw, size_t len,
     return 1;
 }
 
+/** @brief Decode a device name, binary switch and level from zero to 100. */
 static int home_parse_dev(const char *s, size_t n, home_dev_t *out)
 {
     const char *c1 = memchr(s, ':', n);
@@ -749,9 +777,9 @@ void surface_smarthome_widget_close(void)
     }
 }
 
-/* ========================================================================= */
-/* 10. Live Telemetry Sparkline / Sensor Monitor                             */
-/* ========================================================================= */
+/*---------------------------------------------------------------------------*/
+/* LIVE TELEMETRY SPARKLINE / SENSOR MONITOR                                 */
+/*---------------------------------------------------------------------------*/
 
 #define TELE_W       284
 #define TELE_H       232
@@ -785,11 +813,13 @@ static tele_series_t tele_custom = {
     .unit = "W"
 };
 
+/** @brief Select either the heap history or the configured sample series. */
 static tele_series_t *tele_active(void)
 {
     return tele_channel == 0 ? &tele_heap : &tele_custom;
 }
 
+/** @brief Append a reading, replacing the oldest when the ring is full. */
 static void tele_ring_push(tele_series_t *ts, int v)
 {
     ts->data[ts->head % TELE_SAMPLES] = v;
@@ -797,12 +827,14 @@ static void tele_ring_push(tele_series_t *ts, int v)
     if (ts->count < TELE_SAMPLES) ts->count++;
 }
 
+/** @brief Read a sample by position from oldest to newest. */
 static int tele_ring_at(const tele_series_t *ts, int idx)
 {
     int start = (ts->count < TELE_SAMPLES) ? 0 : ts->head;
     return ts->data[(start + idx) % TELE_SAMPLES];
 }
 
+/** @brief Calculate summary values over the populated part of the ring. */
 static void tele_stats(const tele_series_t *ts, int *latest, int *mn, int *mx)
 {
     if (ts->count <= 0) {
@@ -821,6 +853,7 @@ static void tele_stats(const tele_series_t *ts, int *latest, int *mn, int *mx)
     *mx = hi;
 }
 
+/** @brief Place the controls for selecting the displayed series. */
 static void tele_pills(tiku_rect_t r, tiku_rect_t *p_heap, tiku_rect_t *p_vfs,
                        tiku_rect_t *p_clr)
 {
@@ -829,6 +862,7 @@ static void tele_pills(tiku_rect_t r, tiku_rect_t *p_heap, tiku_rect_t *p_vfs,
     *p_clr = (tiku_rect_t){ r.x + r.w - 54, r.y + r.h - 30, 44, 24 };
 }
 
+/** @brief Plot the selected history with its units and summary values. */
 static void tele_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
                        void *ctx)
 {
@@ -910,6 +944,7 @@ static void tele_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
     }
 }
 
+/** @brief Switch between the heap history and the configured sample series. */
 static int tele_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
 {
     tiku_rect_t r = tiku_window_content(w);
@@ -934,6 +969,7 @@ static int tele_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
     return 0;
 }
 
+/** @brief Cancel a pending drag and clear the window reference. */
 static void tele_destroy(tiku_window_t *w, void *ctx)
 {
     (void)ctx;

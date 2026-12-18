@@ -1,6 +1,18 @@
 #!/usr/bin/env python3
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# qualify_p4x.py - P4X RAM qualification
+#
+# Loads a desktop image into RAM and captures the LCD front buffer for
+# inspection.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 """Load the P4X desktop into RAM, capture the LCD front buffer and optionally leave the desktop running."""
 import argparse
 import re

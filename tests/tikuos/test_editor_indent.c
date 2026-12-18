@@ -1,9 +1,24 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_editor_indent.c - retained indentation, touch commands and saved text.
+ *
+ * test_editor_indent.c - Editor indentation tests
+ *
+ * Exercises indentation from the touch controls and checks the saved document
+ * text.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define SURFACE_EDITOR_LINES_MAIN line_fixture_main
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "test_editor_lines.c"
 int main(void)
 {

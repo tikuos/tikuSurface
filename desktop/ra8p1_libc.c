@@ -1,8 +1,21 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * ra8p1_libc.c - desktop POSIX routines missing from Arm newlib.
+ *
+ * ra8p1_libc.c - RA8P1 C library support
+ *
+ * Supplies the desktop's POSIX routines that Arm newlib omits on this target.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #if defined(TIKU_BOARD_EK_RA8P1)
 #include <dirent.h>
 #include <errno.h>
@@ -14,6 +27,10 @@
 #include <unistd.h>
 
 int _rename(const char *from, const char *to);
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 int _rename_r(struct _reent *state, const char *from, const char *to)
 {

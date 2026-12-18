@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * app_session.c - run installed descriptors on workers using Stomme window sessions.
+ *
+ * app_session.c - Installed application sessions
+ *
+ * Runs installed descriptors on workers and carries window messages through
+ * Stomme sessions.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "app_session.h"
 #include "app_files.h"
 #include "bridge_os.h"
@@ -16,6 +30,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
 
 struct session;
 struct request {
@@ -39,16 +57,26 @@ typedef struct session {
     unsigned clip_stamp;
 } session_t;
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static tiku_remote_listener_t *listener;
 static struct request claimed;
 static session_t sessions[SURFACE_APP_WORKERS];
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE FUNCTIONS                                                         */
+/*---------------------------------------------------------------------------*/
+
+/** @brief Test whether the desktop has answered the worker's request. */
 static int answered(void *ctx)
 {
     session_t *s = ctx;
     return !atomic_load(&s->pending);
 }
 
+/** @brief Test whether the session is shutting down. */
 static int stopping(void *ctx)
 {
     session_t *s = ctx;
@@ -70,6 +98,7 @@ static int call(session_t *s, int (*dispatch)(session_t *, void *), void *arg)
     return request.result;
 }
 
+/** @brief Resolve a window identifier in this session. */
 static tiku_remote_window_t *published_window(session_t *s, uint32_t id)
 {
     for (unsigned i = 0; i < TIKU_REMOTE_WINDOWS; ++i) {
@@ -89,6 +118,7 @@ static void damage_window(session_t *s, tiku_remote_window_t *win, tiku_rect_t r
 }
 
 struct packet { void *data; size_t bytes; };
+/** @brief Dispatch an incoming window packet on the desktop thread. */
 static int receive(session_t *s, void *arg)
 {
     struct packet *p = arg;
@@ -103,12 +133,14 @@ static int receive(session_t *s, void *arg)
     return accepted;
 }
 
+/** @brief Submit a packet from the application worker to the desktop. */
 static int send_packet(session_t *s, void *data, size_t size)
 {
     struct packet packet = {data, size};
     return call(s, receive, &packet);
 }
 
+/** @brief Request a window and return its session identifier. */
 static uint32_t open_window(void *ctx, const char *title, int w, int h)
 {
     session_t *s = ctx;
@@ -122,6 +154,7 @@ static uint32_t open_window(void *ctx, const char *title, int w, int h)
 }
 
 struct pixels { uint32_t id; int w, h; const uint32_t *px; };
+/** @brief Copy the submitted pixel buffer into the desktop window. */
 static int copy_frame(session_t *s, void *arg)
 {
     const struct pixels *f = arg;
@@ -158,6 +191,7 @@ static int copy_frame(session_t *s, void *arg)
     return accepted;
 }
 
+/** @brief Submit a complete pixel buffer from the worker. */
 static int frame(void *ctx, uint32_t id, const uint32_t *px, int w, int h)
 {
     struct pixels f = {id, w, h, px};
@@ -187,6 +221,7 @@ static int copy_drawing(session_t *s, void *arg)
     return 1;
 }
 
+/** @brief Send drawing commands and their backing pixels to the desktop. */
 static int present(void *ctx, uint32_t id, const tiku_dl_t *dl, const uint32_t *px, int w, int h)
 {
     if (w < 1 || h < 1 || w > TIKU_REMOTE_MAX_DIM || h > TIKU_REMOTE_MAX_DIM) return 0;
@@ -210,23 +245,27 @@ static int present(void *ctx, uint32_t id, const tiku_dl_t *dl, const uint32_t *
     return frame(ctx, id, px, w, h) == 0;
 }
 
+/** @brief Send a window operation that takes an identifier and no payload. */
 static int window_op(session_t *s, uint32_t type, uint32_t id)
 {
     uint32_t p[] = {type, 4, id};
     return send_packet(s, p, sizeof p);
 }
 
+/** @brief Request closure of a session window. */
 static void close_window(void *ctx, uint32_t id)
 {
     session_t *s = ctx;
     if (window_op(s, TIKU_RMSG_CLOSE, id) && s->windows) --s->windows;
 }
 
+/** @brief Enable interactive resizing for the specified window. */
 static int sizeable(void *ctx, uint32_t id)
 {
     return window_op(ctx, TIKU_RMSG_SIZEABLE, id) ? 0 : -1;
 }
 
+/** @brief Apply the application's window title and geometry. */
 static int configure(void *ctx, uint32_t id, const char *title, int w, int h, int resize, int zoom)
 {
     if (!id || w < 0 || h < 0 || w > TIKU_REMOTE_MAX_DIM || h > TIKU_REMOTE_MAX_DIM ||
@@ -240,17 +279,20 @@ static int configure(void *ctx, uint32_t id, const char *title, int w, int h, in
     return send_packet(ctx, &packet, sizeof packet);
 }
 
+/** @brief Request that the window move to the front. */
 static int raise_window(void *ctx, uint32_t id)
 {
     return window_op(ctx, TIKU_RMSG_RAISE, id);
 }
 
+/** @brief Request placement according to the application's window role. */
 static int place(void *ctx, uint32_t id, int role)
 {
     uint32_t p[] = {TIKU_RMSG_PLACE, 8, id, role};
     return send_packet(ctx, p, sizeof p) ? 0 : -1;
 }
 
+/** @brief Publish application menus for a session window. */
 static int menus(void *ctx, uint32_t id, const tiku_menuset_t *set)
 {
     struct { uint32_t type, bytes, id; tiku_menuset_t set; } *p = malloc(sizeof *p);
@@ -264,6 +306,7 @@ static int menus(void *ctx, uint32_t id, const tiku_menuset_t *set)
     return ok ? 0 : -1;
 }
 
+/** @brief Forward an application message to the desktop. */
 static int say(void *ctx, const tiku_msg_t *message)
 {
     size_t n = tiku_msg_flat_size(message);
@@ -277,6 +320,7 @@ static int say(void *ctx, const tiku_msg_t *message)
     return ok;
 }
 
+/** @brief Ask the desktop to display a file selection panel. */
 static int pick(void *ctx, uint32_t id, int mode, const char *start, const char *name)
 {
     tiku_msg_t *m = tiku_msg_new(TIKU_MSG_PICK);
@@ -287,17 +331,20 @@ static int pick(void *ctx, uint32_t id, int mode, const char *start, const char 
     return ok;
 }
 
+/** @brief Update the desktop clipboard on behalf of the application. */
 static int set_clip(session_t *s, void *arg)
 {
     (void)s;
     return tiku_clipboard_import(arg, strlen(arg));
 }
 
+/** @brief Submit text to the clipboard from the worker. */
 static int clip_set(void *ctx, const char *text)
 {
     return call(ctx, set_clip, (void *)(text ? text : ""));
 }
 
+/** @brief Copy the current desktop clipboard contents into the session. */
 static int get_clip(session_t *s, void *arg)
 {
     s->full_damage = 0;
@@ -309,6 +356,7 @@ static int get_clip(session_t *s, void *arg)
     return 1;
 }
 
+/** @brief Return the session copy and report the clipboard revision. */
 static const char *clip_text(void *ctx, unsigned *stamp)
 {
     session_t *s = ctx;
@@ -326,6 +374,7 @@ static const char *clip_text(void *ctx, unsigned *stamp)
     }
 }
 
+/** @brief Dispatch a session packet to the matching application callback. */
 static int event(session_t *s, void *state, unsigned char *p, size_t n)
 {
     uint32_t type, id;
@@ -361,6 +410,7 @@ static int event(session_t *s, void *state, unsigned char *p, size_t n)
     return 0;
 }
 
+/** @brief Execute the application lifecycle on its worker thread. */
 static void run(void *ctx)
 {
     session_t *s = ctx;
@@ -411,6 +461,7 @@ static void stop_session(session_t *s)
     surface_app_worker_wake(s->slot);
 }
 
+/** @brief Queue a desktop message for the application worker. */
 static int deliver(void *ctx, uint32_t type, const void *data, uint32_t n)
 {
     session_t *s = ctx;
@@ -425,6 +476,10 @@ static int deliver(void *ctx, uint32_t type, const void *data, uint32_t n)
     }
     return ok;
 }
+
+/*---------------------------------------------------------------------------*/
+/* PUBLIC FUNCTIONS                                                          */
+/*---------------------------------------------------------------------------*/
 
 int tiku_trk_package_launch(const char *id, const char *path)
 {

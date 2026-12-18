@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * local_session.c - deliver whole kernel messages to Stomme's window session.
+ *
+ * local_session.c - Local window sessions
+ *
+ * Delivers complete kernel messages to the Stomme window session for a local
+ * program.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "local_programs.h"
 #if TIKU_SHELL_PACKAGE_PROCESSES
 #include "app_session.h"
@@ -12,9 +26,17 @@
 #include "tiku_remote.h"
 #include <string.h>
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static surface_program_buffers_t buffers;
 static tiku_remote_session_t *program;
 static unsigned resetting, restart_requested;
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 void surface_program_reconnect(void)
 {

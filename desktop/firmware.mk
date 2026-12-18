@@ -1,5 +1,17 @@
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# firmware.mk - S31 desktop firmware
+#
+# Links the native desktop and its supporting services into the S31
+# application slot.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 # The native desktop in the S31 application slot: TikuDesktop's shell from
 # desktop/desktop.mk, partially linked into surface-ui.o, with the panel,
 # touch and settings bindings of the LCD runtime.  Included by

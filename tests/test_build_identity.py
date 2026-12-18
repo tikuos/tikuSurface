@@ -1,5 +1,17 @@
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# test_build_identity.py - Build label tests
+#
+# Checks which repository revisions appear in labels generated for a product
+# build.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 """Build labels identify selected repositories under Git hook environments."""
 import os
 from pathlib import Path

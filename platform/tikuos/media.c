@@ -1,10 +1,28 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * media.c - name-based pagination and retained snapshot reads.
+ *
+ * media.c - Media directory and file reads
+ *
+ * Pages directory listings by name and retains a file snapshot across
+ * successive reads.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "media.h"
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Map firmware result classes into SDK resource status. */
 static tiku_resource_error_t status(int r)

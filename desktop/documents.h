@@ -1,10 +1,24 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * documents.h - flat document names on the P4X onboard store.
+ *
+ * documents.h - P4X document names
+ *
+ * Maps desktop document names to entries in the flat file store on the board.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_DOCUMENTS_H
 #define SURFACE_DOCUMENTS_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <stddef.h>
 typedef char surface_document_name_t[64];
 #if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD)

@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * local_programs.c - kernel side of the native desktop window session.
+ *
+ * local_programs.c - Local window programs
+ *
+ * Handles the kernel side of the window sessions shared with the native
+ * desktop.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "../../desktop/local_programs.h"
 #include "../../desktop/bridge_os.h"
 #include <kernel/threads/tiku_thread.h>
@@ -16,10 +30,19 @@ static tiku_link_local_t up, down;
 static int epoch;
 static tiku_link_t offline;
 static unsigned pending;
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
+
 enum { WINDOW_EVENT = 16, WINDOW_CLOSED = 18, WELCOME = 20 };
 static uint32_t deferred_close[TIKU_DRAW_WINDOWS];
 static unsigned closing_count, owner_waits;
 extern void surface_os_poll_isr(void);
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 static void published(void)
 {

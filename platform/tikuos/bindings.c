@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * bindings.c - TikuOS PSRAM reservation, clock and timer-process binding.
+ *
+ * bindings.c - Runtime bindings
+ *
+ * Reserves PSRAM and connects the desktop runtime to the kernel clock and
+ * timer process.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "runtime.h"
 #include "boot.h"
 #if TIKU_P4X_PSRAM_BOOT
@@ -25,6 +39,11 @@
 #include <kernel/process/tiku_process_resources.h>
 extern tiku_thread_t surface_desktop_worker;
 #endif
+
+/*---------------------------------------------------------------------------*/
+/* EXTERNAL DECLARATIONS                                                     */
+/*---------------------------------------------------------------------------*/
+
 int surface_ra8p1_desktop_memory(void);
 #if SURFACE_PACKAGES
 void surface_ra8p1_packages_start(void);
@@ -33,9 +52,17 @@ void surface_ra8p1_packages_start(void);
 #include <arch/esp32s31/tiku_runtime_arch.h>
 #endif
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static tiku_arena_t arena;
 static struct tiku_timer wake;
 TIKU_PROCESS(surface_process, "TikuSurface");
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 void *surface_os_reserve(size_t bytes)
 {

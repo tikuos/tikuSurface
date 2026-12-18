@@ -1,14 +1,22 @@
 /*
- * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * widgets_web.c - floating Web Page desktop widget for simple websites.
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
  *
- * Displays a live simple HTTP/HTTPS webpage inside a floating BeOS widget card
- * using Interface Kit's tiku_html_view.  URL and refresh cadence are configured
- * in Settings -> Widgets or via /surface/widgets/web and persisted to
- * /data/ts/web.
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * widgets_web.c - Web Page widget
+ *
+ * Displays a page in an HTML view. Settings and /surface/widgets/web control
+ * the URL and refresh interval saved in /data/ts/web.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "widgets_web.h"
 #include "browser.h"
 #include "timezone.h"
@@ -22,10 +30,18 @@
 #include <sys/types.h>
 #include <time.h>
 
+/*---------------------------------------------------------------------------*/
+/* EXTERNAL DECLARATIONS                                                     */
+/*---------------------------------------------------------------------------*/
+
 extern int tiku_posix_open(const char *path, int flags) __attribute__((weak));
 extern ssize_t tiku_posix_read(int fd, void *buf, size_t n) __attribute__((weak));
 extern ssize_t tiku_posix_write(int fd, const void *buf, size_t n) __attribute__((weak));
 extern int tiku_posix_close(int fd) __attribute__((weak));
+
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 #define WEB_W            360
 #define WEB_H            300
@@ -79,6 +95,10 @@ static int                    web_doc_down_y;
 static int                    web_doc_down_scroll;
 static int                    web_doc_down_link = TIKU_DOC_NONE;
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
+
 typedef struct {
     tiku_rect_t header;
     tiku_rect_t open_btn;
@@ -91,6 +111,11 @@ typedef struct {
 
 static void web_start_fetch(const surface_browser_url_t *u);
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE FUNCTIONS                                                         */
+/*---------------------------------------------------------------------------*/
+
+/** @brief Match a URL prefix without regard to letter case. */
 static int ci_starts_with(const char *s, const char *prefix)
 {
     while (*prefix != '\0') {
@@ -103,6 +128,7 @@ static int ci_starts_with(const char *s, const char *prefix)
     return 1;
 }
 
+/** @brief Shorten a label to fit the available width. */
 static void web_fit_text(const tiku_font_t *font, const char *src, int max_w,
                          char *out, size_t cap)
 {
@@ -126,6 +152,7 @@ static void web_fit_text(const tiku_font_t *font, const char *src, int max_w,
     out[0] = '\0';
 }
 
+/** @brief Escape plain text for insertion in the HTML view. */
 static void web_escape_html(const char *src, char *dst, size_t cap)
 {
     size_t pos = 0u;
@@ -152,6 +179,7 @@ static void web_escape_html(const char *src, char *dst, size_t cap)
     dst[pos] = '\0';
 }
 
+/** @brief Compute the page viewport and the control rectangles. */
 static web_layout_t web_layout(tiku_rect_t r)
 {
     web_layout_t l;
@@ -191,6 +219,7 @@ static web_layout_t web_layout(tiku_rect_t r)
     return l;
 }
 
+/** @brief Test whether a page control is held down. */
 static unsigned web_btn_pressed(tiku_rect_t r)
 {
     return (web_drag.down && !web_drag.dragging &&
@@ -198,6 +227,7 @@ static unsigned web_btn_pressed(tiku_rect_t r)
                ? TIKU_S_PRESSED : 0u;
 }
 
+/** @brief Mark the Web Page window for repainting. */
 static void web_redraw(void)
 {
     if (web_win && web_win->open) {
@@ -205,6 +235,7 @@ static void web_redraw(void)
     }
 }
 
+/** @brief Prepare the HTML view before loading a page. */
 static void web_ensure_view(void)
 {
     tiku_html_options_t opts;
@@ -217,6 +248,7 @@ static void web_ensure_view(void)
     web_view_init = 1;
 }
 
+/** @brief Pass the page source to the widget's HTML view. */
 static void web_load_html(const char *html, const char *fragment)
 {
     web_ensure_view();
@@ -241,6 +273,7 @@ static void web_load_html(const char *html, const char *fragment)
     tiku_html_view_scroll(&web_view, 0);
 }
 
+/** @brief Build a local page that displays a status message. */
 static void web_load_message_html(const char *title, const char *detail)
 {
     char et[64], eu[SURFACE_BROWSER_URL_MAX + 32u], ed[160], html[768];
@@ -255,6 +288,7 @@ static void web_load_message_html(const char *title, const char *detail)
     web_load_html(html, NULL);
 }
 
+/** @brief Store the URL and refresh interval. */
 static void web_save_cfg(void)
 {
     char buf[SURFACE_BROWSER_URL_MAX + 48u];
@@ -274,6 +308,7 @@ static void web_save_cfg(void)
     (void)tiku_posix_close(fd);
 }
 
+/** @brief Load the page settings on first use. */
 static void web_ensure_cfg(void)
 {
     char buf[SURFACE_BROWSER_URL_MAX + 64u];
@@ -336,6 +371,7 @@ static void web_ensure_cfg(void)
     }
 }
 
+/** @brief Cancel the pending request and release the response. */
 static void web_cancel_fetch(void)
 {
     if (web_req_id != 0u) {
@@ -345,6 +381,7 @@ static void web_cancel_fetch(void)
     web_loading = 0;
 }
 
+/** @brief Set the deadline for the next automatic update. */
 static void web_schedule_next_refresh(int64_t now_us)
 {
     if (web_refresh_min > 0u) {
@@ -354,6 +391,7 @@ static void web_schedule_next_refresh(int64_t now_us)
     }
 }
 
+/** @brief Record the time shown for the most recent update. */
 static void web_stamp_updated(void)
 {
     char hm[8];
@@ -369,6 +407,7 @@ static void web_stamp_updated(void)
     }
 }
 
+/** @brief Start loading the configured URL. */
 static void web_start_fetch(const surface_browser_url_t *u)
 {
     if (u == NULL || u->scheme == SURFACE_BROWSER_SCHEME_NONE) return;
@@ -417,6 +456,7 @@ static void web_start_fetch(const surface_browser_url_t *u)
     web_redraw();
 }
 
+/** @brief Complete the pending download and update the view. */
 static void web_finish_fetch(const surface_browser_fetch_status_t *fs,
                              int64_t now_us)
 {
@@ -486,6 +526,7 @@ static void web_finish_fetch(const surface_browser_fetch_status_t *fs,
     web_redraw();
 }
 
+/** @brief Compute the scroll range from the page and viewport heights. */
 static void web_scroll_metrics(web_layout_t l, int *max_sc_out,
                                float *pos_out, float *frac_out)
 {
@@ -501,6 +542,7 @@ static void web_scroll_metrics(web_layout_t l, int *max_sc_out,
     if (frac_out) *frac_out = frac;
 }
 
+/** @brief Paint the controls and the visible portion of the web page. */
 static void web_paint(tiku_window_t *w, tiku_surface_t *s,
                       tiku_rect_t r, void *ctx)
 {
@@ -587,6 +629,7 @@ static void web_paint(tiku_window_t *w, tiku_surface_t *s,
     }
 }
 
+/** @brief Dispatch window gestures and page interactions. */
 static int web_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
 {
     tiku_rect_t r = tiku_window_content(w);
@@ -761,6 +804,7 @@ static int web_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
     return 0;
 }
 
+/** @brief Release the page view and cancel outstanding work. */
 static void web_destroy(tiku_window_t *w, void *ctx)
 {
     (void)ctx;
@@ -773,6 +817,10 @@ static void web_destroy(tiku_window_t *w, void *ctx)
     web_has_page = 0;
     web_win = NULL;
 }
+
+/*---------------------------------------------------------------------------*/
+/* PUBLIC FUNCTIONS                                                          */
+/*---------------------------------------------------------------------------*/
 
 tiku_window_t *surface_web_widget_open(tiku_workspace_t *workspace,
                                        tiku_rect_t area, int *dirty,

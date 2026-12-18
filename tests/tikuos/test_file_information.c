@@ -1,9 +1,24 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_file_information.c - full file metadata beside a bounded preview.
+ *
+ * test_file_information.c - File information tests
+ *
+ * Checks that file metadata describes the complete file when the preview
+ * contains a prefix.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define main media_fixture_main
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "test_media.c"
 #undef main
 int main(void)

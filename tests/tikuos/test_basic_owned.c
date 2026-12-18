@@ -1,9 +1,24 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_basic_owned.c - caller-owned completion and cancellation in the real VM.
+ *
+ * test_basic_owned.c - BASIC job ownership tests
+ *
+ * Checks completion and cancellation of jobs whose lifetime belongs to the
+ * caller.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define TIKU_BASIC_HOST_NO_MAIN 1
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "test_basic_smoke.c"
 #include <assert.h>
 int main(void)

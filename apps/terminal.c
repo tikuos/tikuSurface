@@ -1,13 +1,32 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * terminal.c - retained shell output, copied command input and cancellation.
+ *
+ * terminal.c - Shell terminal
+ *
+ * Copies commands into the input queue and retains output while a command runs
+ * or is cancelled.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "surface_internal.h"
 #include "tiku_event.h"
 #include "tiku_font.h"
 #include "tiku_ui.h"
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
+
 /** @brief One console owner with bounded output history and pending input. */
 struct surface_terminal {
     tiku_owned_buffer_t self;
@@ -20,6 +39,11 @@ struct surface_terminal {
     int program_state,program_refused;
 #endif
 };
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 int surface_terminal_start(surface_app_state_t *s)
 {
     tiku_terminal_provider_t p=s->shell->config.terminal;tiku_owned_buffer_t memory;

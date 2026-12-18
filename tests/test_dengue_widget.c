@@ -1,10 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_dengue_widget.c - host ASan/UBSan tests and optional visual preview
- *                        renderer for the floating Dengue (Singapore) widget.
+ *
+ * test_dengue_widget.c - Dengue widget tests
+ *
+ * Runs the Singapore dengue widget on the host and can render its display for
+ * inspection.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "widgets_dengue.h"
 #include "tiku_font.h"
 #include "tiku_gfx.h"
@@ -15,7 +27,15 @@
 #include <stdlib.h>
 #include <string.h>
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static int damage_calls;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
 
 void tiku_trk_builtin_damage(tiku_window_t *w, tiku_rect_t rect)
 {
@@ -143,6 +163,10 @@ static void render_previews(const char *dir)
     tiku_workspace_free(ws);
     tiku_surface_free(surf);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(int argc, char **argv)
 {

@@ -1,11 +1,30 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * transfer_tcp_fixture.c - real TCP framing and connection lifetimes over a private link.
+ *
+ * transfer_tcp_fixture.c - TCP peer fixture
+ *
+ * Drives the production TCP framing and connection lifecycle from a test peer.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define SURFACE_TCP_MAIN deferred_tcp_fixture_suite
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "test_tcp_deferred.c"
 #include "transfer_tcp_fixture.h"
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 tiku_mem_err_t tiku_pool_create(tiku_pool_t *pool,uint8_t *buffer,tiku_mem_arch_size_t block_size,
                                 tiku_mem_arch_size_t count,uint8_t id)
 {

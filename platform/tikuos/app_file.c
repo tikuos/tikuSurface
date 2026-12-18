@@ -1,16 +1,38 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * app_file.c - load a native module from a held TikuOS file.
+ *
+ * app_file.c - Native module files
+ *
+ * Holds a TikuOS file snapshot while the loader reads a native application
+ * image.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "app_module.h"
 #include <kernel/fs/tiku_tfs.h>
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
 
 typedef struct {
     const uint8_t *data;
     size_t length;
 } mapped_file_t;
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 static int read_file(void *context, uint32_t offset, void *out, uint32_t bytes)
 {

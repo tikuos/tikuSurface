@@ -1,6 +1,18 @@
 #!/usr/bin/env python3
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# build_icons.py - Icon generation
+#
+# Converts the attributed HVIF artwork into the pixel arrays included in the
+# product.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 """Reproduce frozen icon pixels from the attributed HVIF source assets."""
 import argparse
 import hashlib
@@ -9,6 +21,7 @@ from pathlib import Path
 import struct
 import subprocess
 import tempfile
+import textwrap
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -24,11 +37,32 @@ def main():
     guard = 'SURFACE_GRID_ICONS_H' if args.grid else 'SURFACE_ICONS_H'
     symbol = 'surface_grid_icons' if args.grid else 'surface_icons'
     subprocess.run(['python3', str(ROOT / 'tools/check_foundation.py')], check=True)
-    output = ['/*', ' * Authors: Ambuj Varshney <ambuj@tiku-os.org>',
-              f' * icons{"_grid" if args.grid else ""}.h - frozen {width}-pixel TikuDesktop application artwork.',
-              ' * SPDX-License-Identifier: Apache-2.0', ' */', '#ifndef ' + guard,
-              '#define ' + guard, '#include <stdint.h>',
-              f'static const uint32_t {symbol}[{len(metadata["icons"])}][{width} * {width}] = {{']
+    name = 'icons_grid.h' if args.grid else 'icons.h'
+    title = 'Grid icons' if args.grid else 'Application icons'
+    description = (f"Provides the {width}-pixel application artwork for the desktop's icon grid."
+                   if args.grid else
+                   f"Provides {width}-pixel TikuDesktop artwork for application icons in the product shell.")
+    rule = '/*' + '-' * 75 + '*/'
+    output = [
+        '/*',
+        ' * Tiku Operating System v0.06',
+        ' * Simple. Persistent. Intelligent.',
+        ' * http://tiku-os.org',
+        ' *',
+        ' * Authors: Ambuj Varshney <ambuj@tiku-os.org>',
+        ' *',
+        f' * {name} - {title}',
+        ' *',
+        *(' * ' + line for line in textwrap.wrap(description, 76)),
+        ' *',
+        ' * SPDX-License-Identifier: Apache-2.0',
+        ' */', '',
+        '#ifndef ' + guard, '#define ' + guard, '',
+        rule, f'/* {"INCLUDES":74}*/', rule, '',
+        '#include <stdint.h>', '',
+        rule, f'/* {"STATIC DATA":74}*/', rule, '',
+        f'static const uint32_t {symbol}[{len(metadata["icons"])}][{width} * {width}] = {{',
+    ]
     with tempfile.TemporaryDirectory() as directory:
         exe = Path(directory) / 'raster'
         raster = Path(directory) / 'icon.argb'
@@ -52,7 +86,7 @@ def main():
                 output.append('    ' + ','.join(f'0x{p:08x}u' for p in pixels[offset:offset+8]) + ',')
             output.append('},')
     output.extend(['};', '#endif', ''])
-    target = ROOT / 'shell' / ('icons_grid.h' if args.grid else 'icons.h')
+    target = ROOT / 'shell' / name
     content = '\n'.join(output)
     if args.check:
         if target.read_text() != content:

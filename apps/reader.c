@@ -1,8 +1,21 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * reader.c - local documents and help through the shared document engine.
+ *
+ * reader.c - Document and Help viewer
+ *
+ * Opens local files and Help pages with the shared document engine.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "surface_internal.h"
 #include "tiku_doc.h"
 #include "tiku_html_text.h"
@@ -14,7 +27,17 @@
 #include "tiku_font.h"
 #include "tiku_ui.h"
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 #define READER_BYTES 8192
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
+
 /** @brief A published page remains immutable while a frame holds a reference. */
 typedef struct {
     tiku_owned_buffer_t self;unsigned references;tiku_doc_t doc;
@@ -37,6 +60,11 @@ struct surface_reader {
     int find_dialog,searching,match,match_length,matches,ordinal,reveal;
     unsigned tools,heading_first,heading_scan;int copied;
 };
+
+/*---------------------------------------------------------------------------*/
+/* STATIC DATA                                                               */
+/*---------------------------------------------------------------------------*/
+
 static const char help[]=
     "<h1 id='top'>TikuSurface Help</h1><p>A local TikuDesktop adaptation on TikuOS.</p>"
     "<p><a href='#tracker'>Files</a> | <a href='#editor'>Editing</a> | <a href='#device'>Device tools</a></p>"
@@ -56,6 +84,11 @@ static const char help[]=
     "<p>VFS Inspector navigates metadata without reading values. Read once invokes the node handler; consuming and effectful reads are labelled. Reviewed setting writes recheck the value and permission.</p>"
     "<h2>Navigation</h2><p>Applications switches retained tasks. Home backgrounds the current task. Close retires it. Reader Back returns to the prior document or scroll position; Up and Down scroll a page. Find highlights literal text; Next and Previous wrap between matches. Tools lists headings and copies a selected match to the desktop clipboard.</p>"
     "<p><a href='#top'>Return to top</a></p>";
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 void surface_reader_hold(const void *page)
 {if(page)++((reader_page_t *)page)->references;}
 void surface_reader_drop(const void *page)

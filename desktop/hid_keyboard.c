@@ -1,7 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * hid_keyboard.c - HID keyboard input
+ *
+ * Translates key usages, physical modifiers and Caps Lock into desktop key
+ * events.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "hid_keyboard.h"
 int surface_hid_key(unsigned u, int down, unsigned physical, int caps, tiku_input_event_t *e)
 {

@@ -1,15 +1,21 @@
 /*
- * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * sync_service.c - Background HTTPS poller for Weather, Stocks and Dengue widgets.
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
  *
- * Drives auto-NTP on link ready, then resolves DNS and manages TCP sockets
- * non-blockingly on the kernel core while offloading X.509 certificate
- * verification and TLS/HTTP framing to a dedicated worker thread via a
- * bounded static mailbox.  Uses zero heap and keeps UI and Wi-Fi polling
- * responsive across handshakes.
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * sync_service.c - Widget data updates
+ *
+ * Advances HTTPS requests in the background for Weather, Stocks and Dengue.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "sync_service.h"
 #include "tiku_app_http.h"
 
@@ -43,6 +49,16 @@
 #include <stdio.h>
 #include <string.h>
 
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
+
+/*
+ * The kernel core schedules time synchronization, DNS and socket I/O.
+ * A static mailbox carries work to the thread that checks certificates
+ * and handles TLS and HTTP framing.
+ */
+
 #define SYNC_POLL_IDLE_TICKS   ((tiku_clock_time_t)TIKU_CLOCK_SECOND)
 #define SYNC_POLL_BUSY_TICKS   ((tiku_clock_time_t)(TIKU_CLOCK_SECOND / 20u))
 #define SYNC_TCP_PERIOD_TICKS  ((tiku_clock_time_t)(TIKU_CLOCK_SECOND / 8u))
@@ -58,6 +74,10 @@
 #define SYNC_FEED_APP_HTTP     ((int)SURFACE_SYNC_FEED_COUNT + 1)
 #define APP_HTTP_PATH_MAX      2240u
 #define APP_HTTP_RING_MASK     (SURFACE_BROWSER_BODY_MAX - 1u)
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
 
 typedef struct {
     char query[16];

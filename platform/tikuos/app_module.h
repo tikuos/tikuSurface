@@ -1,20 +1,39 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * app_module.h - a P4X native application's owned image.
+ *
+ * app_module.h - Module image lifetime
+ *
+ * Tracks the storage owned by a loaded native application and the references
+ * that delay its release.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_APP_MODULE_H
 #define SURFACE_APP_MODULE_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <kernel/memory/tiku_mem.h>
 #include <kernel/module/tiku_elf32.h>
+
+/*---------------------------------------------------------------------------*/
+/* TYPES                                                                     */
+/*---------------------------------------------------------------------------*/
 
 typedef struct surface_app_lease surface_app_lease_t;
 typedef struct {
     tiku_arena_t arena;
     tiku_elf_image_t image;
-    surface_app_lease_t *leases;
+    surface_app_lease_t *leases;   /**< Outstanding references to the loaded image */
     uint8_t arena_id;
-    uint8_t closing;
+    uint8_t closing;   /**< Reject new leases until the image is released */
 } surface_app_module_t;
 
 /** A caller-owned, zero-initialized lease at a fixed address until release. */
@@ -22,6 +41,10 @@ struct surface_app_lease {
     surface_app_module_t *module;
     surface_app_lease_t *next;
 };
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 /** Acquire on the kernel thread before dispatch or queuing a callback.
  * The returned image remains live until this lease is released. */

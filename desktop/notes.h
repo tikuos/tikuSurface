@@ -1,10 +1,23 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * notes.h - Sticky Notes desktop application descriptor.
+ *
+ * notes.h - Sticky Notes descriptor
+ *
+ * Declares the application entry for opening notes in the desktop workspace.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_NOTES_H_
 #define SURFACE_NOTES_H_
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
 
 #include "tiku_app.h"
 

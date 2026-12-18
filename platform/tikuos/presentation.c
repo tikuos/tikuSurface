@@ -1,14 +1,36 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * presentation.c - chunked conversion and per-buffer accumulated damage.
+ *
+ * presentation.c - Frame conversion and damage tracking
+ *
+ * Converts changed regions in chunks and accumulates damage separately for
+ * each scanout buffer.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "../../system/product/surface_panel.h"
 #include "presentation.h"
 #include "../../desktop/mouse.h"
 #include <string.h>
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
+
 enum { IDLE, CONVERT, SUBMIT, WAIT };
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Test complete pointer spans without overflowing their end addresses. */
 static int disjoint(const void *a, size_t an, const void *b, size_t bn)

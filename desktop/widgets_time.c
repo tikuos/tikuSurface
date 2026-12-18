@@ -1,20 +1,37 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * widgets_time.c - floating Pomodoro, World Clock, Timers and Stopwatch
- * desktop widgets with touch controls and VFS state access.
+ *
+ * widgets_time.c - Clocks and timers
+ *
+ * Tracks elapsed time and handles input for Pomodoro, World Clock, Timers and
+ * Stopwatch.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "widgets_more.h"
 #include "widgets_util.h"
 #include <ctype.h>
 #include <stdio.h>
 #include <time.h>
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static tiku_workspace_t *time_ws;
 
-/* ========================================================================= */
-/* 1. Pomodoro / Focus Timer                                                 */
-/* ========================================================================= */
+/*---------------------------------------------------------------------------*/
+/* POMODORO / FOCUS TIMER                                                    */
+/*---------------------------------------------------------------------------*/
 
 #define POMO_W 256
 #define POMO_H 240
@@ -33,6 +50,7 @@ static int pomo_completed;
 static int64_t pomo_last_us = -1;
 static int64_t pomo_acc_us;
 
+/** @brief Choose a colour for the current work or break interval. */
 static tiku_rgb_t pomo_accent(void)
 {
     if (pomo_mode == 1) return TIKU_RGB(0x2f, 0xa8, 0x6b);
@@ -40,6 +58,7 @@ static tiku_rgb_t pomo_accent(void)
     return TIKU_RGB(0xd9, 0x53, 0x4f);
 }
 
+/** @brief Place the interval choices, countdown and controls. */
 static void pomo_layout(tiku_rect_t r, tiku_rect_t modes[3],
                         tiku_rect_t *btn_main, tiku_rect_t *btn_rst,
                         tiku_rect_t *btn_plus)
@@ -60,6 +79,7 @@ static void pomo_layout(tiku_rect_t r, tiku_rect_t modes[3],
     *btn_plus = (tiku_rect_t){ btn_rst->x + bw_rst + gap, by, bw_plus, 30 };
 }
 
+/** @brief Draw the remaining interval and number of completed sessions. */
 static void pomo_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
                        void *ctx)
 {
@@ -129,6 +149,7 @@ static void pomo_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
     wmore_button(s, btn_plus, "+1m", 0, acc);
 }
 
+/** @brief Select an interval or change the countdown state. */
 static int pomo_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
 {
     tiku_rect_t r = tiku_window_content(w);
@@ -168,6 +189,7 @@ static int pomo_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
     return 0;
 }
 
+/** @brief Cancel a pending drag and clear the window reference. */
 static void pomo_destroy(tiku_window_t *w, void *ctx)
 {
     (void)ctx;
@@ -297,9 +319,9 @@ void surface_pomodoro_widget_close(void)
     }
 }
 
-/* ========================================================================= */
-/* 2. World Clock                                                            */
-/* ========================================================================= */
+/*---------------------------------------------------------------------------*/
+/* WORLD CLOCK                                                               */
+/*---------------------------------------------------------------------------*/
 
 #define WCLK_W   272
 #define WCLK_H   246
@@ -393,11 +415,13 @@ int surface_worldclock_validate_cities(const char *raw, size_t len)
     return count > 0;
 }
 
+/** @brief Place the time format selector in the window. */
 static tiku_rect_t wclk_fmt_pill(tiku_rect_t r)
 {
     return (tiku_rect_t){ r.x + r.w - 64, r.y + 6, 54, 24 };
 }
 
+/** @brief Draw the day or night indicator for a city's local time. */
 static void wclk_draw_daynight(tiku_surface_t *s, int cx, int cy, int is_day)
 {
     if (is_day) {
@@ -419,6 +443,7 @@ static void wclk_draw_daynight(tiku_surface_t *s, int cx, int cy, int is_day)
     }
 }
 
+/** @brief Format a signed offset from UTC for the city label. */
 static void wclk_format_offset(int off_min, char *buf, size_t cap)
 {
     int abs_m = off_min < 0 ? -off_min : off_min;
@@ -432,6 +457,7 @@ static void wclk_format_offset(int off_min, char *buf, size_t cap)
     }
 }
 
+/** @brief Display the current time at each configured offset. */
 static void wclk_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
                        void *ctx)
 {
@@ -487,6 +513,7 @@ static void wclk_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
     }
 }
 
+/** @brief Toggle the clock between 12-hour and 24-hour display. */
 static int wclk_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
 {
     tiku_rect_t r = tiku_window_content(w);
@@ -503,6 +530,7 @@ static int wclk_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
     return 0;
 }
 
+/** @brief Cancel a pending drag and clear the window reference. */
 static void wclk_destroy(tiku_window_t *w, void *ctx)
 {
     (void)ctx;
@@ -610,9 +638,9 @@ void surface_worldclock_widget_close(void)
     }
 }
 
-/* ========================================================================= */
-/* 3. Kitchen / Lab Countdown Timers                                         */
-/* ========================================================================= */
+/*---------------------------------------------------------------------------*/
+/* KITCHEN / LAB COUNTDOWN TIMERS                                            */
+/*---------------------------------------------------------------------------*/
 
 #define TIMERS_W     276
 #define TIMERS_H     268
@@ -622,7 +650,7 @@ typedef struct {
     char    label[16];
     int     dur_sec;
     int     rem_sec;
-    int     state;      /* 0=idle, 1=running, 2=paused, 3=done */
+    int     state;   /**< 0 idle, 1 running, 2 paused, 3 done */
     int64_t acc_us;
 } timer_slot_t;
 
@@ -640,6 +668,7 @@ static timer_slot_t tmr_slots[TIMERS_SLOTS] = {
     { "Bench",  600, 600, 0, 0 }
 };
 
+/** @brief Lay out the countdown and controls for one timer. */
 static void tmr_slot_rects(tiku_rect_t r, int idx, tiku_rect_t *card,
                            tiku_rect_t *btn_go, tiku_rect_t *btn_rst)
 {
@@ -650,6 +679,7 @@ static void tmr_slot_rects(tiku_rect_t r, int idx, tiku_rect_t *card,
     *btn_go = (tiku_rect_t){ btn_rst->x - 52, card->y + 10, 46, 28 };
 }
 
+/** @brief Return the touch bounds of a duration preset. */
 static tiku_rect_t tmr_preset_rect(tiku_rect_t r, int i)
 {
     int pad = 10, gap = 5;
@@ -658,6 +688,7 @@ static tiku_rect_t tmr_preset_rect(tiku_rect_t r, int i)
     return (tiku_rect_t){ r.x + pad + i * (pw + gap), r.y + r.h - 36, pw, 26 };
 }
 
+/** @brief Draw timer states and the presets for the selected slot. */
 static void tmr_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
                       void *ctx)
 {
@@ -732,6 +763,7 @@ static void tmr_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
     }
 }
 
+/** @brief Start or pause the countdown in one slot. */
 static void tmr_toggle_slot(int idx)
 {
     timer_slot_t *sl = &tmr_slots[idx];
@@ -749,6 +781,7 @@ static void tmr_toggle_slot(int idx)
     wmore_redraw(tmr_win, tmr_dirty);
 }
 
+/** @brief Restore the selected countdown to its configured duration. */
 static void tmr_reset_slot(int idx)
 {
     timer_slot_t *sl = &tmr_slots[idx];
@@ -759,6 +792,7 @@ static void tmr_reset_slot(int idx)
     wmore_redraw(tmr_win, tmr_dirty);
 }
 
+/** @brief Apply a timer action or assign a preset to the selected slot. */
 static int tmr_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
 {
     tiku_rect_t r = tiku_window_content(w);
@@ -805,6 +839,7 @@ static int tmr_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
     return 0;
 }
 
+/** @brief Cancel a pending drag and clear the window reference. */
 static void tmr_destroy(tiku_window_t *w, void *ctx)
 {
     (void)ctx;
@@ -884,6 +919,7 @@ void surface_timer_widget_status(surface_timer_status_t *out)
     }
 }
 
+/** @brief Validate a timer setting from the control interface. */
 static int tmr_parse_set(const char *raw, size_t len, int *slot_out,
                          int *sec_out, char *lbl_out, size_t lbl_cap)
 {
@@ -994,9 +1030,9 @@ void surface_timer_widget_close(void)
     }
 }
 
-/* ========================================================================= */
-/* 4. Stopwatch & Lap Timer                                                  */
-/* ========================================================================= */
+/*---------------------------------------------------------------------------*/
+/* STOPWATCH AND LAP TIMER                                                   */
+/*---------------------------------------------------------------------------*/
 
 #define SW_W        256
 #define SW_H        240
@@ -1012,6 +1048,7 @@ static int64_t sw_last_paint_us = -1;
 static uint32_t sw_laps_ms[SW_LAP_MAX];
 static int sw_lap_count;
 
+/** @brief Format an elapsed millisecond count for the stopwatch display. */
 static void sw_format_ms(uint32_t ms, char *buf, size_t cap)
 {
     uint32_t cs = (ms / 10u) % 100u;
@@ -1022,6 +1059,7 @@ static void sw_format_ms(uint32_t ms, char *buf, size_t cap)
              (unsigned)cs);
 }
 
+/** @brief Place the stopwatch controls according to the window bounds. */
 static void sw_buttons(tiku_rect_t r, tiku_rect_t *b_main, tiku_rect_t *b_lap,
                        tiku_rect_t *b_rst)
 {
@@ -1035,6 +1073,7 @@ static void sw_buttons(tiku_rect_t r, tiku_rect_t *b_main, tiku_rect_t *b_lap,
     *b_rst = (tiku_rect_t){ b_lap->x + w_lap + gap, y, w_rst, h };
 }
 
+/** @brief Draw elapsed time and the recorded laps. */
 static void sw_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
                      void *ctx)
 {
@@ -1106,6 +1145,7 @@ static void sw_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
     }
 }
 
+/** @brief Handle start, pause, lap and reset commands. */
 static int sw_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
 {
     tiku_rect_t r = tiku_window_content(w);
@@ -1129,6 +1169,7 @@ static int sw_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
     return 0;
 }
 
+/** @brief Cancel a pending drag and clear the window reference. */
 static void sw_destroy(tiku_window_t *w, void *ctx)
 {
     (void)ctx;

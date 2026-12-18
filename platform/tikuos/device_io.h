@@ -1,10 +1,25 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * device_io.h - bounded local telemetry without SDK types.
+ *
+ * device_io.h - Local telemetry interface
+ *
+ * Defines the request and result records exchanged with the device observation
+ * service.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_DEVICE_IO_H
 #define SURFACE_DEVICE_IO_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <stddef.h>
 #include "process_contract.h"
 /** @brief Copy an admitted local observation; owner context, at most 128 bytes. */

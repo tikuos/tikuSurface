@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * runtime_documents.c - full document capacity through the firmware allocator.
+ *
+ * runtime_documents.c - Document capacity tests
+ *
+ * Exercises the firmware allocator with the desktop's full document capacity
+ * in use.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "../platform/tikuos/runtime.c"
 #include "surface_internal.h"
 #include "tiku_event.h"

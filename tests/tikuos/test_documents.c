@@ -1,12 +1,32 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_documents.c - Tracker type routing, modal choice and retained document ownership.
+ *
+ * test_documents.c - Document routing tests
+ *
+ * Checks how Tracker selects a handler and retains documents across modal
+ * choices.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define main media_fixture_main
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "tiku_event.h"
 #include "test_media.c"
 #undef main
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Create a completed document in the private media fixture. */
 static void document(const char *name,const char *bytes,size_t length)
 {uint64_t id;assert(!tiku_mfs_begin(&fs,name,TIKU_MFS_STREAM,0,NULL,&id));if(length)assert(!tiku_mfs_append(&fs,bytes,length));assert(!tiku_mfs_finalize(&fs));}

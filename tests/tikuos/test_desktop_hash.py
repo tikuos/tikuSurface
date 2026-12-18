@@ -1,6 +1,18 @@
 #!/usr/bin/env python3
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# test_desktop_hash.py - Desktop digest tests
+#
+# Compares digests reported by the desktop file hash command with
+# independently computed values.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 """Compare the desktop hash command with independent SHA-256 file digests."""
 import hashlib
 import os

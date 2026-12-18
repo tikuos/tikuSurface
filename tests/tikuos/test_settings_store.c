@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_settings_store.c - calibration restart and interrupted persistence through TFS.
+ *
+ * test_settings_store.c - Calibration persistence tests
+ *
+ * Restarts the settings store after complete and interrupted writes of touch
+ * calibration.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "runtime.h"
 #include "settings.h"
 #include "settings_io.h"
@@ -12,6 +26,10 @@
 #include <stdio.h>
 #include <string.h>
 
+/*---------------------------------------------------------------------------*/
+/* STATIC DATA                                                               */
+/*---------------------------------------------------------------------------*/
+
 static const char record_name[] = "tikusurface-cal-v1";
 static const unsigned char neighbour[] = "unrelated user data";
 static const surface_touch_map_t defaults = {0,799,0,479,0,0,0};
@@ -20,6 +38,10 @@ static const surface_touch_map_t second = {30,4000,50,1900,0,1,0};
 static _Alignas(8) unsigned char disk[TIKU_TFS_EXTENT_FOR_SLOTS(257)], snapshot[sizeof disk];
 static tiku_tfs_t fs;
 static unsigned available, owner = 1, calls, cut_call = ~0u, cut_bytes, failed, lengths[32];
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Expose the fixture's mounted data store without mounting on access. */
 tiku_tfs_t *tiku_vfs_tree_data_store(void) { return available ? &fs : NULL; }

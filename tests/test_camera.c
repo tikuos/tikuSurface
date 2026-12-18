@@ -1,15 +1,29 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_camera.c - Camera's window over a fake kernel bridge and job runner:
- * the stream started, a picture drawn for each that arrives, converted from
- * UYVY into the picture's rectangle alone, the shutter's capture, encode,
- * save in ~/Pictures and stream again, the failures, Photos, and closing
- * while a request runs.
+ *
+ * test_camera.c - Camera window tests
+ *
+ * Supplies simulated camera frames through the kernel interface and exercises
+ * the preview window.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "../desktop/camera.c"
 #include <assert.h>
 #include <unistd.h>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
 
 /* The kernel's side of the bridge: one request at a time, answered by the
  * test; the newest picture's number and half. */
@@ -20,6 +34,10 @@ static uint8_t *out_asked;
 static uint32_t cap_asked, answer_len, picture_n;
 static unsigned picture_half;
 static uint64_t clock_us;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
 
 int surface_desktop_camera(int kind, void *frame, uint8_t *out, uint32_t cap, unsigned quality)
 {
@@ -173,6 +191,10 @@ static int picture_shows(int colour_y)
         }
     return 1;
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(void)
 {

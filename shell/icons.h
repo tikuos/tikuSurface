@@ -1,11 +1,31 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * icons.h - frozen 48-pixel TikuDesktop application artwork.
+ *
+ * icons.h - Application icons
+ *
+ * Provides 48-pixel TikuDesktop artwork for application icons in the product
+ * shell.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_ICONS_H
 #define SURFACE_ICONS_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <stdint.h>
+
+/*---------------------------------------------------------------------------*/
+/* STATIC DATA                                                               */
+/*---------------------------------------------------------------------------*/
+
 static const uint32_t surface_icons[3][48 * 48] = {
 {
     0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,0x00000000u,

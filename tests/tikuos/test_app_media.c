@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_app_media.c - package publication and versioned reads on simulated SD.
+ *
+ * test_app_media.c - Package volume tests
+ *
+ * Publishes packages through the media service and checks reads of specific
+ * versions.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "app_media.h"
 #include "card_fixture.h"
 #include <assert.h>
@@ -10,11 +24,19 @@
 #include <stdio.h>
 #include <string.h>
 
+/*---------------------------------------------------------------------------*/
+/* STATIC DATA                                                               */
+/*---------------------------------------------------------------------------*/
+
 static const char manifest[] = "version=1\nid=sample\nname=Sample\nmodule=x.so\ncategory=demos\n";
 static uint8_t first[73000], second[sizeof first], scratch[sizeof first];
 static tiku_posix_media_entry_t old;
 static int replace_on_read, disconnect, unplug_on_final_chunk, unplugged;
 static tiku_posix_media_t volume;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
 
 static int check_package(void *context, const surface_app_package_t *p)
 {
@@ -37,6 +59,10 @@ static void request(void *ctx, tiku_posix_media_io_t *io)
         assert(!surface_app_media_publish(&volume, "sample", old.id, second, sizeof second, check_package, NULL));
     }
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(void)
 {

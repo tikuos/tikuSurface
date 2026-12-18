@@ -1,18 +1,47 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * local_programs.h - local program transport across the desktop thread.
+ *
+ * local_programs.h - Local program transport
+ *
+ * Declares the operations that carry local program requests across the desktop
+ * thread boundary.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_LOCAL_PROGRAMS_H
 #define SURFACE_LOCAL_PROGRAMS_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <stdint.h>
 #include <stddef.h>
+
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS AND MACROS                                                      */
+/*---------------------------------------------------------------------------*/
+
 #define SURFACE_PROGRAM_MTU 1560
 #define SURFACE_PROGRAM_SLOTS 8
+
+/*---------------------------------------------------------------------------*/
+/* TYPES                                                                     */
+/*---------------------------------------------------------------------------*/
+
 typedef struct {
     unsigned char up[SURFACE_PROGRAM_SLOTS][SURFACE_PROGRAM_MTU + 2];
     unsigned char down[SURFACE_PROGRAM_SLOTS][82];
 } surface_program_buffers_t;
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 int surface_program_attach(surface_program_buffers_t *buffers);
 void surface_program_detach(int generation);

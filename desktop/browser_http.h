@@ -1,14 +1,31 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * browser_http.h - URL parser/resolver, streaming HTTP/1.x parser and async
- *                  fetch bridge for TikuBrowser.
+ *
+ * browser_http.h - HTTP parser and fetch interface
+ *
+ * Defines URL components, streaming parser state and the asynchronous
+ * operations available to web clients.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_BROWSER_HTTP_H_
 #define SURFACE_BROWSER_HTTP_H_
 
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <stddef.h>
 #include <stdint.h>
+
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS AND MACROS                                                      */
+/*---------------------------------------------------------------------------*/
 
 #define SURFACE_BROWSER_URL_MAX      320u
 #define SURFACE_BROWSER_HOST_MAX     64u
@@ -18,6 +35,10 @@
 #define SURFACE_BROWSER_ERR_MAX      80u
 #define SURFACE_BROWSER_BODY_MAX     65536u
 #define SURFACE_BROWSER_MAX_HOPS     4u
+
+/*---------------------------------------------------------------------------*/
+/* TYPES                                                                     */
+/*---------------------------------------------------------------------------*/
 
 typedef enum {
     SURFACE_BROWSER_SCHEME_NONE = 0,
@@ -88,6 +109,10 @@ typedef struct {
     char                          content_type[SURFACE_BROWSER_CTYPE_MAX];
     char                          error[SURFACE_BROWSER_ERR_MAX];
 } surface_browser_fetch_status_t;
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Parse @p input into @p out; bare hostnames default to https://. */
 int surface_browser_url_parse(const char *input, surface_browser_url_t *out);

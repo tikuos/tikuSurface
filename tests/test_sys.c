@@ -1,9 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_sys.c - desktop/sys.c over fake kernel nodes: free memory from the
- * allocator's count (tikuSurface#10) and this computer's memory maps.
+ *
+ * test_sys.c - System information tests
+ *
+ * Supplies kernel nodes on the host and checks the system values returned to
+ * desktop clients.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "tiku_sys.h"
 #include "bridge.h"
 #include "tiku_posix.h"
@@ -12,6 +25,11 @@
 #include <string.h>
 
 void surface_about_system_release(char *out, size_t size);
+
+/*---------------------------------------------------------------------------*/
+/* STATIC DATA                                                               */
+/*---------------------------------------------------------------------------*/
+
 static struct { const char *path, *text; } nodes[] = {
     { "/sys/version", "0.42\n" },
     { "/sys/device/mcu", "ESP32-P4 rev 3.2\n" },
@@ -29,6 +47,10 @@ static surface_desktop_memory_t memory = {
     .span = 14137344u, .frames = 1536000u, .stack = 2883584u, .stack_used = 2716420u,
     .jobs = 393216u, .jobs_used = 17188u, .stages = 49152u, .heap = 9275392u
 };
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
 
 int tiku_posix_open(const char *path, int flags)
 {
@@ -68,6 +90,10 @@ void surface_desktop_memory(surface_desktop_memory_t *m)
 {
     *m = memory;
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(void)
 {

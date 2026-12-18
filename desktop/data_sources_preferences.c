@@ -1,13 +1,22 @@
 /*
- * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * data_sources_preferences.c - Settings -> Data Sources preferences window.
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
  *
- * Configures global and per-feed (Weather, Stocks, Dengue) data source policy
- * (internet, agent, manual, inherit), location, stock symbols, Singapore postal
- * code, and refresh interval under /surface/sync without performing network I/O
- * in UI code.
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * data_sources_preferences.c - Data source preferences
+ *
+ * Configures the update policy, locations, stock symbols and refresh interval
+ * for Weather, Stocks and Dengue through /surface/sync.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "data_sources_preferences.h"
 #include "data_sources.h"
 #include "tiku_dialog.h"
@@ -26,6 +35,10 @@
 #include <string.h>
 #include <time.h>
 
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 #define DS_WIN_W      560
 #if SURFACE_EXTERNAL_WIDGETS
 #define DS_FEED_N     2
@@ -36,6 +49,10 @@
 #endif
 #define DS_PAD        8
 #define DS_POLL_US    300000
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
 
 enum {
     DS_FIELD_NONE   = -1,
@@ -62,11 +79,11 @@ enum {
 };
 
 enum {
-    CTL_GLOBAL_BASE   = 10, /* +0..2 */
-    CTL_INTERVAL_BASE = 20, /* +0..4 */
-    CTL_WMODE_BASE    = 30, /* +0..3 */
-    CTL_SMODE_BASE    = 40, /* +0..3 */
-    CTL_DMODE_BASE    = 60, /* +0..3 */
+    CTL_GLOBAL_BASE   = 10, /**< +0..2 */
+    CTL_INTERVAL_BASE = 20, /**< +0..4 */
+    CTL_WMODE_BASE    = 30, /**< +0..3 */
+    CTL_SMODE_BASE    = 40, /**< +0..3 */
+    CTL_DMODE_BASE    = 60, /**< +0..3 */
     CTL_LOC_SAVE      = 50,
     CTL_W_REFRESH     = 51,
     CTL_SYM_SAVE      = 52,
@@ -119,6 +136,10 @@ typedef struct {
     tiku_rect_t field_rect[DS_FIELD_COUNT];
     tiku_rect_t footer;
 } ds_layout_t;
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE FUNCTIONS                                                         */
+/*---------------------------------------------------------------------------*/
 
 static void trim_ws(char *s)
 {
@@ -637,6 +658,10 @@ static void ds_stop(void *state)
     sync_text_focus(st, DS_FIELD_NONE);
     free(st);
 }
+
+/*---------------------------------------------------------------------------*/
+/* APPLICATION DESCRIPTOR                                                    */
+/*---------------------------------------------------------------------------*/
 
 const tiku_app_descriptor_t surface_data_sources_prefs_app = {
     .id    = "org.tikuos.data-sources-prefs",

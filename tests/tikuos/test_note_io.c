@@ -1,10 +1,30 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_note_io.c - immutable autosave snapshots and checked native note records.
+ *
+ * test_note_io.c - Note storage tests
+ *
+ * Checks the contents of autosave snapshots and validation of stored note
+ * records.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define SURFACE_EDITOR_MAIN editor_fixture_main
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "test_editor.c"
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Open a native note in a retained document session. */
 static surface_app_state_t *note(surface_t *s,surface_media_t *media,const char *name)
 {

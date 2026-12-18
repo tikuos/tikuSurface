@@ -1,10 +1,25 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * touch_preferences.h - the native desktop's touch settings.
+ *
+ * touch_preferences.h - Touch settings window
+ *
+ * Declares the desktop controls for selecting touch behaviour and adjusting
+ * panel calibration.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_TOUCH_PREFERENCES_H
 #define SURFACE_TOUCH_PREFERENCES_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "tiku_window.h"
 
 /** @brief Read the desktop thread's magnifier choice. Defaults to enabled. */

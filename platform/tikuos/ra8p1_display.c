@@ -1,8 +1,21 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * ra8p1_display.c - frame-boundary handoff to the EK-RA8P1 LCD.
+ *
+ * ra8p1_display.c - RA8P1 LCD presentation
+ *
+ * Hands the completed display buffer to the EK-RA8P1 LCD at a frame boundary.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "display.h"
 #include "runtime.h"
 #include <arch/ra8p1/tiku_cache_arch.h>
@@ -18,6 +31,10 @@ static uint64_t pending_since;
 static unsigned front_index;
 static unsigned closing;
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
+
 #if (TIKU_HAS_DRW + 0)
 enum { DRAW_IDLE, DRAW_PAINT, DRAW_CONVERT };
 enum { DRAW_FILL = 1u, DRAW_COPY = 2u, DRAW_RGB565 = 4u };
@@ -26,6 +43,10 @@ static volatile unsigned drawing;
 static uint64_t conversion_since;
 static uint32_t conversions, failed, conversion_us;
 static volatile uint32_t conversion_wakes;
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Wake the display owner after a display-list interrupt. */
 static void draw_ready(void)

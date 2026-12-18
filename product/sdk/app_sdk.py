@@ -1,6 +1,18 @@
 #!/usr/bin/env python3
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# app_sdk.py - Board application SDK
+#
+# Builds application packages with the installed C SDK and checks their
+# imports against the firmware.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 """Build and check a TikuSurface board application with the installed C SDK."""
 import argparse
 import hashlib

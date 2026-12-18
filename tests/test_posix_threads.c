@@ -1,13 +1,22 @@
 /*
- * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_posix_threads.c - the desktop's file layer from several threads at
- * once, with a stand-in card whose requests the test holds open.  Built
- * twice: under the thread sanitizer and under the address sanitizer.
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
  *
- * Built with tests/posix_host/ ahead of the system headers and its rename.h
- * forced in, so these calls reach desktop/posix.c's tree.
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * test_posix_threads.c - Concurrent file tests
+ *
+ * Runs desktop file operations on several threads and checks their shared
+ * state.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <assert.h>
 #include <dirent.h>
 #include <errno.h>
@@ -20,6 +29,10 @@
 #include <unistd.h>
 #include "bridge.h"
 #include "tiku_posix.h"
+
+/*---------------------------------------------------------------------------*/
+/* EXTERNAL DECLARATIONS                                                     */
+/*---------------------------------------------------------------------------*/
 
 int _open(const char *path, int flags, int mode);
 int _close(int fd);
@@ -213,12 +226,12 @@ uint8_t tiku_posix_authority_set(uint8_t cap) { (void)cap; return 0; }
 typedef struct {
     const char *path;
     int fd;
-    off_t at;               /* where pread starts; -1 for read */
+    off_t at;         /**< where pread starts; -1 for read */
     size_t want;
     unsigned char buf[3000];
     ssize_t got;
     int err, done;
-    unsigned names;         /* list: entries seen */
+    unsigned names;   /**< list: entries seen */
 } job_t;
 
 static void *reads(void *arg)
@@ -318,6 +331,10 @@ static void *saves(void *arg)
     __atomic_store_n(&j->done, 1, __ATOMIC_SEQ_CST);
     return NULL;
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(void)
 {

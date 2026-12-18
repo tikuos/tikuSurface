@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * raster_icon.c - offline HVIF conversion to 48-pixel premultiplied ARGB.
+ *
+ * raster_icon.c - Icon rasterization
+ *
+ * Converts HVIF source artwork into 48-pixel icons in premultiplied ARGB
+ * format.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "tiku_hvif.h"
 #include <stdio.h>
 #include <stdlib.h>

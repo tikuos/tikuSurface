@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * heap_trap.c - refuse heap calls outside the host allocation provider.
+ *
+ * heap_trap.c - Host allocation guard
+ *
+ * Rejects direct heap calls in tests that require allocation through the host
+ * provider.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "host.h"
 #include <assert.h>
 #include <stddef.h>

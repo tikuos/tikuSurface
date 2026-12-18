@@ -1,13 +1,22 @@
 /*
- * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * timezone.c - System timezone catalog, persistence, and desktop TZ sync.
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
  *
- * Stores the selected timezone index in static memory with zero heap use so
- * kernel VFS writes stay allocation-free, and updates the desktop thread's
- * POSIX TZ environment and tzset() state on the next desktop turn.
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * timezone.c - Desktop time zones
+ *
+ * VFS writes store the selected zone index in static memory. The desktop sets
+ * TZ and calls tzset() on its next turn.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "timezone.h"
 #include <ctype.h>
 #include <stdio.h>
@@ -18,6 +27,10 @@
 #ifdef TIKU_SURFACE_TIKUOS
 void surface_desktop_set_tz_env(const char *posix_tz);
 #endif
+
+/*---------------------------------------------------------------------------*/
+/* STATIC DATA                                                               */
+/*---------------------------------------------------------------------------*/
 
 static const surface_tz_entry_t tz_catalog[] = {
     { "UTC",                  "UTC (UTC+0)",                   "UTC",  "UTC0",                              0,     0,      0 },
@@ -52,6 +65,10 @@ static const surface_tz_entry_t tz_catalog[] = {
     { "Pacific/Auckland",     "Auckland (UTC+12/+13)",         "NZST", "NZST-12NZDT,M9.5.0,M4.1.0/3",     720,  -368,   1748 }
 };
 
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 #define TZ_COUNT (sizeof tz_catalog / sizeof tz_catalog[0])
 
 static surface_tz_hooks_t tz_hooks;
@@ -59,6 +76,10 @@ static volatile size_t    tz_cur_index;
 static volatile uint32_t  tz_gen = 1u;
 static uint32_t           tz_applied_gen;
 static uint8_t            tz_inited;
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE FUNCTIONS                                                         */
+/*---------------------------------------------------------------------------*/
 
 static int eq_ci(const char *a, const char *b)
 {
@@ -115,6 +136,10 @@ static int parse_utc_offset(const char *s, int *out_min)
     *out_min = sign * (h * 60 + m);
     return 1;
 }
+
+/*---------------------------------------------------------------------------*/
+/* PUBLIC FUNCTIONS                                                          */
+/*---------------------------------------------------------------------------*/
 
 void surface_tz_reset(void)
 {

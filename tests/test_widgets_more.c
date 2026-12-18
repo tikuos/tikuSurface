@@ -1,10 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_widgets_more.c - host tests and optional screenshot renderer for the
- * ten touch desktop widgets in widgets_time.c, widgets_desk.c and
- * widgets_ambient.c.
+ *
+ * test_widgets_more.c - Desktop widget tests
+ *
+ * Exercises the ten time, desk and ambient widgets and can capture their
+ * rendered windows.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "bridge.h"
 #include "widgets_more.h"
 #include "tiku_font.h"
@@ -16,8 +28,16 @@
 #include <stdlib.h>
 #include <string.h>
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static int damage_calls;
 static uint32_t mock_heap_bytes = 6400u * 1024u;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
 
 void tiku_trk_builtin_damage(tiku_window_t *w, tiku_rect_t rect)
 {
@@ -193,6 +213,10 @@ static void render_sheets(const char *dir)
     tiku_workspace_free(ws);
     tiku_surface_free(surf);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(int argc, char **argv)
 {

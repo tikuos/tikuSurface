@@ -1,8 +1,21 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * desktop.c - local desktop windows over queued Tracker and settings owners.
+ *
+ * desktop.c - Desktop window management
+ *
+ * Coordinates local windows with the queued Tracker and settings operations.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "surface_internal.h"
 #include "tiku_window.h"
 #include "tiku_ui.h"
@@ -10,6 +23,10 @@
 #include "tiku_deskbar_paint.h"
 #include "tiku_word_model.h"
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
 
 enum { DESK_TRACKER=0, DESK_SETTINGS, DESK_WINDOWS,
        DESK_VOLUME=4000, DESK_PREFS, DESK_MENU, DESK_HIDE, DESK_OPEN, DESK_SELECT, DESK_EXPAND=4010 };
@@ -35,6 +52,11 @@ struct surface_desktop {
     unsigned offset;
     uint64_t epoch;
 };
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Return the product task represented by a desktop window. */
 static surface_app_t task(int i) { return i==DESK_TRACKER?SURFACE_BROWSER:SURFACE_SETTINGS; }
 /** @brief Return an owned task regardless of keyboard focus. */

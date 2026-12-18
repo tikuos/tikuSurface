@@ -1,10 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_browser.c - Host ASan/UBSan tests and optional preview renderer for
- *                  TikuBrowser (URL/HTTP parser + UI application).
+ *
+ * test_browser.c - Browser tests
+ *
+ * Exercises the browser on the host and supports preview rendering for visual
+ * checks.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "browser.h"
 #include "browser_http.h"
 #include "tiku_gfx.h"
@@ -16,8 +28,16 @@
 #include <stdlib.h>
 #include <string.h>
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static int checks;
 static int fails;
+
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 #define CHECK(expr) do { \
     checks++; \
@@ -28,7 +48,7 @@ static int fails;
 } while (0)
 
 /*---------------------------------------------------------------------------*/
-/* ICON & TEXT-FOCUS STUBS FOR PORTABLE HOST BUILD                           */
+/* ICON AND TEXT-FOCUS STUBS FOR PORTABLE HOST BUILD                         */
 /*---------------------------------------------------------------------------*/
 
 int tiku_icon_paint(tiku_surface_t *s, const char *name, int x, int y, int size)
@@ -225,7 +245,7 @@ static void send_key(void *app_state, int key, unsigned mods)
 }
 
 /*---------------------------------------------------------------------------*/
-/* UNIT TESTS: URL & STREAMING HTTP PARSER                                   */
+/* UNIT TESTS: URL AND STREAMING HTTP PARSER                                 */
 /*---------------------------------------------------------------------------*/
 
 static void test_url_parser(void)
@@ -629,6 +649,10 @@ static void test_browser_ui(const char *render_dir)
     surface_browser_set_fetch_ops(NULL, NULL);
     free(hc.px);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(int argc, char **argv)
 {

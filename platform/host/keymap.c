@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * keymap.c - distinct editing, navigation and command keys at the host boundary.
+ *
+ * keymap.c - X11 keyboard mapping
+ *
+ * Converts host key symbols into distinct editing, navigation and command keys
+ * for the toolkit.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "keymap.h"
 #include "tiku_event.h"
 #include <X11/keysym.h>

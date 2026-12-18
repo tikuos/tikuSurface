@@ -1,6 +1,18 @@
 #!/usr/bin/env python3
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# build_identity.py - Build label generation
+#
+# Reads the selected product and firmware revisions and emits their build
+# identity.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 """Generate the selected product and firmware revision label."""
 import argparse
 import json

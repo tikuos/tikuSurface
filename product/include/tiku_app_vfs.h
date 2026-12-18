@@ -1,14 +1,33 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * tiku_app_vfs.h - kernel VFS file and directory calls for installed apps.
+ *
+ * tiku_app_vfs.h - Application VFS access
+ *
+ * Declares the kernel file and directory operations available to installed
+ * applications.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef TIKU_APP_VFS_H
 #define TIKU_APP_VFS_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <dirent.h>
 #include <stddef.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Open kernel VFS path @p path with POSIX @p flags. */
 int tiku_posix_open(const char *path, int flags);

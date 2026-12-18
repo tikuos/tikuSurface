@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_transfer_binding.c - credential-free service states and command-result translation.
+ *
+ * test_transfer_binding.c - Transfer binding tests
+ *
+ * Checks command results and the service status exposed to the desktop without
+ * credentials.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "services.h"
 #include <services/storage/tiku_media_transfer_service.h>
 #include <services/storage/tiku_media_transfer_server.h>
@@ -10,11 +24,21 @@
 #include <assert.h>
 #include <string.h>
 #include <stdio.h>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static tiku_mt_service_snapshot_t state;
 static int owner=1,api_result,terminal_result;
 static unsigned calls;
 static uint64_t submitted_generation;
 static tiku_mt_control_command_t submitted_command;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 int surface_os_in_owner(void){return owner;}
 int tiku_wireless_observe(tiku_wireless_observation_t *out){(void)out;assert(0);return -1;}
 int tiku_media_transfer_server_status(tiku_media_transfer_status_t *out){(void)out;assert(0);return -1;}
@@ -23,6 +47,11 @@ int tiku_mt_service_submit(tiku_mt_control_command_t command,uint64_t generation
 { ++calls;submitted_generation=generation;submitted_command=command;if(api_result)return api_result;*token=123;return 0; }
 int tiku_mt_service_take(uint64_t token,int *out)
 { ++calls;assert(token==123);if(api_result)return api_result;*out=terminal_result;return 0; }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 int main(void)
 {
     surface_transfer_provider_t p=surface_os_transfers();surface_transfer_snapshot_t out={.generation=999};

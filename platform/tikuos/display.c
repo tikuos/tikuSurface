@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * display.c - public display submission and board lifecycle binding.
+ *
+ * display.c - Board display binding
+ *
+ * Connects the display driver lifecycle and frame submission operations to the
+ * runtime.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "display.h"
 #include "../../system/product/surface_panel.h"
 #include "runtime.h"
@@ -26,6 +40,10 @@
 #define SURFACE_PPA 1
 #endif
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static tiku_display_t display;
 static uint16_t *buffers[2];
 static int opened;
@@ -36,6 +54,10 @@ static int ppa_notified;
 static volatile int conversion = SURFACE_SCANOUT_REFUSED;
 static uint32_t conversion_start, paint_start;
 static volatile int paint_state = SURFACE_SCANOUT_REFUSED;
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE FUNCTIONS                                                         */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Hand the completed raster operation back to the desktop owner. */
 static void paint_ended(void *context, int result)
@@ -81,6 +103,10 @@ static void ppa_ended(void)
     surface_os_poll_isr();
 }
 #endif
+
+/*---------------------------------------------------------------------------*/
+/* PUBLIC FUNCTIONS                                                          */
+/*---------------------------------------------------------------------------*/
 
 int surface_os_display_open(uint16_t *front, uint16_t *back)
 {

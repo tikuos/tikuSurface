@@ -1,13 +1,32 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * editor_context.c - shell-owned allocation lifetime for shared document sessions.
+ *
+ * editor_context.c - Editor storage ownership
+ *
+ * Keeps the shell's allocations alive for the duration of a shared document
+ * session.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "surface_internal.h"
 #include "tiku_edit_runtime.h"
 #include "tiku_pool.h"
 #include <limits.h>
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
+
 /** @brief One allocator remains bound while retained documents own its storage. */
 struct surface_editor_context {
     tiku_owned_buffer_t self;

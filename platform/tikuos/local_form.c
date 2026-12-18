@@ -1,8 +1,21 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * local_form.c - writes to the C program's registered form.
+ *
+ * local_form.c - Local form updates
+ *
+ * Applies write requests to the form registered by the local C program.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "../../desktop/board.h"
 #include <compat/posix/tiku_posix.h>
 #include <kernel/threads/tiku_thread.h>
@@ -11,6 +24,10 @@
 #include <string.h>
 
 extern struct tiku_process gui_demo_process;
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 static int row_access(void *arg)
 {

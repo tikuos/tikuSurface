@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * host.c - tracked allocations, fake time and serialized fixture completions.
+ *
+ * host.c - Host service providers
+ *
+ * Tracks allocations, advances a simulated clock and serializes completion of
+ * fixture operations.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "build_identity.h"
 #include "host.h"
 #include <assert.h>
@@ -11,6 +25,15 @@
 #include <string.h>
 
 volatile int surface_host_allocating;
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
+
+/*
+ * The desktop waits for presentation before reusing pixels in the damaged
+ * rectangle. Consecutive pointer moves coalesce to the latest position.
+ */
 
 /** @brief Allocate with failure injection and record the exact release contract. */
 static void *allocate(void *context, size_t bytes, size_t alignment)

@@ -1,8 +1,21 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * diagnostics.c - serialized runtime control and observation through the VFS.
+ *
+ * diagnostics.c - Runtime diagnostics
+ *
+ * Serializes diagnostic requests with observations of the running desktop.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "boot.h"
 #include "runtime.h"
 #if SURFACE_NATIVE_DESKTOP
@@ -33,6 +46,10 @@ extern struct tiku_process gui_demo_process;
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Copy current counters without dispatching or completing runtime work. */
 static int status_read(char *buffer, size_t capacity)

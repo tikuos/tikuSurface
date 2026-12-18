@@ -1,5 +1,17 @@
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# test_foundation.py - Dependency check tests
+#
+# Passes inconsistent product locks to the foundation checker and expects
+# rejection before compilation.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 """Dependency checks reject inconsistent product locks before compilation."""
 import json
 import os

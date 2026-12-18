@@ -1,16 +1,38 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_app_package.c - manifest and asset boundaries in an installable package.
+ *
+ * test_app_package.c - Package layout tests
+ *
+ * Checks manifest lengths and bounds on resource data in installable
+ * application packages.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "app_package.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
 
+/*---------------------------------------------------------------------------*/
+/* STATIC DATA                                                               */
+/*---------------------------------------------------------------------------*/
+
 static const char manifest[] =
     "version=1\nid=sample\nname=Sample\nmodule=sample.so\ncategory=demos\n";
 static uint8_t data[512];
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
 
 static size_t resource(size_t pos, const char *name, char value)
 {
@@ -36,6 +58,10 @@ static void heap_reservation(const char *field, int valid, uint32_t expected)
         assert(status != 0 && capacity == 17 && !strcmp(result.id, "untouched"));
     }
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(void)
 {

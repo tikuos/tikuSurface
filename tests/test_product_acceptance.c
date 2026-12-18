@@ -1,15 +1,38 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_product_acceptance.c - desktop theme and explicit calibration defaults.
+ *
+ * test_product_acceptance.c - Desktop acceptance tests
+ *
+ * Exercises theme selection and the controls for explicit touch calibration.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "host.h"
 #include "surface_internal.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static unsigned saves, status = SURFACE_SETTINGS_SAVED;
 static surface_touch_map_t submitted;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Supply a saved mapping that differs from panel defaults. */
 static unsigned read_map(void *context, surface_touch_map_t *map)
 { (void)context; *map=(surface_touch_map_t){12,1023,24,767,1,1,1}; return status; }
@@ -60,6 +83,11 @@ static void paint_states(const char *directory)
         }
     }
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Check the selected requirement through the public shell. */
 int main(int argc, char **argv)
 {

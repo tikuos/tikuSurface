@@ -1,11 +1,36 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_media_tree_copy.c - subtree copy publication, content and recovery.
+ *
+ * test_media_tree_copy.c - Subtree copy tests
+ *
+ * Checks copied file contents and recovery after publication of a directory
+ * tree.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define SURFACE_TREE_COPY_FIXTURE 1
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "test_media_subtrees.c"
+
+/*---------------------------------------------------------------------------*/
+/* STATIC DATA                                                               */
+/*---------------------------------------------------------------------------*/
+
 static uint8_t transfer[TIKU_MFS_CHUNK],data[TIKU_MFS_CHUNK];
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Copy one subtree through borrowed transport storage. */
 static int copy_tree(uint64_t id,const char *source,const char *target)
 {
@@ -130,6 +155,11 @@ static void copy_interrupted(void)
         printf("Tree copy typed=%u: %u cuts, %u cancellations\n",typed,count*3,steps+2);
     }
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 int main(void)
 {
     stable=calloc(1,BYTES);cache=calloc(1,BYTES);snapshot=calloc(1,BYTES);void *memory=malloc(tiku_mfs_mutation_size());

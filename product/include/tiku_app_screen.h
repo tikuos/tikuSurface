@@ -1,10 +1,25 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * tiku_app_screen.h - read-only desktop screen sampling for installed apps.
+ *
+ * tiku_app_screen.h - Desktop screen sampling
+ *
+ * Provides installed applications with read access to pixels on the desktop
+ * screen.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef TIKU_APP_SCREEN_H
 #define TIKU_APP_SCREEN_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <stdint.h>
 
 /** @brief Report live desktop dimensions and last global pointer position. */

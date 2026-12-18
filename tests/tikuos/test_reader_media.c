@@ -1,9 +1,24 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_reader_media.c - Tracker document handoff through queued native media.
+ *
+ * test_reader_media.c - Reader file tests
+ *
+ * Passes documents from Tracker to Reader through the queued native media
+ * service.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define main media_fixture_main
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "tiku_event.h"
 #include "test_media.c"
 #undef main
@@ -16,6 +31,11 @@ static void document(const char *name,const char *text,size_t bytes)
 /** @brief Dispatch a modal dismissal through the keyboard route. */
 static void key(surface_t *s,unsigned k,unsigned modifiers)
 {tiku_input_event_t e={.type=TIKU_EVENT_KEY_DOWN,.key=k,.modifiers=modifiers};assert(surface_post(s,&e));surface_step(s);}
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 int main(void)
 {
     disk=calloc(1,DISK_BYTES);assert(disk);block=(tiku_block_t){NULL,DISK_BYTES/512,read_disk,write_disk,sync_disk};

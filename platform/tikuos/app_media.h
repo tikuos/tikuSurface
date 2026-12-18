@@ -1,17 +1,40 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * app_media.h - versioned application packages on a TikuOS media volume.
+ *
+ * app_media.h - Versioned package storage
+ *
+ * Describes the operations for reading and replacing application packages on a
+ * media volume.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_APP_MEDIA_H
 #define SURFACE_APP_MEDIA_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "app_package.h"
 #include <compat/posix/tiku_posix_media.h>
+
+/*---------------------------------------------------------------------------*/
+/* TYPES                                                                     */
+/*---------------------------------------------------------------------------*/
 
 typedef struct {
     tiku_posix_media_dir_t directory;
     uint8_t prefix[SURFACE_PACKAGE_PREFIX_MAX];
 } surface_app_media_scan_t;
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 /** Begin a listing with worker-owned cursor and manifest scratch storage. */
 int surface_app_media_scan_begin(surface_app_media_scan_t *scan);

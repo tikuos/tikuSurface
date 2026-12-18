@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_p4x_panel.c - landscape panel bounds, pixel layout and saved calibration.
+ *
+ * test_p4x_panel.c - P4X display layout tests
+ *
+ * Checks panel bounds and the placement of pixels in the landscape display
+ * buffer.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "../platform/tikuos/runtime.h"
 #include "host.h"
 #include "presentation.h"
@@ -13,12 +27,25 @@
 #include <assert.h>
 #include <string.h>
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
+
 enum { W = 1024, H = 600 };
 _Static_assert(SURFACE_SCANOUT_BYTES == W * H * sizeof(uint16_t), "P4X scanout allocation");
 _Static_assert(SURFACE_FRAMES_BYTES == 2 * SURFACE_SCANOUT_BYTES, "native desktop frame reservation");
 static _Alignas(64) uint16_t scan[2][W * H];
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static uint32_t pixels[H][W + 2];
 static uint64_t submitted;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
 
 static tiku_present_result_t submit(void *ctx, unsigned buffer, tiku_rect_t r, uint64_t token)
 {
@@ -42,6 +69,10 @@ static tiku_present_result_t submit_padded_view(void *ctx, const tiku_present_vi
     view.bytes = sizeof pixels;
     return surface_presentation_submit(ctx, &view);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(void)
 {

@@ -1,15 +1,36 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * recorder_check.c - Verify Sound Recorder files on the P4X desktop worker.
+ *
+ * recorder_check.c - Recording checks
+ *
+ * Verifies files produced by Sound Recorder on the P4X desktop worker.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "bridge.h"
 #include <dirent.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static unsigned requested;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
 
 void p4x_check_recordings(void)
 {

@@ -1,13 +1,35 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * board.h - the board's own namespace as a Tracker device (desktop/board.c).
+ *
+ * board.h - Board namespace interface
+ *
+ * Exposes the kernel namespace and file store as a device in Tracker.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_BOARD_H
 #define SURFACE_BOARD_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <stddef.h>
 
+/*---------------------------------------------------------------------------*/
+/* TYPES                                                                     */
+/*---------------------------------------------------------------------------*/
+
 struct tiku_backend;
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Write an editable local form row under the desktop's VFS authority. */
 int surface_os_form_access(const char *path);

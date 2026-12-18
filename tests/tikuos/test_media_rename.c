@@ -1,12 +1,32 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_media_rename.c - atomic names, retained readers and interrupted publication.
+ *
+ * test_media_rename.c - Rename recovery tests
+ *
+ * Retains readers during rename and checks recovered names after interrupted
+ * publication.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define main mfs_fixture_main
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <TikuBench/tests/host/kernel/test_mfs.c>
 #undef main
 #include <assert.h>
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Create a completed three-byte file through the real filesystem. */
 static uint64_t file(const char *name)
 {
@@ -89,6 +109,11 @@ static void queued(void)
     tiku_mfs_object_t o;assert(!tiku_mfs_stat(&fs,"after",&o) && o.id==id);
     assert(!tiku_media_store_submit(&store,&r));assert(tiku_media_store_step(&store)==1 && r.result==TIKU_MFS_STALE);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 int main(void)
 {
     stable=calloc(1,BYTES);cache=calloc(1,BYTES);snapshot=calloc(1,BYTES);assert(stable&&cache&&snapshot);

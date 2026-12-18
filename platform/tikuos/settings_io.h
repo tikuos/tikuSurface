@@ -1,10 +1,25 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * settings_io.h - calibration records in the existing data store.
+ *
+ * settings_io.h - Calibration record interface
+ *
+ * Declares the operations for reading and writing the board's touch
+ * calibration.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_SETTINGS_IO_H
 #define SURFACE_SETTINGS_IO_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <stddef.h>
 /** @brief Read the product record; 0 succeeds, 1 is absent, -1 is unavailable. */
 int surface_os_settings_read(unsigned char *, size_t capacity, size_t *length);

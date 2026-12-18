@@ -1,21 +1,41 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * data_sources.c - Data Sources policy, CRC-protected persistence, pure worker
- *                  JSON parsers, and 4-way kernel publication gating.
+ *
+ * data_sources.c - Weather and stock data sources
+ *
+ * Checks saved settings by CRC, parses JSON on workers and publishes updates
+ * from the selected producer.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "data_sources.h"
 #include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 #define SYNC_CFG_MAGIC      0x53594E43u /* "SYNC" */
 #define SYNC_CFG_VERSION_V1 1u
 #define SYNC_CFG_VERSION    2u
 #define SYNC_CFG_WIRE_V1_SZ (4u + 1u + 1u + 2u + 4u + SURFACE_SYNC_LOC_MAX + SURFACE_SYNC_SYM_MAX + 4u)
 #define SYNC_CFG_WIRE_SZ    (4u + 1u + 1u + 3u + 4u + SURFACE_SYNC_LOC_MAX + SURFACE_SYNC_SYM_MAX + SURFACE_SYNC_POSTAL_MAX + 4u)
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
 
 typedef struct {
     surface_sync_config_t      cfg;
@@ -28,10 +48,14 @@ typedef struct {
     uint8_t                    initialized;
 } sync_engine_t;
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static sync_engine_t eng;
 
 /*---------------------------------------------------------------------------*/
-/* HELPERS & CRC32                                                           */
+/* HELPERS AND CRC32                                                         */
 /*---------------------------------------------------------------------------*/
 
 static int sync_valid_postal(const char *raw, size_t len, char norm_out[8])
@@ -192,7 +216,7 @@ static void bump_config_rev(void)
 }
 
 /*---------------------------------------------------------------------------*/
-/* LIFECYCLE & PERSISTENCE CODEC                                             */
+/* LIFECYCLE AND PERSISTENCE CODEC                                           */
 /*---------------------------------------------------------------------------*/
 
 void surface_sync_reset(void)
@@ -325,7 +349,7 @@ int surface_sync_config_decode(const uint8_t *in, size_t len,
 }
 
 /*---------------------------------------------------------------------------*/
-/* NAME CODECS & CONFIGURATION MUTATORS                                      */
+/* NAME CODECS AND CONFIGURATION MUTATORS                                    */
 /*---------------------------------------------------------------------------*/
 
 const char *surface_sync_source_name(uint8_t src)
@@ -565,7 +589,7 @@ int surface_sync_set_dengue_postal(const char *postal, size_t len)
 }
 
 /*---------------------------------------------------------------------------*/
-/* PRODUCER GATING & KERNEL-OWNER PUBLICATION                                */
+/* PRODUCER GATING AND KERNEL-OWNER PUBLICATION                              */
 /*---------------------------------------------------------------------------*/
 
 int surface_sync_allow_producer(surface_sync_feed_t feed,

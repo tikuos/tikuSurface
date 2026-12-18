@@ -1,13 +1,22 @@
 /*
- * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * datetime_preferences.c - Settings -> Date & Time preferences window.
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
  *
- * Displays live local and UTC time, an interactive world timezone map with
- * solar day/night shading and clickable city pins synchronized with a
- * scrollable tiku_choice_t dropdown picker, and SNTP sync controls.
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * datetime_preferences.c - Date and time preferences
+ *
+ * Displays local and UTC time. A world map and a scrollable list share the
+ * zone selection. The user can request a clock update by NTP.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "datetime_preferences.h"
 #include "bridge_os.h"
 #include "timezone.h"
@@ -28,6 +37,10 @@
 #include <string.h>
 #include <time.h>
 
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 #define DT_WIN_W        602
 #define DT_WIN_H        420
 #define DT_PAD          12
@@ -37,6 +50,10 @@
 #define DT_STEP_W       32
 #define DT_POLL_US      500000LL
 #define DT_ZONES_MAX    32
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
 
 enum {
     DT_CTL_DROPDOWN = 1,
@@ -80,6 +97,10 @@ typedef struct {
     tiku_rect_t status;
     tiku_rect_t apply_btn;
 } dt_layout_t;
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE FUNCTIONS                                                         */
+/*---------------------------------------------------------------------------*/
 
 static void trim_ws(char *s)
 {
@@ -673,6 +694,10 @@ static void dt_tick(void *state, int64_t now_us)
         request_redraw(st);
     }
 }
+
+/*---------------------------------------------------------------------------*/
+/* APPLICATION DESCRIPTOR                                                    */
+/*---------------------------------------------------------------------------*/
 
 const tiku_app_descriptor_t surface_datetime_prefs_app = {
     .id = "org.tikuos.datetime-prefs",

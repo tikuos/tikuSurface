@@ -1,8 +1,17 @@
-# Authors: Ambuj Varshney <ambuj@tiku-os.org>
-# SPDX-License-Identifier: Apache-2.0
-# TikuDesktop's shell compiled for TikuOS: Stomme's shell package and kits,
-# TikuSurface's shell configuration and the TikuOS platform in desktop/.
 #
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
+# Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# desktop.mk - Desktop source selection
+#
+# Combines the Stomme shell and kits with the product configuration and the
+# TikuOS desktop adapters.
+#
+# SPDX-License-Identifier: Apache-2.0
+
 # DESKTOP_FOUNDATION names the Stomme checkout carrying packages/shell.
 # DESKTOP_ASSETS names the TikuDesktop checkout whose strings, sounds and
 # icons the desktop shows.

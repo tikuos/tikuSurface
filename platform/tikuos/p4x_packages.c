@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * p4x_packages.c - serve the desktop package catalog and its console channel.
+ *
+ * p4x_packages.c - P4X package service
+ *
+ * Serves the desktop application catalog and handles package operations over
+ * the console.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "app_catalog.h"
 #if SURFACE_APP_PROCESSES
 #include "app_worker.h"
@@ -19,6 +33,10 @@ int surface_ra8p1_packages_mount(tiku_tfs_t *fs);
 #include <services/console/tiku_console.h>
 #include <string.h>
 
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 #define CHANNEL 0xf7
 static tiku_tfs_t files;
 static surface_app_catalog_t catalog;
@@ -27,12 +45,20 @@ static uint8_t frame[1032], page[4096];
 static size_t pending;
 static int media_status = TFS_ERR_NOSTORE;
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
+
 struct request {
     unsigned index;
     tiku_manifest_t *manifest;
     const char *id;
     const void *descriptor;
 };
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 static int get_manifest(void *arg)
 {

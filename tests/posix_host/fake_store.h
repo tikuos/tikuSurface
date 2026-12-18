@@ -1,21 +1,42 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * fake_store.h - a stand-in for TikuOS compat/posix's store group on a host:
- * files under /data/ written through private stages and published by fsync,
- * close and rename, as the library does, without its waiting.
+ *
+ * fake_store.h - File store fixture
+ *
+ * Models the /data file operations supplied by the TikuOS POSIX store in
+ * desktop tests.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_FAKE_STORE_H
 #define SURFACE_FAKE_STORE_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <errno.h>
 #include <fcntl.h>
 #include <string.h>
 #include <sys/stat.h>
 
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS AND MACROS                                                      */
+/*---------------------------------------------------------------------------*/
+
 #define FAKE_FD_BASE 20
 #define FAKE_FILES 16
 #define FAKE_FDS 6
 #define FAKE_BYTES 16384
+
+/*---------------------------------------------------------------------------*/
+/* TYPES                                                                     */
+/*---------------------------------------------------------------------------*/
 
 typedef struct { int used; char name[64]; unsigned char data[FAKE_BYTES]; size_t len; } fake_file_t;
 typedef struct {
@@ -24,13 +45,27 @@ typedef struct {
     unsigned char stage[FAKE_BYTES];
     size_t len, off;
 } fake_fd_t;
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static fake_file_t fake_files[FAKE_FILES];
 static fake_fd_t fake_fds[FAKE_FDS];
 /* Publications made; a publish that fails with EIO while fake_fail is set;
  * fake_during, when set, runs inside each publish, as the wait would. */
 static unsigned fake_publishes, fake_renames, fake_dir_syncs;
 static int fake_fail;
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 static void (*fake_during)(void);
+
+/*---------------------------------------------------------------------------*/
+/* INLINE FUNCTIONS                                                          */
+/*---------------------------------------------------------------------------*/
 
 static int fake_path(const char *path)
 {

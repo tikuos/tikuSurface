@@ -1,15 +1,36 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * app_catalog.c - publish checked package generations through TFS rename.
+ *
+ * app_catalog.c - Installed package catalog
+ *
+ * Publishes a checked generation of a package through the TikuOS file store.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "app_catalog.h"
 #include "app_descriptor.h"
 #include <tikukits/crypto/sha256/tiku_kits_crypto_sha256.h>
 #include <string.h>
 
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 #define STAGE ".incoming"
 #define IMAGE_LIMIT (512u * 1024u)
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 static int valid_id(const char *id)
 {

@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_display_binding.c - firmware result mapping and retained display lifecycle.
+ *
+ * test_display_binding.c - Display binding tests
+ *
+ * Checks how driver results map to the firmware interface and when the display
+ * is released.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "display.h"
 #include "runtime.h"
 #include <interfaces/display/tiku_display.h>
@@ -13,12 +27,26 @@
 #include <assert.h>
 #include <stdio.h>
 
+/*---------------------------------------------------------------------------*/
+/* FORWARD DECLARATIONS                                                      */
+/*---------------------------------------------------------------------------*/
+
 static _Alignas(64) uint16_t pixels[2][800 * 480];
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static int owner = 1, initialized, init_error, pair_error, close_error, health_error;
 static int submit_result = TIKU_DISPLAY_PENDING, poll_result = TIKU_DISPLAY_PENDING;
 static unsigned calls;
 static uint32_t caps = TIKU_DISPLAY_CAP_FLIP | TIKU_DISPLAY_CAP_ASYNC;
 static tiku_display_t *active;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 int surface_os_in_owner(void) { return owner; }
 /* The S31 pixel accelerator: a job is recorded, its end is reported by
  * poll_rc, and the job-end callback is kept as notify registered it. */
@@ -99,6 +127,11 @@ static void context_refusal(void)
     assert(!surface_os_display_amend(0, 100, 200, 32, 3));
     assert(calls == before); owner = 1;
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 int main(void)
 {
     context_refusal();

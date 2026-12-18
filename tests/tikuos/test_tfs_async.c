@@ -1,18 +1,41 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_tfs_async.c - polled replacement ownership and interrupted durable writes.
+ *
+ * test_tfs_async.c - TFS replacement tests
+ *
+ * Checks ownership of polled replacements and recovery after interrupted
+ * durable writes.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <kernel/fs/tiku_tfs_async.h>
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
 
 static _Alignas(8) unsigned char disk[TIKU_TFS_EXTENT_FOR_SLOTS(TIKU_TFS_MIN_SLOTS)];
+
+/*---------------------------------------------------------------------------*/
+/* STATIC DATA                                                               */
+/*---------------------------------------------------------------------------*/
+
 static unsigned char baseline[sizeof disk], payload[8193], got[sizeof payload];
 static const unsigned char old[] = "previous calibration", neighbour[] = "user note";
 static tiku_tfs_t fs;
 static unsigned sync_allowed, sync_calls, fault_cases, cancel_cases;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Allow synchronous writes only during fixture setup and mount. */
 static int write_nvm(tiku_nvm_backend_t *be, size_t off, const void *data, size_t n)
@@ -223,6 +246,10 @@ static void admission(void)
     assert(tiku_tfs_async_begin(&fs,&op,"x",payload,32,&ops,&m)==TFS_ERR_NOSPACE);
     assert(!fs.wr_open && !m.callbacks);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Exercise real TFS with delayed completion, cancellation and lost acknowledgements. */
 int main(void)

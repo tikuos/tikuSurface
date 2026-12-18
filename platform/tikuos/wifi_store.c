@@ -1,22 +1,39 @@
 /*
- * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * wifi_store.c - Device-bound AES-256-GCM Wi-Fi credential store.
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
  *
- * Encrypts remembered Wi-Fi profiles with AES-256-GCM using a 32-byte key
- * derived via HMAC-SHA256 from hardware identity and per-record random salt.
- * Uses only static buffers and volatile secret wiping.
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * wifi_store.c - Wi-Fi credential storage
+ *
+ * Derives a 32-byte key from device identity and a per-record salt with
+ * HMAC-SHA256. Protects the stored Wi-Fi profiles with AES-256-GCM.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "wifi_store.h"
 #include <tikukits/crypto/gcm/tiku_kits_crypto_gcm.h>
 #include <tikukits/crypto/hmac/tiku_kits_crypto_hmac.h>
 #include <stdio.h>
 #include <string.h>
 
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 #define WIFI_STORE_MAGIC   0x54535731u /* "TSW1" */
 #define WIFI_STORE_DEV_LEN 16u
 #define WIFI_STORE_HDR_LEN 36u         /* magic(4) + ver(4) + salt(16) + nonce(12) */
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
 
 typedef struct {
     uint32_t magic;
@@ -27,11 +44,19 @@ typedef struct {
     uint8_t  tag[16];
 } wifi_store_blob_t;
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static surface_wifi_store_hooks_t store_hooks;
 static surface_wifi_profile_t     profiles[SURFACE_WIFI_STORE_MAX];
 static surface_wifi_profile_t     staged;
 static wifi_store_blob_t          blob_scratch;
 static uint8_t                    store_inited;
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 void surface_wifi_store_wipe(void *ptr, size_t len)
 {

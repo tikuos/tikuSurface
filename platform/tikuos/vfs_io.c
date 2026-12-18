@@ -1,13 +1,32 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * vfs_io.c - bounded metadata traversal and local reviewed settings.
+ *
+ * vfs_io.c - VFS inspection and writes
+ *
+ * Traverses local node metadata and submits reviewed changes to writable
+ * device settings.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "vfs_io.h"
 #include "runtime.h"
 #include <kernel/vfs/tiku_vfs.h>
 #include <shell/tiku_shell_io.h>
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Accept a canonical absolute VFS path within the kernel's path bound. */
 static int path_ok(const char *path)
 {

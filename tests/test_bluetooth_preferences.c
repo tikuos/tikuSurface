@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_bluetooth_preferences.c - Bluetooth list navigation and device actions.
+ *
+ * test_bluetooth_preferences.c - Bluetooth preferences tests
+ *
+ * Exercises device list navigation and the controls for Bluetooth input
+ * devices.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "bluetooth.h"
 #include "tiku_window.h"
 #include <assert.h>
@@ -10,11 +24,23 @@
 #include <stdlib.h>
 #include <string.h>
 
+/*---------------------------------------------------------------------------*/
+/* EXTERNAL DECLARATIONS                                                     */
+/*---------------------------------------------------------------------------*/
+
 tiku_window_t *surface_bluetooth_open(tiku_workspace_t *, tiku_rect_t, int *, const char *);
 void surface_bluetooth_tick(int64_t now);
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static surface_bt_view_t radio;
 static int last_action, requests, target;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
 
 int surface_os_desktop_call(int (*fn)(void *), void *ctx)
 {
@@ -56,6 +82,11 @@ static void click(tiku_window_t *w, int x, int y)
     assert(send(w, TIKU_EVENT_POINTER_DOWN, x, y, 0, 0));
     assert(send(w, TIKU_EVENT_POINTER_UP, x, y, 0, 0));
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 int main(void)
 {
     void *memory = calloc(1, tiku_workspace_size());

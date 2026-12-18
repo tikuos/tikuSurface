@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * bluetooth_preferences.c - Bluetooth input devices in Settings.
+ *
+ * bluetooth_preferences.c - Bluetooth preferences
+ *
+ * Lists nearby and paired input devices and sends connection and pairing
+ * choices to the board.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD)
 #include "bluetooth.h"
 #include "bridge_os.h"
@@ -17,12 +31,20 @@
 #include <stdio.h>
 #include <string.h>
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
+
 enum { DEVICES, SCAN, ACTION, SECONDARY };
 enum { ROW_H = 32 };
 
 typedef struct {
     tiku_rect_t header, scan, well, rows, bar, action, secondary, status;
 } layout_t;
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
 
 static tiku_window_t *window;
 static tiku_dialog_t dialog;
@@ -31,6 +53,10 @@ static surface_bt_view_t view;
 static surface_bt_peer_t pressed_peer;
 static int discovery, show_action_status, error;
 static int64_t refreshed, arrow_tick;
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 static int same_device(const surface_bt_peer_t *a, const surface_bt_peer_t *b)
 {

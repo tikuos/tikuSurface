@@ -1,10 +1,24 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * browser.h - TikuBrowser simple web browser application descriptor.
+ *
+ * browser.h - Browser interface
+ *
+ * Declares the browser application and the operations shared with the Web Page
+ * widget.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_BROWSER_H_
 #define SURFACE_BROWSER_H_
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
 
 #include "tiku_app.h"
 

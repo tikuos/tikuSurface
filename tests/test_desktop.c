@@ -1,8 +1,21 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_desktop.c - desktop window input, frozen frames and allocator failures.
+ *
+ * test_desktop.c - Desktop window tests
+ *
+ * Exercises pointer input and checks frame contents and allocation lifetime.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "host.h"
 #include "surface_internal.h"
 #include "tiku_window.h"
@@ -10,7 +23,17 @@
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static tiku_rgb_t expected[800*480];
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Advance copied providers and one desktop owner turn. */
 static void step(surface_host_t *h,surface_t *s)
 { h->now+=10000;surface_host_poll(h);surface_step(s); }
@@ -127,4 +150,9 @@ static void controls(void)
     restored=frame(s,SURFACE_BROWSER);assert(!memcmp(&r,&restored,sizeof r));
     finish(&h,&s);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 int main(void){windows();frozen();failures();controls();puts("PASS: desktop windows, Tracker navigation, frozen frames and allocation failures");return 0;}

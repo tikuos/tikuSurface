@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * mouse_preferences.c - durable pointer tracking and cursor-size tiles.
+ *
+ * mouse_preferences.c - Mouse preferences
+ *
+ * Edits pointer tracking and cursor size and saves the choices for the next
+ * session.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "mouse.h"
 #include "tiku_dialog.h"
 #include "tiku_font.h"
@@ -16,18 +30,35 @@
 #include <stdio.h>
 #include <string.h>
 
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 #define KEY "/data/ts/mouse"
 #define MOUSE_WIN_W 380
 #define MOUSE_PAD 12
 #define MOUSE_GAP 6
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
+
 enum { SPEED, FIRST_SIZE };
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static unsigned active = SURFACE_MOUSE_NORMAL | (SURFACE_CURSOR_NORMAL << 16);
 static tiku_window_t *window;
 static int *redraw;
 static tiku_dialog_t dialog;
 static tiku_slider_t slider;
 static int save_failed;
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Return the active mouse speed and cursor size atomically. */
 surface_mouse_settings_t surface_mouse_settings(void)

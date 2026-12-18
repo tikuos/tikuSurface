@@ -1,8 +1,21 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_orbit.c - presented frame samples and Orbit's window lifetime.
+ *
+ * test_orbit.c - Orbit tests
+ *
+ * Checks frame rate samples and the lifetime of the animation window.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "orbit.h"
 #include "bridge.h"
 #include "tiku_font.h"
@@ -12,9 +25,17 @@
 #include <stdlib.h>
 #include <string.h>
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static int present_result, redraws;
 static char label[48];
 static tiku_rect_t damage;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
 
 int surface_desktop_present(const tiku_surface_t *surface, tiku_rect_t damage)
 {
@@ -67,6 +88,10 @@ static void check_partial_frames(tiku_window_t *w, tiku_surface_t *surface)
     }
     free(reference.px);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(void)
 {

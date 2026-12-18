@@ -1,12 +1,23 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * recorder.c - Sound Recorder: Record starts the kernel's microphone
- * (/sys/audio/mic/enable) and each desktop turn reads /dev/mic into a take
- * held in the heap, its waveform scrolling in the scope; Stop hands the take
- * to a worker that writes it as a WAV in ~/Recordings.  The list shows the
- * recordings there, and a selected one's waveform fills the scope.
+ *
+ * recorder.c - Sound Recorder
+ *
+ * Enables the microphone through /sys/audio/mic/enable and reads samples from
+ * /dev/mic. Stop passes the take to a worker to write a WAV file in
+ * ~/Recordings.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "recorder.h"
 #include "bridge.h"
 #include "tiku_posix.h"
@@ -26,6 +37,10 @@
 #include <sys/stat.h>
 #include <time.h>
 
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 #define RATE 16000u
 #define CHUNK RATE              /* samples in one heap chunk: a second */
 #define MAX_CHUNKS 1800u        /* half an hour; the heap ends a take sooner */
@@ -35,6 +50,11 @@
 #define MAX_FILES 48
 #define ROW_H 22
 #define HOLD_US 1500000
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
+
 enum { REC_RECORD = 1, REC_STOP };
 
 /** @brief The smallest and largest sample under one column of a waveform. */
@@ -51,16 +71,16 @@ typedef struct {
     void (*damage)(tiku_window_t *window, tiku_rect_t rect);
     tiku_dialog_t dialog;
     tiku_rect_t scope, meter, clock, list, status_rect;
-    int fd;                     /* /dev/mic while recording, or -1 */
+    int fd;   /**< /dev/mic while recording, or -1 */
     int recording, saving, listing, reading, closing;
-    int16_t *chunk[MAX_CHUNKS]; /* the take, a second to a chunk */
+    int16_t *chunk[MAX_CHUNKS];   /**< the take, a second to a chunk */
     unsigned chunks;
     uint32_t samples;
-    column_t live[COLS];        /* the scope while recording: a ring */
+    column_t live[COLS];          /**< the scope while recording: a ring */
     unsigned live_head;
     int32_t acc_lo, acc_hi;
     unsigned acc_n;
-    column_t view[COLS];        /* a whole recording squeezed to the scope */
+    column_t view[COLS];   /**< a whole recording squeezed to the scope */
     unsigned view_n;
     char view_name[64];
     unsigned peak, hold;
@@ -70,7 +90,15 @@ typedef struct {
     char status[160];
 } recorder_t;
 
+/*---------------------------------------------------------------------------*/
+/* STATIC DATA                                                               */
+/*---------------------------------------------------------------------------*/
+
 static recorder_t rec = {.fd = -1, .selected = -1};
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 static void note(const char *text)
 {
@@ -153,7 +181,9 @@ static unsigned squeeze(column_t *out, uint32_t n, int16_t (*get)(void *, uint32
     return cols;
 }
 
-/* ---- the list of recordings, read on a worker ---- */
+/*---------------------------------------------------------------------------*/
+/* RECORDING LIST                                                            */
+/*---------------------------------------------------------------------------*/
 
 typedef struct { entry_t files[MAX_FILES]; int n; } listing_t;
 
@@ -215,7 +245,9 @@ static void refresh(void)
     rec.listing = 1;
 }
 
-/* ---- a recording's waveform, read on a worker ---- */
+/*---------------------------------------------------------------------------*/
+/* WAVEFORM LOADING                                                          */
+/*---------------------------------------------------------------------------*/
 
 typedef struct {
     char path[TIKU_PATH_MAX + 64], name[64], error[96];
@@ -294,12 +326,14 @@ static void show(int index)
     note("Reading the recording...");
 }
 
-/* ---- a take on its way to the card ---- */
+/*---------------------------------------------------------------------------*/
+/* CARD WRITES                                                               */
+/*---------------------------------------------------------------------------*/
 
 typedef struct {
     int16_t *chunk[MAX_CHUNKS];
     unsigned chunks;
-    uint32_t samples, lost;     /* lost: samples the ring dropped */
+    uint32_t samples, lost;   /**< lost: samples the ring dropped */
     char path[TIKU_PATH_MAX], error[96];
 } save_t;
 
@@ -375,7 +409,9 @@ static void save_free(void *ctx)
     rec.saving = 0;
 }
 
-/* ---- recording ---- */
+/*---------------------------------------------------------------------------*/
+/* RECORDING                                                                 */
+/*---------------------------------------------------------------------------*/
 
 static int16_t from_take(void *ctx, uint32_t i)
 { (void)ctx; return rec.chunk[i / CHUNK][i % CHUNK]; }
@@ -528,7 +564,9 @@ void surface_recorder_tick(int64_t now)
     redraw(rec.clock);
 }
 
-/* ---- the window ---- */
+/*---------------------------------------------------------------------------*/
+/* RECORDER WINDOW                                                           */
+/*---------------------------------------------------------------------------*/
 
 static void layout(tiku_rect_t r)
 {

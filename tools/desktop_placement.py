@@ -1,6 +1,18 @@
 #!/usr/bin/env python3
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# desktop_placement.py - Desktop memory checks
+#
+# Checks that the native desktop image fits its assigned code and data
+# regions.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 """Check the native desktop image's code window and PSRAM statics.
 
 The desktop's statics must lie inside the 640 KiB section at the top of PSRAM;

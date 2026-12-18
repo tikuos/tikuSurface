@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_diagnostics.c - product control exercised through the production VFS.
+ *
+ * test_diagnostics.c - Diagnostic command tests
+ *
+ * Sends control requests through the product diagnostics interface and checks
+ * the responses.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "runtime.h"
 #include "boot.h"
 #include <kernel/vfs/tiku_vfs.h>
@@ -11,9 +25,18 @@
 #include <string.h>
 
 static _Alignas(64) unsigned char region[SURFACE_RUNTIME_BYTES];
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static int reserved, owner = 1, available = 1;
 static uint64_t now;
 int surface_host_allocating;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
 
 void *surface_os_reserve(size_t bytes)
 { assert(!reserved && bytes == sizeof region); reserved = 1; return region; }
@@ -114,6 +137,11 @@ static void lifecycle(void)
     assert(tiku_vfs_read("/surface/psram_free", text, sizeof text) > 0);
     assert(!strcmp(text, "16000000\n"));
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Mount and remount the static subtree through the production resolver. */
 int main(void)
 {

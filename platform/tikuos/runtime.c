@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * runtime.c - PSRAM-owned UI runtime and presentation retirement.
+ *
+ * runtime.c - UI runtime
+ *
+ * Holds UI state in PSRAM and retires presented frames when the display
+ * releases them.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "build_identity.h"
 #include "runtime.h"
 #include "../../shell/touch_map.h"
@@ -28,6 +42,10 @@
 #if SURFACE_LCD_ENABLE && SURFACE_CONNECTED_ENABLE
 #include "services.h"
 #endif
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
 
 /** @brief One bounded allocation record inside the reserved PSRAM region. */
 typedef struct { size_t offset, bytes, alignment; } allocation_t;
@@ -76,11 +94,20 @@ typedef struct {
     int stopping;
     uint32_t turns, frames, last_us, max_us, overruns;
 } runtime_t;
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static runtime_t *runtime;
 static surface_runtime_stats_t last;
 static unsigned failure_at;
 #if SURFACE_LCD_ENABLE
 static uint64_t display_sequence;
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE FUNCTIONS                                                         */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Copy accepted calibration and persistence state without storage I/O. */
 static unsigned settings_read(void *context, surface_touch_map_t *out)
@@ -241,6 +268,10 @@ static tiku_present_result_t present(void *context, const tiku_present_view_t *v
     return TIKU_PRESENT_OK;
 #endif
 }
+
+/*---------------------------------------------------------------------------*/
+/* PUBLIC FUNCTIONS                                                          */
+/*---------------------------------------------------------------------------*/
 
 void surface_runtime_stats(surface_runtime_stats_t *out)
 {

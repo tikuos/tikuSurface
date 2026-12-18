@@ -1,15 +1,39 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_flash_slice.c - automatic SPI1 suspension and retained controller ownership.
+ *
+ * test_flash_slice.c - Flash suspension tests
+ *
+ * Exercises automatic SPI1 suspension and checks which operation retains the
+ * controller.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <setjmp.h>
 #include <arch/esp32s31/tiku_watchdog_arch.h>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static uint32_t regs[64],sfdp[32],ident,clock_root,spi0_ctrl,spi0_fsm;
+
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 /* The core's bus timeout controls: protection on, threshold 65,535 cycles. */
 #define BUS_TIMEOUT 0x1ffffu
 static uint32_t ibus_timeout=BUS_TIMEOUT,dbus_timeout=BUS_TIMEOUT;
@@ -20,6 +44,10 @@ static unsigned erases,programs,bytes,meter_ends,watchdogs,fatals,cache_reads;
 static uint32_t operation,program_data[16],finish_data[16];
 static jmp_buf fatal_jump;
 static const char *fatal_reason;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Execute short commands or start the controller's autonomous wait-idle operation. */
 static void execute(void)
@@ -150,6 +178,11 @@ static int drain(tiku_s31_flash_t *op,unsigned kind,void *data)
     }while(rc==1);
     return rc;
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Exercise admitted commands, automatic suspension, ownership, faults and restoration. */
 int main(void)
 {

@@ -1,15 +1,25 @@
 /*
- * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * bridge.h - the desktop thread, the kernel runtime and their firmware calls.
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
  *
- * The desktop runs TikuDesktop's shell on a TikuOS worker thread.  The
- * kernel-side runtime owns the panel, touch and presentation; the two meet
- * through kernel calls. The log ring carries output from the desktop.
- * The firmware calls both sides use are declared in bridge_os.h.
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * bridge.h - Desktop thread interface
+ *
+ * Connects the shell worker to the runtime that owns the panel, touch reports
+ * and frame presentation.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_DESKTOP_BRIDGE_H
 #define SURFACE_DESKTOP_BRIDGE_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <stddef.h>
 #include <stdint.h>
 #include "tiku_gfx.h"
@@ -18,37 +28,50 @@
 #include "../platform/tikuos/media_io.h"
 
 #include "../system/product/surface_panel.h"
+
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS AND MACROS                                                      */
+/*---------------------------------------------------------------------------*/
+
 #define SURFACE_DESKTOP_EVENTS 64u
 #define SURFACE_DESKTOP_LOG 4096u
+
+/*---------------------------------------------------------------------------*/
+/* TYPES                                                                     */
+/*---------------------------------------------------------------------------*/
 
 /** @brief State shared by the desktop thread and the kernel runtime. */
 typedef struct {
     char log[SURFACE_DESKTOP_LOG];
-    volatile unsigned log_head, log_tail;       /* desktop writes head */
+    volatile unsigned log_head, log_tail;   /**< desktop writes head */
     volatile int exited, exit_code;
     volatile uint32_t frames, waits, turns;
-    int card_mounted;                           /* fixed at desktop startup */
+    int card_mounted;   /**< fixed at desktop startup */
 } surface_desktop_bridge_t;
 
 /** @brief What the desktop asks of the touch map. */
 enum {
-    SURFACE_MAP_FIT = 1,    /* correct it from the edges it now reports */
-    SURFACE_MAP_KEEP,       /* store the map in force */
-    SURFACE_MAP_REVERT      /* put the stored map back in force */
+    SURFACE_MAP_FIT = 1,    /**< correct it from the edges it now reports */
+    SURFACE_MAP_KEEP,       /**< store the map in force */
+    SURFACE_MAP_REVERT      /**< put the stored map back in force */
 };
 
 /** @brief What the desktop asks of the camera. */
 enum {
-    SURFACE_CAM_OPEN = 1,   /* start the sensor and stream into cam_frame */
+    SURFACE_CAM_OPEN = 1,   /**< start the sensor and stream into cam_frame */
     SURFACE_CAM_FRAME,      /* capture one whole frame into cam_frame,
                              * ending the stream */
-    SURFACE_CAM_ENCODE,     /* encode cam_frame into cam_out */
-    SURFACE_CAM_STREAM,     /* stream into cam_frame again */
-    SURFACE_CAM_CLOSE       /* stop the stream and the sensor */
+    SURFACE_CAM_ENCODE,     /**< encode cam_frame into cam_out */
+    SURFACE_CAM_STREAM,     /**< stream into cam_frame again */
+    SURFACE_CAM_CLOSE       /**< stop the stream and the sensor */
 };
 
 /** @brief The one bridge, owned by desktop/runtime.c. */
 extern surface_desktop_bridge_t surface_desktop_bridge;
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Present a damaged region and wait for the panel to release its pixels. */
 int surface_desktop_present(const tiku_surface_t *surface, tiku_rect_t damage);
@@ -106,7 +129,7 @@ void surface_desktop_camera_drawn(uint32_t us);
 typedef struct {
     size_t psram, below, tier, spare;
     size_t span, frames, stack, stack_used, jobs, jobs_used, stages, heap;
-    size_t top_store;  /* file store reserved at the upper end of PSRAM */
+    size_t top_store;   /**< file store reserved at the upper end of PSRAM */
 } surface_desktop_memory_t;
 /** @brief Fill @p m; any thread. */
 void surface_desktop_memory(surface_desktop_memory_t *m);

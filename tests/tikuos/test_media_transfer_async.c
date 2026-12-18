@@ -1,13 +1,33 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_media_transfer_async.c - packet pacing, retry identity and queued transfer lifetime.
+ *
+ * test_media_transfer_async.c - Asynchronous transfer tests
+ *
+ * Checks packet timing and the identity retained across retries of a queued
+ * transfer.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define SURFACE_STREAM_QUEUE_FIXTURE 1
 #define TIKU_MEDIA_DIRECTORIES_ENABLE 1
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "test_media_mutation_queue.c"
 #include <services/storage/tiku_media_async.c>
 #include <services/storage/tiku_media_transfer_async.c>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static tiku_media_store_t transfer_store;
 static tiku_media_mutation_t transfer_write;
 static tiku_media_async_t transfer_read;
@@ -16,6 +36,11 @@ static tiku_media_transfer_t *session;
 static tiku_media_transfer_async_t *packet_owner;
 static uint8_t packet[TIKU_MEDIA_TRANSFER_PACKET],source[131195];
 static const tiku_media_async_ops_t read_ops={queue_acquire,queue_read,queue_poll,queue_close};
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Initialize a mounted fixture and an untouched staging reservation. */
 static void packet_reset(const uint8_t *key)
 {

@@ -1,12 +1,32 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_console_basic.c - real BASIC execution through the retained console stream.
+ *
+ * test_console_basic.c - BASIC console tests
+ *
+ * Runs BASIC programs through the interpreter with input from the retained
+ * console stream.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define main console_fixture_main
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "test_console.c"
 #undef main
 #include <stdarg.h>
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Mirror the VM fixture's formatted output through its selected stream. */
 static int bridge_vsnprintf(char *out,size_t size,const char *format,va_list args)
 {
@@ -26,6 +46,11 @@ static int bridge_vsnprintf(char *out,size_t size,const char *format,va_list arg
 #undef tiku_shell_io_getc
 #undef tiku_shell_io_has_echo
 uint8_t tiku_shell_io_cap(void){return backend->cap;}
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 int main(void)
 {
     (void)g_failed;(void)g_passed;

@@ -1,11 +1,31 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_media_directories.c - typed directories and sector-paced publication.
+ *
+ * test_media_directories.c - Directory storage tests
+ *
+ * Publishes typed directories one sector at a time and checks the resulting
+ * namespace.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define TIKU_MEDIA_DIRECTORIES_ENABLE 1
 #define SURFACE_MUTATION_QUEUE_FIXTURE 1
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "test_media_mutation.c"
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Provision a private directory-enabled extent without adopting another volume. */
 static void fresh_directories(void)
 {
@@ -99,6 +119,11 @@ static void features(void)
     memcpy(cache,stable,BYTES);assert(tiku_mfs_identify(&block,found)==TIKU_MFS_NOFS);
     assert(tiku_mfs_mount(&fs,&block,uuid,used,mark,sizeof used)==TIKU_MFS_NOFS);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 int main(int argc,char **argv)
 {
     stable=calloc(1,BYTES);cache=calloc(1,BYTES);snapshot=calloc(1,BYTES);void *memory=malloc(tiku_mfs_mutation_size());

@@ -1,25 +1,58 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_nvm_backend.c - interrupted S31 undo and mirror transactions over private flash.
+ *
+ * test_nvm_backend.c - S31 transaction recovery tests
+ *
+ * Interrupts undo and mirror updates and verifies the state recovered by the
+ * storage backend.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <arch/esp32s31/tiku_storage_arch.h>
+
+/*---------------------------------------------------------------------------*/
+/* FORWARD DECLARATIONS                                                      */
+/*---------------------------------------------------------------------------*/
+
 static _Alignas(8) uint8_t flash[TIKU_S31_STORAGE_SHADOW],shadow[sizeof flash],baseline[sizeof flash];
 static _Alignas(8) uint8_t live[12288];
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static unsigned unlocked,allows_sync=1,kernel=1,io_calls,accepted,cut_call=~0u,cut_bytes,cut_seen;
 static unsigned pending_kind,pending_length,polls,fail_read,mirror_erases;
 static uint32_t pending_address;
 static uint8_t pending_bytes[64];
+
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 #define TIKU_S31_STORAGE_ASYNC_ENABLE 1
 #define TIKU_S31_STORAGE_VIEW shadow
 #define TIKU_S31_STORAGE_UNDO (*(undo_t *)(live+256))
 #define LIVE live
 #define LIVE_BYTES sizeof live
 #include <arch/esp32s31/tiku_storage_arch.c>
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Require explicit durable write windows around asynchronous undo updates. */
 uint16_t tiku_mpu_unlock_nvm(void) {assert(!unlocked);unlocked=1;return 0x55;}
@@ -170,6 +203,11 @@ static void ownership(void)
     assert(tiku_s31_storage_write_begin(&op,&be,0,bytes,4)==1);
     assert(finish(&op)==-1 && !tiku_nvm_backend_get());
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Test the production journal state machine and production reset recovery. */
 int main(void)
 {

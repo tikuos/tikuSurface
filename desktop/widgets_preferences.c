@@ -1,13 +1,22 @@
 /*
- * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * widgets_preferences.c - Settings -> Widgets preferences window.
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
  *
- * Lists fused desktop widgets and installed category=widgets .tsp packages
- * with live On/Off toggles and per-widget settings (including generic
- * widget.prefs resource configuration for loadable widget packages).
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * widgets_preferences.c - Widget preferences
+ *
+ * Lists built-in and installed widgets. The window reads the widget.prefs
+ * resource from each package that provides settings.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "widgets_preferences.h"
 #if SURFACE_NET_PREFS
 #include "browser_http.h"
@@ -35,6 +44,10 @@ extern int surface_package_resource_read(const char *id, const char *name,
                                          void *out, size_t capacity,
                                          size_t *size) __attribute__((weak));
 
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 #define WP_WIN_W      596
 #define WP_WIN_H      340
 #define WP_PAD        10
@@ -43,6 +56,10 @@ extern int surface_package_resource_read(const char *id, const char *name,
 #define WP_ROW_H      24
 #define WP_POLL_US    300000
 #define WP_ITEM_MAX   24
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
 
 enum {
 #if !SURFACE_EXTERNAL_WIDGETS
@@ -167,9 +184,9 @@ typedef struct {
     char     win_title[48];
     char     icon[32];
     char     desc[64];
-    int      builtin_idx; /* >= 0 for built-in, -1 for .tsp package */
+    int      builtin_idx;   /**< >= 0 for built-in, -1 for .tsp package */
     uint8_t  is_pkg;
-    uint32_t win_id;      /* open window ID for .tsp packages */
+    uint32_t win_id;        /**< open window ID for .tsp packages */
 } wp_entry_t;
 
 typedef struct {
@@ -249,6 +266,11 @@ typedef struct {
     tiku_rect_t footer;
 } wp_layout_t;
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE FUNCTIONS                                                         */
+/*---------------------------------------------------------------------------*/
+
+/** @brief Copy a setting into a bounded text field. */
 static void wp_copy(char *dst, size_t cap, const char *src)
 {
     size_t n;
@@ -263,6 +285,7 @@ static void wp_copy(char *dst, size_t cap, const char *src)
     dst[n] = '\0';
 }
 
+/** @brief Remove surrounding whitespace from a setting. */
 static void trim_ws(char *s)
 {
     size_t n = strlen(s);
@@ -272,6 +295,7 @@ static void trim_ws(char *s)
     }
 }
 
+/** @brief Read a settings node into the supplied buffer. */
 static int vfs_read_raw(const char *path, char *out, size_t cap)
 {
     int fd;
@@ -291,6 +315,7 @@ static int vfs_read_raw(const char *path, char *out, size_t cap)
     return (int)total;
 }
 
+/** @brief Read a VFS value as text. */
 static int vfs_read_str(const char *path, char *out, size_t cap)
 {
     int n = vfs_read_raw(path, out, cap);
@@ -299,6 +324,7 @@ static int vfs_read_str(const char *path, char *out, size_t cap)
     return (int)strlen(out);
 }
 
+/** @brief Convert the text returned by a VFS node to an unsigned value. */
 static uint32_t vfs_read_u32(const char *path)
 {
     char buf[24];
@@ -306,6 +332,7 @@ static uint32_t vfs_read_u32(const char *path)
     return (uint32_t)strtoul(buf, NULL, 10);
 }
 
+/** @brief Write a text value to a widget control node. */
 static int vfs_write_str(const char *path, const char *val)
 {
     int fd;
@@ -321,6 +348,7 @@ static int vfs_write_str(const char *path, const char *val)
     return (w == (ssize_t)len) ? 0 : -1;
 }
 
+/** @brief Look up one key in the widget settings file. */
 static int store_read_kv(const char *path, const char *key, char *out, size_t cap)
 {
     char buf[512];
@@ -348,6 +376,7 @@ static int store_read_kv(const char *path, const char *key, char *out, size_t ca
     return 0;
 }
 
+/** @brief Update a key in the saved widget settings. */
 static int store_write_kv(const char *path, const char *key, const char *val)
 {
     char old_buf[512];
@@ -396,6 +425,7 @@ static int store_write_kv(const char *path, const char *key, const char *val)
     return (w == (ssize_t)pos) ? 0 : -1;
 }
 
+/** @brief Read the preference definitions supplied by a widget package. */
 static int load_pkg_prefs(const char *pkg_id, wp_pkg_prefs_t *out)
 {
     char buf[512];
@@ -450,6 +480,7 @@ static int load_pkg_prefs(const char *pkg_id, wp_pkg_prefs_t *out)
     return 1;
 }
 
+/** @brief Check an entered value against the package's field definition. */
 static int validate_pkg_value(const wp_pkg_prefs_t *cfg, const char *raw,
                               char *norm, size_t norm_cap)
 {
@@ -475,6 +506,7 @@ static int validate_pkg_value(const wp_pkg_prefs_t *cfg, const char *raw,
     return 1;
 }
 
+/** @brief Shorten a label to the width available in its control. */
 static void fit_text(const tiku_font_t *f, const char *src, int max_w,
                      char *out, size_t cap)
 {
@@ -498,6 +530,7 @@ static void fit_text(const tiku_font_t *f, const char *src, int max_w,
     out[0] = '\0';
 }
 
+/** @brief Notify the host when the active settings field changes. */
 static void sync_text_focus(wp_prefs_t *st, int field)
 {
     int active = (field != WP_FIELD_NONE);
@@ -515,6 +548,7 @@ static void sync_text_focus(wp_prefs_t *st, int field)
     }
 }
 
+/** @brief Request a repaint of the preferences window. */
 static void request_redraw(wp_prefs_t *st)
 {
     if (st->services && st->services->redraw && st->id) {
@@ -522,12 +556,14 @@ static void request_redraw(wp_prefs_t *st)
     }
 }
 
+/** @brief Update the message displayed in the preferences window. */
 static void set_notice(wp_prefs_t *st, int is_err, const char *msg)
 {
     st->notice_err = is_err;
     snprintf(st->notice, sizeof st->notice, "%s", msg ? msg : "");
 }
 
+/** @brief Supply initial text for the selected setting. */
 static void seed_field_if_needed(wp_prefs_t *st, int fid, const char *val)
 {
     if (fid < 0 || fid >= WP_FIELD_COUNT) return;
@@ -538,6 +574,7 @@ static void seed_field_if_needed(wp_prefs_t *st, int fid, const char *val)
     }
 }
 
+/** @brief Load the settings associated with the selected package. */
 static void sync_selected_pkg_cfg(wp_prefs_t *st)
 {
     if (st->selected < 0 || st->selected >= st->snap.count) return;
@@ -563,6 +600,7 @@ static void sync_selected_pkg_cfg(wp_prefs_t *st)
     }
 }
 
+/** @brief Find a widget row by its application identifier. */
 static int find_entry_by_id(const wp_snap_t *s, const char *id)
 {
     for (int i = 0; i < s->count; i++) {
@@ -571,6 +609,7 @@ static int find_entry_by_id(const wp_snap_t *s, const char *id)
     return -1;
 }
 
+/** @brief Update the available widgets and their window state. */
 static void refresh_snapshot(wp_prefs_t *st)
 {
     wp_snap_t next;
@@ -758,6 +797,7 @@ static void refresh_snapshot(wp_prefs_t *st)
     sync_selected_pkg_cfg(st);
 }
 
+/** @brief Bound the list offset by the current row count. */
 static void clamp_scroll(wp_prefs_t *st, int vis_rows)
 {
     int max_sc = st->snap.count - vis_rows;
@@ -766,6 +806,7 @@ static void clamp_scroll(wp_prefs_t *st, int vis_rows)
     if (st->scroll_row > max_sc) st->scroll_row = max_sc;
 }
 
+/** @brief Scroll the selected widget into the visible list. */
 static void ensure_selected_visible(wp_prefs_t *st, int vis_rows)
 {
     if (st->selected < st->scroll_row) {
@@ -776,6 +817,7 @@ static void ensure_selected_visible(wp_prefs_t *st, int vis_rows)
     clamp_scroll(st, vis_rows);
 }
 
+/** @brief Place the widget rows and settings controls. */
 static void compute_layout(wp_prefs_t *st, wp_layout_t *L)
 {
     int x = WP_PAD;
@@ -956,6 +998,7 @@ static void compute_layout(wp_prefs_t *st, wp_layout_t *L)
     tiku_dialog_end(&st->dialog);
 }
 
+/** @brief Locate a control in the current preferences layout. */
 static const tiku_dialog_control_t *find_ctl(const tiku_dialog_t *d, int id)
 {
     for (int i = 0; i < d->count; i++) {
@@ -964,6 +1007,7 @@ static const tiku_dialog_control_t *find_ctl(const tiku_dialog_t *d, int id)
     return NULL;
 }
 
+/** @brief Draw a button within its assigned rectangle. */
 static void draw_btn(tiku_surface_t *s, const tiku_dialog_t *d, int id,
                      const char *label, int is_default)
 {
@@ -974,6 +1018,7 @@ static void draw_btn(tiku_surface_t *s, const tiku_dialog_t *d, int id,
     tiku_ui_button(s, c->rect, label, flags);
 }
 
+/** @brief Wrap explanatory text within the available width. */
 static void draw_wrapped(tiku_surface_t *s, const tiku_font_t *f,
                          tiku_rect_t box, const char *text, tiku_rgb_t col)
 {
@@ -1011,6 +1056,7 @@ static void draw_wrapped(tiku_surface_t *s, const tiku_font_t *f,
     }
 }
 
+/** @brief Draw the widget list and settings for the active row. */
 static void wp_paint(void *app, uint32_t id, tiku_surface_t *s)
 {
     wp_prefs_t *st = app;
@@ -1375,6 +1421,7 @@ static void wp_paint(void *app, uint32_t id, tiku_surface_t *s)
     }
 }
 
+/** @brief Check and store the value in the active field. */
 static void handle_apply(wp_prefs_t *st)
 {
     const wp_entry_t *it = (st->selected >= 0 && st->selected < st->snap.count)
@@ -1495,6 +1542,7 @@ static void handle_apply(wp_prefs_t *st)
     }
 }
 
+/** @brief Apply the choice made in a group of options. */
 static void handle_segment(wp_prefs_t *st, int seg, int idx)
 {
     const wp_entry_t *it = (st->selected >= 0 && st->selected < st->snap.count)
@@ -1544,6 +1592,7 @@ static void handle_segment(wp_prefs_t *st, int seg, int idx)
     refresh_snapshot(st);
 }
 
+/** @brief Dispatch the selected control's action. */
 static void handle_activation(wp_prefs_t *st, int id)
 {
     char path[96], msg[72];
@@ -1644,6 +1693,7 @@ static void handle_activation(wp_prefs_t *st, int id)
     refresh_snapshot(st);
 }
 
+/** @brief Route keyboard and pointer input to the settings controls. */
 static int wp_event(void *state, const tiku_event_t *ev)
 {
     wp_prefs_t *st = state;
@@ -1860,6 +1910,7 @@ static int wp_event(void *state, const tiku_event_t *ev)
     return 0;
 }
 
+/** @brief Poll for changes to the widget list and open windows. */
 static void wp_tick(void *state, int64_t now_us)
 {
     wp_prefs_t *st = state;
@@ -1876,6 +1927,7 @@ static void wp_tick(void *state, int64_t now_us)
     }
 }
 
+/** @brief Open the widget settings window and prepare the initial selection. */
 static int wp_start(void **state, const tiku_app_services_t *services)
 {
     wp_prefs_t *st = calloc(1u, sizeof *st);
@@ -1911,6 +1963,7 @@ static int wp_start(void **state, const tiku_app_services_t *services)
     return 0;
 }
 
+/** @brief Release the state held by the preferences window. */
 static void wp_stop(void *state)
 {
     wp_prefs_t *st = state;
@@ -1918,6 +1971,10 @@ static void wp_stop(void *state)
     sync_text_focus(st, WP_FIELD_NONE);
     free(st);
 }
+
+/*---------------------------------------------------------------------------*/
+/* APPLICATION DESCRIPTOR                                                    */
+/*---------------------------------------------------------------------------*/
 
 const tiku_app_descriptor_t surface_widgets_prefs_app = {
     .id    = "org.tikuos.widgets-prefs",

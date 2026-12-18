@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * unavailable.c - Device adapters for facilities absent from the P4X desktop.
+ *
+ * p4x_unavailable.c - Unavailable P4X devices
+ *
+ * Returns the device service's absence result for operations the P4X desktop
+ * does not provide.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "local_programs.h"
 #include "bridge_os.h"
 #include "camera.h"

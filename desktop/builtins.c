@@ -1,10 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * builtins.c - the applications linked into the desktop, whose windows open
- * in its own workspace: Image Viewer, for PNG, JPEG and BMP files; Camera,
- * for the board's camera; Sound Recorder, for the board's microphones.
+ *
+ * builtins.c - Bundled desktop applications
+ *
+ * Registers applications linked into the firmware for use in the desktop
+ * workspace.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "basic_launcher.h"
 #if !SURFACE_EXTERNAL_CALCULATOR
 #include "../packages/apps/calculator/calculator.h"
@@ -48,7 +60,16 @@
 #include "tiku_trk_package.h"
 #endif
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* EXTERNAL DECLARATIONS                                                     */
+/*---------------------------------------------------------------------------*/
+
 tiku_window_t *surface_mouse_preferences_open(tiku_workspace_t *, tiku_rect_t, int *, const char *);
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
 
 /* TikuImage's viewer, made at its first open and kept while its window
  * closes and opens again. */
@@ -60,6 +81,11 @@ static tiku_rect_t last_area;
 static int *last_dirty;
 static tiku_window_t *image_open(tiku_workspace_t *workspace, tiku_rect_t area,
                                  int *dirty, const char *path);
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE FUNCTIONS                                                         */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Load the image chosen from the desktop file panel. */
 static void image_picked(void *ctx, const char *path)
 {
@@ -148,6 +174,10 @@ static void sync_tray_utility(const char *id, const char *icon,
         (void)tiku_trk_builtin_shell_trayicon_remove(id);
     }
 }
+
+/*---------------------------------------------------------------------------*/
+/* PUBLIC FUNCTIONS                                                          */
+/*---------------------------------------------------------------------------*/
 
 /**
  * @brief Synchronize Deskbar tray utility icons with core system tools and

@@ -1,10 +1,30 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_media_replace.c - atomic bounded file creation and content replacement.
+ *
+ * test_media_replace.c - File replacement tests
+ *
+ * Checks atomic creation and replacement of files within the media service
+ * limits.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define SURFACE_MUTATION_QUEUE_FIXTURE 1
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "test_media_mutation.c"
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Advance one content transaction with bounded hashing and no hidden I/O. */
 static int replace_file(uint64_t expected,const char *name,const void *data,uint32_t bytes)
 {
@@ -119,6 +139,10 @@ static void content_full(void)
     do{rc=tiku_mfs_collect_step(&fs,8);}while(rc>0);assert(!rc);
     assert(!replace_file(old,"document",payload,65536));(void)verify_file("document",payload,65536);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(void)
 {

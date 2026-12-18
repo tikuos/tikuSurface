@@ -1,13 +1,31 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * widgets.h - floating Clock, Calendar, Slideshow, Weather and Stocks widgets.
+ *
+ * widgets.h - Desktop widget interfaces
+ *
+ * Declares the window operations and state shared by the clock, calendar,
+ * photo and data widgets.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_WIDGETS_H_
 #define SURFACE_WIDGETS_H_
 
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "tiku_window.h"
 #include <stdint.h>
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Open or raise the floating Clock desktop widget. */
 tiku_window_t *surface_clock_widget_open(tiku_workspace_t *workspace,
@@ -74,6 +92,10 @@ void surface_slideshow_widget_set_path(const char *path);
 /** @brief Close the Slideshow widget if open. */
 void surface_slideshow_widget_close(void);
 #endif
+
+/*---------------------------------------------------------------------------*/
+/* TYPES                                                                     */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Snapshot of the floating Weather widget state for VFS inspection. */
 typedef struct {

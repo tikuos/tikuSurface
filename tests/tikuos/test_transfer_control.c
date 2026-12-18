@@ -1,13 +1,30 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_transfer_control.c - command retention and media-backed cleanup bounds.
+ *
+ * test_transfer_control.c - Transfer cleanup tests
+ *
+ * Tracks pending commands and bounds on cleanup through the media service.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <TikuBench/tests/host/kernel/test_media_transfer.c>
 #include <services/storage/tiku_media_transfer_control.c>
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Backend fixture counts callbacks and bounds simulated session clearing. */
 typedef struct {
@@ -18,6 +35,11 @@ typedef struct {
     uint8_t data[1537];
     size_t cursor;
 } backend_t;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Model a serialized service-owner predicate without hardware access. */
 static int owner(void *context) { return ((backend_t *)context)->owner; }
 /** @brief Perform one counted backend action, including real store handle release. */
@@ -255,6 +277,11 @@ static void repeated_sessions(void)
     }
     assert(!tiku_mt_control_forget(c));free(c);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Run selected ownership and completion guards without board access. */
 int main(int argc,char **argv)
 {

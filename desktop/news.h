@@ -1,11 +1,24 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * news.h - TikuNews RSS/Atom reader application descriptor and shared feed,
- *          resampling, wrapping, and deep-link primitives.
+ *
+ * news.h - News application and layout helpers
+ *
+ * Declares the reader entry and the feed, image scaling and text layout
+ * operations shared with the News widget.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_NEWS_H_
 #define SURFACE_NEWS_H_
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
 
 #include "rss_feed.h"
 #include "tiku_app.h"
@@ -14,9 +27,17 @@
 #include "tiku_gfx.h"
 #include "tiku_image.h"
 
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS AND MACROS                                                      */
+/*---------------------------------------------------------------------------*/
+
 #define SURFACE_NEWS_BUILTIN_COUNT 6
 #define SURFACE_NEWS_CUSTOM_MAX    6
 #define SURFACE_NEWS_FEEDS_MAX     (SURFACE_NEWS_BUILTIN_COUNT + SURFACE_NEWS_CUSTOM_MAX)
+
+/*---------------------------------------------------------------------------*/
+/* TYPES                                                                     */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Built-in or user-added RSS/Atom news source entry. */
 typedef struct {
@@ -34,6 +55,10 @@ typedef struct {
     size_t   (*read)(void *ctx, uint32_t req_id, void *buf, size_t cap);
     void     (*cancel)(void *ctx, uint32_t req_id);
 } surface_news_http_ops_t;
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Install a test HTTP transport (NULL restores platform tiku_app_http). */
 void surface_news_set_http_ops(const surface_news_http_ops_t *ops, void *ctx);

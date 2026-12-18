@@ -1,11 +1,31 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_desktop_runtime.c - core desktop admission, touch and display ownership.
+ *
+ * test_desktop_runtime.c - Desktop runtime tests
+ *
+ * Exercises startup, touch delivery and display operations through the desktop
+ * runtime.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define main desktop_runtime_fixture_main
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "test_runtime_lcd.c"
 #undef main
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Retain both desktop tasks across completed display frames and shutdown. */
 static void core_lifecycles(void)
 {
@@ -97,6 +117,10 @@ static void core_frame_request_identity(void)
     assert(frame.foreground==2&&frame.request_us>=frame.frame_us);
     drain();poll_result=SURFACE_SCANOUT_BUSY;
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(void)
 {

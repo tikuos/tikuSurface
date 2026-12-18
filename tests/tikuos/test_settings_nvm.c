@@ -1,19 +1,44 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_settings_nvm.c - product settings through TFS, S31 undo, mirrors and boot recovery.
+ *
+ * test_settings_nvm.c - Settings recovery tests
+ *
+ * Exercises stored product settings through TFS and the S31 undo and mirror
+ * mechanisms.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define main nvm_backend_suite
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "test_nvm_backend.c"
 #undef main
 #include "settings_io.h"
 #include <kernel/fs/tiku_tfs_async.h>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static tiku_tfs_t files;
 static uint8_t original[32],replacement[32];
 static _Alignas(8) unsigned char bridge[SURFACE_SETTINGS_IO_BYTES];
 
 #if SURFACE_PREFERENCES_NVM
 static const unsigned char calibration_guard[32]={1,9,3,7};
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Seed a desktop record using the fixture's synchronous setup backend. */
 static int preferences_seed(const unsigned char *data,size_t n)
 {return tiku_tfs_write(&files,"tikusurface-desk-v1",data,n)==TFS_OK?0:-1;}
@@ -124,6 +149,11 @@ static void cancelled_settings(void)
     assert(surface_os_settings_begin(bridge,replacement,32)==1);
     assert(!provider_finish());records(1,1);mount_files();records(1,1);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Exercise the product provider against the actual file and journal implementations. */
 int main(void)
 {

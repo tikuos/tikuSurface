@@ -1,16 +1,40 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_spi_async.c - Independent SPI register completion, timeout and ownership checks.
+ *
+ * test_spi_async.c - SPI completion tests
+ *
+ * Models register completion and timeouts and checks which operation owns the
+ * controller.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static uint32_t registers[256];
 static uintptr_t addresses[256];
 static unsigned register_count, claims;
 static uint64_t ticks;
 static int kernel = 1;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Return one independent register without synthesizing hardware completion. */
 static volatile uint32_t *reg(uintptr_t address)
 {
@@ -27,6 +51,11 @@ int tiku_gpio_claim(uint8_t port,uint8_t pin,const char *who)
 { (void)port;(void)pin;(void)who;++claims;return 0; }
 int tiku_gpio_release(uint8_t port,uint8_t pin,const char *who)
 { (void)port;(void)pin;(void)who;assert(claims);--claims;return 0; }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Verify asynchronous phases do not spin, leak ownership or copy unfinished input. */
 int main(void)
 {

@@ -1,15 +1,31 @@
 /*
- * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * bridge_os.h - firmware calls the desktop runtime and thread use.
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
  *
- * Defined by platform/tikuos/desktop_bindings.c with TikuOS headers; this
- * header names no firmware or toolkit types, so both sides include it.
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * bridge_os.h - Desktop firmware calls
+ *
+ * Declares the calls in platform/tikuos/desktop_bindings.c using types that
+ * both the firmware and the desktop worker can include.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_DESKTOP_BRIDGE_OS_H
 #define SURFACE_DESKTOP_BRIDGE_OS_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <stddef.h>
 #include <stdint.h>
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Take one kernel mouse report on the owner thread, in raw device counts. */
 int surface_os_mouse_read(uint32_t *sequence, int *dx, int *dy, unsigned *buttons, int *connected);
@@ -45,6 +61,11 @@ int surface_os_in_desktop(void);
 /** @brief Whether the desktop thread is blocked, in its wait or on a lock;
  *         callable from the kernel. */
 int surface_os_desktop_blocked(void);
+
+/*---------------------------------------------------------------------------*/
+/* TYPES                                                                     */
+/*---------------------------------------------------------------------------*/
+
 /** @brief The kernel wall clock's standing: never set, set during this boot,
  *         or set before a restart and carried over it. */
 enum {

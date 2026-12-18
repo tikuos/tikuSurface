@@ -1,8 +1,21 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * diff.c - retained file snapshots and paced shared line comparison.
+ *
+ * diff.c - File comparison
+ *
+ * Holds both file snapshots while the line comparison advances in steps.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "surface_internal.h"
 #include "tiku_diff_lines_progress.h"
 #include "tiku_diff_unified_progress.h"
@@ -12,9 +25,19 @@
 #include "tiku_font.h"
 #include "tiku_event.h"
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 #define DIFF_BYTES 8192u
 #define DIFF_LINES 256u
 #define PATCH_BYTES 32768u
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
+
 /** @brief File bytes and line descriptors remain at stable addresses through comparison. */
 typedef struct {
     char path[65];
@@ -41,6 +64,11 @@ struct surface_diff {
     diff_file_t files[3];
     tiku_diff_run_t runs[2*DIFF_LINES+1];
 };
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Validate a bounded canonical media path. */
 static int path_ok(const char *path)
 {

@@ -1,14 +1,38 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_touch.c - contact identity, calibration and cancellation fixtures.
+ *
+ * test_touch.c - Touch tracking tests
+ *
+ * Checks contact identity, coordinate calibration and cancellation across
+ * input reports.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "touch.h"
 #include <assert.h>
 #include <stdio.h>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static tiku_input_event_t events[64];
 static unsigned count;
 static int refuse;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Capture posted events without dereferencing the shell marker. */
 int surface_post(surface_t *s, const tiku_input_event_t *e)
 {

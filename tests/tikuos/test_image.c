@@ -1,13 +1,38 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_image.c - image loading, view controls, paging and retained frames.
+ *
+ * test_image.c - Image viewer tests
+ *
+ * Loads images, pages through them and checks how view changes affect retained
+ * frames.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define SURFACE_EDITOR_MAIN editor_fixture_main
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "test_editor.c"
 #include "../png_fixture.h"
+
+/*---------------------------------------------------------------------------*/
+/* STATIC DATA                                                               */
+/*---------------------------------------------------------------------------*/
+
 static size_t picture_work;
 void __real_tiku_picture(tiku_surface_t *,int,int,int,int,const uint32_t *);
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Count submitted image pixels before clipping, including discarded work. */
 void __wrap_tiku_picture(tiku_surface_t *s,int x,int y,int w,int h,const uint32_t *pixels)
 {picture_work+=(size_t)w*h;__real_tiku_picture(s,x,y,w,h,pixels);}
@@ -92,6 +117,11 @@ static void pointers(surface_t *s,surface_media_t *media,surface_host_t *host)
     pointer(s,TIKU_EVENT_POINTER_MOVE,270,320,0,0);surface_view(s,&v);assert(!v.image_busy&&v.image_frame==frame);
     painting(s);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 int main(void)
 {
     disk=calloc(1,DISK_BYTES);assert(disk);block=(tiku_block_t){NULL,DISK_BYTES/512,read_disk,write_disk,sync_disk};reset();

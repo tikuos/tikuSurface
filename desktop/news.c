@@ -1,10 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * news.c - TikuNews two-pane RSS/Atom magazine reader with top-bar source
- *          menus, worker-thread XML parsing and photo decoding, cached
- *          editorial layout, and 1:1 opaque image blits.
+ *
+ * news.c - News feed and article views
+ *
+ * Parses RSS and Atom feeds and decodes photos on workers. The two panes
+ * retain layout information between paints.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "news.h"
 #if defined(TIKU_SURFACE_TIKUOS) && TIKU_SURFACE_TIKUOS
 #include "bridge.h"
@@ -29,7 +41,11 @@
 #include <string.h>
 #include <sys/types.h>
 
-/* Weak platform hooks so host tests link without the full kernel or shell. */
+/*---------------------------------------------------------------------------*/
+/* EXTERNAL DECLARATIONS                                                     */
+/*---------------------------------------------------------------------------*/
+
+/* The host tests supply the platform calls they exercise. */
 uint32_t tiku_app_http_start_stream(const char *url) __attribute__((weak));
 void     tiku_app_http_poll(uint32_t req_id, tiku_app_http_status_t *out)
     __attribute__((weak));
@@ -46,6 +62,10 @@ int      tiku_trk_builtin_shell_embed_damage(const char *descriptor_id,
 void     surface_news_widget_on_feed_updated(const char *feed_url,
                                              const surface_rss_feed_t *feed)
     __attribute__((weak));
+
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 #define NEWS_WIN_W              820
 #define NEWS_WIN_H              476
@@ -74,6 +94,10 @@ void     surface_news_widget_on_feed_updated(const char *feed_url,
 #define NEWS_ART_QUOTES_MAX     32
 #define NEWS_WORK_PARSE_KEY     "news-parse"
 #define NEWS_WORK_IMG_KEY       "news-img"
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
 
 enum {
     CMD_REFRESH = 1,
@@ -146,9 +170,9 @@ typedef struct {
 
 typedef struct {
     int                  valid;
-    uint32_t             feed_gen;
+    uint32_t             feed_gen;   /**< Feed revision for this data */
     int                  item_idx;
-    int                  vp_w;
+    int                  vp_w;       /**< Width in pixels at the last layout */
     int                  has_feed;
     int                  is_loading;
     news_img_state_t     img_state;
@@ -166,22 +190,22 @@ typedef struct {
     int                  meta_y;
     char                 meta_text[112];
     int                  rule_y;
-    int                  hero_kind; /* 0=none, 1=image, 2=loading placeholder */
+    int                  hero_kind;   /**< 0=none, 1=image, 2=loading placeholder */
     int                  hero_x_off;
     int                  hero_y;
     int                  hero_w;
     int                  hero_h;
     news_art_line_t     *lines;
     int                  line_count;
-    int                  line_cap;
+    int                  line_cap;   /**< Allocated slots in lines */
     news_art_quote_bar_t quote_bars[NEWS_ART_QUOTES_MAX];
     int                  quote_bar_count;
 } news_art_cache_t;
 
 typedef struct {
     int      valid;
-    uint32_t feed_gen;
-    int      vp_w;
+    uint32_t feed_gen;   /**< Feed revision for this data */
+    int      vp_w;       /**< Width in pixels at the last layout */
     int      font_h;
     char     l1[SURFACE_RSS_ITEMS_MAX][96];
     char     l2[SURFACE_RSS_ITEMS_MAX][96];
@@ -190,8 +214,8 @@ typedef struct {
 typedef struct {
     const tiku_app_services_t *services;
     uint32_t                   id;
-    uint32_t                   session_gen;
-    uint32_t                   feed_gen;
+    uint32_t                   session_gen;   /**< Reader session identifier */
+    uint32_t                   feed_gen;   /**< Feed revision for this data */
     int                        w, h;
 
     /* Feed list (built-in + user-added sources saved in /data/ts/news_feeds). */
@@ -211,22 +235,22 @@ typedef struct {
     /* Streaming HTTP transfer and worker-thread job state. */
     news_xfer_kind_t           xfer_kind;
     uint32_t                   req_id;
-    int                        xfer_item;
+    int                        xfer_item;   /**< Story index for an image transfer */
     surface_news_body_t        body;
     int                        parse_pending;
     int                        decode_pending;
     int64_t                    last_now_us;
     int64_t                    last_poll_us;
     int64_t                    next_img_allowed_us;
-    int64_t                    interact_until_us;
-    int                        interact_dirty;
+    int64_t                    interact_until_us;   /**< Deadline for limiting work during a gesture */
+    int                        interact_dirty;   /**< Redraw pending after user interaction */
     char                       status[112];
 
-    /* Cached O(N) text wrapping and editorial layout (rebuilt only on change). */
+    /* Wrapped headlines and article lines retained across scroll events. */
     news_list_cache_t          list_cache;
     news_art_cache_t           art;
 
-    /* Optional top Add Third-Party Source drawer (opened from top menu). */
+    /* Source entry field opened from the menu. */
     int                        add_open;
     int                        add_focus;
     int                        text_focus_sent;
@@ -239,17 +263,17 @@ typedef struct {
     int                        list_down;
     int                        list_dragged;
     int                        list_down_y;
-    int                        list_down_scroll;
+    int                        list_down_scroll;   /**< List offset at the start of a drag */
     int                        list_down_idx;
     int                        list_sb_drag;
 
-    /* Right editorial article scroll and touch-drag state. */
+    /* Article scroll position and drag origin. */
     int                        doc_scroll;
     int                        doc_total_h;
     int                        doc_down;
     int                        doc_dragged;
     int                        doc_down_y;
-    int                        doc_down_scroll;
+    int                        doc_down_scroll;   /**< Article offset at the start of a drag */
     int                        doc_sb_drag;
 } news_state_t;
 
@@ -269,8 +293,8 @@ typedef struct {
 
 typedef struct {
     news_state_t       *owner;
-    uint32_t            session_gen;
-    uint32_t            feed_gen;
+    uint32_t            session_gen;   /**< Reader session identifier */
+    uint32_t            feed_gen;   /**< Feed revision for this data */
     uint8_t            *raw;
     size_t              raw_len;
     uint16_t            status_code;
@@ -281,8 +305,8 @@ typedef struct {
 
 typedef struct {
     news_state_t *owner;
-    uint32_t      session_gen;
-    uint32_t      feed_gen;
+    uint32_t      session_gen;   /**< Reader session identifier */
+    uint32_t      feed_gen;      /**< Feed revision for this data */
     int           item_idx;
     int           hero_max_w;
     int           hero_max_h;
@@ -302,7 +326,7 @@ static const surface_news_http_ops_t *custom_http_ops;
 static void                          *custom_http_ctx;
 
 /*---------------------------------------------------------------------------*/
-/* HTTP TRANSPORT ABSTRACTION                                                */
+/* HTTP REQUESTS                                                             */
 /*---------------------------------------------------------------------------*/
 
 void surface_news_set_http_ops(const surface_news_http_ops_t *ops, void *ctx)
@@ -318,6 +342,7 @@ void surface_news_get_http_ops(const surface_news_http_ops_t **ops_out,
     if (ctx_out) *ctx_out = custom_http_ctx;
 }
 
+/** @brief Start a streamed download and return its request identifier. */
 static uint32_t news_http_start(const char *url)
 {
     if (custom_http_ops && custom_http_ops->start_stream) {
@@ -329,6 +354,7 @@ static uint32_t news_http_start(const char *url)
     return 0u;
 }
 
+/** @brief Obtain the current status and available body size of a request. */
 static void news_http_poll(uint32_t req_id, tiku_app_http_status_t *out)
 {
     if (custom_http_ops && custom_http_ops->poll) {
@@ -342,6 +368,7 @@ static void news_http_poll(uint32_t req_id, tiku_app_http_status_t *out)
     memset(out, 0, sizeof *out);
 }
 
+/** @brief Drain at most cap bytes from the response body. */
 static size_t news_http_read(uint32_t req_id, void *buf, size_t cap)
 {
     if (custom_http_ops && custom_http_ops->read) {
@@ -353,6 +380,7 @@ static size_t news_http_read(uint32_t req_id, void *buf, size_t cap)
     return 0u;
 }
 
+/** @brief Release the active request through the selected HTTP service. */
 static void news_http_cancel(uint32_t req_id)
 {
     if (custom_http_ops && custom_http_ops->cancel) {
@@ -365,27 +393,31 @@ static void news_http_cancel(uint32_t req_id)
 }
 
 /*---------------------------------------------------------------------------*/
-/* FONTS, UTF-8, GEOMETRY & PERSISTENCE                                      */
+/* FONTS, TEXT, GEOMETRY AND STORAGE                                         */
 /*---------------------------------------------------------------------------*/
 
+/** @brief Select the face for the article headline. */
 static const tiku_font_t *news_headline_font(void)
 {
     const tiku_font_t *f = tiku_font_styled(tiku_font_at(18), TIKU_FONT_BOLD);
     return f ? f : tiku_font_bold();
 }
 
+/** @brief Choose the face for section headings in the article. */
 static const tiku_font_t *news_subhead_font(void)
 {
     const tiku_font_t *f = tiku_font_styled(tiku_font_at(14), TIKU_FONT_BOLD);
     return f ? f : tiku_font_bold();
 }
 
+/** @brief Choose the face for article paragraphs. */
 static const tiku_font_t *news_body_font(void)
 {
     const tiku_font_t *f = tiku_font_at(14);
     return f ? f : tiku_font_plain();
 }
 
+/** @brief Resolve a cached font identifier when painting a line. */
 static const tiku_font_t *art_font_for(uint8_t id)
 {
     switch ((news_art_font_t)id) {
@@ -421,6 +453,7 @@ static unsigned news_utf8_next(const char **text)
     return cp;
 }
 
+/** @brief Hash a string for the layout cache with FNV-1a. */
 static uint32_t str_fnv1a(const char *s)
 {
     uint32_t h = 2166136261u;
@@ -431,11 +464,13 @@ static uint32_t str_fnv1a(const char *s)
     return h;
 }
 
+/** @brief Test a pointer position against a layout rectangle. */
 static int pt_in(tiku_rect_t r, int x, int y)
 {
     return x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
 }
 
+/** @brief Return the common part of two clipping rectangles. */
 static tiku_rect_t clip_isect(tiku_rect_t a, tiku_rect_t b)
 {
     int x0 = a.x > b.x ? a.x : b.x;
@@ -446,6 +481,7 @@ static tiku_rect_t clip_isect(tiku_rect_t a, tiku_rect_t b)
     return (tiku_rect_t){ x0, y0, x1 - x0, y1 - y0 };
 }
 
+/** @brief Test whether two rectangles share any pixels. */
 static int rects_overlap(tiku_rect_t a, tiku_rect_t b)
 {
     return a.w > 0 && a.h > 0 && b.w > 0 && b.h > 0 &&
@@ -453,6 +489,7 @@ static int rects_overlap(tiku_rect_t a, tiku_rect_t b)
            a.y < b.y + b.h && b.y < a.y + a.h;
 }
 
+/** @brief Check whether one rectangle encloses the other. */
 static int rect_contains_rect(tiku_rect_t outer, tiku_rect_t inner)
 {
     return inner.w > 0 && inner.h > 0 &&
@@ -461,6 +498,7 @@ static int rect_contains_rect(tiku_rect_t outer, tiku_rect_t inner)
            inner.y + inner.h <= outer.y + outer.h;
 }
 
+/** @brief Request a repaint of the reader window. */
 static void request_redraw(news_state_t *st)
 {
     if (st->services && st->services->redraw && st->id) {
@@ -468,6 +506,7 @@ static void request_redraw(news_state_t *st)
     }
 }
 
+/** @brief Invalidate a window region, falling back to a full repaint. */
 static void request_redraw_rect(news_state_t *st, tiku_rect_t r)
 {
     if (r.w <= 0 || r.h <= 0) return;
@@ -480,6 +519,7 @@ static void request_redraw_rect(news_state_t *st, tiku_rect_t r)
     request_redraw(st);
 }
 
+/** @brief Limit the redraw request to the feed list. */
 static void redraw_list_pane(news_state_t *st, const news_layout_t *L)
 {
     tiku_rect_t r = {
@@ -489,6 +529,7 @@ static void redraw_list_pane(news_state_t *st, const news_layout_t *L)
     request_redraw_rect(st, r);
 }
 
+/** @brief Limit the redraw request to the article pane. */
 static void redraw_reader_pane(news_state_t *st, const news_layout_t *L)
 {
     tiku_rect_t r = {
@@ -500,6 +541,7 @@ static void redraw_reader_pane(news_state_t *st, const news_layout_t *L)
 
 static void compute_layout(const news_state_t *st, news_layout_t *L);
 
+/** @brief Request a repaint of the transfer status. */
 static void redraw_status_bar(news_state_t *st)
 {
     news_layout_t L;
@@ -517,6 +559,7 @@ static void redraw_story(news_state_t *st)
                                          st->h - layout.list_well.y});
 }
 
+/** @brief Invalidate the visible part of one headline card. */
 static void redraw_story_card(news_state_t *st, int idx)
 {
     news_layout_t L;
@@ -532,6 +575,7 @@ static void redraw_story_card(news_state_t *st, int idx)
     }
 }
 
+/** @brief Extend the period of reduced background work after input. */
 static void note_interaction(news_state_t *st)
 {
     st->interact_dirty = 1;
@@ -540,11 +584,13 @@ static void note_interaction(news_state_t *st)
     }
 }
 
+/** @brief Check both panes for a content or scrollbar drag. */
 static int user_is_dragging(const news_state_t *st)
 {
     return st->list_down || st->doc_down || st->list_sb_drag || st->doc_sb_drag;
 }
 
+/** @brief Notify the host when the source field gains or loses focus. */
 static void sync_text_focus(news_state_t *st, int focused)
 {
     int active = focused ? 1 : 0;
@@ -561,6 +607,7 @@ static void sync_text_focus(news_state_t *st, int focused)
     }
 }
 
+/** @brief Derive a source name from the supplied feed URL. */
 static void derive_feed_label(const char *url, char *out, size_t cap)
 {
     surface_browser_url_t u;
@@ -663,11 +710,13 @@ void surface_news_resolve_label(const char *url, char *out, size_t cap)
     derive_feed_label(url, out, cap);
 }
 
+/** @brief Combine the built-in sources with the saved user feeds. */
 static void news_feeds_init(news_state_t *st)
 {
     st->feed_count = surface_news_load_feeds(st->feeds, NEWS_FEEDS_MAX);
 }
 
+/** @brief Persist changes to the source list. */
 static void news_feeds_save(const news_state_t *st)
 {
     char buf[1536];
@@ -693,9 +742,10 @@ static void news_feeds_save(const news_state_t *st)
 }
 
 /*---------------------------------------------------------------------------*/
-/* TOP MENU BAR PUBLICATION (News & Sources dropdowns)                       */
+/* NEWS AND SOURCES MENUS                                                    */
 /*---------------------------------------------------------------------------*/
 
+/** @brief Append a source menu command within the item limit. */
 static void menu_add_item(tiku_menu_list_t *m, const char *label, int cmd,
                           char sc, unsigned mods, int enabled, int marked)
 {
@@ -711,6 +761,7 @@ static void menu_add_item(tiku_menu_list_t *m, const char *label, int cmd,
     e->marked = marked ? 1u : 0u;
 }
 
+/** @brief Insert a separator between groups of source commands. */
 static void menu_add_sep(tiku_menu_list_t *m)
 {
     tiku_menu_entry_t *e;
@@ -773,9 +824,10 @@ static void publish_menus(news_state_t *st)
 }
 
 /*---------------------------------------------------------------------------*/
-/* LAYOUT & SCROLL HELPERS                                                   */
+/* LAYOUT AND SCROLL HELPERS                                                 */
 /*---------------------------------------------------------------------------*/
 
+/** @brief Place the feed list, article, scrollbars and source controls. */
 static void compute_layout(const news_state_t *st, news_layout_t *L)
 {
     int w = st->w > 440 ? st->w : 440;
@@ -846,11 +898,13 @@ static int story_count(const news_state_t *st)
     return st->feed ? st->feed->item_count : 0;
 }
 
+/** @brief Return the pixel height of the complete list of stories. */
 static int list_total_h(const news_state_t *st)
 {
     return story_count(st) * NEWS_CARD_H;
 }
 
+/** @brief Restrict the list offset to the scrollable range. */
 static int list_clamp_scroll(news_state_t *st, const news_layout_t *L)
 {
     int max_s = list_total_h(st) - L->list_vp.h;
@@ -862,6 +916,7 @@ static int list_clamp_scroll(news_state_t *st, const news_layout_t *L)
 
 static void ensure_art_cache(news_state_t *st, tiku_rect_t vp);
 
+/** @brief Limit the article offset to the part of the page that can scroll. */
 static int doc_clamp_scroll(news_state_t *st, const news_layout_t *L)
 {
     int max_s;
@@ -876,6 +931,7 @@ static int doc_clamp_scroll(news_state_t *st, const news_layout_t *L)
     return max_s;
 }
 
+/** @brief Find the story indices covered by the list viewport. */
 static void list_visible_range(const news_state_t *st, const news_layout_t *L,
                                int *first_out, int *last_out)
 {
@@ -887,6 +943,7 @@ static void list_visible_range(const news_state_t *st, const news_layout_t *L,
     *last_out = last;
 }
 
+/** @brief Check whether a card intersects the current list viewport. */
 static int story_is_visible(const news_state_t *st, int idx)
 {
     news_layout_t L;
@@ -897,6 +954,7 @@ static int story_is_visible(const news_state_t *st, int idx)
     return (idx >= first && idx <= last) ? 1 : 0;
 }
 
+/** @brief Adjust the list offset to expose the selected story. */
 static void list_ensure_visible(news_state_t *st)
 {
     news_layout_t L;
@@ -913,7 +971,7 @@ static void list_ensure_visible(news_state_t *st)
 }
 
 /*---------------------------------------------------------------------------*/
-/* WORKER-THREAD IMAGE RESAMPLING (OPAQUE 0x00RRGGBB FOR FAST 1:1 BLITS)     */
+/* IMAGE RESAMPLING                                                          */
 /*---------------------------------------------------------------------------*/
 
 /** @brief Composite one 0xAARRGGBB source pixel over @p bg into 0x00RRGGBB. */
@@ -1038,9 +1096,10 @@ int surface_news_resample_rgb(const tiku_image_t *src, int dw, int dh,
 }
 
 /*---------------------------------------------------------------------------*/
-/* TRANSFER ENGINE & WORKER-THREAD JOBS (PARSE + IMAGE DECODE)               */
+/* DOWNLOADS AND WORKER JOBS                                                 */
 /*---------------------------------------------------------------------------*/
 
+/** @brief Release cached photos and reset the per-story image states. */
 static void clear_images(news_state_t *st)
 {
     for (int i = 0; i < SURFACE_RSS_ITEMS_MAX; i++) {
@@ -1051,6 +1110,7 @@ static void clear_images(news_state_t *st)
     st->img_loaded_count = 0;
 }
 
+/** @brief Cancel the request and discard its accumulated response data. */
 static void cancel_xfer(news_state_t *st)
 {
     if (st->req_id != 0u) {
@@ -1068,6 +1128,7 @@ static void cancel_xfer(news_state_t *st)
     st->body = (surface_news_body_t){0};
 }
 
+/** @brief Describe the current feed when no transfer is active. */
 static void update_idle_status(news_state_t *st)
 {
     const char *title = (st->active_feed >= 0 && st->active_feed < st->feed_count)
@@ -1146,6 +1207,7 @@ static int pick_next_image_item(news_state_t *st, int allow_background)
     return -1;
 }
 
+/** @brief Choose a story photo when the transfer slot is available. */
 static void start_next_image_if_idle(news_state_t *st, int allow_background)
 {
     int idx;
@@ -1173,6 +1235,7 @@ static void start_next_image_if_idle(news_state_t *st, int allow_background)
              st->img_loaded_count + 1, story_count(st));
 }
 
+/** @brief Begin a request for the active feed and reset download state. */
 static void start_feed_fetch(news_state_t *st, int feed_idx)
 {
     uint32_t id;
@@ -1258,7 +1321,7 @@ int surface_news_drain(surface_news_body_t *body, uint32_t req_id,
 }
 
 /*---------------------------------------------------------------------------*/
-/* WORKER CALLBACKS: RSS/ATOM XML PARSING                                    */
+/* RSS AND ATOM PARSING                                                      */
 /*---------------------------------------------------------------------------*/
 
 /** @brief Parse RSS/Atom XML on a worker thread (touches only @p ctx). */
@@ -1338,6 +1401,7 @@ static void parse_job_done(void *ctx)
     request_redraw(st);
 }
 
+/** @brief Release the buffers owned by a feed parsing job. */
 static void parse_job_free(void *ctx)
 {
     news_parse_job_t *j = ctx;
@@ -1347,6 +1411,7 @@ static void parse_job_free(void *ctx)
     free(j);
 }
 
+/** @brief Pass the completed response to a feed parsing job. */
 static void finish_feed_xfer(news_state_t *st, const tiku_app_http_status_t *hs)
 {
     const char *base_url = (hs->final_url[0] != '\0')
@@ -1416,7 +1481,7 @@ static void finish_feed_xfer(news_state_t *st, const tiku_app_http_status_t *hs)
 }
 
 /*---------------------------------------------------------------------------*/
-/* WORKER CALLBACKS: PHOTO DECODE & PRE-SCALING                              */
+/* PHOTO DECODING AND SCALING                                                */
 /*---------------------------------------------------------------------------*/
 
 /** @brief Decode and pre-scale hero + thumbnail bitmaps on a worker thread. */
@@ -1529,6 +1594,7 @@ static void img_job_done(void *ctx)
     }
 }
 
+/** @brief Release storage retained by an image decoding job. */
 static void img_job_free(void *ctx)
 {
     news_img_job_t *j = ctx;
@@ -1539,6 +1605,7 @@ static void img_job_free(void *ctx)
     free(j);
 }
 
+/** @brief Pass the downloaded photo to a decoding job. */
 static void finish_image_xfer(news_state_t *st, const tiku_app_http_status_t *hs)
 {
     int idx = st->xfer_item;
@@ -1615,6 +1682,7 @@ static void finish_image_xfer(news_state_t *st, const tiku_app_http_status_t *hs
     st->img_state[idx] = IMG_DECODING;
 }
 
+/** @brief Advance the current response within the input budget for this tick. */
 static void poll_xfer(news_state_t *st)
 {
     tiku_app_http_status_t hs;
@@ -1687,6 +1755,7 @@ static void poll_xfer(news_state_t *st)
     }
 }
 
+/** @brief Show the selected story and reset the article scroll position. */
 static void select_story(news_state_t *st, int idx)
 {
     if (!st->feed || idx < 0 || idx >= story_count(st)) return;
@@ -1704,6 +1773,7 @@ static void select_story(news_state_t *st, int idx)
     redraw_story(st);
 }
 
+/** @brief Prepare the URL field for a new feed. */
 static void open_add_drawer(news_state_t *st)
 {
     st->add_open = 1;
@@ -1713,6 +1783,7 @@ static void open_add_drawer(news_state_t *st)
     request_redraw(st);
 }
 
+/** @brief Dismiss the source field and update keyboard focus. */
 static void close_add_drawer(news_state_t *st)
 {
     st->add_open = 0;
@@ -1720,6 +1791,7 @@ static void close_add_drawer(news_state_t *st)
     request_redraw(st);
 }
 
+/** @brief Validate the supplied URL before adding it to the source list. */
 static void commit_add_feed(news_state_t *st)
 {
     surface_browser_url_t u;
@@ -1762,6 +1834,7 @@ static void commit_add_feed(news_state_t *st)
     start_feed_fetch(st, idx);
 }
 
+/** @brief Remove a saved source and select a remaining feed. */
 static void delete_active_custom_feed(news_state_t *st)
 {
     int idx = st->active_feed;
@@ -1778,9 +1851,10 @@ static void delete_active_custom_feed(news_state_t *st)
 }
 
 /*---------------------------------------------------------------------------*/
-/* CACHED O(N) EDITORIAL ARTICLE LAYOUT & FAST VIEWPORT PAINTING             */
+/* ARTICLE LAYOUT AND PAINTING                                               */
 /*---------------------------------------------------------------------------*/
 
+/** @brief Append one positioned line to the article layout cache. */
 static int art_push_line(news_art_cache_t *c, int x_off, int y, int line_h,
                          news_art_font_t font_id, news_art_col_t col_id,
                          int has_bullet, const char *text, size_t len)
@@ -1929,6 +2003,7 @@ static void decode_body_entities(const char *src, size_t len,
     out[pos] = '\0';
 }
 
+/** @brief Wrap the pending block into lines at the current article width. */
 static int flush_article_block_cached(news_art_cache_t *c, art_block_kind_t kind,
                                       const char *raw, size_t raw_len,
                                       int y, int col_w)
@@ -1967,6 +2042,7 @@ static int flush_article_block_cached(news_art_cache_t *c, art_block_kind_t kind
     return y + h + 12;
 }
 
+/** @brief Compare an HTML tag name without regard to letter case. */
 static int tag_eq_ci(const char *s, size_t n, const char *lit)
 {
     size_t i = 0u;
@@ -2341,7 +2417,7 @@ static void paint_article_cached(const news_state_t *st, tiku_surface_t *s,
 }
 
 /*---------------------------------------------------------------------------*/
-/* CACHED O(N) LEFT STORY LIST & WINDOW PAINTING                             */
+/* STORY LIST AND WINDOW PAINTING                                            */
 /*---------------------------------------------------------------------------*/
 
 /** @brief O(N) wrap @p text into at most two lines using tiku_text_advance(). */
@@ -2441,6 +2517,7 @@ int surface_news_wrap_lines(const tiku_font_t *f, int max_w,
     return line;
 }
 
+/** @brief Fit a headline to the two lines available on a story card. */
 static void wrap_2lines_fast(const tiku_font_t *f, int max_w, const char *text,
                              char out1[96], char out2[96])
 {
@@ -2525,6 +2602,7 @@ static void wrap_2lines_fast(const tiku_font_t *f, int max_w, const char *text,
     }
 }
 
+/** @brief Rebuild headline lines when the feed or text geometry changes. */
 static void ensure_list_cache(news_state_t *st, const news_layout_t *L)
 {
     const tiku_font_t *bold = tiku_font_bold();
@@ -2547,6 +2625,7 @@ static void ensure_list_cache(news_state_t *st, const news_layout_t *L)
     }
 }
 
+/** @brief Draw a thumbnail slot while its photo is unavailable. */
 static void draw_thumb_placeholder(tiku_surface_t *s, tiku_rect_t box,
                                    int loading, tiku_rgb_t border)
 {
@@ -2567,6 +2646,7 @@ static void draw_thumb_placeholder(tiku_surface_t *s, tiku_rect_t box,
     }
 }
 
+/** @brief Draw the visible cards using the cached headline lines. */
 static void paint_story_list(news_state_t *st, tiku_surface_t *s,
                              const news_layout_t *L)
 {
@@ -2659,6 +2739,7 @@ static void paint_story_list(news_state_t *st, tiku_surface_t *s,
     tiku_clip_set(s, saved);
 }
 
+/** @brief Paint the feed, the selected article and the active controls. */
 static void news_paint(void *state, uint32_t id, tiku_surface_t *s)
 {
     news_state_t *st = state;
@@ -2763,9 +2844,10 @@ static void news_paint(void *state, uint32_t id, tiku_surface_t *s)
 }
 
 /*---------------------------------------------------------------------------*/
-/* MENU COMMANDS, INPUT & LIFECYCLE                                          */
+/* MENU COMMANDS, INPUT AND LIFECYCLE                                        */
 /*---------------------------------------------------------------------------*/
 
+/** @brief Dispatch a command from the News or Sources menu. */
 static int news_pick(void *state, uint32_t window, int command)
 {
     news_state_t *st = state;
@@ -2802,6 +2884,7 @@ static int news_pick(void *state, uint32_t window, int command)
     return 0;
 }
 
+/** @brief Identify the source entry button at the pointer position. */
 static int hit_drawer_btn(const news_layout_t *L, int x, int y)
 {
     if (L->r_add_ok.w > 0 && pt_in(L->r_add_ok, x, y)) return NBTN_ADD_OK;
@@ -2811,6 +2894,7 @@ static int hit_drawer_btn(const news_layout_t *L, int x, int y)
     return NBTN_NONE;
 }
 
+/** @brief Route keyboard and pointer input to the field or active pane. */
 static int news_event(void *state, const tiku_event_t *ev)
 {
     news_state_t *st = state;
@@ -3071,6 +3155,7 @@ static int news_event(void *state, const tiku_event_t *ev)
     return 0;
 }
 
+/** @brief Service pending redraws, response data and image requests. */
 static void news_tick(void *state, int64_t now_us)
 {
     news_state_t *st = state;
@@ -3111,6 +3196,7 @@ static void news_tick(void *state, int64_t now_us)
     start_next_image_if_idle(st, 1);
 }
 
+/** @brief Set up a reader session and open its window. */
 static int news_start(void **state, const tiku_app_services_t *services)
 {
     news_state_t *st = calloc(1u, sizeof *st);
@@ -3154,6 +3240,7 @@ static int news_start(void **state, const tiku_app_services_t *services)
     return 0;
 }
 
+/** @brief Retire the session and release its downloads and layout caches. */
 static void news_stop(void *state)
 {
     news_state_t *st = state;

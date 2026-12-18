@@ -1,9 +1,26 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * gesture.c - a finger's contact as pointer events suited to touch.
+ *
+ * gesture.c - Touch gestures
+ *
+ * Converts contact position and duration into pointer events for the desktop.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "gesture.h"
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Whether (@p x, @p y) lies within @p slop pixels of (@p ax, @p ay) on both axes. */
 static int near(int x, int y, int ax, int ay, int slop)

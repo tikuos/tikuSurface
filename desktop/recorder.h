@@ -1,11 +1,24 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * recorder.h - Sound Recorder: the board's microphones through /dev/mic,
- * recordings in ~/Recordings on the card.
+ *
+ * recorder.h - Sound Recorder descriptor
+ *
+ * Declares the desktop entry for capturing audio from the board microphones.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_RECORDER_H_
 #define SURFACE_RECORDER_H_
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "tiku_window.h"
 #include <stdint.h>
 

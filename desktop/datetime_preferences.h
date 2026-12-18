@@ -1,14 +1,24 @@
 /*
- * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * datetime_preferences.h - Settings -> Date & Time preferences window.
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
  *
- * Provides a scrollable system timezone picker, live local/UTC clock preview,
- * and on-demand NTP sync backed by /surface/settings/timezone and /sys/net/ntp.
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * datetime_preferences.h - Date and time window
+ *
+ * Declares the Settings window that selects a zone through
+ * /surface/settings/timezone and requests time from /sys/net/ntp.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_DESKTOP_DATETIME_PREFERENCES_H
 #define SURFACE_DESKTOP_DATETIME_PREFERENCES_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
 
 #include "tiku_app.h"
 

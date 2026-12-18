@@ -1,16 +1,40 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_console.c - console ownership, bounded queues and UART restoration.
+ *
+ * test_console.c - Console queue tests
+ *
+ * Exercises ownership of the console and the limits on queued input and
+ * output.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "console_io.h"
 #include <shell/tiku_shell_io.h>
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static int owner=1;static unsigned echoed;
 static unsigned char injected[256];static size_t count;
 static _Alignas(16) unsigned char bridge[4352],other[4352];
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 static void uart(char c){(void)c;++echoed;}
 const tiku_shell_io_t tiku_shell_io_uart={uart,NULL,NULL,3,7};
 static const tiku_shell_io_t *backend=&tiku_shell_io_uart;
@@ -20,6 +44,11 @@ void tiku_shell_io_set_backend(const tiku_shell_io_t *p){backend=p;}
 size_t tiku_console_inject(const unsigned char *p,size_t n)
 {if(n>sizeof injected-count)n=sizeof injected-count;memcpy(injected+count,p,n);count+=n;return n;}
 void tiku_console_inject_clear(void){count=0;}
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 int main(void)
 {
     assert(surface_os_console_size()<=sizeof bridge);surface_os_console_init(bridge);surface_os_console_init(other);

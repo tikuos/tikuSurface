@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_display_async.c - production publication state with simulated DMA.
+ *
+ * test_display_async.c - Asynchronous display tests
+ *
+ * Exercises the production display publication state with simulated completion
+ * events.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <interfaces/display/tiku_display_async.h>
 #include <interfaces/display/tiku_display_arch.h>
 #include <assert.h>
@@ -10,10 +24,19 @@
 #include <stdio.h>
 
 static _Alignas(64) uint16_t buffers[2][800 * 480];
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static tiku_display_async_t state;
 static uint32_t now, offsets[2048], lengths[2048], count, total;
 static int publish_error, switch_result, stopped, stop_requests, switches, async_cap;
 static jmp_buf fatal;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Record cache ranges and reject publication after requesting a switch. */
 static int publish(void *buffer, uint32_t offset, uint32_t bytes)
@@ -158,6 +181,10 @@ static void faults(void)
     if (!setjmp(fatal)) { (void)tiku_display_poll(&d, 1); assert(0); }
     assert(state.phase && d.front == buffers[0]);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(void)
 {

@@ -1,14 +1,33 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * card_fixture.h - an SD card on the host: MFS on a RAM disk behind the
- * media service and the desktop's bridge, for tests of the file layer.
+ *
+ * card_fixture.h - Card fixture interface
+ *
+ * Declares the controls for the RAM-backed card and its connection to the
+ * desktop media service.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_CARD_FIXTURE_H
 #define SURFACE_CARD_FIXTURE_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <stddef.h>
 #include <stdint.h>
 #include "../../platform/tikuos/media_io.h"
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Format an empty card and mount it behind a fresh bridge. */
 void card_fixture_reset(void);
 /** @brief Run one bridge request to its end, as the kernel's turns would. */

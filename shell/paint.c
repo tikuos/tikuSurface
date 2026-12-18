@@ -1,8 +1,21 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * paint.c - touch geometry and rendering for an 800 by 480 surface.
+ *
+ * paint.c - Shell painting and hit regions
+ *
+ * Computes touch targets and draws the shell on an 800 by 480 pixel surface.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "surface_internal.h"
 #include "tiku_font.h"
 #include "tiku_text_layout.h"
@@ -20,6 +33,10 @@
 #include "tiku_word_model.h"
 #endif
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Return the fixed rectangle for a product control. */
 static tiku_rect_t box(const surface_view_t *v,int id)
@@ -318,7 +335,6 @@ static void fitted_text(tiku_surface_t *s,int x,int y,const char *value,int widt
     colored_text(s,font,x,y,line,color);
 }
 
-/** @brief Composite frozen artwork within the current clipped paint rows. */
 void surface_icon_scaled(tiku_surface_t *s, int x, int y, unsigned index,int size)
 {
     int first = s->clip.y > y ? s->clip.y - y : 0;

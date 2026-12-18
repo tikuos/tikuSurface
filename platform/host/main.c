@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * main.c - X11 host preview and deterministic frame captures.
+ *
+ * main.c - X11 desktop preview
+ *
+ * Runs the desktop in a host window and supports repeatable frame captures for
+ * tests.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "host.h"
 #include "keymap.h"
 #include "tiku_event.h"
@@ -13,6 +27,10 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE FUNCTIONS                                                         */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Complete fixture work and advance one shell turn. */
 static void advance(surface_host_t *host, surface_t *shell)
@@ -148,6 +166,10 @@ static int preview(surface_host_t *host, surface_t *shell, int smoke)
     XCloseDisplay(display);
     return ok;
 }
+
+/*---------------------------------------------------------------------------*/
+/* PUBLIC FUNCTIONS                                                          */
+/*---------------------------------------------------------------------------*/
 
 int main(int argc, char **argv)
 {

@@ -1,12 +1,30 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * calculator.c - bounded word input, width/radix selection and byte order.
+ *
+ * calculator.c - Word calculator
+ *
+ * Reads digits in the selected base and shows how word width and byte order
+ * affect the result.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "surface_internal.h"
 #include "tiku_word_model.h"
 #include "tiku_event.h"
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 #if SURFACE_TEXT_INPUT
 const char *surface_calculator_draft(const surface_app_state_t *s)

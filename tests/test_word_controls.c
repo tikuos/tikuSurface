@@ -1,14 +1,31 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_word_controls.c - width, radix and byte-order interaction contracts.
+ *
+ * test_word_controls.c - Word controls tests
+ *
+ * Exercises the interaction between word width, input base and byte order.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "tiku_event.h"
 #include "host.h"
 #include "surface_internal.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Return the owner's copied calculator state. */
 static surface_view_t view(surface_t *shell)
@@ -29,6 +46,11 @@ static void click(surface_t *shell, int x, int y)
     assert(surface_post(shell,&(tiku_input_event_t){.type=TIKU_EVENT_POINTER_UP,.button=1,.x=x,.y=y}));
     surface_step(shell);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Exercise full-width input, refused narrowing, radix preservation and swaps. */
 int main(int argc, char **argv)
 {

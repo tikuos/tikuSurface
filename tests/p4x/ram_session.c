@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * ram_session.c - Run and capture the native desktop with volatile board storage.
+ *
+ * ram_session.c - P4X desktop capture
+ *
+ * Runs the native desktop with volatile storage and captures the display for
+ * inspection.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <arch/esp32p4/tiku_sdmmc_arch.h>
 #include <arch/esp32p4/tiku_hosted_ble_arch.h>
 #include <arch/esp32p4/tiku_nvm_arch.h>
@@ -44,11 +58,19 @@ extern uint8_t __assets_start[], __assets_end[], __p4x_psram_bss_start[], __surf
 extern const uint8_t __payload_digest[];
 extern struct tiku_process surface_process;
 
+/*---------------------------------------------------------------------------*/
+/* STATIC DATA                                                               */
+/*---------------------------------------------------------------------------*/
+
 #ifdef P4X_FLASH_BOOT
 static const int standalone = 1;
 #else
 static int standalone;
 #endif
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
 
 static void write_usb(const void *bytes, size_t n)
 {

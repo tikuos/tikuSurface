@@ -1,15 +1,22 @@
 /*
- * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * widget_session.c - persist and restore open desktop widgets and placements.
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
  *
- * Stores open built-in and installed category=widgets .tsp packages together
- * with their screen frame coordinates in /data/ts/widget_session using a
- * debounced write so dragging does not write to flash until movement stops.
- * On the next boot, launches each saved widget and moves its window back to
- * its saved placement (clamped within the active screen bounds).
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * widget_session.c - Widget session storage
+ *
+ * Records which widgets are open and restores their positions when the desktop
+ * session starts.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "widget_session.h"
 #if TIKU_SHELL_PACKAGE_HOST
 #include "tiku_trk_package.h"
@@ -21,6 +28,10 @@
 #include <sys/types.h>
 #include <time.h>
 
+/*---------------------------------------------------------------------------*/
+/* EXTERNAL DECLARATIONS                                                     */
+/*---------------------------------------------------------------------------*/
+
 extern int     tiku_posix_open(const char *path, int flags, ...) __attribute__((weak));
 extern ssize_t tiku_posix_read(int fd, void *buf, size_t n) __attribute__((weak));
 extern ssize_t tiku_posix_write(int fd, const void *buf, size_t n) __attribute__((weak));
@@ -29,6 +40,16 @@ extern void    surface_notes_status(int *open, int *count) __attribute__((weak))
 extern int     surface_package_resource_read(const char *id, const char *name,
                                              void *out, size_t capacity,
                                              size_t *size) __attribute__((weak));
+
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
+
+/*
+ * The session file holds both built-in and installed widget windows.
+ * Movement postpones the write to /data/ts/widget_session. On startup,
+ * restored frames are clamped to the current screen bounds.
+ */
 
 #define WS_STORE_PATH          "/data/ts/widget_session"
 #define WS_CATALOG_MAX         32
@@ -45,6 +66,10 @@ extern int     surface_package_resource_read(const char *id, const char *name,
 #define WS_GBAR_TOP            36
 #define WS_PILL_EXCLUSION_W    230
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
+
 typedef enum {
     WS_PHASE_BOOT = 0,
     WS_PHASE_RESTORING,
@@ -55,7 +80,7 @@ typedef enum {
 typedef struct {
     char    id[64];
     char    title[48];
-    uint8_t is_pkg;
+    uint8_t is_pkg;   /**< Set for an installed widget package */
 } ws_cat_entry_t;
 
 typedef struct {
@@ -74,9 +99,9 @@ typedef struct {
 typedef struct {
     ws_item_t item;
     char      title[48];
-    uint8_t   is_pkg;
-    uint8_t   launched;
-    uint8_t   placed;
+    uint8_t   is_pkg;     /**< Set for an installed widget package */
+    uint8_t   launched;   /**< Launch request sent */
+    uint8_t   placed;     /**< Saved window position applied */
 } ws_restore_slot_t;
 
 static ws_phase_t        ws_phase;
@@ -93,10 +118,10 @@ static int               ws_restore_count;
 static int64_t           ws_restore_start_us;
 static int64_t           ws_last_pkg_launch_us;
 
-static ws_list_t         ws_last_obs;
-static ws_list_t         ws_last_saved;
+static ws_list_t         ws_last_obs;        /**< Most recent window positions */
+static ws_list_t         ws_last_saved;      /**< Positions committed to storage */
 static int               ws_pending_save;
-static int64_t           ws_dirty_since_us;
+static int64_t           ws_dirty_since_us;  /**< Start of the current write delay */
 
 static int               ws_auto_snap;
 static int               ws_saved_auto_snap;
@@ -112,13 +137,18 @@ typedef struct {
     uint32_t    win_id;
     tiku_rect_t frame;
     tiku_rect_t dst;
-    uint8_t     placed;
+    uint8_t     placed;   /**< Saved window position applied */
 } ws_snap_item_t;
 
 static tiku_rect_t       ws_free_rects[WS_FREE_MAX];
 static ws_snap_item_t    ws_snap_items[WS_SESSION_MAX];
 static tiku_trk_builtin_shell_snapshot_t ws_arrange_snap;
 
+/*---------------------------------------------------------------------------*/
+/* TIME AND TEXT                                                             */
+/*---------------------------------------------------------------------------*/
+
+/** @brief Return monotonic time in microseconds or zero on a clock error. */
 static int64_t ws_mono_now_us(void)
 {
     struct timespec ts;
@@ -127,6 +157,7 @@ static int64_t ws_mono_now_us(void)
     return (int64_t)ts.tv_sec * 1000000LL + (int64_t)(ts.tv_nsec / 1000L);
 }
 
+/** @brief Copy a widget name into a buffer with room for its terminator. */
 static void ws_copy_str(char *dst, size_t cap, const char *src)
 {
     size_t n;
@@ -142,6 +173,11 @@ static void ws_copy_str(char *dst, size_t cap, const char *src)
     dst[n] = '\0';
 }
 
+/*---------------------------------------------------------------------------*/
+/* WIDGET CATALOG                                                            */
+/*---------------------------------------------------------------------------*/
+
+/** @brief Find the catalog index for an application identifier. */
 static int ws_cat_find_id(const char *id)
 {
     for (int i = 0; i < ws_cat_count; i++) {
@@ -150,6 +186,7 @@ static int ws_cat_find_id(const char *id)
     return -1;
 }
 
+/** @brief Look up the widget that owns a named window. */
 static int ws_cat_find_title(const char *title)
 {
     for (int i = 0; i < ws_cat_count; i++) {
@@ -158,6 +195,7 @@ static int ws_cat_find_title(const char *title)
     return -1;
 }
 
+/** @brief Register a widget identifier, title and launch method. */
 static void ws_cat_add(const char *id, const char *title, uint8_t is_pkg)
 {
     if (!id || !id[0] || !title || !title[0]) return;
@@ -171,6 +209,7 @@ static void ws_cat_add(const char *id, const char *title, uint8_t is_pkg)
 }
 
 #if TIKU_SHELL_PACKAGE_HOST
+/** @brief Read the display name supplied by an installed widget. */
 static void ws_read_pkg_title(const char *id, char *out, size_t cap)
 {
     char buf[512];
@@ -203,6 +242,7 @@ static void ws_read_pkg_title(const char *id, char *out, size_t cap)
 }
 #endif
 
+/** @brief Combine built-in entries with the available widget packages. */
 static void ws_refresh_catalog(void)
 {
     static const struct {
@@ -265,6 +305,11 @@ static void ws_refresh_catalog(void)
     ws_cat_ready = 1;
 }
 
+/*---------------------------------------------------------------------------*/
+/* SESSION SNAPSHOTS                                                         */
+/*---------------------------------------------------------------------------*/
+
+/** @brief Check for an existing window with this widget identifier. */
 static int ws_list_contains(const ws_list_t *l, const char *id)
 {
     for (int i = 0; i < l->count; i++) {
@@ -273,6 +318,7 @@ static int ws_list_contains(const ws_list_t *l, const char *id)
     return 0;
 }
 
+/** @brief Compare widget identifiers and frames in list order. */
 static int ws_list_equal(const ws_list_t *a, const ws_list_t *b)
 {
     if (a->count != b->count) return 0;
@@ -288,6 +334,7 @@ static int ws_list_equal(const ws_list_t *a, const ws_list_t *b)
     return 1;
 }
 
+/** @brief Collect the open widget frames from a shell snapshot. */
 static void ws_capture_current(const tiku_trk_builtin_shell_snapshot_t *shell,
                                ws_list_t *out)
 {
@@ -324,6 +371,11 @@ static void ws_capture_current(const tiku_trk_builtin_shell_snapshot_t *shell,
     }
 }
 
+/*---------------------------------------------------------------------------*/
+/* SESSION STORAGE                                                           */
+/*---------------------------------------------------------------------------*/
+
+/** @brief Restore the saved widget list and placement preference. */
 static int ws_load_store(ws_list_t *out)
 {
     char buf[1536];
@@ -378,6 +430,7 @@ static int ws_load_store(ws_list_t *out)
     return has_ver ? 1 : 0;
 }
 
+/** @brief Write window positions and the placement preference together. */
 static void ws_save_store(const ws_list_t *list)
 {
     char buf[1536];
@@ -406,6 +459,11 @@ static void ws_save_store(const ws_list_t *list)
     (void)tiku_posix_close(fd);
 }
 
+/*---------------------------------------------------------------------------*/
+/* WINDOW RESTORATION                                                        */
+/*---------------------------------------------------------------------------*/
+
+/** @brief Fit a saved frame within the current desktop bounds. */
 static tiku_rect_t ws_clamp_frame(const tiku_trk_builtin_shell_snapshot_t *shell,
                                   const tiku_trk_builtin_win_t *win,
                                   const ws_item_t *saved)
@@ -432,6 +490,7 @@ static tiku_rect_t ws_clamp_frame(const tiku_trk_builtin_shell_snapshot_t *shell
     return dst;
 }
 
+/** @brief Find an open window by its title in the current snapshot. */
 static const tiku_trk_builtin_win_t *
 ws_find_window_by_title(const tiku_trk_builtin_shell_snapshot_t *shell,
                         const char *title)
@@ -444,6 +503,7 @@ ws_find_window_by_title(const tiku_trk_builtin_shell_snapshot_t *shell,
     return NULL;
 }
 
+/** @brief Prepare a restore slot for each saved window. */
 static void ws_begin_boot_restore(const tiku_trk_builtin_shell_snapshot_t *shell,
                                   int64_t now_us)
 {
@@ -489,6 +549,7 @@ static void ws_begin_boot_restore(const tiku_trk_builtin_shell_snapshot_t *shell
     ws_phase = WS_PHASE_RESTORING;
 }
 
+/** @brief Pace package launches and place windows as they appear. */
 static void ws_step_restore(const tiku_trk_builtin_shell_snapshot_t *shell,
                             int64_t now_us)
 {
@@ -557,6 +618,11 @@ static void ws_step_restore(const tiku_trk_builtin_shell_snapshot_t *shell,
     }
 }
 
+/*---------------------------------------------------------------------------*/
+/* WORK AREA AND PLACEMENT                                                   */
+/*---------------------------------------------------------------------------*/
+
+/** @brief Remember the current mode and Deskbar geometry for later checks. */
 static void ws_record_env(const tiku_trk_builtin_shell_snapshot_t *shell)
 {
     if (!shell) return;
@@ -567,6 +633,7 @@ static void ws_record_env(const tiku_trk_builtin_shell_snapshot_t *shell)
     ws_last_env_valid = 1;
 }
 
+/** @brief Test whether the current desktop layout requires a new work area. */
 static int ws_env_changed(const tiku_trk_builtin_shell_snapshot_t *shell)
 {
     if (!shell || !ws_last_env_valid) return 0;
@@ -576,6 +643,7 @@ static int ws_env_changed(const tiku_trk_builtin_shell_snapshot_t *shell)
            shell->screen_h != ws_last_screen_h;
 }
 
+/** @brief Compare widget IDs and sizes independently of position and order. */
 static int ws_shape_equal(const ws_list_t *a, const ws_list_t *b)
 {
     if (a->count != b->count) return 0;
@@ -594,6 +662,7 @@ static int ws_shape_equal(const ws_list_t *a, const ws_list_t *b)
     return 1;
 }
 
+/** @brief Exclude desktop controls from the bounds available for widgets. */
 static tiku_rect_t ws_compute_work_area(
     const tiku_trk_builtin_shell_snapshot_t *shell, int max_item_h,
     int *use_pill_excl)
@@ -648,12 +717,14 @@ static tiku_rect_t ws_compute_work_area(
     return (tiku_rect_t){ x0, y0, x1 - x0, y1 - y0 };
 }
 
+/** @brief Test for a shared region of positive area. */
 static int ws_rects_overlap(tiku_rect_t a, tiku_rect_t b)
 {
     return a.x < b.x + b.w && a.x + a.w > b.x &&
            a.y < b.y + b.h && a.y + a.h > b.y;
 }
 
+/** @brief Return whether the outer rectangle encloses the inner one. */
 static int ws_rect_contains(tiku_rect_t outer, tiku_rect_t inner)
 {
     return inner.x >= outer.x && inner.y >= outer.y &&
@@ -661,6 +732,7 @@ static int ws_rect_contains(tiku_rect_t outer, tiku_rect_t inner)
            inner.y + inner.h <= outer.y + outer.h;
 }
 
+/** @brief Discard free rectangles contained within other free rectangles. */
 static void ws_free_prune(int *count)
 {
     int n = *count;
@@ -683,6 +755,7 @@ static void ws_free_prune(int *count)
     *count = n;
 }
 
+/** @brief Remove occupied space from the list of free rectangles. */
 static void ws_free_subtract(int *count, tiku_rect_t used)
 {
     int n = *count;
@@ -716,6 +789,7 @@ static void ws_free_subtract(int *count, tiku_rect_t used)
     ws_free_prune(count);
 }
 
+/** @brief Collect the windows eligible for automatic placement. */
 static int ws_collect_snap_items(const tiku_trk_builtin_shell_snapshot_t *shell)
 {
     int count = 0;
@@ -736,6 +810,7 @@ static int ws_collect_snap_items(const tiku_trk_builtin_shell_snapshot_t *shell)
     return count;
 }
 
+/** @brief Test for overlapping windows or frames outside the work area. */
 static int ws_has_overlap_or_oob(const tiku_trk_builtin_shell_snapshot_t *shell)
 {
     int n, max_h = 0, use_pill_excl = 0;
@@ -765,6 +840,10 @@ static int ws_has_overlap_or_oob(const tiku_trk_builtin_shell_snapshot_t *shell)
     }
     return 0;
 }
+
+/*---------------------------------------------------------------------------*/
+/* PUBLIC FUNCTIONS                                                          */
+/*---------------------------------------------------------------------------*/
 
 int surface_widget_session_snap(const tiku_trk_builtin_shell_snapshot_t *shell)
 {

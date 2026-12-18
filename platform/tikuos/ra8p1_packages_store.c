@@ -1,18 +1,33 @@
 /*
- * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * ra8p1_packages_store.c - power-cut-safe NOR package volume on EK-RA8P1.
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
  *
- * Uses the first 4 MiB of external OSPI NOR (0x00000000..0x003FFFFF), below
- * the /data store (0x00400000) and the desktop image (0x03C00000). The final
- * two sectors form a CRC-checked redo log for sector updates.
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * ra8p1_packages_store.c - RA8P1 package storage
+ *
+ * Uses the first 4 MiB of OSPI NOR below /data at 0x00400000 and the desktop
+ * image at 0x03C00000. The last two sectors of the volume hold a CRC-checked
+ * redo log.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <arch/ra8p1/tiku_xflash_arch.h>
 #include <kernel/cpu/tiku_watchdog.h>
 #include <kernel/fs/tiku_tfs.h>
 #include <kernel/memory/tiku_nvm_meter.h>
 #include <kernel/memory/tiku_nvm_mirror.h>
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 #define PKG_SECTOR      TIKU_RA8P1_XFLASH_SECTOR
 #define PKG_START       0x00000000u
@@ -22,6 +37,10 @@
 #define PKG_REDO_MAGIC  0x524e504bu /* "RNPK" */
 #define PKG_PROG_UNIT   64u
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
+
 typedef struct {
     uint32_t magic;
     uint32_t address;
@@ -30,7 +49,16 @@ typedef struct {
 } pkg_redo_t;
 
 static uint64_t pkg_sector_buf[PKG_SECTOR / sizeof(uint64_t)];
+
+/*---------------------------------------------------------------------------*/
+/* STATIC DATA                                                               */
+/*---------------------------------------------------------------------------*/
+
 static unsigned pkg_online, pkg_writing;
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE FUNCTIONS                                                         */
+/*---------------------------------------------------------------------------*/
 
 static const uint8_t *pkg_mapped(uint32_t offset)
 {
@@ -159,6 +187,10 @@ static int pkg_write(tiku_nvm_backend_t *be, size_t off, const void *data, size_
     pkg_writing = 0;
     return pkg_online ? 0 : -1;
 }
+
+/*---------------------------------------------------------------------------*/
+/* PUBLIC FUNCTIONS                                                          */
+/*---------------------------------------------------------------------------*/
 
 int surface_ra8p1_packages_mount(tiku_tfs_t *fs)
 {

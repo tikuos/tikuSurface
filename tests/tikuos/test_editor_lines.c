@@ -1,10 +1,30 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_editor_lines.c - native line commands through retained Editor controls.
+ *
+ * test_editor_lines.c - Line editing tests
+ *
+ * Runs line operations through the Editor controls and checks the retained
+ * document.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define SURFACE_EDITOR_MAIN editor_fixture_main
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "test_editor.c"
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Compare the full retained text without changing its selection. */
 static void content(surface_t *s,const char *expected)
 {

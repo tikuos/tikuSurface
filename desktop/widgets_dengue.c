@@ -1,11 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * widgets_dengue.c - floating Dengue (Singapore) desktop widget showing
- *                    nearest active NEA cluster distance and SG weekly/YTD
- *                    case counts.  Postal code is configured in Settings -> Widgets.
+ *
+ * widgets_dengue.c - Singapore dengue reports
+ *
+ * Displays the nearest active cluster and the weekly and year-to-date case
+ * totals for the configured location.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "widgets_dengue.h"
 #if SURFACE_NET_PREFS
 #include "data_sources.h"
@@ -19,13 +30,25 @@
 #include <sys/types.h>
 #include <time.h>
 
+/*---------------------------------------------------------------------------*/
+/* EXTERNAL DECLARATIONS                                                     */
+/*---------------------------------------------------------------------------*/
+
 extern int tiku_posix_open(const char *path, int flags) __attribute__((weak));
 extern ssize_t tiku_posix_read(int fd, void *buf, size_t n) __attribute__((weak));
 extern ssize_t tiku_posix_write(int fd, const void *buf, size_t n) __attribute__((weak));
 extern int tiku_posix_close(int fd) __attribute__((weak));
 
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 #define DENGUE_W      296
 #define DENGUE_H      282
+
+/*---------------------------------------------------------------------------*/
+/* STATIC DATA                                                               */
+/*---------------------------------------------------------------------------*/
 
 static const char dengue_store_path[] = "/data/ts/dengue";
 
@@ -40,11 +63,17 @@ static uint32_t                 dengue_last_sync_seq;
 static uint8_t                  dengue_last_sync_state;
 #endif
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE FUNCTIONS                                                         */
+/*---------------------------------------------------------------------------*/
+
+/** @brief Interpolate between two colours. */
 static tiku_rgb_t d_mix(tiku_rgb_t a, tiku_rgb_t b, unsigned alpha)
 {
     return tiku_rgb_mix(a, b, alpha);
 }
 
+/** @brief Fit a status label to the available width. */
 static void d_fit_text(const tiku_font_t *font, const char *src, int max_w,
                        char *out, size_t cap)
 {
@@ -68,6 +97,7 @@ static void d_fit_text(const tiku_font_t *font, const char *src, int max_w,
     out[0] = '\0';
 }
 
+/** @brief Compute the intersection of two clip rectangles. */
 static tiku_rect_t d_clip_intersect(tiku_rect_t a, tiku_rect_t b)
 {
     int x0 = a.x > b.x ? a.x : b.x;
@@ -79,6 +109,7 @@ static tiku_rect_t d_clip_intersect(tiku_rect_t a, tiku_rect_t b)
     return (tiku_rect_t){ x0, y0, x1 - x0, y1 - y0 };
 }
 
+/** @brief Test whether the refresh control is held down. */
 static unsigned d_btn_pressed(tiku_rect_t r)
 {
     return (dengue_drag.down && !dengue_drag.dragging &&
@@ -86,6 +117,7 @@ static unsigned d_btn_pressed(tiku_rect_t r)
                ? TIKU_S_PRESSED : 0u;
 }
 
+/** @brief Mark the dengue window for repainting. */
 static void dengue_redraw(void)
 {
     if (dengue_win && dengue_win->open) {
@@ -93,6 +125,7 @@ static void dengue_redraw(void)
     }
 }
 
+/** @brief Request fresh readings from the data source service. */
 static void dengue_request_sync(void)
 {
 #if SURFACE_NET_PREFS
@@ -136,6 +169,7 @@ static void dengue_save(void)
     (void)tiku_posix_close(fd);
 }
 
+/** @brief Load the stored location and readings on first use. */
 static void dengue_ensure_loaded(void)
 {
     char buf[256];
@@ -211,6 +245,7 @@ typedef struct {
     tiku_rect_t card_year;
 } dengue_layout_t;
 
+/** @brief Place the distance panel, case totals and refresh button. */
 static dengue_layout_t dengue_layout(tiku_rect_t r)
 {
     dengue_layout_t l;
@@ -243,6 +278,7 @@ static int dengue_alert_level(void)
     return 0;
 }
 
+/** @brief Draw the latest cluster distance, refresh status and case totals. */
 static void dengue_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
                          void *ctx)
 {
@@ -451,6 +487,7 @@ static void dengue_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
     tiku_clip_set(s, saved);
 }
 
+/** @brief Handle a request to refresh the displayed reports. */
 static int dengue_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
 {
     tiku_rect_t r = tiku_window_content(w);
@@ -473,12 +510,17 @@ static int dengue_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
     return 0;
 }
 
+/** @brief Cancel a pending drag and clear the window reference. */
 static void dengue_destroy(tiku_window_t *w, void *ctx)
 {
     (void)ctx;
     wmore_drag_cancel(dengue_ws, &dengue_drag, w);
     dengue_win = NULL;
 }
+
+/*---------------------------------------------------------------------------*/
+/* PUBLIC FUNCTIONS                                                          */
+/*---------------------------------------------------------------------------*/
 
 tiku_window_t *surface_dengue_widget_open(tiku_workspace_t *workspace,
                                           tiku_rect_t area, int *dirty,

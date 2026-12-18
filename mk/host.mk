@@ -1,5 +1,17 @@
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# host.mk - Host build rules
+#
+# Compiles and links the host preview and product tests against the Stomme
+# libraries.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 CC ?= cc
 TIKUOS_ROOT ?= ..
 MEDIA_INCLUDES := -idirafter $(TIKUOS_ROOT) -I$(TIKUOS_ROOT)/compat/posix

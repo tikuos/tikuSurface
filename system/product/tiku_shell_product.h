@@ -1,11 +1,24 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * tiku_shell_product.h - TikuSurface's desktop identity, defaults and optional
- *                        shell services.
+ *
+ * tiku_shell_product.h - Desktop product configuration
+ *
+ * Defines the shell identity, defaults and product choices for TikuSurface.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef TIKU_SHELL_PRODUCT_H_
 #define TIKU_SHELL_PRODUCT_H_
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "surface_panel.h"
 /** @brief Enable board namespace, channel and device services. */
 #define TIKU_SHELL_BOARD_SERVICES 0
@@ -30,6 +43,11 @@
  * (desktop/board.c). */
 #if defined(TIKU_SURFACE_TIKUOS) && TIKU_SURFACE_TIKUOS
 #include <stddef.h>
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 struct tiku_backend *surface_board_open(char *name, size_t max);
 #define TIKU_SHELL_LOCAL_BOARD surface_board_open
 void surface_about_system_release(char *out, size_t size);

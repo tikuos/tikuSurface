@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * terminal_io.c - serialize the desktop terminal's shell capture in the kernel.
+ *
+ * terminal_io.c - Terminal shell capture
+ *
+ * Serializes access to the kernel shell and collects output for the desktop
+ * Terminal.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "../../desktop/terminal.h"
 #include "console_io.h"
 #include <compat/posix/tiku_posix.h>
@@ -15,8 +29,17 @@
 #endif
 
 TIKU_PROCESS(terminal_process, "Terminal");
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static void *capture;
 static int generation;
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 void surface_terminal_exited(const struct tiku_process *owner)
 {

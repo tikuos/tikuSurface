@@ -1,15 +1,39 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_sd_async.c - SD read/write progression against an independent wire model.
+ *
+ * test_sd_async.c - SD transaction tests
+ *
+ * Compares read and write progress with an independent model of the card
+ * protocol.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static uint32_t registers[256];
 static uintptr_t addresses[256];
 static unsigned register_count;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Model card-pad registers independently of protocol replies. */
 static volatile uint32_t *reg(uintptr_t address)
 {
@@ -139,6 +163,11 @@ static void open_card(tiku_s31_sd_async_t *op,tiku_s31_sdcard_t *card)
     assert(tiku_s31_sd_open_begin(op,card)==1);
     assert(drain(op)==0 && card->sectors==32768 && card->cid[0]==0x12 && claims==4 && bus_open);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 int main(void)
 {
     tiku_s31_sd_async_t op,other;tiku_s31_sdcard_t card;

@@ -1,14 +1,33 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * device.c - paced local telemetry with retained shared sensor history.
+ *
+ * device.c - Device measurements
+ *
+ * Samples local telemetry at intervals and keeps the sensor history available
+ * between paints.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "surface_internal.h"
 #include "tiku_sensor.h"
 #include "tiku_word_model.h"
 #include "tiku_font.h"
 #include "tiku_ui.h"
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
+
 /** @brief One observation cycle and a bounded history in application storage. */
 struct surface_device {
     tiku_owned_buffer_t self;
@@ -21,8 +40,18 @@ struct surface_device {
     unsigned process_index,present,process_valid,page,selected;
     surface_process_info_t processes[8];
 };
+
+/*---------------------------------------------------------------------------*/
+/* STATIC DATA                                                               */
+/*---------------------------------------------------------------------------*/
+
 static const char *const paths[]={"/sys/uptime","/sys/cpu/freq","/sys/mem/used",
     "/sys/mem/free","/sys/mem/stack_free","/proc/count","/sys/mem/sram"};
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 int surface_device_start(surface_app_state_t *s)
 {
     tiku_owned_buffer_t memory;

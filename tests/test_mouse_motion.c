@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_mouse_motion.c - fractional counts, screen edges and uniform scaling.
+ *
+ * test_mouse_motion.c - Mouse motion tests
+ *
+ * Supplies fractional motion and checks cursor movement and clipping at the
+ * screen edges.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "mouse.h"
 #include <assert.h>
 

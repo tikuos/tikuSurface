@@ -1,12 +1,24 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_timezone_wifi_store.c - Host ASan/UBSan tests for system timezone
- * catalog/persistence/localtime_r sync and device-bound AES-256-GCM Wi-Fi
- * credential storage.
+ *
+ * test_timezone_wifi_store.c - Time zone and Wi-Fi storage tests
+ *
+ * Checks time zone selection, local time conversion and persistence of network
+ * settings.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define _DEFAULT_SOURCE
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "timezone.h"
 #include "wifi_store.h"
 #include <stdio.h>
@@ -14,8 +26,16 @@
 #include <string.h>
 #include <time.h>
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static int checks;
 static int fails;
+
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 #define CHECK(expr) do { \
     checks++; \
@@ -205,7 +225,7 @@ static void test_wifi_store(void)
     CHECK(surface_wifi_store_count() == 0u);
     CHECK(surface_wifi_store_first_auto(&prof) != 0);
 
-    /* Stage credentials -> NOT persisted until commit_staged with matching SSID. */
+    /* Staged credentials reach storage when the committed SSID matches. */
     CHECK(surface_wifi_store_stage("HomeWiFi", SURFACE_WIFI_AUTH_WPA2,
                                    "SuperSecretPass99") == 0);
     CHECK(surface_wifi_store_has_staged() == 1);
@@ -285,6 +305,10 @@ static void test_wifi_store(void)
     CHECK(surface_wifi_store_save("BadOpen", SURFACE_WIFI_AUTH_OPEN, "nonempty") != 0);
     CHECK(surface_wifi_store_save("", SURFACE_WIFI_AUTH_OPEN, "") != 0);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(void)
 {

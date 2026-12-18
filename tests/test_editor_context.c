@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_editor_context.c - retained model sessions sharing the shell allocator.
+ *
+ * test_editor_context.c - Editor session tests
+ *
+ * Exercises multiple document sessions that share storage managed by the
+ * shell.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "surface_internal.h"
 #include "host.h"
 #include <assert.h>
@@ -14,6 +28,11 @@ static size_t bytes(surface_app_state_t *s)
 /** @brief Dispose a child whose storage session has no outstanding request. */
 static void dispose(surface_app_state_t *s)
 {tiku_paged_storage_close(s->store);assert(tiku_paged_storage_destroy(&s->store));surface_editor_dispose(s);}
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 int main(void)
 {
     surface_host_t host;surface_config_t cfg=surface_host_config(&host);surface_t *s=surface_create(&cfg);assert(s);

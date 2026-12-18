@@ -1,9 +1,23 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_transfer_tcp.c - transfer commands composed with the real TCP and media owners.
+ *
+ * test_transfer_tcp.c - TCP transfer tests
+ *
+ * Runs transfer commands against the production TCP stack and media service.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define SURFACE_TRANSFER_MAIN packet_fixture_suite
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "test_media_transfer_async.c"
 #include "transfer_tcp_fixture.h"
 #define TIKU_KITS_NET_TCP_ENABLE 1
@@ -14,11 +28,21 @@
 #include <services/storage/tiku_media_transfer_control.c>
 #include <services/storage/tiku_media_transfer_listener.c>
 #include <services/storage/tiku_media_transfer_tcp.c>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static tiku_mt_tcp_t *tcp_service;
 static uint64_t service_generation;
 static uint8_t service_key[32];
 static unsigned service_owner=1;
 static uint32_t service_sequence;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Expose the simulated kernel owner. */
 static int service_in_owner(void *p){(void)p;return service_owner;}
 /** @brief Retire requests through their active storage owner. */
@@ -129,6 +153,11 @@ static void service_read_cancel(void)
     assert(!transport.open&&!transfer_store.running&&!transfer_store.count);
     assert(!tiku_mt_tcp_forget(tcp_service)&&!tiku_mt_tcp_unbind(tcp_service));surface_tcp_fixture_finish();
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 int main(void)
 {
     (void)queue_drain;stable=calloc(1,BYTES);cache=calloc(1,BYTES);snapshot=calloc(1,BYTES);

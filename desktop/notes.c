@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * notes.c - desktop Sticky Notes with pastel papers, inline tools and autosave.
+ *
+ * notes.c - Sticky Notes
+ *
+ * Displays editable notes on coloured paper and saves changes when editing
+ * pauses.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "notes.h"
 #include "tiku_atomic_file.h"
 #include "tiku_font.h"
@@ -18,6 +32,10 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 #define NOTES_MAX        8
 #define NOTE_W           240
 #define NOTE_H           196
@@ -29,6 +47,10 @@
 #define DOUBLE_CLICK_US  450000
 #define NPAPERS          4
 #define INSTANCES_MAX    8
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
 
 enum {
     CMD_NEW = 1, CMD_SAVE, CMD_IMPORTANT, CMD_DELETE, CMD_QUIT,
@@ -95,6 +117,10 @@ typedef struct notes_app {
 } notes_app_t;
 
 static notes_app_t *live_instances[INSTANCES_MAX];
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE FUNCTIONS                                                         */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Blend @p fg over @p bg by alpha @p a in 0..255. */
 static tiku_rgb_t mix_rgb(tiku_rgb_t bg, tiku_rgb_t fg, unsigned a)
@@ -1533,6 +1559,10 @@ static void notes_stop(void *state)
     free(st);
 }
 
+/*---------------------------------------------------------------------------*/
+/* PUBLIC FUNCTIONS                                                          */
+/*---------------------------------------------------------------------------*/
+
 void surface_notes_status(int *open, int *count)
 {
     int total = 0;
@@ -1591,6 +1621,10 @@ void surface_notes_close_all(void)
         }
     }
 }
+
+/*---------------------------------------------------------------------------*/
+/* APPLICATION DESCRIPTOR                                                    */
+/*---------------------------------------------------------------------------*/
 
 const tiku_app_descriptor_t surface_notes_app = {
     .id = "notes",

@@ -1,17 +1,35 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * tiku_posix.h - TikuOS compat/posix's file calls, declared for a host build
- * of desktop/posix.c; the native build uses TikuOS's own header, and the
- * test defines these over a fixed namespace.
+ *
+ * tiku_posix.h - File operation fixture
+ *
+ * Declares the TikuOS POSIX file operations supplied by the host test
+ * environment.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_HOST_TIKU_POSIX_H
 #define SURFACE_HOST_TIKU_POSIX_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <dirent.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 int tiku_posix_open(const char *path, int flags);
 ssize_t tiku_posix_read(int fd, void *buf, size_t n);
 off_t tiku_posix_lseek(int fd, off_t offset, int whence);

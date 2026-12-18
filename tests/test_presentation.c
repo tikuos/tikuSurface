@@ -1,22 +1,49 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_presentation.c - independent pixels, alternating damage and retained sources.
+ *
+ * test_presentation.c - Frame presentation tests
+ *
+ * Compares converted pixels with independent results as damage alternates
+ * between buffers.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "host.h"
 #include "presentation.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
 
+/*---------------------------------------------------------------------------*/
+/* FORWARD DECLARATIONS                                                      */
+/*---------------------------------------------------------------------------*/
+
 static _Alignas(64) uint16_t scanout[2][800 * 480];
 static _Alignas(64) uint32_t pixels[800 * 480];
 static _Alignas(64) uint32_t padded[804 * 480];
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static uint16_t expected[800 * 480];
 static uint64_t sequence, submitted;
 static unsigned submits, target;
 static tiku_rect_t damage;
 static tiku_present_result_t submission_result, completion_result;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Forward a borrowed source with a padded layout to the presentation provider. */
 static tiku_present_result_t padded_submit(void *context, const tiku_present_view_t *view)
@@ -447,6 +474,10 @@ static void early_lease(void)
     (void)tiku_framebuffer_abandon(frame);
     assert(tiku_framebuffer_destroy(&frame) && !host.memory.live);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(void)
 {

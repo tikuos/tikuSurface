@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_native_terminal.c - Stomme's terminal and session over a bounded shell fixture.
+ *
+ * test_native_terminal.c - Native Terminal tests
+ *
+ * Runs the Stomme terminal and window session against a simulated shell
+ * connection.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "terminal.h"
 #include "local_programs.h"
 #include "bridge_os.h"
@@ -14,10 +28,18 @@
 #include <stdlib.h>
 #include <string.h>
 
+/*---------------------------------------------------------------------------*/
+/* STATIC DATA                                                               */
+/*---------------------------------------------------------------------------*/
+
 static tiku_remote_listener_t listener;
 static int live, busy, quota, closed, interrupted;
 static const char *output;
 static uint64_t now_us;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
 
 uint64_t surface_os_time(void)
 {
@@ -90,6 +112,10 @@ void surface_terminal_release(int handle)
     live = 0;
     closed++;
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(void)
 {

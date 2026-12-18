@@ -1,16 +1,37 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * browser_http.c - URL parser/resolver, streaming HTTP/1.x parser and async
- *                  fetch bridge for TikuBrowser.
+ *
+ * browser_http.c - HTTP response processing
+ *
+ * Resolves URLs, parses HTTP responses as bytes arrive and delivers fetch
+ * results to the browser.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "browser_http.h"
 #include <ctype.h>
 #include <stdio.h>
 #include <string.h>
 
+/*---------------------------------------------------------------------------*/
+/* STATIC DATA                                                               */
+/*---------------------------------------------------------------------------*/
+
 static const surface_browser_fetch_ops_t *fetch_ops;
 static void                              *fetch_ops_ctx;
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 static int ci_eq_n(const char *a, const char *b, size_t n)
 {

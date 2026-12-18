@@ -1,12 +1,31 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_media_transfer_browser.c - browser pages alongside resumable transfers.
+ *
+ * test_media_transfer_browser.c - Transfer and browsing tests
+ *
+ * Requests directory pages while resumable transfers use the same media
+ * service.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define main media_fixture_suite_main
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "test_media.c"
 #undef main
 #include <services/storage/tiku_media_transfer.h>
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Encode the low bytes of an unsigned protocol field. */
 static void encode(uint8_t *out,uint64_t value,unsigned n)
@@ -53,6 +72,10 @@ static void download(tiku_media_transfer_t *session,const uint8_t *expected,unsi
         assert(decode(session->reply+24,4)==n&&!memcmp(session->reply+32,expected+at,n));at+=n;
     }
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Preserve browser cursors and old readers across private upload progress and publication. */
 int main(void)

@@ -1,11 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * camera.c - Camera: the SC101IOT's stream of pictures in a window of the
- * desktop's workspace, each converted into the desktop's pixels as it
- * arrives; Take photo captures a whole frame, encodes it and a worker saves
- * it in ~/Pictures; Photos shows the last one in TikuImage's viewer.
+ *
+ * camera.c - Camera preview
+ *
+ * Converts incoming SC101IOT frames for display. Take Photo sends a complete
+ * frame to a worker for storage in ~/Pictures.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "camera.h"
 #include "bridge.h"
 #include "../platform/tikuos/camera.h"
@@ -22,9 +33,18 @@
 #include <sys/stat.h>
 #include <time.h>
 
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 /* A photo at quality 80 of a 1280 x 720 frame is 60-200 KB. */
 #define PHOTO_CAP 524288u
 #define PHOTO_QUALITY 80u
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
+
 enum { CAM_SHOT = 1, CAM_PHOTOS };
 
 /** @brief Camera's state; only the desktop's loop touches it. */
@@ -36,15 +56,15 @@ typedef struct {
     void (*damage)(tiku_window_t *window, tiku_rect_t rect);
     tiku_dialog_t dialog;
     tiku_rect_t viewport;
-    tiku_rect_t picture;    /* where a picture is drawn, inside the view */
+    tiku_rect_t picture;   /**< where a picture is drawn, inside the view */
     unsigned step;          /* frame pixels across, and picture lines down,
                              * to one pixel drawn: 2, 4, 8 or 16 */
-    uint8_t *frame;         /* the stream's two halves, or a whole frame */
-    uint8_t *photo;         /* the JPEG being encoded */
-    int asked;              /* the request the kernel runs, or 0 */
-    int open;               /* the sensor runs */
-    int streaming;          /* pictures arrive in the frame's halves */
-    uint32_t seen;          /* the picture number last drawn for */
+    uint8_t *frame;        /**< the stream's two halves, or a whole frame */
+    uint8_t *photo;        /**< the JPEG being encoded */
+    int asked;             /**< the request the kernel runs, or 0 */
+    int open;         /**< the sensor runs */
+    int streaming;    /**< pictures arrive in the frame's halves */
+    uint32_t seen;    /**< the picture number last drawn for */
     int shoot, saving, closing, failed;
     char status[160], last[TIKU_PATH_MAX];
 } camera_t;
@@ -56,7 +76,15 @@ typedef struct {
     char path[TIKU_PATH_MAX], error[96];
 } save_t;
 
+/*---------------------------------------------------------------------------*/
+/* STATIC DATA                                                               */
+/*---------------------------------------------------------------------------*/
+
 static camera_t cam;
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 static void note(const char *text)
 {

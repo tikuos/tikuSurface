@@ -1,16 +1,41 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_device_preferences.c - reviewed device controls and independent Settings ownership.
+ *
+ * test_device_preferences.c - Device control tests
+ *
+ * Exercises review of device setting changes and checks the resulting
+ * operations.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define main terminal_fixture_main
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "test_terminal.c"
 #undef main
 #include <stdlib.h>
+
+/*---------------------------------------------------------------------------*/
+/* STATIC DATA                                                               */
+/*---------------------------------------------------------------------------*/
+
 static const char *paths[]={"/sys/device/name","/sys/time","/sys/cpu/freq_target","/sys/crypto/mode","/sys/radio/txpower","/sys/cpu/freq_available"};
 static char values[6][256];
 static unsigned reads,writes,metadata;
 static int readonly,fail_read,absent;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Map an audited preference path to a fixture identity. */
 static int index_of(const char *path){for(int i=0;i<6;++i)if(!strcmp(path,paths[i]))return i;return -1;}
 /** @brief Copy metadata without invoking a value handler. */
@@ -43,6 +68,11 @@ static void painting(surface_t *s,const char *name)
 /** @brief Expose editable unsaved desktop defaults independently of device settings. */
 static unsigned preferences_read(void *ctx,surface_preferences_t *out)
 {(void)ctx;*out=(surface_preferences_t){0};return SURFACE_SETTINGS_DEFAULT;}
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 int main(void)
 {
     strcpy(values[0],"desk");strcpy(values[1],"1795000000\n");strcpy(values[2],"160000000\n");strcpy(values[3],"auto\n");strcpy(values[4],"10\n");strcpy(values[5],"80000000 160000000 240000000\n");

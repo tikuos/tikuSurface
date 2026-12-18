@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_owner_schedule.c - owner continuations through production process and timer queues.
+ *
+ * test_owner_schedule.c - Owner scheduling tests
+ *
+ * Runs pending work through the production process scheduler and checks its
+ * continuation.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "runtime.h"
 #include "boot.h"
 #include <kernel/process/tiku_process.h>
@@ -14,10 +28,20 @@
 extern struct tiku_process surface_process;
 volatile uint8_t tiku_s31_in_trap;
 volatile uint8_t tiku_crit_held;
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static tiku_clock_time_t ticks;
 static unsigned turns, peers, peer_first_turn, fill_queue;
 static int active, stopping, fast = 1;
 static unsigned kernel_wakes;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 int tiku_thread_in_kernel(void) { return 1; }
 void tiku_thread_kernel_wake(void) { ++kernel_wakes; }
 void tiku_atomic_enter(void) {}
@@ -68,6 +92,10 @@ static void drain(void)
 /** @brief Advance the real timer subsystem by one tick. */
 static void tick(void)
 { ++ticks; tiku_timer_request_poll(); drain(); }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(void)
 {

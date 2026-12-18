@@ -1,9 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_widget_session.c - Host ASan/UBSan tests for widget session persistence
- *                         and reboot restoration (fused + .tsp widgets).
+ *
+ * test_widget_session.c - Widget session tests
+ *
+ * Saves and restores window placement for bundled widgets and installed widget
+ * packages.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "tiku_trk_builtin.h"
 #include "tiku_trk_package.h"
 #include "widget_session.h"
@@ -11,8 +24,16 @@
 #include <stdlib.h>
 #include <string.h>
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static int g_checks;
 static int g_fails;
+
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 #define CHECK(cond) do {                                                 \
     g_checks++;                                                          \
@@ -23,7 +44,7 @@ static int g_fails;
 } while (0)
 
 /*---------------------------------------------------------------------------*/
-/* MOCK PERSISTENT STORE, PACKAGE CATALOG & SHELL                            */
+/* MOCK PERSISTENT STORE, PACKAGE CATALOG AND SHELL                          */
 /*---------------------------------------------------------------------------*/
 
 static char   g_store[2048];
@@ -249,6 +270,10 @@ static int no_widget_overlaps(void)
     }
     return 1;
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(void)
 {

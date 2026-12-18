@@ -1,11 +1,30 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * host.h - deterministic allocator, clock, media and delayed presenter.
+ *
+ * host.h - Host preview and test controls
+ *
+ * Exposes the test clock, tracked heap, media fixtures and delayed
+ * presentation controls.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_HOST_H
 #define SURFACE_HOST_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "surface.h"
+
+/*---------------------------------------------------------------------------*/
+/* TYPES                                                                     */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Allocation accounting and one-based injected failure position. */
 typedef struct {
@@ -47,6 +66,11 @@ typedef struct {
     uint64_t frame_due;
     unsigned submissions, completions, cancellations;
 } surface_host_t;
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Initialize fixtures and return provider bindings for shell creation. */
 surface_config_t surface_host_config(surface_host_t *);
 /** @brief Return the deferred memory presenter. */

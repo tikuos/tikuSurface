@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * ra8p1_settings.c - calibration records in the RA8P1 data store.
+ *
+ * ra8p1_settings.c - RA8P1 calibration storage
+ *
+ * Reads and writes the desktop's touch calibration records in the board data
+ * store.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "settings_io.h"
 #include "runtime.h"
 #include <kernel/fs/tiku_tfs.h>

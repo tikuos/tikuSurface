@@ -1,16 +1,24 @@
 /*
- * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * widgets_news.h - floating News desktop widget derived from TikuNews.
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
  *
- * Displays one prominent lead story with a cover-cropped photo alongside the
- * three next most recent headlines from any TikuNews RSS/Atom source, using
- * CPU1 worker threads for XML parsing and image decoding and one-tap handoff
- * to TikuNews.
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * widgets_news.h - News widget interface
+ *
+ * Declares the window that shows the lead story and three headlines. Selecting
+ * a story opens it in News.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_WIDGETS_NEWS_H_
 #define SURFACE_WIDGETS_NEWS_H_
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
 
 #include "rss_feed.h"
 #include "tiku_window.h"

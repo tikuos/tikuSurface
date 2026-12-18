@@ -1,19 +1,42 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_local_programs.c - local session lifetime, capacity and delivery.
+ *
+ * test_local_programs.c - Local session tests
+ *
+ * Checks delivery, capacity and release of the window sessions held by local
+ * programs.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "../../desktop/local_programs.h"
 #include <services/link/tiku_link.h>
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static tiku_link_t *client;
 static unsigned delivered;
 static int room;
 static unsigned char process_space = 1;
 static unsigned closed;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 uint8_t tiku_process_queue_space(void) { return process_space; }
 int tiku_thread_call(int (*fn)(void *), void *arg) { return fn(arg); }
 void surface_os_desktop_wake(void) {}
@@ -38,6 +61,10 @@ void tiku_draw_set_link(tiku_link_t *new_link)
     client = new_link;
     if (new_link) tiku_link_on_recv(client, receive, NULL);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(void)
 {

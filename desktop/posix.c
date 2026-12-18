@@ -1,14 +1,22 @@
 /*
- * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * posix.c - the POSIX and C-library services the desktop calls, on TikuOS.
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
  *
- * Files live in a tree held in the desktop's PSRAM heap: the desktop's home,
- * its settings and the /proc files the volume kit reads.  newlib's file
- * calls reach this tree through the system calls defined here, which take
- * precedence over libnosys.  The desktop and its job worker share the file tree
- * under a lock. The C library grows its heap inside the runtime arena.
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * posix.c - Desktop POSIX services
+ *
+ * Adapts the file, directory and C library operations required by the desktop
+ * to TikuOS.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "bridge.h"
 #include "documents.h"
 #if SURFACE_APP_PROCESSES
@@ -36,6 +44,16 @@
 #include <time.h>
 #include <unistd.h>
 
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
+
+/*
+ * The desktop and its job worker share the in-memory file tree under a lock.
+ * The tree and the C library heap occupy the runtime's PSRAM arena.
+ * The system calls here take precedence over the libnosys stubs.
+ */
+
 #define NAME_MAX_BYTES 128
 /* Without a card, Desktop and Documents take nothing new and hold this file. */
 #define SURFACE_HOME_NOTE "No SD card - nothing is saved here.txt"
@@ -58,11 +76,11 @@ typedef struct rnode {
     ino_t ino;
     time_t mtime;
     int opened, unlinked;
-    int frozen;                /* without a card, a home folder that takes nothing new */
-    struct card_node *card;    /* set for nodes on the card: /Card and the home */
-    struct xattr *attrs;       /* its extended attributes */
-    uint32_t born, counted;    /* observation window it was created in, and */
-    uint32_t changes;          /* its changes counted in window `counted` */
+    int frozen;   /**< without a card, a home folder that takes nothing new */
+    struct card_node *card;   /**< set for nodes on the card: /Card and the home */
+    struct xattr *attrs;      /**< its extended attributes */
+    uint32_t born, counted;   /**< observation window it was created in, and */
+    uint32_t changes;         /**< its changes counted in window `counted` */
 } rnode_t;
 
 static rnode_t *root;
@@ -172,12 +190,12 @@ typedef struct {
     rnode_t *node;
     off_t pos;
     int flags;
-    uint64_t reader;    /* a card file's open reader, or 0 */
-    unsigned gen;       /* opens of this number so far */
-    int busy;           /* a card request on it is outstanding */
-    int wrote;          /* 0 unwritten, 1 its first write counted, 2 written since */
-    int stored;         /* a settings file's index + 1 when on the store, else 0 */
-    int stored_main;    /* the settings file itself, opened to write */
+    uint64_t reader;   /**< a card file's open reader, or 0 */
+    unsigned gen;      /**< opens of this number so far */
+    int busy;          /**< a card request on it is outstanding */
+    int wrote;   /**< 0 unwritten, 1 its first write counted, 2 written since */
+    int stored;   /**< a settings file's index + 1 when on the store, else 0 */
+    int stored_main;   /**< the settings file itself, opened to write */
 #if SURFACE_APP_PROCESSES
     unsigned owner;
 #endif
@@ -345,7 +363,7 @@ static rnode_t *child_named(rnode_t *dir, const char *name, size_t len)
 }
 
 /*---------------------------------------------------------------------------*/
-/* THE SD CARD AT /Card                                                      */
+/* SD CARD FILES                                                             */
 /*---------------------------------------------------------------------------*/
 /* The card's native media volume names its objects with '/' inside the
  * name.  /Card shows each prefix as a directory, listed when a
@@ -373,28 +391,28 @@ static rnode_t *child_named(rnode_t *dir, const char *name, size_t len)
 #define CARD_STREAM_LEN 2u
 
 typedef struct card_node {
-    char name[CARD_NAME];   /* a file's full name; a directory's prefix */
-    uint64_t epoch, rank;   /* where the enumeration found a file */
-    uint64_t id;            /* a file's object, 0 until it is on the card */
-    uint64_t folder;        /* a directory's placeholder object, or 0 */
-    uint64_t origins;       /* a Trash's CARD_ORIGINS object, or 0 */
-    int loaded;             /* a directory's CARD_* listing state */
-    unsigned char *head;    /* a file's first bytes, once read, or NULL */
-    size_t head_len;        /* bytes in head */
-    size_t stored;          /* a file's bytes on the card */
-    int staged;             /* the node's data holds the file, for a writer */
-    int dirty;              /* and differs from the card's version */
-    unsigned writers;       /* descriptors open on it to write */
-    unsigned version;       /* counts the writes into the staged bytes */
-    unsigned checked;       /* card_generation when last found on the card */
-    unsigned listed;        /* generation of the last complete directory scan */
-    int present;            /* found while merging a directory scan */
-    int streaming;          /* written past CARD_WRITE_MAX: data holds the bytes from streamed */
-    int broken;             /* a piece of the stream failed: writes refused until the last close */
-    int flushing;           /* a piece is on its way to the card: other writers wait */
-    size_t streamed;        /* bytes of the file appended to its hidden object */
-    uint64_t stream;        /* that object, 0 until its first piece */
-    char stream_name[16];   /* its name */
+    char name[CARD_NAME];   /**< a file's full name; a directory's prefix */
+    uint64_t epoch, rank;   /**< where the enumeration found a file */
+    uint64_t id;            /**< a file's object, 0 until it is on the card */
+    uint64_t folder;        /**< a directory's placeholder object, or 0 */
+    uint64_t origins;       /**< a Trash's CARD_ORIGINS object, or 0 */
+    int loaded;             /**< a directory's CARD_* listing state */
+    unsigned char *head;    /**< a file's first bytes, once read, or NULL */
+    size_t head_len;       /**< bytes in head */
+    size_t stored;         /**< a file's bytes on the card */
+    int staged;            /**< the node's data holds the file, for a writer */
+    int dirty;             /**< and differs from the card's version */
+    unsigned writers;      /**< descriptors open on it to write */
+    unsigned version;   /**< counts the writes into the staged bytes */
+    unsigned checked;   /**< card_generation when last found on the card */
+    unsigned listed;    /**< generation of the last complete directory scan */
+    int present;        /**< found while merging a directory scan */
+    int streaming;   /**< written past CARD_WRITE_MAX: data holds the bytes from streamed */
+    int broken;   /**< a piece of the stream failed: writes refused until the last close */
+    int flushing;   /**< a piece is on its way to the card: other writers wait */
+    size_t streamed;   /**< bytes of the file appended to its hidden object */
+    uint64_t stream;        /**< that object, 0 until its first piece */
+    char stream_name[16];   /**< its name */
 } card_node_t;
 
 /* Changes made to the card by another client, as the bridge counts them:
@@ -1431,7 +1449,7 @@ static int fd_idle(fd_t *f, unsigned gen)
  * confirmed not to have is seeded with its default first. */
 typedef struct {
     const char *path, *key, *seed;
-    rnode_t *copy;    /* the published content; NULL until loaded */
+    rnode_t *copy;   /**< the published content; NULL until loaded */
 } stored_t;
 static stored_t stored[] = {
     { tracker_settings_path, "/data/ts/settings", tracker_settings_defaults, NULL },
@@ -3532,7 +3550,7 @@ typedef struct rdir {
     surface_document_name_t *documents;
     size_t count, index;
     struct dirent entry;
-    struct rdir *next;          /* the next open stream */
+    struct rdir *next;   /**< the next open stream */
 } rdir_t;
 
 /* Every open directory stream, so that removing an entry can move a stream

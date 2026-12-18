@@ -1,12 +1,31 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * camera.h - the S31's camera, its stream of pictures and its JPEG encoder,
- * for the owner's turns, without SDK types.
+ *
+ * camera.h - Camera stream interface
+ *
+ * Describes the S31 camera operations and the JPEG data available to desktop
+ * clients.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_OS_CAMERA_H
 #define SURFACE_OS_CAMERA_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <stdint.h>
+
+/*---------------------------------------------------------------------------*/
+/* TYPES                                                                     */
+/*---------------------------------------------------------------------------*/
+
 enum { SURFACE_CAMERA_OK = 0, SURFACE_CAMERA_BUSY = 1, SURFACE_CAMERA_ERROR = -1,
     SURFACE_CAMERA_ROOM = -2 };
 #define SURFACE_CAMERA_W 1280u
@@ -16,6 +35,11 @@ enum { SURFACE_CAMERA_OK = 0, SURFACE_CAMERA_BUSY = 1, SURFACE_CAMERA_ERROR = -1
 /** A streamed picture: every other line of a frame, in one half of the
  *  frame's buffer. */
 #define SURFACE_CAMERA_PICTURE_H (SURFACE_CAMERA_H / 2u)
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Start the sensor; owner turn, the touch bus open.  @return OK or ERROR. */
 int surface_os_camera_open(void);
 /** @brief Stop the sensor and release its pins; owner turn. */

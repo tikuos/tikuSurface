@@ -1,12 +1,30 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * surface.c - bounded navigation, application retirement and frame ownership.
+ *
+ * surface.c - Shell and application lifetime
+ *
+ * Dispatches navigation events, retires applications and manages ownership of
+ * frames.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "surface_internal.h"
 #include "tiku_word_model.h"
 #include "tiku_event.h"
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Destroy a stopped instance after its request lease retires. */
 static void reap(surface_instance_t *instance)
@@ -244,7 +262,6 @@ static void navigate(surface_t *shell)
     shell->dirty = 1;
 }
 
-/** @brief Route a release action without calling lifecycle APIs in app callbacks. */
 void surface_action(surface_t *shell, int id)
 {
 #if SURFACE_DOCUMENTS

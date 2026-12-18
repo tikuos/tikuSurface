@@ -1,5 +1,17 @@
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# ra8p1-native.mk - Native EK-RA8P1 build
+#
+# Builds the desktop library and links the native image for execution from
+# SDRAM.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 .DEFAULT_GOAL := all
 ifneq ($(TIKU_PLATFORM)/$(BOARD),ra8p1/ek_ra8p1)
 $(error This TikuSurface product requires MCU=ra8p1 BOARD=ek_ra8p1)

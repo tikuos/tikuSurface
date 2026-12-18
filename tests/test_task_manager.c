@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_task_manager.c - native process selection, accounting and refresh.
+ *
+ * test_task_manager.c - Task Manager tests
+ *
+ * Exercises process selection, accounting display and updates of the process
+ * list.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "task_manager.h"
 #include "task_snapshot.h"
 #include <assert.h>
@@ -10,11 +24,19 @@
 #include <stdlib.h>
 #include <string.h>
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static int reads, omit_first, fail_read;
 #if SURFACE_APP_PROCESSES
 static int package_only;
 #endif
 static char painted[4096];
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
 
 int surface_task_snapshot(surface_task_snapshot_t *s)
 {
@@ -69,6 +91,10 @@ static void draw(tiku_window_t *w, tiku_surface_t *s)
     painted[0] = 0;
     w->draw(w, s, tiku_window_content(w), w->context);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(void)
 {

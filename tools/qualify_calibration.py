@@ -1,6 +1,18 @@
 #!/usr/bin/env python3
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# qualify_calibration.py - Calibration qualification
+#
+# Checks a temporary calibration record across two boots of a protected LCD
+# image.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 """Qualify a temporary calibration record over two protected LCD image boots."""
 import importlib.util
 from pathlib import Path

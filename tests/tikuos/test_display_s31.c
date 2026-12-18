@@ -1,16 +1,39 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_display_s31.c - S31 handoff decisions against simulated MMIO registers.
+ *
+ * test_display_s31.c - S31 display tests
+ *
+ * Models the hardware registers and checks the decisions that hand a buffer to
+ * the display.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <assert.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static uint32_t registers[256];
 static uintptr_t addresses[256];
 static unsigned register_count;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Return one independently writable simulated hardware register. */
 static volatile uint32_t *reg(uintptr_t address)
 {
@@ -110,6 +133,10 @@ static void retirement(void)
     assert(tiku_display_submit(&d, 4, 35, 1, 1, 1) == TIKU_DISPLAY_ERR_STATE);
     assert(!tiku_s31_display_close(&d) && !active && submission.last_token == 3);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(void)
 {

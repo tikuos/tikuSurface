@@ -1,10 +1,24 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * basic_launcher.h - graphical BASIC program loader for TikuSurface.
+ *
+ * basic_launcher.h - BASIC launcher descriptor
+ *
+ * Declares the application entry for browsing and running stored BASIC
+ * programs.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_BASIC_LAUNCHER_H_
 #define SURFACE_BASIC_LAUNCHER_H_
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
 
 #include "tiku_window.h"
 #include <stddef.h>

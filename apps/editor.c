@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * editor.c - retained documents, bounded file jobs and explicit save ownership.
+ *
+ * editor.c - Document editor
+ *
+ * Keeps edits available while storage jobs run. Tracks the document that owns
+ * a pending save.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "surface_internal.h"
 #include "tiku_edit_search.h"
 #if SURFACE_EDITOR_LINES
@@ -16,9 +30,19 @@
 #if SURFACE_NOTES
 #include "tiku_note_format.h"
 #endif
+
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 #define EDIT_BYTES 8192
 #define EDIT_RECORD (EDIT_BYTES+(SURFACE_NOTES?257:0))
 #define EDIT_LAST (SURFACE_BASIC ? ACTION_EDITOR_RUN : ACTION_EDITOR_NEWLINE)
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
+
 /** @brief One Editor document and its provider-owned working storage. */
 struct surface_editor {
     tiku_owned_buffer_t self;
@@ -42,6 +66,11 @@ struct surface_editor {
     size_t replaced;
     tiku_edit_status_t error;
 };
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Note saves freeze their output while the retained document accepts edits. */
 static int input_locked(const struct surface_editor *e)
 {

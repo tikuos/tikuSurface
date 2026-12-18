@@ -1,10 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_web_widget.c - Host ASan/UBSan tests and visual preview renderer for
- *                     the floating Web Page desktop widget.
+ *
+ * test_web_widget.c - Web Page widget tests
+ *
+ * Exercises the floating web view on the host and can render a preview of the
+ * window.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "widgets_web.h"
 #include "browser.h"
 #include "browser_http.h"
@@ -16,8 +28,16 @@
 #include <stdlib.h>
 #include <string.h>
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static int checks;
 static int fails;
+
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 #define CHECK(expr) do { \
     checks++; \
@@ -32,6 +52,10 @@ static int  launch_calls;
 static char last_launch_id[32];
 static char last_browser_url[SURFACE_BROWSER_URL_MAX];
 static int  browser_loading_flag;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
 
 void tiku_trk_builtin_damage(tiku_window_t *w, tiku_rect_t rect)
 {
@@ -156,6 +180,10 @@ static const char npr_sample_html[] =
     "<p>Additional paragraph line 1 for touch scroll verification.</p>"
     "<p>Additional paragraph line 2 for touch scroll verification.</p>"
     "<p>Additional paragraph line 3 for touch scroll verification.</p>";
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(int argc, char **argv)
 {

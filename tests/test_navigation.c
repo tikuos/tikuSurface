@@ -1,8 +1,21 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_navigation.c - logical navigation keys stay distinct from editing controls.
+ *
+ * test_navigation.c - Navigation key tests
+ *
+ * Checks that the shell distinguishes navigation commands from text input.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "host.h"
 #include "surface_internal.h"
 #include "tiku_event.h"
@@ -14,6 +27,11 @@ static void key(surface_t *s,unsigned code)
 {tiku_input_event_t e={.type=TIKU_EVENT_KEY_DOWN,.key=code};assert(surface_post(s,&e));surface_step(s);}
 /** @brief Read the current copied presentation. */
 static surface_view_t view(surface_t *s){surface_view_t v;surface_view(s,&v);return v;}
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 int main(void)
 {
     surface_host_t host;surface_config_t cfg=surface_host_config(&host);surface_t *s=surface_create(&cfg);assert(s&&surface_launch(s,SURFACE_CALCULATOR));surface_step(s);

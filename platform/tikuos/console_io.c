@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * console_io.c - bounded local shell output and copied input admission.
+ *
+ * console_io.c - Local console queues
+ *
+ * Copies accepted shell input and collects output within the limits of the
+ * local console buffers.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "console_io.h"
 #include "runtime.h"
 #include <shell/tiku_shell_io.h>
@@ -12,6 +26,11 @@
 #include <basic/tiku_basic.h>
 #endif
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
+
 /** @brief PSRAM bridge; shell output and UI calls serialize in foreground context. */
 typedef struct {
     const tiku_shell_io_t *previous;
@@ -23,7 +42,17 @@ typedef struct {
     unsigned char output[4096];
 } console_t;
 _Static_assert(sizeof(console_t)<=SURFACE_CONSOLE_BRIDGE_BYTES,"Console bridge exceeds runtime reservation");
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static console_t *active;
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE FUNCTIONS                                                         */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Copy a shell byte, reporting overflow without blocking the producer. */
 static void put(char c)
 {
@@ -37,6 +66,10 @@ static void put(char c)
 static unsigned char ready(void){return 0;}
 /** @brief The shell reads the shared console, not this output backend. */
 static int get(void){return -1;}
+
+/*---------------------------------------------------------------------------*/
+/* PUBLIC FUNCTIONS                                                          */
+/*---------------------------------------------------------------------------*/
 
 size_t surface_os_console_size(void){return sizeof(console_t);}
 void surface_os_console_init(void *p){if(p)memset(p,0,sizeof(console_t));}

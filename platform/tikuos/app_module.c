@@ -1,12 +1,30 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * app_module.c - place, bind and publish one P4X native application image.
+ *
+ * app_module.c - Native module loader
+ *
+ * Places the application image in memory, resolves imports and publishes the
+ * bound module.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "app_module.h"
 #include "app_descriptor.h"
 #include "app_import.h"
 #include <hal/tiku_cpu.h>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE FUNCTIONS                                                         */
+/*---------------------------------------------------------------------------*/
 
 static int reserve(void *ctx, uint32_t bytes, uint32_t align, uint8_t **map, uint32_t *address)
 {
@@ -37,6 +55,10 @@ static tiku_elf_target_t target_for(surface_app_module_t *module)
 {
     return (tiku_elf_target_t){module, reserve, surface_app_import, publish, release};
 }
+
+/*---------------------------------------------------------------------------*/
+/* PUBLIC FUNCTIONS                                                          */
+/*---------------------------------------------------------------------------*/
 
 int surface_app_module_load(surface_app_module_t *module, const tiku_elf_reader_t *reader,
                             uint32_t max_image_bytes, uint8_t arena_id)

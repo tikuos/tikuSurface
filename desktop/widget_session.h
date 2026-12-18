@@ -1,15 +1,23 @@
 /*
- * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * widget_session.h - persist and restore open desktop widgets and placements.
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
  *
- * Tracks active fused and loadable (.tsp) desktop widgets on the desktop
- * thread, debounces layout changes into /data/ts/widget_session, and
- * reopens and repositions them at their saved screen coordinates on boot.
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * widget_session.h - Widget session interface
+ *
+ * Tracks open widgets and the window positions saved between desktop sessions.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_WIDGET_SESSION_H_
 #define SURFACE_WIDGET_SESSION_H_
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
 
 #include "tiku_trk_builtin.h"
 #include <stdint.h>

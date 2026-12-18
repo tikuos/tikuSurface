@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * basic_launcher.c - scrollable BASIC program loader that launches Terminal.
+ *
+ * basic_launcher.c - BASIC program launcher
+ *
+ * Lists stored programs in a scrollable window and opens the selected program
+ * in Terminal.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "basic_launcher.h"
 #include "terminal.h"
 #include "tiku_dialog.h"
@@ -22,6 +36,10 @@
 #include <string.h>
 #include <sys/stat.h>
 
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 #define LAUNCHER_W       432
 #define LAUNCHER_H       312
 #define PAD              12
@@ -32,6 +50,10 @@
 #define MAX_ENTRIES      64
 #define LOAD_BUF_MAX     8192u
 #define DOUBLE_CLICK_US  450000
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
 
 enum {
     CTL_OPEN = 1,
@@ -129,6 +151,10 @@ typedef struct {
     tiku_rect_t repl_btn;
     tiku_rect_t run_btn;
 } launcher_layout_t;
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE FUNCTIONS                                                         */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Intersection of rectangles @p a and @p b (empty if disjoint). */
 static tiku_rect_t clip_intersect(tiku_rect_t a, tiku_rect_t b)
@@ -775,6 +801,10 @@ static int on_close(tiku_window_t *w, void *ctx)
     last_clicked = -1;
     return 1;
 }
+
+/*---------------------------------------------------------------------------*/
+/* PUBLIC FUNCTIONS                                                          */
+/*---------------------------------------------------------------------------*/
 
 tiku_window_t *surface_basic_launcher_open(tiku_workspace_t *workspace,
                                            tiku_rect_t area, int *dirty,

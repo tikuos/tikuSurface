@@ -1,14 +1,31 @@
 /*
- * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * dirent.h - newlib's directory stream types, for a host build of desktop/posix.c.
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
  *
- * The layer embeds a DIR in its own stream structure, which needs the
- * complete type newlib has; the host C library's DIR is opaque.
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * dirent.h - Directory stream fixture
+ *
+ * Defines the complete newlib DIR type that desktop/posix.c embeds in its
+ * directory stream when built for the host.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_HOST_DIRENT_H
 #define SURFACE_HOST_DIRENT_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <sys/types.h>
+
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS AND MACROS                                                      */
+/*---------------------------------------------------------------------------*/
+
 #define DT_UNKNOWN 0
 #define DT_DIR 4
 #define DT_REG 8

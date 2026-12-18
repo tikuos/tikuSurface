@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_media.c - queued browser pagination under interleaved media writes.
+ *
+ * test_media.c - Media browser tests
+ *
+ * Interleaves file writes with requests for successive pages of directory
+ * entries.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "media.h"
 #include "host.h"
 #if SURFACE_CONTENT_JOBS
@@ -16,7 +30,17 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 #define DISK_BYTES (256u * 1024u * 1024u)
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static unsigned char *disk;
 static unsigned char used[4096], mark[4096];
 static tiku_mfs_t fs;
@@ -24,6 +48,11 @@ static tiku_media_store_t store;
 static unsigned reads, offline;
 static const uint8_t uuid[16] = {1};
 static tiku_block_t block;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Copy bounded emulated sectors and count metadata work. */
 static int read_disk(void *ctx, uint64_t lba, uint32_t n, void *out)
 { (void)ctx; ++reads; if (offline || lba + n > DISK_BYTES / 512) return -1; memcpy(out,disk+lba*512,n*512); return 0; }
@@ -618,6 +647,10 @@ static void client_permissions(void)
     assert(tiku_posix_media_queue_poll(queue) && io.result == TIKU_POSIX_MEDIA_OK && io.offset);
     free(queue);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(void)
 {

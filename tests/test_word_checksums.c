@@ -1,12 +1,31 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_word_checksums.c - exact checksum inputs, retained modes and clipboard publication.
+ *
+ * test_word_checksums.c - Word checksum tests
+ *
+ * Checks which bytes contribute to each checksum and which modes persist
+ * between operations.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <stdlib.h>
 #define main field_fixture_main
 #include "test_text_entry.c"
 #undef main
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Replace the selected checksum field through clipboard admission. */
 static void input(surface_t *s,const char *text)
 {strcpy(s->clipboard,text);click(s,100,150);key(s,'v',TIKU_MOD_CMD);key(s,TIKU_KEY_RETURN,0);}
@@ -19,6 +38,11 @@ static void painting(surface_t *s,const char *name)
     const char *dir=getenv("SURFACE_CAPTURE_DIR");if(!dir)return;char path[1024];int n=snprintf(path,sizeof path,"%s/%s.ppm",dir,name);assert(n>0&&(size_t)n<sizeof path);
     FILE *f=fopen(path,"wb");assert(f);fprintf(f,"P6\n800 480\n255\n");for(size_t i=0;i<800*480;++i){fputc(full[i]>>16,f);fputc(full[i]>>8,f);fputc(full[i],f);}assert(!fclose(f));
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 int main(void)
 {
     surface_host_t host;surface_config_t cfg=surface_host_config(&host);surface_t *s=surface_create(&cfg);assert(s&&surface_launch(s,SURFACE_CALCULATOR));surface_step(s);

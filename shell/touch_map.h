@@ -1,10 +1,25 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * touch_map.h - map calibrated sensor coordinates to panel pixels.
+ *
+ * touch_map.h - Touch coordinate mapping
+ *
+ * Applies calibration to sensor coordinates and returns positions in panel
+ * pixels.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_TOUCH_MAP_H
 #define SURFACE_TOUCH_MAP_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "touch_report.h"
 #include "../system/product/surface_panel.h"
 

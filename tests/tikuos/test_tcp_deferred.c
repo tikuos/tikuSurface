@@ -1,8 +1,18 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_tcp_deferred.c - application I/O without output and paced slot retirement.
+ *
+ * test_tcp_deferred.c - Deferred TCP tests
+ *
+ * Exercises application I/O and the retirement of connection slots over
+ * successive calls.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define TIKU_KITS_NET_TCP_ENABLE 1
 #define TIKU_KITS_NET_TCP_DEFERRED_ENABLE 1
 #define TIKU_KITS_NET_TCP_BUF_PERSIST 0
@@ -10,6 +20,11 @@
 #define TIKU_KITS_NET_TCP_RX_BUF_SIZE 2048
 #define TIKU_KITS_NET_TCP_MSS 536
 #define TIKU_KITS_NET_MTU 1500
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <tikukits/net/ipv4/tiku_kits_net_tcp.h>
 #undef TIKU_KITS_NET_TCP_TX_SEG_HDR
 #define TIKU_KITS_NET_TCP_TX_SEG_HDR 64U
@@ -17,10 +32,20 @@
 #include <stddef.h>
 #include <stdio.h>
 #include <tikukits/net/ipv4/tiku_kits_net_tcp.c>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static union {max_align_t align;uint8_t bytes[64+536];} blocks[8];
 static uint8_t occupied[8],network[1500],address[4]={10,0,0,1};
 static unsigned released,allocated,outputs,fail_output,notifications,unlocked;
 static uint16_t sent_size;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 uint16_t tiku_mpu_unlock_nvm(void){assert(!unlocked);unlocked=1;return 0;}
 void tiku_mpu_lock_nvm(uint16_t saved){(void)saved;assert(unlocked);unlocked=0;}
 void *tiku_pool_alloc(tiku_pool_t *pool)

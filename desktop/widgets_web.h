@@ -1,16 +1,24 @@
 /*
- * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * widgets_web.h - floating Web Page desktop widget.
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
  *
- * Renders a user-configured simple HTTP or HTTPS website inside a floating
- * desktop card, with configurable auto-refresh, touch scrolling, and one-tap
- * handoff to the full TikuBrowser window.  Configured from Settings -> Widgets
- * or /surface/widgets/web.
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * widgets_web.h - Web Page widget interface
+ *
+ * Declares controls for the page URL, refresh interval, touch scrolling and
+ * opening the current page in the browser.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_WIDGETS_WEB_H_
 #define SURFACE_WIDGETS_WEB_H_
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
 
 #include "browser_http.h"
 #include "tiku_window.h"

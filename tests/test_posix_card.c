@@ -1,12 +1,22 @@
 /*
- * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_posix_card.c - the desktop's file layer writing to the SD card: the
- * real bridge, media service and MFS on a RAM disk under /Card.
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
  *
- * Built with tests/posix_host/ ahead of the system headers and its rename.h
- * forced in, so these calls reach desktop/posix.c's tree.
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * test_posix_card.c - Desktop card storage tests
+ *
+ * Writes files through the desktop POSIX layer with a simulated SD card as
+ * backing storage.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <assert.h>
 #include <dirent.h>
 #include <errno.h>
@@ -24,6 +34,10 @@
 #include "tiku_posix_media.h"
 #include "tikuos/card_fixture.h"
 
+/*---------------------------------------------------------------------------*/
+/* EXTERNAL DECLARATIONS                                                     */
+/*---------------------------------------------------------------------------*/
+
 int _open(const char *path, int flags, int mode);
 int _close(int fd);
 int _unlink(const char *path);
@@ -37,10 +51,19 @@ int tiku_posix_changes(uint64_t *next, uint64_t *dirs, int max, int *complete);
 int tiku_posix_path_of(uint64_t ino, char *out, size_t max);
 int mkstemp(char *tmpl);
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 /* Observe the node size at a RAM mkdir to inject a failure during a card merge. */
 static size_t node_bytes;
 static int observe_allocation, nodes_before_failure = -1;
 void *__real_calloc(size_t count, size_t size);
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 void *__wrap_calloc(size_t count, size_t size)
 {
     if (count == 1 && observe_allocation) {
@@ -218,6 +241,10 @@ static void retire_files(void)
     assert(_close(next) == 0 && _close(peer) == 0);
     current_app = 0;
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(void)
 {

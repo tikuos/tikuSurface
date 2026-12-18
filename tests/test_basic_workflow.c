@@ -1,9 +1,24 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_basic_workflow.c - draft execution, retained edits and owned cancellation.
+ *
+ * test_basic_workflow.c - BASIC editing and execution tests
+ *
+ * Runs a draft and checks that Editor retains the text and ownership of the
+ * job.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define main terminal_fixture_main
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "test_terminal.c"
 #undef main
 int main(void)

@@ -1,10 +1,25 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * app_import.h - resolve native module imports against the desktop SDK.
+ *
+ * app_import.h - Module symbol resolution
+ *
+ * Declares the lookup of imported module symbols in the desktop's exported
+ * functions.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_APP_IMPORT_H
 #define SURFACE_APP_IMPORT_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "app_exports.h"
 #if SURFACE_APP_PROCESSES
 #include "app_worker.h"

@@ -1,11 +1,30 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * presentation.h - retained render views and paired RGB565 conversion.
+ *
+ * presentation.h - Presentation state
+ *
+ * Retains the render view while converting changed pixels into the paired
+ * RGB565 buffers.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_PRESENTATION_H
 #define SURFACE_PRESENTATION_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "tiku_framebuffer.h"
+
+/*---------------------------------------------------------------------------*/
+/* TYPES                                                                     */
+/*---------------------------------------------------------------------------*/
 
 /**
  * @brief Submit refuses BUSY/error without retention; poll error proves DMA retirement.
@@ -46,7 +65,7 @@ typedef struct {
     void *context;
     uint64_t *sequence, ticket;
     unsigned front, phase, failed, x, y, pixel_budget, part;
-    unsigned hw, cpu;      /* a hardware conversion runs; the CPU converts */
+    unsigned hw, cpu;   /**< a hardware conversion runs; the CPU converts */
     unsigned early;        /* set by the owner after init: the source lease
                               ends with conversion, before the panel shows it */
     uint32_t convert_px;
@@ -55,6 +74,10 @@ typedef struct {
     tiku_rect_t marked[2];
     uint16_t under[2][SURFACE_MARK_SIZE * SURFACE_MARK_SIZE];
 } surface_presentation_t;
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 /**
  * @brief Bind disjoint 64-byte-aligned panel-sized RGB565 buffers, initially invalid.

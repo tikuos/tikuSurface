@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * image.c - queued image snapshots and retained native viewer frames.
+ *
+ * image.c - Image viewer
+ *
+ * Requests a snapshot of the selected file and keeps the decoded frame for
+ * repainting.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "surface_internal.h"
 #include "tiku_bitmap_progress.h"
 #include "tiku_png_progress.h"
@@ -11,10 +25,20 @@
 #include "tiku_font.h"
 #include "tiku_event.h"
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 #define IMAGE_BYTES (1024u*1024u)
 #define IMAGE_PIXELS 131072u
 #define IMAGE_WIDTH 640
 #define IMAGE_HEIGHT 224
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Decoded source pixels owned by one viewer document. */
 typedef struct {
     tiku_owned_buffer_t self;
@@ -46,6 +70,11 @@ struct surface_image {
     size_t bytes,rendered;
     int job,submitted,cancelled,error,watch,watch_read,is_png;
 };
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Allocate aligned product-owned memory without clearing pixel arrays. */
 static int buffer(surface_app_state_t *s,tiku_owned_buffer_t *out,size_t bytes)
 {return tiku_buffer_init(out,s->shell->config.allocator,_Alignof(max_align_t))&&tiku_buffer_resize(out,1,bytes,0);}

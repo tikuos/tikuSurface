@@ -1,13 +1,25 @@
 /*
- * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * rename.h - the public names of desktop/posix.c, prefixed for a host build.
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
  *
- * Included ahead of the layer and its test, so their calls reach the layer
- * and the host's C library and sanitizer keep their own definitions.
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * rename.h - Desktop POSIX test symbols
+ *
+ * Renames the desktop functions so tests can also call the host C library in
+ * the same process.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_HOST_RENAME_H
 #define SURFACE_HOST_RENAME_H
+
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS AND MACROS                                                      */
+/*---------------------------------------------------------------------------*/
+
 #define access pxaccess
 #define chdir pxchdir
 #define chmod pxchmod

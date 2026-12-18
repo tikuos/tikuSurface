@@ -1,14 +1,32 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_sessions.c - retained tasks, modal close and asynchronous shutdown.
+ *
+ * test_sessions.c - Task session tests
+ *
+ * Checks how retained tasks handle modal close requests and asynchronous
+ * completion.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "tiku_event.h"
 #include "host.h"
 #include "surface_internal.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Advance one owner turn and return independent visible state. */
 static surface_view_t view(surface_t *shell)
@@ -185,6 +203,10 @@ static void pixels(void)
         } else assert(surface_hit(&v,300,SURFACE_TERMINAL?122:SURFACE_EDITOR?138:165)==ACTION_TASK);
     }
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(int argc, char **argv)
 {

@@ -1,8 +1,21 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * basic_window.c - the BASIC counter program on the local desktop.
+ *
+ * basic_window.c - BASIC counter window
+ *
+ * Connects the counter program to a local window on the native desktop.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "../../desktop/local_programs.h"
 #include "tiku_draw_program.h"
 #include "tiku_draw.h"

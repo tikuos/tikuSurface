@@ -1,14 +1,32 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_terminal.c - console lifetime, copied input and retained desktop output.
+ *
+ * test_terminal.c - Terminal tests
+ *
+ * Checks console lifetime and retention of copied input and shell output.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "host.h"
 #include "surface_internal.h"
 #include "tiku_event.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Route a complete pointer gesture through the application. */
 static void click(surface_t *s,int x,int y)
 {
@@ -24,6 +42,11 @@ static void finish(surface_host_t *h,surface_t **s)
     surface_stop(*s);for(unsigned n=0;n<1000&&!surface_destroy(s);++n){h->now+=100000;(void)surface_host_poll(h);surface_step(*s);}
     assert(!*s&&!h->memory.live&&!h->terminal_open);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 int main(int argc,char **argv)
 {
     surface_host_t h;surface_config_t c=surface_host_config(&h);surface_t *s=surface_create(&c);assert(s);

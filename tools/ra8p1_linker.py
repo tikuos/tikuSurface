@@ -1,6 +1,18 @@
 #!/usr/bin/env python3
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# ra8p1_linker.py - RA8P1 linker layout
+#
+# Assigns the native desktop image its execution address in SDRAM and load
+# address in NOR flash.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 """Lay out the native desktop's SDRAM image and its NOR load address."""
 from pathlib import Path
 import sys

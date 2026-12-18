@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_terminal_io.c - shell prompt redisplay and poll wake on non-P4X builds.
+ *
+ * test_terminal_io.c - Terminal wakeup tests
+ *
+ * Checks prompt redisplay and polling wakeups in the shell bindings for boards
+ * other than the P4X.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "terminal.h"
 #include "console_io.h"
 #include <kernel/process/tiku_process.h>
@@ -14,11 +28,19 @@
 extern struct tiku_process terminal_process;
 struct tiku_process tiku_shell_process;
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static void *opened_storage;
 static unsigned char opened_cap;
 static unsigned opens, closes, writes, interrupts, redisplays, shell_polls;
 static char written[64];
 static size_t written_len;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
 
 int tiku_thread_call(int (*fn)(void *), void *arg)
 {
@@ -113,6 +135,10 @@ void tiku_shell_redisplay(void)
     assert(opened_storage != NULL);
     redisplays++;
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(void)
 {

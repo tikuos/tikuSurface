@@ -1,11 +1,31 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_tracker_diff.c - identity-bound comparison handoff from Tracker.
+ *
+ * test_tracker_diff.c - Tracker comparison tests
+ *
+ * Checks that Tracker passes the selected file identities to the comparison
+ * task.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define SURFACE_DOCUMENTS_MAIN documents_fixture_main
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "test_documents.c"
 #undef SURFACE_DOCUMENTS_MAIN
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Enter the comparison side chooser from the file handler menu. */
 static void choose(surface_t *s,surface_media_t *m,unsigned side)
 {

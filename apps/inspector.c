@@ -1,13 +1,32 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * inspector.c - local namespace navigation, explicit reads and reviewed writes.
+ *
+ * inspector.c - Namespace inspector
+ *
+ * Browses local nodes and presents proposed changes for review before
+ * submitting a write.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "surface_internal.h"
 #include "tiku_font.h"
 #include "tiku_text_layout.h"
 #include "tiku_ui.h"
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
+
 /** @brief One Inspector owns its copied metadata, preview and pending operation. */
 struct surface_inspector {
     tiku_owned_buffer_t self;
@@ -17,6 +36,11 @@ struct surface_inspector {
     unsigned offset;
     int more,dynamic,reading,dialog,phase,error,loaded,saved;
 };
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Validate a path entered in the field before queueing a lookup. */
 static int path_ok(const char *path)
 {

@@ -1,16 +1,22 @@
 /*
- * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * widgets_news.c - floating News desktop widget derived from TikuNews.
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
  *
- * Shares TikuNews's RSS/Atom source catalog, parser (rss_feed.c), worker-thread
- * photo resampler, fast text wrapper, and deep-link story launcher.  Presents
- * a single clean editorial card with one prominent lead story and photo above
- * the three next most recent wrapped headlines; tapping any story opens it in
- * TikuNews, and source or auto-refresh can be configured in Settings -> Widgets
- * or /surface/widgets/news.
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * widgets_news.c - News headlines
+ *
+ * Displays stories in a floating window using the feed parsing and image
+ * operations shared with News.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "widgets_news.h"
 #include "browser_http.h"
 #include "news.h"
@@ -27,6 +33,16 @@
 #include <sys/types.h>
 #include <time.h>
 
+/*---------------------------------------------------------------------------*/
+/* EXTERNAL DECLARATIONS                                                     */
+/*---------------------------------------------------------------------------*/
+
+/*
+ * The widget shares the source list and parsers with News. A tap on the
+ * lead story or one of the following headlines opens it in the reader.
+ * Settings and /surface/widgets/news control the source and refresh rate.
+ */
+
 extern uint32_t tiku_app_http_start_stream(const char *url) __attribute__((weak));
 extern void     tiku_app_http_poll(uint32_t req_id, tiku_app_http_status_t *out)
     __attribute__((weak));
@@ -36,6 +52,10 @@ extern int      tiku_posix_open(const char *path, int flags, ...) __attribute__(
 extern ssize_t  tiku_posix_read(int fd, void *buf, size_t n) __attribute__((weak));
 extern ssize_t  tiku_posix_write(int fd, const void *buf, size_t n) __attribute__((weak));
 extern int      tiku_posix_close(int fd) __attribute__((weak));
+
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 #define NWG_W               352
 #define NWG_OUTER_PAD       6
@@ -62,6 +82,10 @@ extern int      tiku_posix_close(int fd) __attribute__((weak));
 #define NWG_WORK_IMG_KEY    "news-w-img"
 
 static const char nwg_store_path[] = "/data/ts/news_widget";
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
 
 typedef enum {
     NWG_XFER_NONE = 0,
@@ -195,9 +219,10 @@ static uint32_t          nwg_retry_sec;
 static nwg_text_cache_t  nwg_cache;
 
 /*---------------------------------------------------------------------------*/
-/* SHARED HTTP TRANSPORT & PERSISTENCE                                       */
+/* SHARED HTTP TRANSPORT AND PERSISTENCE                                     */
 /*---------------------------------------------------------------------------*/
 
+/** @brief Start the selected feed or image request. */
 static uint32_t nwg_http_start(const char *url)
 {
     const surface_news_http_ops_t *ops = NULL;
@@ -211,6 +236,7 @@ static uint32_t nwg_http_start(const char *url)
     return 0u;
 }
 
+/** @brief Read the status of the current HTTP operation. */
 static void nwg_http_poll(uint32_t req_id, tiku_app_http_status_t *out)
 {
     const surface_news_http_ops_t *ops = NULL;
@@ -228,6 +254,7 @@ static void nwg_http_poll(uint32_t req_id, tiku_app_http_status_t *out)
     memset(out, 0, sizeof *out);
 }
 
+/** @brief Cancel a request through the active HTTP provider. */
 static void nwg_http_cancel(uint32_t req_id)
 {
     const surface_news_http_ops_t *ops = NULL;
@@ -243,11 +270,13 @@ static void nwg_http_cancel(uint32_t req_id)
     }
 }
 
+/** @brief Mark the News widget for repainting. */
 static void nwg_redraw(void)
 {
     wmore_redraw(nwg_win, nwg_dirty);
 }
 
+/** @brief Format the local update time for the status line. */
 static void nwg_format_now_hhmm(char *out, size_t cap)
 {
     time_t now = time(NULL);
@@ -260,6 +289,7 @@ static void nwg_format_now_hhmm(char *out, size_t cap)
     surface_tz_format_hm((uint32_t)now, out, cap);
 }
 
+/** @brief Store the feed choice and automatic refresh settings. */
 static void nwg_cfg_save(void)
 {
     char buf[480];
@@ -279,6 +309,7 @@ static void nwg_cfg_save(void)
     (void)tiku_posix_close(fd);
 }
 
+/** @brief Read the widget settings before their first use. */
 static void nwg_ensure_cfg(void)
 {
     const surface_news_feed_entry_t *def;
@@ -341,9 +372,10 @@ static void nwg_ensure_cfg(void)
 }
 
 /*---------------------------------------------------------------------------*/
-/* TRANSFER, IMAGE CACHE & WORKER-THREAD JOBS                                */
+/* TRANSFER, IMAGE CACHE AND WORKER-THREAD JOBS                              */
 /*---------------------------------------------------------------------------*/
 
+/** @brief Release the cached photos associated with the feed. */
 static void nwg_clear_images(void)
 {
     for (int i = 0; i < SURFACE_RSS_ITEMS_MAX; i++) {
@@ -353,6 +385,7 @@ static void nwg_clear_images(void)
     nwg_img_loaded_count = 0;
 }
 
+/** @brief Stop the active request and release its response buffer. */
 static void nwg_cancel_xfer(void)
 {
     if (nwg_req_id != 0u) {
@@ -370,6 +403,7 @@ static void nwg_cancel_xfer(void)
     nwg_body = (surface_news_body_t){0};
 }
 
+/** @brief Update the caption after a request completes. */
 static void nwg_update_idle_status(void)
 {
     if (!nwg_has_feed || !nwg_feed) return;
@@ -382,6 +416,10 @@ static void nwg_update_idle_status(void)
     }
 }
 
+/**
+ * @brief Free a cached photo other than the featured image if space is
+ *        needed.
+ */
 static void nwg_evict_if_full(void)
 {
     int victim = -1;
@@ -401,6 +439,7 @@ static void nwg_evict_if_full(void)
     }
 }
 
+/** @brief Request the lead photo if it is missing from the cache. */
 static void nwg_start_featured_image_if_needed(void)
 {
     uint32_t id;
@@ -428,6 +467,7 @@ static void nwg_start_featured_image_if_needed(void)
     nwg_img_state[nwg_featured] = NWG_IMG_LOADING;
 }
 
+/** @brief Retain a relative delay until the first clock sample arrives. */
 static void nwg_schedule_delay(uint32_t delay_sec)
 {
     if (delay_sec == 0u) {
@@ -444,6 +484,7 @@ static void nwg_schedule_delay(uint32_t delay_sec)
     }
 }
 
+/** @brief Compute the next poll from the configured interval. */
 static void nwg_schedule_next_refresh(void)
 {
     if (nwg_refresh_min > 0u) {
@@ -453,6 +494,7 @@ static void nwg_schedule_next_refresh(void)
     }
 }
 
+/** @brief Set the retry time after a failed request. */
 static void nwg_schedule_retry(void)
 {
     uint32_t delay;
@@ -471,6 +513,7 @@ static void nwg_schedule_retry(void)
     }
 }
 
+/** @brief Copy the supplied feed into widget storage. */
 static void nwg_copy_rss_feed(const surface_rss_feed_t *src, nwg_feed_t *dst)
 {
     int count;
@@ -491,6 +534,7 @@ static void nwg_copy_rss_feed(const surface_rss_feed_t *src, nwg_feed_t *dst)
     }
 }
 
+/** @brief Update the headlines and featured story from a parsed feed. */
 static void nwg_apply_parsed_feed(nwg_feed_t *incoming)
 {
     int new_featured = 0;
@@ -553,6 +597,7 @@ static void nwg_apply_parsed_feed(nwg_feed_t *incoming)
     nwg_redraw();
 }
 
+/** @brief Parse the downloaded feed on a worker. */
 static void nwg_parse_job_run(void *ctx)
 {
     nwg_parse_job_t *j = ctx;
@@ -574,6 +619,7 @@ static void nwg_parse_job_run(void *ctx)
     j->raw = NULL;
 }
 
+/** @brief Apply the parser result on the desktop thread. */
 static void nwg_parse_job_done(void *ctx)
 {
     nwg_parse_job_t *j = ctx;
@@ -602,6 +648,7 @@ static void nwg_parse_job_done(void *ctx)
     }
 }
 
+/** @brief Release storage held by a feed parsing job. */
 static void nwg_parse_job_free(void *ctx)
 {
     nwg_parse_job_t *j = ctx;
@@ -611,6 +658,7 @@ static void nwg_parse_job_free(void *ctx)
     free(j);
 }
 
+/** @brief Decode and scale the downloaded image on a worker. */
 static void nwg_img_job_run(void *ctx)
 {
     nwg_img_job_t *j = ctx;
@@ -674,6 +722,7 @@ static void nwg_img_job_run(void *ctx)
     tiku_image_free(&dec);
 }
 
+/** @brief Publish the completed photo to the widget on the desktop thread. */
 static void nwg_img_job_done(void *ctx)
 {
     nwg_img_job_t *j = ctx;
@@ -703,6 +752,7 @@ static void nwg_img_job_done(void *ctx)
     nwg_start_featured_image_if_needed();
 }
 
+/** @brief Release storage held by the photo job. */
 static void nwg_img_job_free(void *ctx)
 {
     nwg_img_job_t *j = ctx;
@@ -712,6 +762,7 @@ static void nwg_img_job_free(void *ctx)
     free(j);
 }
 
+/** @brief Queue the completed feed body for parsing. */
 static void nwg_finish_feed_xfer(const tiku_app_http_status_t *hs)
 {
     uint8_t *raw = nwg_body.data;
@@ -765,6 +816,7 @@ static void nwg_finish_feed_xfer(const tiku_app_http_status_t *hs)
     snprintf(nwg_status, sizeof nwg_status, "Parsing %s...", nwg_label);
 }
 
+/** @brief Submit the completed photo for decoding. */
 static void nwg_finish_img_xfer(const tiku_app_http_status_t *hs)
 {
     int idx = nwg_xfer_item;
@@ -818,6 +870,7 @@ static void nwg_finish_img_xfer(const tiku_app_http_status_t *hs)
     nwg_img_state[idx] = NWG_IMG_DECODING;
 }
 
+/** @brief Begin a download from the selected source. */
 static void nwg_start_feed_fetch(int keep_existing)
 {
     uint32_t id;
@@ -856,6 +909,7 @@ static void nwg_start_feed_fetch(int keep_existing)
     nwg_redraw();
 }
 
+/** @brief Read available response chunks and handle completion. */
 static void nwg_poll_xfer(void)
 {
     tiku_app_http_status_t hs;
@@ -934,9 +988,10 @@ static void nwg_poll_xfer(void)
 }
 
 /*---------------------------------------------------------------------------*/
-/* LAYOUT, TEXT CACHE & PAINTING                                             */
+/* LAYOUT, TEXT CACHE AND PAINTING                                           */
 /*---------------------------------------------------------------------------*/
 
+/** @brief Place the lead image, headlines and window controls. */
 static void nwg_compute_layout(tiku_rect_t c, nwg_layout_t *L)
 {
     int pad = NWG_CARD_PAD;
@@ -1017,6 +1072,7 @@ static void nwg_compute_layout(tiku_rect_t c, nwg_layout_t *L)
     }
 }
 
+/** @brief Wrap story text to fit the current card layout. */
 static void nwg_ensure_text_cache(const nwg_layout_t *L)
 {
     const tiku_font_t *bold = tiku_font_bold();
@@ -1078,6 +1134,7 @@ static void nwg_ensure_text_cache(const nwg_layout_t *L)
     }
 }
 
+/** @brief Mask the corners of the lead photo with the card background. */
 static void nwg_round_photo_corners(tiku_surface_t *s, tiku_rect_t box,
                                     tiku_rgb_t bg, tiku_rgb_t border)
 {
@@ -1101,6 +1158,7 @@ static void nwg_round_photo_corners(tiku_surface_t *s, tiku_rect_t box,
     tiku_frame_round(s, box, 4, TIKU_CORNER_ALL, border);
 }
 
+/** @brief Draw the control for changing the widget height. */
 static void nwg_draw_size_toggle(tiku_surface_t *s, tiku_rect_t box,
                                  int large, int pressed,
                                  tiku_rgb_t card_bg, tiku_rgb_t accent,
@@ -1143,6 +1201,7 @@ static void nwg_draw_size_toggle(tiku_surface_t *s, tiku_rect_t box,
     }
 }
 
+/** @brief Fill the photo area before the lead image is available. */
 static void nwg_draw_photo_placeholder(tiku_surface_t *s, tiku_rect_t box,
                                        int loading, tiku_rgb_t card_bg,
                                        tiku_rgb_t border)
@@ -1157,6 +1216,7 @@ static void nwg_draw_photo_placeholder(tiku_surface_t *s, tiku_rect_t box,
     }
 }
 
+/** @brief Draw the featured story and the following headlines. */
 static void nwg_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t c,
                       void *ctx)
 {
@@ -1322,9 +1382,10 @@ static void nwg_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t c,
 }
 
 /*---------------------------------------------------------------------------*/
-/* INPUT & INTERACTION                                                       */
+/* INPUT AND INTERACTION                                                     */
 /*---------------------------------------------------------------------------*/
 
+/** @brief Identify the control or story under the pointer. */
 static int nwg_hit_test(const nwg_layout_t *L, int x, int y)
 {
     if (wmore_pt_in(L->source_btn, x, y)) return NWG_HIT_SOURCE;
@@ -1338,6 +1399,7 @@ static int nwg_hit_test(const nwg_layout_t *L, int x, int y)
     return NWG_HIT_NONE;
 }
 
+/** @brief Open the selected item in the News application. */
 static void nwg_launch_story(int idx)
 {
     const char *title = NULL;
@@ -1352,6 +1414,7 @@ static void nwg_launch_story(int idx)
     }
 }
 
+/** @brief Handle card selection, resizing and window dragging. */
 static int nwg_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
 {
     tiku_rect_t c = tiku_window_content(w);
@@ -1413,6 +1476,7 @@ static int nwg_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
     return 0;
 }
 
+/** @brief Release resources held by the News window. */
 static void nwg_destroy(tiku_window_t *w, void *ctx)
 {
     (void)w;
@@ -1433,6 +1497,7 @@ static void nwg_destroy(tiku_window_t *w, void *ctx)
     nwg_win = NULL;
 }
 
+/** @brief Return the content height for the chosen display size. */
 static int nwg_target_content_h(tiku_rect_t area)
 {
     int chrome;
@@ -1457,6 +1522,7 @@ static int nwg_target_content_h(tiku_rect_t area)
     return NWG_BASE_H + rows * NWG_ROW_H;
 }
 
+/** @brief Fit the new window height to the visible workspace. */
 static void nwg_apply_height(void)
 {
     int target_ch, target_fh;

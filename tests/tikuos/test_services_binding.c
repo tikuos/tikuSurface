@@ -1,18 +1,42 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_services_binding.c - bounded service labels from independent typed status fixtures.
+ *
+ * test_services_binding.c - Service display tests
+ *
+ * Checks the size and contents of labels built from independent service
+ * observations.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "services.h"
 #include <interfaces/wireless/tiku_wireless.h>
 #include <services/storage/tiku_media_transfer_server.h>
 #include <assert.h>
 #include <string.h>
 #include <stdio.h>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static tiku_wireless_observation_t radio;
 static tiku_media_transfer_status_t transfer;
 static int owner=1,radio_result,transfer_result;
 static unsigned queries;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 int surface_os_in_owner(void){return owner;}
 int tiku_wireless_observe(tiku_wireless_observation_t *out){++queries;*out=radio;return radio_result;}
 int tiku_media_transfer_server_status(tiku_media_transfer_status_t *out){++queries;*out=transfer;return transfer_result;}
@@ -23,6 +47,11 @@ static void expect(const char *expected)
     surface_os_services(text,sizeof text);
     assert(!strcmp(text,expected) && queries==before+2);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 int main(void)
 {
     expect("Wi-Fi unavailable; transfer stopped");

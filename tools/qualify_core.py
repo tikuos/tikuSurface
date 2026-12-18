@@ -1,6 +1,18 @@
 #!/usr/bin/env python3
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# qualify_core.py - Desktop qualification
+#
+# Checks the desktop lifecycle and request handoff during a run under the
+# flash and restore tool.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 """Core desktop lifecycle and request-handoff checks for the protected flash runner."""
 import importlib.util
 from pathlib import Path

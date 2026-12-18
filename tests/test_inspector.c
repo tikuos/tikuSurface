@@ -1,12 +1,32 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_inspector.c - explicit reads, reviewed writes and namespace navigation.
+ *
+ * test_inspector.c - Namespace inspector tests
+ *
+ * Reads selected nodes and exercises the review step before a value is
+ * written.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define main terminal_fixture_main
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "tiku_event.h"
 #include "test_terminal.c"
 #undef main
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Drain the copied metadata operation without advancing fixture time. */
 static surface_view_t inspect(surface_t *s)
 {for(unsigned i=0;i<3;++i)surface_step(s);surface_view_t v;surface_view(s,&v);return v;}
@@ -16,6 +36,11 @@ static void enter(surface_t *s,const char *text)
 /** @brief Navigate to an absolute path through the touch path editor. */
 static void path(surface_t *s,const char *text)
 {click(s,150,110);enter(s,text);(void)inspect(s);}
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 int main(int argc,char **argv)
 {
     surface_host_t h;surface_config_t c=surface_host_config(&h);surface_t *s=surface_create(&c);assert(s);

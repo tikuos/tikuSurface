@@ -1,20 +1,45 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * runtime.h - neutral boundary between the UI SDK and firmware bindings.
+ *
+ * runtime.h - Runtime and firmware interface
+ *
+ * Defines the calls and records passed between the UI runtime and the firmware
+ * adapters.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_RUNTIME_H
 #define SURFACE_RUNTIME_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <stddef.h>
 #include <stdint.h>
 #include "../../shell/touch_report.h"
 #include "../../shell/settings.h"
+
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS AND MACROS                                                      */
+/*---------------------------------------------------------------------------*/
+
 #ifndef SURFACE_LCD_ENABLE
 #define SURFACE_LCD_ENABLE 0
 #endif
 #ifndef SURFACE_CONNECTED_ENABLE
 #define SURFACE_CONNECTED_ENABLE 0
 #endif
+
+/*---------------------------------------------------------------------------*/
+/* TYPES                                                                     */
+/*---------------------------------------------------------------------------*/
+
 /**
  * @brief Input counters and the first raw contact from the most recent nonempty report.
  * @note downs and ups count the presses and releases the touch path posted,
@@ -24,6 +49,11 @@
 typedef struct {
     uint32_t reports, errors, contacts, id, x, y, downs, ups, quick, gap_ms;
 } surface_input_stats_t;
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Copy input observations without bus access; zero means no LCD runtime. */
 int surface_runtime_input_stats(surface_input_stats_t *);
 /**

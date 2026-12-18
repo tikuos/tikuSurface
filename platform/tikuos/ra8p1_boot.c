@@ -1,8 +1,21 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * ra8p1_boot.c - load the native desktop from NOR into SDRAM.
+ *
+ * ra8p1_boot.c - RA8P1 desktop startup
+ *
+ * Copies the native desktop image from NOR flash into SDRAM for execution.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <arch/ra8p1/tiku_cache_arch.h>
 #include <arch/ra8p1/tiku_sdram_arch.h>
 #include <arch/ra8p1/tiku_xflash_arch.h>

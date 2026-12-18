@@ -1,13 +1,25 @@
 /*
- * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * tikuos_libc.h - declarations the desktop sources use that newlib omits.
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
  *
- * Included ahead of every desktop source compiled for TikuOS.  The functions
- * are defined by desktop/posix.c; newlib's own headers stay unchanged.
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * tikuos_libc.h - C library declarations for the desktop
+ *
+ * Supplies declarations missing from newlib before the desktop sources include
+ * the system headers.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_TIKUOS_LIBC_H
 #define SURFACE_TIKUOS_LIBC_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <stddef.h>
 #include <stdint.h>
 #include <sys/types.h>
@@ -26,7 +38,16 @@
 #define fclose surface_app_fclose
 #endif
 
+/*---------------------------------------------------------------------------*/
+/* TYPES                                                                     */
+/*---------------------------------------------------------------------------*/
+
 struct stat;
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 int lstat(const char *path, struct stat *st);
 char *strcasestr(const char *haystack, const char *needle);
 int getloadavg(double loadavg[], int count);

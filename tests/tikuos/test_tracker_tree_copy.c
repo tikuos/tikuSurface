@@ -1,10 +1,30 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_tracker_tree_copy.c - folder copy controls, progress and retained cancellation.
+ *
+ * test_tracker_tree_copy.c - Tracker folder copy tests
+ *
+ * Follows progress and cancellation through the folder copy controls in
+ * Tracker.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define SURFACE_TREE_COPY_FIXTURE 1
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "test_tracker_directories.c"
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Create source contents outside an active queued request. */
 static void payload_file(const char *path)
 {
@@ -30,6 +50,11 @@ static void copied(void)
     if(!rc){uint64_t reader;unsigned char bytes[15];assert(!tiku_mfs_open_read(&fs,"copy/deep/b",&reader));
         assert(tiku_mfs_read_at(&fs,reader,0,bytes,15)==15&&!memcmp(bytes,"folder contents",15));assert(!tiku_mfs_close_read(&fs,reader));}
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 int main(void)
 {
     disk=calloc(1,DISK_BYTES);assert(disk);block=(tiku_block_t){NULL,DISK_BYTES/512,read_disk,write_disk,sync_disk};

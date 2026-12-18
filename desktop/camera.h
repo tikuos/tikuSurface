@@ -1,10 +1,24 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * camera.h - Camera, the desktop's window onto the board's camera.
+ *
+ * camera.h - Camera application descriptor
+ *
+ * Declares the desktop entry for viewing images from the board camera.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_DESKTOP_CAMERA_H
 #define SURFACE_DESKTOP_CAMERA_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "tiku_window.h"
 #include <stdint.h>
 /** @brief Open Camera's window within @p area, or raise it; @p damage draws

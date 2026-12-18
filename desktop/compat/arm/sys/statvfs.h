@@ -1,10 +1,25 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * statvfs.h - filesystem capacity declarations for Arm newlib.
+ *
+ * statvfs.h - Volume capacity for Arm newlib
+ *
+ * Describes the file system statistics returned to desktop clients for a
+ * mounted volume.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_ARM_STATVFS_H
 #define SURFACE_ARM_STATVFS_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <sys/types.h>
 
 struct statvfs {

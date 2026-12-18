@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_device_io.c - passive local observations through the production VFS.
+ *
+ * test_device_io.c - Device binding tests
+ *
+ * Reads local device observations through the production VFS under the passive
+ * read policy.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "device_io.h"
 #include <kernel/vfs/tiku_vfs.h>
 #include <assert.h>
@@ -11,6 +25,11 @@
 static int owner=1;static unsigned reads;
 int surface_os_in_owner(void){return owner;}
 static int value(char *out,size_t n){++reads;return snprintf(out,n,"123\n");}
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 int main(void)
 {
     tiku_vfs_desc_t desc={.vtype=TIKU_VFS_T_U32,.fresh=TIKU_VFS_FRESH_CACHED};

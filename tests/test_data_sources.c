@@ -1,17 +1,36 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_data_sources.c - host ASan/UBSan tests for Data Sources policy,
- *                       persistence, bounded worker JSON parsing, missing time,
- *                       malformed data, and late-update producer isolation.
+ *
+ * test_data_sources.c - Data source tests
+ *
+ * Exercises the parsing and storage of weather and stock data with host
+ * fixtures.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "data_sources.h"
 #include <stdio.h>
 #include <string.h>
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static unsigned checks_run;
 static unsigned checks_failed;
+
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 #define CHECK(cond) do {                                                     \
     checks_run++;                                                            \
@@ -34,6 +53,10 @@ static surface_dengue_snapshot_t  last_dengue;
 static unsigned weather_applies;
 static unsigned stocks_applies;
 static unsigned dengue_applies;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
 
 static void h_notify(const char *path)
 {
@@ -117,6 +140,10 @@ static uint32_t test_crc32(const uint8_t *buf, size_t len)
     }
     return ~crc;
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(void)
 {
@@ -212,7 +239,7 @@ int main(void)
                                       tkt.link_gen, 10u) == SURFACE_SYNC_BAD_DATA);
     CHECK(weather_applies == 1u && notify_weather == 1u && last_weather.temp_c == 31);
 
-    /* 5. Late Internet response CANNOT replace Agent data! */
+    /* An Internet response in flight loses priority when the agent takes over. */
     CHECK(surface_sync_begin_fetch(SURFACE_SYNC_FEED_WEATHER, 10u, 1, &tkt) == SURFACE_SYNC_OK);
     /* Switch Weather to Agent while Internet fetch is in flight. */
     CHECK(surface_sync_set_feed_mode(SURFACE_SYNC_FEED_WEATHER, SURFACE_SYNC_MODE_AGENT) == SURFACE_SYNC_OK);
@@ -221,7 +248,7 @@ int main(void)
     CHECK(surface_sync_allow_producer(SURFACE_SYNC_FEED_WEATHER, SURFACE_SYNC_SRC_MANUAL) == 0);
     surface_sync_note_direct_write(SURFACE_SYNC_FEED_WEATHER, SURFACE_SYNC_SRC_AGENT);
     CHECK(notify_weather == 2u);
-    /* Now the late Internet response arrives -> MUST be discarded! */
+    /* The response belongs to the previous producer. */
     CHECK(surface_sync_parse_weather_json((const uint8_t *)om_json, strlen(om_json),
                                           "LateCity", &wsnap) == SURFACE_SYNC_OK);
     CHECK(surface_sync_commit_weather(&wsnap, tkt.req_id, tkt.cfg_rev,
@@ -230,7 +257,7 @@ int main(void)
     surface_sync_get_feed_status(SURFACE_SYNC_FEED_WEATHER, &st);
     CHECK(st.last_source == SURFACE_SYNC_SRC_AGENT && st.stale_discards == 1u);
 
-    /* 6. Late Agent update CANNOT replace Manual edits! */
+    /* A delayed agent update leaves manual edits intact. */
     CHECK(surface_sync_set_feed_mode(SURFACE_SYNC_FEED_WEATHER, SURFACE_SYNC_MODE_MANUAL) == SURFACE_SYNC_OK);
     CHECK(surface_sync_allow_producer(SURFACE_SYNC_FEED_WEATHER, SURFACE_SYNC_SRC_MANUAL) == 1);
     CHECK(surface_sync_allow_producer(SURFACE_SYNC_FEED_WEATHER, SURFACE_SYNC_SRC_AGENT) == 0);

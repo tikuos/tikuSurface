@@ -1,11 +1,35 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * dirent.h - declarations for the desktop's directory layer on Arm newlib.
+ *
+ * dirent.h - Directory operations for Arm newlib
+ *
+ * Declares the directory records and calls that the desktop uses to enumerate
+ * files.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_ARM_DIRENT_H
 #define SURFACE_ARM_DIRENT_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <sys/types.h>
+
+/*---------------------------------------------------------------------------*/
+/* TYPES                                                                     */
+/*---------------------------------------------------------------------------*/
+
+/*
+ * The desktop embeds DIR in the stream it allocates. This host fixture
+ * provides the complete newlib type required for that allocation.
+ */
 
 typedef struct { unsigned reserved; } DIR;
 struct dirent {
@@ -18,6 +42,10 @@ struct dirent {
 #define DT_CHR     2
 #define DT_DIR     4
 #define DT_REG     8
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 DIR *opendir(const char *path);
 struct dirent *readdir(DIR *dir);

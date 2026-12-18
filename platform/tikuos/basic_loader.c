@@ -1,19 +1,41 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * basic_loader.c - load BASIC program text into the kernel BASIC store.
+ *
+ * basic_loader.c - BASIC program import
+ *
+ * Reads program text into the kernel BASIC store for execution by the
+ * interpreter.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "basic_launcher.h"
 #include <stdio.h>
 #if defined(TIKU_SHELL_BASIC_ENABLE) && TIKU_SHELL_BASIC_ENABLE
 #include <basic/tiku_basic.h>
 #include <kernel/threads/tiku_thread.h>
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
+
 struct basic_load_request {
     const char *source;
     size_t length;
     int rc;
 };
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Write @p arg into TikuOS BASIC's program store on the kernel thread. */
 static int load_program(void *arg)

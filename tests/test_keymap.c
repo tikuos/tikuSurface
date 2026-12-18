@@ -1,8 +1,21 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_keymap.c - host editing/navigation symbols and shifted command admission.
+ *
+ * test_keymap.c - Key mapping tests
+ *
+ * Checks editing and navigation keys and the effect of Shift on command input.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "keymap.h"
 #include "../desktop/hid_keyboard.h"
 #include "tiku_event.h"

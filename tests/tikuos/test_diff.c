@@ -1,14 +1,38 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_diff.c - retained comparison snapshots over queued private media.
+ *
+ * test_diff.c - File comparison tests
+ *
+ * Retains both file snapshots while the media service processes queued work.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define main media_fixture_main
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "test_media.c"
 #undef main
 #include "tiku_diff.h"
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static tiku_storage_provider_t backing;
 static unsigned file_reads;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Count read submissions while preserving the actual queued media provider. */
 static tiku_resource_error_t counted_submit(void *ctx,tiku_paged_storage_t *owner,const tiku_storage_request_t *r)
 {file_reads+=r->operation==TIKU_STORAGE_READ;return backing.ops->submit(backing.context,owner,r);}

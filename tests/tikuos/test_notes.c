@@ -1,10 +1,30 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_notes.c - retained notes, quiet autosave, catalog reload and close ownership.
+ *
+ * test_notes.c - Notes lifecycle tests
+ *
+ * Checks autosave after typing pauses, catalog reload and ownership when a
+ * note closes.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define SURFACE_EDITOR_MAIN editor_fixture_main
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "test_editor.c"
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Drain queued note work while advancing the simulated quiet clock. */
 static void notes_idle(surface_t *s,surface_host_t *host,surface_media_t *media,int save)
 {
@@ -23,6 +43,11 @@ static void shutdown_notes(surface_t **s,surface_media_t *media,surface_host_t *
 {
     surface_stop(*s);for(unsigned i=0;i<200000&&!surface_destroy(s);++i){surface_step(*s);surface_media_poll(media);}assert(!*s&&!host->memory.live&&!store.count&&!store.running);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 int main(void)
 {
     disk=calloc(1,DISK_BYTES);assert(disk);block=(tiku_block_t){NULL,DISK_BYTES/512,read_disk,write_disk,sync_disk};reset();

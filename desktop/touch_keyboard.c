@@ -1,13 +1,31 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * touch_keyboard.c - desktop input panel and the user's visibility preference.
+ *
+ * touch_keyboard.c - Touch keyboard
+ *
+ * Tracks the active text field and the user's keyboard preference. Draws the
+ * input panel and translates touches into keys.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "touch_keyboard.h"
 #include "tiku_ui.h"
 #include "tiku_atomic_file.h"
 #include <fcntl.h>
 #include <unistd.h>
+
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 #ifndef SURFACE_KEYBOARD_PREFERENCE
 #define SURFACE_KEYBOARD_PREFERENCE "/home/.config/TouchKeyboard"
@@ -19,6 +37,10 @@ static unsigned modifiers;
 static int visible_height;
 static int initialized, hidden, paired, manual, editing, captured, repaint;
 static int64_t next_check;
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
 
 /* Each row spans 58 quarter-key units. Key edges are computed from the
  * accumulated units so painting and hit testing agree at both panel sizes. */
@@ -34,6 +56,10 @@ static tiku_rect_t pressed_cell, key_damage;
 static int pressed_painted;
 static int64_t release_after;
 enum { PRESS_FEEDBACK_US = 110000 };
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE FUNCTIONS                                                         */
+/*---------------------------------------------------------------------------*/
 
 static void show_press(const panel_key_t *key, tiku_rect_t bounds)
 {
@@ -226,6 +252,10 @@ static void paint_reopen_button(tiku_surface_t *surface, tiku_rect_t bounds)
                       icon.y + 5 + row * 5, 4, 3}, TIKU_C_PANEL);
     tiku_fill(surface, (tiku_rect_t){icon.x + 8, icon.y + 16, 18, 3}, TIKU_C_PANEL);
 }
+
+/*---------------------------------------------------------------------------*/
+/* PUBLIC FUNCTIONS                                                          */
+/*---------------------------------------------------------------------------*/
 
 tiku_rect_t surface_keyboard_focus(int active, int width, int height, int64_t now)
 {

@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * device_io.c - local telemetry admission through passive VFS policy.
+ *
+ * device_io.c - Device observations
+ *
+ * Applies the passive VFS read policy before admitting a request for local
+ * telemetry.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "device_io.h"
 #include "runtime.h"
 #include <kernel/vfs/tiku_vfs.h>

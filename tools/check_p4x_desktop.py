@@ -1,6 +1,18 @@
 #!/usr/bin/env python3
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# check_p4x_desktop.py - P4X desktop image checks
+#
+# Checks the kernel entry point and the placement of the desktop and
+# application regions in flash.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 """Check the P4X flash image's kernel entry, desktop and application links."""
 import argparse
 import subprocess

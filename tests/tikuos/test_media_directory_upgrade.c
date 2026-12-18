@@ -1,11 +1,31 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_media_directory_upgrade.c - explicit feature migration and mixed-bank recovery.
+ *
+ * test_media_directory_upgrade.c - Directory migration tests
+ *
+ * Exercises the directory feature upgrade with different versions of the
+ * stored banks.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define TIKU_MEDIA_DIRECTORIES_ENABLE 1
 #define SURFACE_MUTATION_QUEUE_FIXTURE 1
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "test_media_mutation.c"
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Complete migration while enforcing sector ownership and pacing. */
 static int finish_upgrade(void)
 {for(unsigned i=0;advance();++i){assert(i<30000);supply();}return tiku_mfs_mutation_result(mutation);}
@@ -70,6 +90,11 @@ static void interrupted_upgrade(void)
     }
     printf("Directory migration: %u write/barrier cuts, %u cancellations and explicit recovery passed\n",count*3,steps+2);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 int main(int argc,char **argv)
 {
     stable=calloc(1,BYTES);cache=calloc(1,BYTES);snapshot=calloc(1,BYTES);void *memory=malloc(tiku_mfs_mutation_size());

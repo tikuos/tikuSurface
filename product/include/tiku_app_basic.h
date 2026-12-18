@@ -1,11 +1,30 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * tiku_app_basic.h - version 1 of the native application BASIC job service.
+ *
+ * tiku_app_basic.h - Application BASIC jobs
+ *
+ * Defines the first version of the SDK interface for starting jobs and
+ * collecting BASIC output.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef TIKU_APP_BASIC_H_
 #define TIKU_APP_BASIC_H_
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <stdint.h>
+
+/*---------------------------------------------------------------------------*/
+/* TYPES                                                                     */
+/*---------------------------------------------------------------------------*/
 
 /** A positive token for a submitted job, valid until close. */
 typedef int32_t tiku_app_basic_job_t;
@@ -29,6 +48,10 @@ typedef struct {
     /** Stop a running job and release its output. A stale token has no effect. */
     void (*close)(tiku_app_basic_job_t job);
 } tiku_app_basic_service_t;
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 /** Get the immutable BASIC job service on a target that exports version 1. */
 const tiku_app_basic_service_t *tiku_app_basic_v1(void);

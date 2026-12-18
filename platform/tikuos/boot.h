@@ -1,8 +1,18 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * boot.h - application composition entry points without SDK or kernel types.
+ *
+ * boot.h - Product startup
+ *
+ * Declares the entry points that assemble the desktop and its board services
+ * during boot.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_BOOT_H
 #define SURFACE_BOOT_H
 /** @brief Start the PSRAM UI runtime and its timer process; zero means refusal. */

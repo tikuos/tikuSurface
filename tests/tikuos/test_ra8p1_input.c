@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_ra8p1_input.c - report admission, decoding and release on EK-RA8P1.
+ *
+ * test_ra8p1_input.c - RA8P1 input tests
+ *
+ * Checks which touch reports the EK-RA8P1 accepts and how it decodes and
+ * releases contacts.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "../../platform/tikuos/input.h"
 #include <arch/ra8p1/tiku_touch_ready_arch.h>
 #include <interfaces/bus/tiku_i2c_bus.h>
@@ -10,10 +24,18 @@
 #include <stdio.h>
 #include <string.h>
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static tiku_i2c_config_t bus;
 static unsigned bus_open, irq_open, irq, frame_reads, fail_read;
 static uint8_t sensor[33];
 static uint64_t now_us;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
 
 int surface_os_in_owner(void) { return 1; }
 uint64_t surface_os_time(void) { return now_us; }
@@ -51,6 +73,10 @@ int tiku_i2c_write_read(uint8_t addr, const uint8_t *request, uint16_t request_b
     memcpy(out, sensor, sizeof sensor);
     return TIKU_I2C_OK;
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(void)
 {

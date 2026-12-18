@@ -1,6 +1,18 @@
 #!/usr/bin/env python3
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# test_qualify_calibration.py - Calibration runner tests
+#
+# Checks the qualification runner's decisions with simulated calibration
+# results.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 """Calibration qualification against independent persistent/reset console fixtures."""
 import importlib.util
 from pathlib import Path

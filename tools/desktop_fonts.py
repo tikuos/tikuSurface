@@ -1,6 +1,17 @@
 #!/usr/bin/env python3
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# desktop_fonts.py - Desktop font selection
+#
+# Selects the faces required by the panel desktop from the baked Stomme fonts.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 """Select the baked faces the panel desktop draws from Stomme's font data.
 
 The panel draws at scale 1 in the Sans family, so the double-resolution

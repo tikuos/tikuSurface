@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * task_manager.c - process activity and memory in the native workspace.
+ *
+ * task_manager.c - Task Manager
+ *
+ * Displays process activity and memory usage from the kernel's accounting
+ * records.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "task_manager.h"
 #include "task_snapshot.h"
 #include "tiku_list.h"
@@ -11,6 +25,10 @@
 #include "tiku_trk_builtin.h"
 #include "tiku_ui.h"
 #include <stdio.h>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE TYPES                                                             */
+/*---------------------------------------------------------------------------*/
 
 enum { ROW_HEIGHT = 26, BAR = 14, SHARED = SURFACE_TASK_SLOTS };
 
@@ -25,6 +43,10 @@ static int64_t last_read;
 typedef struct {
     tiku_rect_t button, rows, detail, row_bar, detail_bar;
 } layout_t;
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 static tiku_rect_t fit_scroll(tiku_rect_t *r, tiku_scroll_t *scroll, int count, int unit)
 {

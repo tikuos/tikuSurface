@@ -1,10 +1,25 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * surface_panel.h - native desktop panel dimensions and touch orientation.
+ *
+ * surface_panel.h - Panel configuration
+ *
+ * Selects display dimensions and touch orientation for the native desktop on
+ * each board.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_PANEL_H
 #define SURFACE_PANEL_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <stdint.h>
 #if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD)
 #define SURFACE_DESKTOP_W 1024

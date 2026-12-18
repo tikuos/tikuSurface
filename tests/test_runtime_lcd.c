@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_runtime_lcd.c - composed presentation, display faults and retained PSRAM.
+ *
+ * test_runtime_lcd.c - LCD runtime tests
+ *
+ * Exercises composed frame presentation and the runtime's response to display
+ * faults.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "runtime.h"
 #include "display.h"
 #include "input.h"
@@ -17,7 +31,16 @@
 #include <stdio.h>
 #include <string.h>
 
+/*---------------------------------------------------------------------------*/
+/* FORWARD DECLARATIONS                                                      */
+/*---------------------------------------------------------------------------*/
+
 static _Alignas(64) unsigned char region[SURFACE_RUNTIME_BYTES];
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static int reserved, opened, pending, deny_close, deny_release, open_failure, unhealthy;
 static int submit_result, poll_result = SURFACE_SCANOUT_BUSY;
 static unsigned opens, closes, submissions, front;
@@ -26,6 +49,11 @@ static uint64_t now, ticket, last_ticket;
 static unsigned clock_step = 100;
 #if SURFACE_CONNECTED_ENABLE
 #include "services.h"
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 #if SURFACE_TRANSFERS
 surface_transfer_provider_t surface_os_transfers(void)
 { return (surface_transfer_provider_t){0}; }
@@ -690,6 +718,10 @@ static void copy_lifetime(void)
     clock_step=old_clock;poll_result=old_poll;
 }
 #endif
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(void)
 {

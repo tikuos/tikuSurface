@@ -1,6 +1,18 @@
 #!/usr/bin/env python3
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# p4x_process_image.py - Process memory accounting
+#
+# Assigns allocated ELF sections to their owners and emits the P4X process
+# footprint table.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 """Build the P4X process footprint table from allocated ELF sections and their owners."""
 from pathlib import Path
 import re

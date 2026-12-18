@@ -1,15 +1,39 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_settings.c - independent calibration record and save-control checks.
+ *
+ * test_settings.c - Calibration settings tests
+ *
+ * Checks the calibration record separately from the controls that request a
+ * save.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "host.h"
 #include "settings.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static surface_touch_map_t stored = {0,799,0,479,0,0,0};
 static unsigned saves, state = SURFACE_SETTINGS_DEFAULT;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Return the fixture's accepted record and save state. */
 static unsigned read_settings(void *ctx, surface_touch_map_t *map) { (void)ctx; *map = stored; return state; }
 /** @brief Capture an explicit save request for later completion. */
@@ -22,6 +46,11 @@ static void click(surface_t *shell, int x, int y)
     assert(surface_post(shell, &e)); e.type = TIKU_EVENT_POINTER_UP; assert(surface_post(shell, &e));
     surface_step(shell);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Reject truncated/corrupt records and verify that axis edits require explicit Save. */
 int main(void)
 {

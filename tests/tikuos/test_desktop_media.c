@@ -1,11 +1,31 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_desktop_media.c - desktop Tracker journeys on delayed writable media.
+ *
+ * test_desktop_media.c - Tracker media tests
+ *
+ * Exercises desktop file operations with delayed completions from the media
+ * service.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define SURFACE_TREE_COPY_FIXTURE 1
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "test_tracker_directories.c"
 #include "tiku_window.h"
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Current Tracker content geometry from its native frame. */
 static tiku_rect_t body(surface_t *s)
 { tiku_window_t w={0};assert(surface_desktop_geometry(s,SURFACE_BROWSER,&w.frame,NULL));return tiku_window_content(&w); }
@@ -25,6 +45,11 @@ static surface_view_t folder(surface_t *s,surface_media_t *m,const char *path)
 /** @brief Copy a selected item using the destination field. */
 static surface_view_t copy_to(surface_t *s,surface_media_t *m,const char *path)
 { tiku_rect_t r=body(s);tap(s,m,330,r.h-54);surface_view_t v;surface_view(s,&v);assert(v.text_entry&&v.file_dialog==3);enter(s,path);return observed(s,m); }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 int main(void)
 {
     disk=calloc(1,DISK_BYTES);assert(disk);block=(tiku_block_t){NULL,DISK_BYTES/512,read_disk,write_disk,sync_disk};reset();

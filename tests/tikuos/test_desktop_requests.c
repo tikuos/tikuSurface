@@ -1,9 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * Exercise native desktop requests with a scheduler that wakes a worker
- * before its device completes. Each simulated driver runs on an owner turn.
+ *
+ * test_desktop_requests.c - Desktop request scheduling tests
+ *
+ * Wakes a worker before the device completes its operation. Each simulated
+ * driver runs on an owner turn.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -11,12 +24,25 @@
 #include "../../desktop/runtime.c"
 #include "tiku_host.h"
 
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static int dispatches, dispatching, waits;
+
+/*---------------------------------------------------------------------------*/
+/* FORWARD DECLARATIONS                                                      */
+/*---------------------------------------------------------------------------*/
+
 static void (*advance)(void);
 static surface_media_io_t *media_io;
 static unsigned media_attempts, media_polls;
 static int refuse_frame;
 static unsigned char settings_record[SURFACE_SETTINGS_BYTES];
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
 
 int surface_os_desktop_call(int (*fn)(void *), void *arg)
 {
@@ -231,6 +257,10 @@ void surface_desktop_hash_file(const char *path)
     assert(!surface_runtime_hash("/busy", 5));
     hashed++;
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(void)
 {

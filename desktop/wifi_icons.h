@@ -1,12 +1,30 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * wifi_icons.h - HVIF Wi-Fi signal icons for the Deskbar tray and Settings.
+ *
+ * wifi_icons.h - Wireless signal artwork
+ *
+ * Provides the HVIF icons that indicate Wi-Fi signal strength in Settings and
+ * the Deskbar tray.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_WIFI_ICONS_H
 #define SURFACE_WIFI_ICONS_H
 
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <stdint.h>
+
+/*---------------------------------------------------------------------------*/
+/* STATIC DATA                                                               */
+/*---------------------------------------------------------------------------*/
 
 static const uint8_t surface_icon_wifi_connected[346] = {
     0x6e, 0x63, 0x69, 0x66, 0x01, 0x01, 0x1c, 0x7e, 0xd6, 0xff, 0x04, 0x0a,

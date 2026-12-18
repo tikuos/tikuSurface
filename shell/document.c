@@ -1,14 +1,33 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * document.c - static handler discovery and identity-bound Tracker handoff.
+ *
+ * document.c - Document handlers
+ *
+ * Finds the built-in handler for a document and passes the selected file
+ * identity from Tracker.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "surface_internal.h"
 #include "tiku_document_handler.h"
 #include "tiku_font.h"
 #include "tiku_ui.h"
 #include "tiku_text_layout.h"
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* STATIC DATA                                                               */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Product filename types; unknown suffixes require an explicit handler choice. */
 static const struct {const char *suffix,*type;} types[]={
     {".txt","text/plain"},{".bas","text/x-basic"},{".log","text/plain"},
@@ -28,6 +47,11 @@ static const struct {surface_app_t app;tiku_document_handler_t claims;} handlers
     {SURFACE_READER_APP,{{"text/html","text/markdown"},2,0}},
     {SURFACE_HEX_APP,{{"application/octet-stream"},1,1}}
 };
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Compare filename suffixes with ASCII letter folding. */
 static int suffix_equal(const char *a,const char *b)
 {

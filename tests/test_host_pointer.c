@@ -1,14 +1,34 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_host_pointer.c - X11 primary-pointer, wheel and cancellation mapping.
+ *
+ * test_host_pointer.c - Host pointer tests
+ *
+ * Delivers primary button, wheel and cancellation events through the X11 input
+ * adapter.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define main surface_preview_main
 #define surface_post test_post
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "../platform/host/main.c"
 #undef main
 #undef surface_post
 #include <assert.h>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static tiku_input_event_t received;
 static unsigned posts;
 /** @brief Capture translated events without opening an X11 display. */

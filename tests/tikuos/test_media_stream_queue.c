@@ -1,10 +1,30 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_media_stream_queue.c - writer identity and transport retirement during uploads.
+ *
+ * test_media_stream_queue.c - Queued stream tests
+ *
+ * Tracks the writer identity and release of the transport during queued
+ * uploads.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #define SURFACE_STREAM_QUEUE_FIXTURE 1
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "test_media_mutation_queue.c"
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Submit a writer request and retire its transport lease. */
 static int streamed(tiku_media_mutation_t *a,tiku_media_store_t *s,queue_transport_t *t,tiku_media_request_t *r)
 {
@@ -50,6 +70,11 @@ static void stream_late_cancel(void)
         else r.op=TIKU_MEDIA_FINALIZE;
     }
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 int main(void)
 {
     stable=calloc(1,BYTES);cache=calloc(1,BYTES);snapshot=calloc(1,BYTES);

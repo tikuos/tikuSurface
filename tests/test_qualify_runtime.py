@@ -1,6 +1,17 @@
 #!/usr/bin/env python3
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# test_qualify_runtime.py - Diagnostic runner tests
+#
+# Feeds simulated diagnostic results to the runtime qualification checks.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 """Qualification decisions against simulated console replies; no serial access."""
 import importlib.util
 from pathlib import Path

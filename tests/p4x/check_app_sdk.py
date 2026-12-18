@@ -1,6 +1,18 @@
 #!/usr/bin/env python3
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# check_app_sdk.py - Board SDK compatibility tests
+#
+# Cross-compiles C modules with matching and incompatible board SDKs and
+# checks the build results.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 """Cross-build C modules against compatible and incompatible board SDKs."""
 import argparse
 import importlib.util

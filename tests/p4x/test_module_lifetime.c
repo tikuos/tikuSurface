@@ -1,8 +1,21 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_module_lifetime.c - module admission and delayed arena release.
+ *
+ * test_module_lifetime.c - Module lifetime tests
+ *
+ * Exercises loader admission and checks when a module's arena can be released.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "app_module.h"
 #include "app_exports.h"
 #include "app_descriptor.h"
@@ -10,9 +23,18 @@
 #include <stdio.h>
 
 const surface_app_exports_t tiku_surface_app_exports = {0};
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static uint8_t storage;
 static tiku_app_descriptor_t descriptor;
 static int releases;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
 
 int tiku_elf32_load(const tiku_elf_reader_t *reader, const tiku_elf_contract_t *contract,
                     const tiku_elf_target_t *target, tiku_elf_image_t *image)
@@ -54,6 +76,10 @@ tiku_mem_err_t tiku_arena_destroy(tiku_arena_t *arena)
 
 void tiku_cpu_dcache_clean(const void *map, unsigned long bytes) { (void)map; (void)bytes; }
 void tiku_cpu_icache_invalidate(void) {}
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(void)
 {

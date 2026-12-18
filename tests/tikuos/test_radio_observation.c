@@ -1,12 +1,41 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_radio_observation.c - GUI radio observation without the vendor RSSI path.
+ *
+ * test_radio_observation.c - Radio observation tests
+ *
+ * Checks how the desktop obtains radio state when the vendor RSSI call is
+ * unavailable.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
+
 #define TIKU_WIRELESS_OBSERVE_ENABLE 1
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
 static int interrupt_context;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 int espw_arch_in_isr(void) { return interrupt_context; }
 #define main transmit_fixture_main
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <TikuBench/tests/host/kernel/test_esp_wifi_tx.c>
 #undef main
 #include "services.h"
@@ -45,6 +74,10 @@ esp_err_t esp_wifi_sta_get_rssi(int *rssi)
 int surface_os_in_owner(void) { return kernel&&!interrupt_context; }
 int tiku_media_transfer_server_status(tiku_media_transfer_status_t *out)
 { memset(out,0,sizeof *out);return 0; }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Check real cached driver state, owner refusal and the joined GUI path. */
 int main(void)

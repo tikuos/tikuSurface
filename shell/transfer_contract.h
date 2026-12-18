@@ -1,11 +1,31 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * transfer_contract.h - credential-free commands and copied transfer observations.
+ *
+ * transfer_contract.h - Transfer requests and state
+ *
+ * Carries transfer commands and copies of service observations without
+ * including credentials.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_TRANSFER_CONTRACT_H
 #define SURFACE_TRANSFER_CONTRACT_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include <stdint.h>
+
+/*---------------------------------------------------------------------------*/
+/* TYPES                                                                     */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Provider outcomes; PENDING and BUSY retain an outstanding command token. */
 enum { SURFACE_TRANSFER_OK=0,SURFACE_TRANSFER_PENDING=1,SURFACE_TRANSFER_BUSY=-2,
        SURFACE_TRANSFER_UNAVAILABLE=-3,SURFACE_TRANSFER_STALE=-4,SURFACE_TRANSFER_INVALID=-5,

@@ -1,14 +1,33 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_text_entry.c - modal touch editing, clipboard and publication boundaries.
+ *
+ * test_text_entry.c - Text entry tests
+ *
+ * Exercises modal editing, clipboard operations and publication of the
+ * resulting text.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "tiku_event.h"
 #include "host.h"
 #include "surface_internal.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Copy the shell view after one owner turn. */
 static surface_view_t view(surface_t *s)
 { surface_view_t v;surface_view(s,&v);return v; }
@@ -23,6 +42,11 @@ static void key(surface_t *s,unsigned code,unsigned mods)
 {
     assert(surface_post(s,&(tiku_input_event_t){.type=TIKU_EVENT_KEY_DOWN,.key=code,.modifiers=mods}));surface_step(s);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Exercise the real shell entry points, touch keys and bounded repaint. */
 int main(int argc,char **argv)
 {

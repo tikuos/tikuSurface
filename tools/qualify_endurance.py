@@ -1,6 +1,18 @@
 #!/usr/bin/env python3
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# qualify_endurance.py - LCD endurance checks
+#
+# Monitors two hours of idle display and periodic application changes under
+# the qualification runner.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 """Two-hour LCD idle and periodic application-switch qualification through protected flashing."""
 import importlib.util
 import json

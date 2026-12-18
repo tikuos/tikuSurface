@@ -1,15 +1,22 @@
 /*
- * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_widgets_preferences.c - Host ASan/UBSan UI tests and optional visual
- *                              preview renderer for Settings -> Widgets.
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
  *
- * Exercises both compiled-in mode (SURFACE_EXTERNAL_WIDGETS=0) and external
- * loadable package mode (SURFACE_EXTERNAL_WIDGETS=1), including dynamic .tsp
- * discovery from /surface/launch, window toggling via /surface/windows, and
- * generic widget.prefs configuration saved to /data/ts/<name>.
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * test_widgets_preferences.c - Widget preferences tests
+ *
+ * Exercises the widget controls in Settings and supports rendering the window
+ * for inspection.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "widgets_preferences.h"
 #if !SURFACE_EXTERNAL_WIDGETS
 #include "../packages/widgets/dengue/dengue_sg.h"
@@ -27,6 +34,17 @@
 static int checks;
 static int fails;
 
+/*---------------------------------------------------------------------------*/
+/* CONSTANTS                                                                 */
+/*---------------------------------------------------------------------------*/
+
+/*
+ * The two builds select built-in and installed widgets with
+ * SURFACE_EXTERNAL_WIDGETS. The package fixture lists applications under
+ * /surface/launch, tracks windows under /surface/windows and saves fields
+ * declared by widget.prefs under /data/ts.
+ */
+
 #define CHECK(expr) do { \
     checks++; \
     if (!(expr)) { \
@@ -36,7 +54,7 @@ static int fails;
 } while (0)
 
 /*---------------------------------------------------------------------------*/
-/* MOCK VFS & PACKAGE RESOURCE BACKEND                                       */
+/* MOCK VFS AND PACKAGE RESOURCE BACKEND                                     */
 /*---------------------------------------------------------------------------*/
 
 typedef struct {
@@ -487,6 +505,10 @@ static void save_ppm(const tiku_surface_t *s, const char *path)
     }
     fclose(f);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
 
 int main(int argc, char **argv)
 {

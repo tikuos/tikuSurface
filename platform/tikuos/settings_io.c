@@ -1,8 +1,22 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * settings_io.c - product-scoped calibration persistence through TFS.
+ *
+ * settings_io.c - Touch calibration storage
+ *
+ * Stores and retrieves product calibration records through the TikuOS file
+ * store.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "settings_io.h"
 #include "runtime.h"
 #include <kernel/vfs/tree/tiku_vfs_tree_data.h>
@@ -11,7 +25,16 @@
 #include <arch/esp32s31/tiku_storage_async.h>
 #include <stdint.h>
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* STATIC DATA                                                               */
+/*---------------------------------------------------------------------------*/
+
 static const char name[] = "tikusurface-cal-v1";
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 /** @brief Read one product-owned key while the kernel owner is active. */
 static int read_record(const char *key,unsigned char *out,size_t capacity,size_t *length)

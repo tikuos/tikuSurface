@@ -1,14 +1,33 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * test_word_ranges.c - inclusive bit selection and clipboard interaction.
+ *
+ * test_word_ranges.c - Bit selection tests
+ *
+ * Checks inclusive bit ranges and transfer of the selected value through the
+ * clipboard.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "tiku_event.h"
 #include "host.h"
 #include "surface_internal.h"
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Copy the current public view. */
 static surface_view_t view(surface_t *s)
 { surface_view_t v;surface_view(s,&v);return v; }
@@ -23,6 +42,11 @@ static void key(surface_t *s,unsigned code,unsigned mods)
 {
     assert(surface_post(s,&(tiku_input_event_t){.type=TIKU_EVENT_KEY_DOWN,.key=code,.modifiers=mods}));surface_step(s);
 }
+
+/*---------------------------------------------------------------------------*/
+/* TEST CASES                                                                */
+/*---------------------------------------------------------------------------*/
+
 /** @brief Check inclusive endpoints, both directions, page crossing and copy. */
 int main(int argc,char **argv)
 {

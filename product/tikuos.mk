@@ -1,5 +1,16 @@
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# tikuos.mk - S31 diagnostic runtime
+#
+# Builds the local diagnostic runtime for the firmware's S31 application slot.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 # Compose the diagnostic local runtime through the S31 application slot.
 .DEFAULT_GOAL := all
 SURFACE_ROOT := $(patsubst %/product/,%,$(dir $(lastword $(MAKEFILE_LIST))))

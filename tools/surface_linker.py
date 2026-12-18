@@ -1,6 +1,18 @@
 #!/usr/bin/env python3
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# surface_linker.py - Product linker layout
+#
+# Derives the placement of product code and constants from the firmware linker
+# definitions.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 """Derive product code/constant placement from the firmware linker contract."""
 import argparse
 from pathlib import Path

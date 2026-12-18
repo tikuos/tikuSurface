@@ -1,16 +1,36 @@
 /*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
- * app_catalog.h - installed packages shared by the desktop and USB installer.
+ *
+ * app_catalog.h - Installed package interface
+ *
+ * Shares the list of installed applications between the desktop and the USB
+ * package service.
+ *
  * SPDX-License-Identifier: Apache-2.0
  */
+
 #ifndef SURFACE_APP_CATALOG_H
 #define SURFACE_APP_CATALOG_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
 #include "app_descriptor.h"
 #include "app_module.h"
 #include "app_package.h"
 #include <kernel/fs/tiku_tfs.h>
 
 #define SURFACE_PACKAGE_SLOTS 24
+
+/*---------------------------------------------------------------------------*/
+/* TYPES                                                                     */
+/*---------------------------------------------------------------------------*/
+
 typedef struct {
     tiku_tfs_t *fs;
     tiku_tfs_wr_t writer;
@@ -25,6 +45,10 @@ typedef struct {
         surface_app_lease_t lease;
     } active[SURFACE_PACKAGE_SLOTS];
 } surface_app_catalog_t;
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
 
 /** Kernel-thread operations. Bind the catalog to a mounted package TFS. */
 int surface_catalog_bind(surface_app_catalog_t *catalog, tiku_tfs_t *fs, int (*reserved)(const char *id));

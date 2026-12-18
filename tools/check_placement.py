@@ -1,6 +1,18 @@
 #!/usr/bin/env python3
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
 # Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# check_placement.py - Image placement checks
+#
+# Checks the final addresses of product code, constants and required resident
+# symbols.
+#
 # SPDX-License-Identifier: Apache-2.0
+
 """Validate final product code, constants, resident anchors and region admission."""
 import argparse
 from fnmatch import fnmatchcase
