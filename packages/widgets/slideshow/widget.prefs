@@ -1,9 +1,0 @@
-title=Slideshow
-icon=image_viewer
-desc=Desktop photo slideshow frame
-file=/data/ts/slideshow
-group=Slideshow Folder
-key=dir
-label=Folder:
-default=/system/wallpapers
-hint=Directory path containing PNG, JPEG, or BMP images

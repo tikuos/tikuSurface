@@ -12,7 +12,7 @@
 #ifndef SURFACE_WIDGETS_DENGUE_H_
 #define SURFACE_WIDGETS_DENGUE_H_
 
-#include "dengue_sg.h"
+#include "../packages/widgets/dengue/dengue_sg.h"
 #include "tiku_window.h"
 #include <stddef.h>
 #include <stdint.h>

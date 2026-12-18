@@ -13,7 +13,7 @@
 #include "browser_http.h"
 #endif
 #if !SURFACE_EXTERNAL_WIDGETS
-#include "dengue_sg.h"
+#include "../packages/widgets/dengue/dengue_sg.h"
 #endif
 #include "tiku_dialog.h"
 #include "tiku_field.h"

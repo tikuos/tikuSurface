@@ -605,7 +605,7 @@ network-preferences-test: $(BUILD)/test-network-preferences
 	$(BUILD)/test-network-preferences
 test: network-preferences-test
 
-$(BUILD)/test-data-sources: tests/test_data_sources.c desktop/data_sources.c desktop/data_sources.h desktop/dengue_sg.c desktop/dengue_sg.h | $(BUILD)
+$(BUILD)/test-data-sources: tests/test_data_sources.c desktop/data_sources.c desktop/data_sources.h packages/widgets/dengue/dengue_sg.c packages/widgets/dengue/dengue_sg.h | $(BUILD)
 	$(CC) -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
 	    -Idesktop $(filter %.c,$^) -lm -o $@
 .PHONY: data-sources-test
@@ -639,7 +639,7 @@ datetime-preferences-test: $(BUILD)/test-datetime-preferences
 test: datetime-preferences-test
 
 $(BUILD)/test-widgets-preferences: tests/test_widgets_preferences.c desktop/widgets_preferences.c \
-        desktop/widgets_preferences.h desktop/dengue_sg.c desktop/dengue_sg.h \
+        desktop/widgets_preferences.h packages/widgets/dengue/dengue_sg.c packages/widgets/dengue/dengue_sg.h \
         desktop/browser_http.c desktop/browser_http.h \
         foundation/kits/interface/tiku_text_layout_paint.c $(LIBS) | $(BUILD)
 	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) $(CFLAGS) -std=gnu11 -Wall -Wextra -Werror \
@@ -661,21 +661,9 @@ widgets-preferences-test: $(BUILD)/test-widgets-preferences $(BUILD)/test-widget
 	$(BUILD)/test-widgets-preferences-external
 test: widgets-preferences-test
 
-LOADABLE_WIDGET_SRCS := \
-    packages/widgets/sketch/sketch.c \
-    packages/widgets/dengue/dengue.c \
-    packages/widgets/slideshow/slideshow.c \
-    packages/widgets/worldclock/worldclock.c \
-    packages/widgets/pomodoro/pomodoro.c \
-    packages/widgets/timer/timer.c \
-    packages/widgets/stopwatch/stopwatch.c \
-    packages/widgets/todo/todo.c \
-    packages/widgets/counter/counter.c \
-    packages/widgets/smarthome/smarthome.c \
-    packages/widgets/media/media.c \
-    packages/widgets/telemetry/telemetry.c
-$(BUILD)/test-loadable-widgets: tests/test_loadable_widgets.c $(LOADABLE_WIDGET_SRCS) \
-        packages/widgets/widget_sdk_util.h desktop/dengue_sg.c desktop/dengue_sg.h \
+LOADABLE_WIDGET_SRCS := $(foreach manifest,$(wildcard packages/widgets/*/*.manifest),$(wildcard $(dir $(manifest))*.c))
+$(BUILD)/test-loadable-widgets: packages/widgets/tests/test_loadable_widgets.c $(LOADABLE_WIDGET_SRCS) \
+        packages/widgets/widget_sdk_util.h packages/widgets/dengue/dengue_sg.h \
         product/include/tiku_app_http.h foundation/kits/translation/tiku_image.c \
         foundation/kits/translation/tiku_inflate.c foundation/kits/translation/tiku_jpeg.c \
         $(LIBS) | $(BUILD)

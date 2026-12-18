@@ -1,7 +1,0 @@
-version=1
-id=org.tikuos.widget.smarthome
-name=Smart Home
-module=smarthome.so
-heap_bytes=262144
-category=widgets
-icon=section_power

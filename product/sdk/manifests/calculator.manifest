@@ -1,7 +1,0 @@
-version=1
-id=org.tikuos.calculator
-name=Calculator
-module=calculator.so
-heap_bytes=1572864
-category=utilities
-icon=calculator

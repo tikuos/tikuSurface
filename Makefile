@@ -123,7 +123,7 @@ test-native-session:
 	"$(SESSION_HOST_BUILD)/tests/test_remote_close"
 	$(CC) -std=gnu11 -D_DEFAULT_SOURCE -g -fsanitize=address,undefined \
 	    $(addprefix -I$(DESKTOP_FOUNDATION)/kits/,support device storage interface translation application media) \
-	    -DTIKU_APP_EMBED=1 -DTIKU_TERM_EXTERNAL_STREAM=1 -DTIKU_REMOTE_PACKET_ONLY=1 -Idesktop \
+	    -DTIKU_APP_EMBED=1 -DTIKU_TERM_EXTERNAL_STREAM=1 -DTIKU_REMOTE_PACKET_ONLY=1 -Idesktop -Ipackages/apps/terminal -iquote shell \
 	    -I"$(DESKTOP_FOUNDATION)/packages/apps/apps/terminal" \
 	    -I"$(DESKTOP_ASSETS)/apps/shared" -I"$(DESKTOP_ASSETS)/kits/translation" tests/test_native_terminal.c \
 	    desktop/terminal.c desktop/touch_keyboard.c desktop/local_session.c "$(DESKTOP_FOUNDATION)/kits/application/tiku_remote.c" \
@@ -173,3 +173,5 @@ sdk-ra8p1-app:
 .PHONY: test-ra8p1-app-sdk
 test-ra8p1-app-sdk: sdk-ra8p1-app
 	$(PYTHON) tests/p4x/check_app_sdk.py "$(RA8P1_APP_SDK_ARCHIVE)" --cross "$(RA8P1_CROSS_COMPILE)"
+	$(MAKE) -f packages/apps/ra8p1.mk TSP_SDK="$(RA8P1_APP_SDK_ARCHIVE)" \
+	    TSP_CROSS="$(RA8P1_CROSS_COMPILE)" TSP_PYTHON="$(PYTHON)" ra8p1-packages

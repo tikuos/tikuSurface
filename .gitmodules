@@ -1,3 +1,9 @@
 [submodule "foundation"]
 	path = foundation
 	url = https://github.com/tikuos/Stomme.git
+[submodule "packages/apps"]
+	path = packages/apps
+	url = https://github.com/tikuos/TikuSurface-apps.git
+[submodule "packages/widgets"]
+	path = packages/widgets
+	url = https://github.com/tikuos/TikuSurface-widgets.git

@@ -18,6 +18,14 @@ the gitlink, revision and content hash together. Runtime consumers use exported
 SDK headers and archives. Foundation examples and private headers are not
 product dependencies. Keep host libraries out of shared shell/application code.
 
+Applications and widgets with their own `.tsp` packages live in the
+`packages/apps` and `packages/widgets` submodules. Edit each package in its
+repository, publish the revision, then update the gitlink here. Keep
+bundled-only applications, the loader and the SDK exporter in TikuSurface.
+When a board links a packaged application into its firmware, build it from
+the submodule. Run the package builds in `docs/build/README.md` for affected
+targets.
+
 Run `make check`, `make test` and `make test-asan` for product runtime changes.
 Run `make test-foundation`, `make sdk-s31` and `make sdk-s31-lto` for dependency
 changes. Pass `CROSS_COMPILE` for the S31 toolchain. For firmware diagnostic

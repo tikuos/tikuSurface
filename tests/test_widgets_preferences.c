@@ -12,7 +12,7 @@
  */
 #include "widgets_preferences.h"
 #if !SURFACE_EXTERNAL_WIDGETS
-#include "dengue_sg.h"
+#include "../packages/widgets/dengue/dengue_sg.h"
 #endif
 #include "tiku_gfx.h"
 #include "tiku_posix.h"

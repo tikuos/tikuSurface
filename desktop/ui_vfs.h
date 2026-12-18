@@ -8,7 +8,7 @@
 #define SURFACE_UI_VFS_H_
 
 #if !SURFACE_EXTERNAL_WIDGETS
-#include "dengue_sg.h"
+#include "../packages/widgets/dengue/dengue_sg.h"
 #endif
 #include <stddef.h>
 #include <stdint.h>

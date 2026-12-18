@@ -194,7 +194,7 @@ ifeq ($(SURFACE_EXTERNAL_TERMINAL),1)
 P4_FLAGS += -DSURFACE_EXTERNAL_TERMINAL=1
 app_sdk_inputs += $(DESKTOP_FOUNDATION)/kits/application/tiku_remote.h $(DESKTOP_FOUNDATION)/packages/apps/apps/terminal/tiku_term_stream.h
 endif
-$(app_table) $(app_sdk_archive) &: $(image_stamp) $(surface)/product/include/tiku_app_asset.h $(app_sdk_inputs) $(wildcard $(surface)/product/sdk/*.*) $(surface)/tools/build_app_sdk.py $(if $(filter 1,$(SURFACE_PACKAGES)),$(wildcard $(surface)/product/sdk/examples/swatches/*) $(surface)/tools/surface_packages.py) | $(desktop_archive)
+$(app_table) $(app_sdk_archive) &: $(image_stamp) $(surface)/product/include/tiku_app_asset.h $(app_sdk_inputs) $(wildcard $(surface)/product/sdk/*.*) $(surface)/tools/build_app_sdk.py $(if $(filter 1,$(SURFACE_PACKAGES)),$(wildcard $(surface)/packages/apps/swatches/*) $(surface)/tools/surface_packages.py) | $(desktop_archive)
 	$(PYTHON) $(surface)/tools/build_app_sdk.py --desktop "$(DESKTOP_ASSETS)" --foundation "$(DESKTOP_FOUNDATION)" --cross "$(P4_TOOL)" \
 	    $(if $(filter 1,$(SURFACE_PACKAGES)),--packages) $(if $(filter 1,$(SURFACE_EXTERNAL_TERMINAL)),--terminal) --archive "$(app_sdk_archive)" --table "$(app_table)"
 app_loader := $(BUILD_DIR)/kernel/module/tiku_elf32.o
@@ -221,24 +221,27 @@ P4_FLAGS += -DSURFACE_APP_PROCESSES=1 -DTIKU_PROCESS_MODULE_STATS=1
 app_adapter += $(BUILD_DIR)/$(surface)/platform/tikuos/app_worker.o $(BUILD_DIR)/services/link/tiku_link.o
 endif
 P4_OBJS += $(package_volume)
-editor_package_inputs := $(wildcard $(DESKTOP_ASSETS)/apps/editor/*.[ch] $(DESKTOP_FOUNDATION)/packages/apps/apps/editor/*.[ch])
+app_sources := $(surface)/packages/apps
+editor_package_inputs := $(wildcard $(app_sources)/editor/*.[ch] $(DESKTOP_FOUNDATION)/packages/apps/apps/editor/*.[ch])
 .PHONY: surface-p4x-editor-package
 surface-p4x-editor-package: $(BUILD_DIR)/packages/editor.tsp
-$(BUILD_DIR)/packages/editor.tsp: $(app_sdk_archive) $(surface)/tools/package_editor.py $(surface)/desktop/editor_runner.c \
-        $(DESKTOP_ASSETS)/apps/editor/editor.app $(editor_package_inputs)
-	$(APP_SDK_PYTHON) $(surface)/tools/package_editor.py --sdk "$<" --desktop "$(DESKTOP_ASSETS)" \
+$(BUILD_DIR)/packages/editor.tsp: $(app_sdk_archive) $(app_sources)/editor/package.py \
+        $(app_sources)/editor/editor.manifest $(editor_package_inputs)
+	$(APP_SDK_PYTHON) $(app_sources)/editor/package.py --sdk "$<" \
 	    --foundation "$(DESKTOP_FOUNDATION)" --cross "$(P4_TOOL)" --output "$@"
 
 .PHONY: surface-p4x-widget-packages
-surface-p4x-widget-packages: $(app_sdk_archive) $(BUILD_DIR)/native.elf $(surface)/tools/package_widgets.py
-	$(APP_SDK_PYTHON) $(surface)/tools/package_widgets.py --sdk "$(app_sdk_archive)" \
+surface-p4x-widget-packages: $(app_sdk_archive) $(BUILD_DIR)/native.elf $(surface)/packages/widgets/package_widgets.py
+	$(APP_SDK_PYTHON) $(surface)/packages/widgets/package_widgets.py --sdk "$(app_sdk_archive)" \
 	    --firmware "$(BUILD_DIR)/native.elf" --cross "$(P4_TOOL)" --output-dir "$(BUILD_DIR)/packages"
 
 ifeq ($(SURFACE_EXTERNAL_TERMINAL),1)
 .PHONY: surface-p4x-terminal-package
 surface-p4x-terminal-package: $(BUILD_DIR)/packages/terminal.tsp
-$(BUILD_DIR)/packages/terminal.tsp: $(app_sdk_archive) $(surface)/tools/package_terminal.py $(DESKTOP_FOUNDATION)/packages/apps/apps/terminal/tiku_term.c $(surface)/desktop/tiku_term_touch.h $(surface)/shell/touch_key.h $(DESKTOP_ASSETS)/apps/terminal/terminal.app
-	$(APP_SDK_PYTHON) $(surface)/tools/package_terminal.py --sdk "$<" --desktop "$(DESKTOP_ASSETS)" \
+$(BUILD_DIR)/packages/terminal.tsp: $(app_sdk_archive) $(app_sources)/terminal/package.py \
+        $(DESKTOP_FOUNDATION)/packages/apps/apps/terminal/tiku_term.c $(app_sources)/terminal/tiku_term_touch.h \
+        $(surface)/shell/touch_key.h $(app_sources)/terminal/terminal.manifest
+	$(APP_SDK_PYTHON) $(app_sources)/terminal/package.py --sdk "$<" \
 	    --foundation "$(DESKTOP_FOUNDATION)" --cross "$(P4_TOOL)" --output "$@"
 endif
 

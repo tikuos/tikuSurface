@@ -1,9 +1,0 @@
-title=World Clock
-icon=app_clock
-desc=Multi-city world time zones
-file=/data/ts/worldclock
-group=World Clock Cities
-key=cities
-label=Cities:
-default=Singapore:+8 London:+0 New_York:-5 Tokyo:+9
-hint=Example: Singapore:+8 London:+0 Tokyo:+9

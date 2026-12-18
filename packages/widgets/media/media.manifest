@@ -1,7 +1,0 @@
-version=1
-id=org.tikuos.widget.media
-name=Now Playing
-module=media.so
-heap_bytes=262144
-category=widgets
-icon=sound_recorder

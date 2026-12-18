@@ -5,10 +5,10 @@ its SDK capabilities, operations and resource limits.
 [Native desktop](native-desktop.md) describes TikuDesktop's desktop, Deskbar
 and Tracker built for the S31 panel.
 
-Initialize the pinned foundation and install the checkout's commit hook:
+Initialize Stomme, the apps and widgets, then install the checkout's commit hooks.
 
 ```sh
-git submodule update --init
+git submodule update --init --recursive
 sh hygiene/install_hooks.sh
 make check
 ```
@@ -131,6 +131,27 @@ Runtime `peak_bytes` includes its own state, alignment and allocation gaps.
 `live_bytes` counts currently allocated payloads. Admission uses the peak extent
 against the complete PSRAM reservation.
 
+## Package sources
+
+Use the package name to find its directory in
+[TikuSurface-apps](https://github.com/tikuos/TikuSurface-apps) or
+[TikuSurface-widgets](https://github.com/tikuos/TikuSurface-widgets).
+For example, `packages/apps/calculator/` supplies Calculator for both the
+bundled P4X build and the EK-RA8P1 package. The Counter widget's code,
+manifest and settings live together in `packages/widgets/counter/`.
+News and the News widget ship with the desktop in `desktop/news.c` and
+`desktop/widgets_news.c`.
+
+| Target | Build |
+| --- | --- |
+| ESP32-P4X | [Build the firmware and packages together](native-desktop.md#p4x-application-sdk) |
+| EK-RA8P1 | Run `make test-ra8p1-app-sdk DESKTOP_ASSETS=/path/to/TikuDesktop` here to compile the four packages. The firmware target below checks them against the linked ELF. |
+| ESP32-S31 | Use the Editor and Terminal SDK commands below. |
+
+TikuMarkup uses a separate [Reader-enabled SDK](https://github.com/tikuos/TikuSurface-apps#build-tikumarkup).
+The P4X package targets omit it because the standard firmware lacks the
+Reader imports.
+
 ## EK-RA8P1 native desktop
 
 This profile runs the Stomme desktop used by TikuDesktop, including its Deskbar,
@@ -143,7 +164,7 @@ LCD pixel clock at 35 MHz. The system tick uses a fixed oscillator reference
 measured against the board crystal at boot.
 
 Use the TikuSurface and TikuOS checkouts with RA8P1 support. Initialize
-TikuSurface's `foundation` submodule at its pinned revision. Supply a
+TikuSurface's submodules at their pinned revisions. Supply a
 TikuDesktop checkout with its `assets/` and `kits/translation/` directories.
 With Arm GNU Toolchain and J-Link installed, run from the TikuOS directory:
 
@@ -210,8 +231,8 @@ From the TikuSurface checkout, with the RISC-V cross-compiler on PATH, run
 python3 tools/build_app_sdk.py --target esp32-s31 --packages --editor-kit \
     --desktop /path/to/TikuDesktop --archive build/s31-editor-sdk.zip \
     --table build/s31-editor-exports.o
-python3 tools/package_editor.py --sdk build/s31-editor-sdk.zip \
-    --desktop /path/to/TikuDesktop --output build/editor.tsp
+python3 packages/apps/editor/package.py --sdk build/s31-editor-sdk.zip \
+    --output build/editor.tsp
 ```
 
 Link the generated export table and its implementations into the matching
@@ -226,7 +247,7 @@ reservation for a measured workload.
 The `--terminal` SDK option exports the four shell stream operations used by
 Stomme Terminal. The shell, stream and its kernel-owned console reservation
 belong to the base firmware. Build the module with a board SDK, the Stomme
-Terminal source and TikuDesktop's Terminal manifest. From the TikuSurface
+Terminal source and the manifest in `packages/apps/terminal/`. From the TikuSurface
 checkout, create the S31 SDK and package with the cross-compiler on PATH.
 
 ```sh
@@ -234,8 +255,8 @@ mkdir -p build/terminal
 python3 tools/build_app_sdk.py --target esp32-s31 --packages --terminal \
     --desktop /path/to/TikuDesktop --archive build/terminal/sdk.zip \
     --table build/terminal/exports.o
-python3 tools/package_terminal.py --sdk build/terminal/sdk.zip \
-    --desktop /path/to/TikuDesktop --output build/terminal/terminal.tsp
+python3 packages/apps/terminal/package.py --sdk build/terminal/sdk.zip \
+    --output build/terminal/terminal.tsp
 ```
 
 For a firmware that also exports the Editor kit, pass `--editor-kit` when

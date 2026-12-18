@@ -7,11 +7,11 @@
  */
 #include "basic_launcher.h"
 #if !SURFACE_EXTERNAL_CALCULATOR
-#include "calculator.h"
+#include "../packages/apps/calculator/calculator.h"
 #endif
 #include "camera.h"
 #if !SURFACE_EXTERNAL_MAGNIFY
-#include "magnify.h"
+#include "../packages/apps/magnify/magnify.h"
 #endif
 #include "notes.h"
 #include "datetime_preferences.h"
@@ -40,7 +40,7 @@
 #include "terminal.h"
 #include "touch_preferences.h"
 #if !SURFACE_EXTERNAL_VFS_EXPLORER
-#include "vfs_explorer.h"
+#include "../packages/apps/vfs_explorer/vfs_explorer.h"
 #endif
 #include "tiku_image_window.h"
 #include "tiku_trk_builtin.h"

@@ -1,9 +1,0 @@
-title=Smart Home
-icon=section_power
-desc=Room climate & 2x2 device controls
-file=/data/ts/smarthome
-group=Room Label
-key=room
-label=Room:
-default=Studio
-hint=Display name shown in the Smart Home widget header

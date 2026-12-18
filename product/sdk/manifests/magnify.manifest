@@ -1,7 +1,0 @@
-version=1
-id=org.tikuos.magnify
-name=Magnify
-module=magnify.so
-heap_bytes=1572864
-category=demos
-icon=magnifier

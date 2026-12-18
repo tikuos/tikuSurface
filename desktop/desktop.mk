@@ -5,7 +5,7 @@
 #
 # DESKTOP_FOUNDATION names the Stomme checkout carrying packages/shell.
 # DESKTOP_ASSETS names the TikuDesktop checkout whose strings, sounds and
-# icons the desktop shows, and whose Editor runs on the P4X.
+# icons the desktop shows.
 DESKTOP_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))..)
 DESKTOP_FOUNDATION ?= $(DESKTOP_ROOT)/foundation
 DESKTOP_ASSETS ?=
@@ -17,6 +17,9 @@ ifeq ($(DESKTOP_ASSETS),)
 $(error DESKTOP_ASSETS must name the TikuDesktop checkout that supplies strings and icons)
 endif
 
+ifneq ($(words $(wildcard $(DESKTOP_ROOT)/packages/apps/editor/editor_runner.c $(DESKTOP_ROOT)/packages/widgets/dengue/dengue_sg.h)),2)
+$(error Initialize TikuSurface with git submodule update --init --recursive)
+endif
 F := $(DESKTOP_FOUNDATION)
 DESKTOP_SHELL_SRCS := $(shell python3 $(DESKTOP_ROOT)/desktop/sources.py --foundation $(F) --kind shell)
 DESKTOP_KIT_SRCS := $(filter-out interface/tiku_font.c,$(shell python3 $(DESKTOP_ROOT)/desktop/sources.py --foundation $(F) --kind kits))
@@ -31,10 +34,13 @@ ifeq ($(SURFACE_NET_PREFS),0)
 DESKTOP_PLATFORM_SRCS := $(filter-out %/network_preferences.c %/data_sources.c %/data_sources_preferences.c %/browser.c %/browser_http.c %/news.c %/rss_feed.c %/widgets_web.c %/widgets_news.c,$(DESKTOP_PLATFORM_SRCS))
 endif
 ifeq ($(SURFACE_EXTERNAL_WIDGETS),1)
-DESKTOP_PLATFORM_SRCS := $(filter-out %/widgets_desk.c %/widgets_time.c %/widgets_ambient.c %/widgets_dengue.c %/dengue_sg.c,$(DESKTOP_PLATFORM_SRCS))
+DESKTOP_PLATFORM_SRCS := $(filter-out %/widgets_desk.c %/widgets_time.c %/widgets_ambient.c %/widgets_dengue.c,$(DESKTOP_PLATFORM_SRCS))
 endif
 # The candidate's panel presentation and touch-settings codec, unchanged.
 DESKTOP_SURFACE_SRCS := platform/tikuos/presentation.c shell/settings.c desktop/heap_profile.c
+ifneq ($(SURFACE_EXTERNAL_WIDGETS),1)
+DESKTOP_SURFACE_SRCS += packages/widgets/dengue/dengue_sg.c
+endif
 # The last code point the desktop's faces carry; see tools/desktop_fonts.py.
 DESKTOP_FONT_LAST ?= 0x24f
 DESKTOP_GEN := $(DESKTOP_BUILD)/generated
@@ -140,7 +146,6 @@ DESKTOP_CFLAGS += -DSURFACE_S31_EDITOR_KIT=1
 # At four animation slots, the pixel copies use at most 256 KiB.
 $(DESKTOP_BUILD)/kits/interface/tiku_window_alloc.o: $(DESKTOP_ROOT)/desktop/desktop.mk
 $(DESKTOP_BUILD)/kits/interface/tiku_window_alloc.o: private DESKTOP_CFLAGS += -DTIKU_WINDOW_GHOST_PIXELS=16384
-DESKTOP_PLATFORM_SRCS := $(filter-out %/editor_runner.c,$(DESKTOP_PLATFORM_SRCS))
 endif
 else
 $(error SURFACE_S31_COMPACT_TRACKER requires the S31 Korvo)
@@ -161,24 +166,26 @@ DESKTOP_APP_SRCS := $(filter-out apps/terminal/tiku_term.c,$(DESKTOP_APP_SRCS))
 endif
 ifeq ($(SURFACE_EXTERNAL_CALCULATOR),1)
 DESKTOP_CFLAGS += -DSURFACE_EXTERNAL_CALCULATOR=1
-DESKTOP_PLATFORM_SRCS := $(filter-out %/calculator.c,$(DESKTOP_PLATFORM_SRCS))
+else
+DESKTOP_SURFACE_SRCS += packages/apps/calculator/calculator.c
 endif
 ifeq ($(SURFACE_EXTERNAL_MAGNIFY),1)
 DESKTOP_CFLAGS += -DSURFACE_EXTERNAL_MAGNIFY=1
-DESKTOP_PLATFORM_SRCS := $(filter-out %/magnify.c,$(DESKTOP_PLATFORM_SRCS))
+else
+DESKTOP_SURFACE_SRCS += packages/apps/magnify/magnify.c
 endif
 ifeq ($(SURFACE_EXTERNAL_VFS_EXPLORER),1)
 DESKTOP_CFLAGS += -DSURFACE_EXTERNAL_VFS_EXPLORER=1
-DESKTOP_PLATFORM_SRCS := $(filter-out %/vfs_explorer.c,$(DESKTOP_PLATFORM_SRCS))
+else
+DESKTOP_SURFACE_SRCS += packages/apps/vfs_explorer/vfs_explorer.c
 endif
 DESKTOP_APP_INCLUDES := -I$(F)/packages/apps/apps/image -I$(F)/packages/apps/apps/shared \
     -I$(DESKTOP_ASSETS)/apps/shared
 
 ifeq ($(DESKTOP_BOARD),esp32_p4x_function_ev_board)
-DESKTOP_EDIT_DIR := $(DESKTOP_ASSETS)/apps/editor
+DESKTOP_EDIT_DIR := $(DESKTOP_ROOT)/packages/apps/editor
 ifeq ($(SURFACE_EXTERNAL_EDITOR),1)
 DESKTOP_CFLAGS += -DSURFACE_EXTERNAL_EDITOR=1
-DESKTOP_PLATFORM_SRCS := $(filter-out %/editor_runner.c,$(DESKTOP_PLATFORM_SRCS))
 else
 DESKTOP_EDIT_OBJS := $(patsubst $(DESKTOP_EDIT_DIR)/%.c,$(DESKTOP_BUILD)/editor/%.o,$(wildcard $(DESKTOP_EDIT_DIR)/*.c))
 DESKTOP_APP_SRCS += $(filter-out apps/editor/tiku_editor_main.c,$(patsubst $(F)/packages/apps/%,%,$(wildcard $(F)/packages/apps/apps/editor/*.c)))
@@ -237,9 +244,9 @@ $(DESKTOP_BUILD)/shell/system/shared/shell/tiku_trk_launcher.o: private DESKTOP_
 $(DESKTOP_BUILD)/shell/%.o: $(F)/packages/shell/%.c $(DESKTOP_HEADERS)
 	@mkdir -p $(@D)
 	$(DESKTOP_CC) $(DESKTOP_CFLAGS) $(DESKTOP_FORMAT_CFLAGS) $(DESKTOP_EXTRA) -MMD -MP -c -o $@ $<
-$(DESKTOP_BUILD)/apps/apps/terminal/tiku_term.o: private DESKTOP_CFLAGS += -DTIKU_TERM_EXTERNAL_STREAM=1 -DTIKU_APP_EMBED=1 -DTIKU_TERM_ROWS=20
+$(DESKTOP_BUILD)/apps/apps/terminal/tiku_term.o: private DESKTOP_CFLAGS += -DTIKU_TERM_EXTERNAL_STREAM=1 -DTIKU_APP_EMBED=1 -DTIKU_TERM_ROWS=20 \
+    -I$(DESKTOP_ROOT)/packages/apps/terminal -iquote $(DESKTOP_ROOT)/shell
 $(DESKTOP_BUILD)/editor/tiku_editor_run.o: private DESKTOP_EXTRA := -DTIKU_EDITOR_NATIVE_RUNNER=1
-$(DESKTOP_BUILD)/platform/editor_runner.o: private DESKTOP_CFLAGS += $(DESKTOP_APP_INCLUDES)
 $(DESKTOP_BUILD)/editor/%.o: $(DESKTOP_EDIT_DIR)/%.c $(DESKTOP_HEADERS)
 	@mkdir -p $(@D)
 	$(DESKTOP_CC) $(DESKTOP_CFLAGS) $(DESKTOP_APP_INCLUDES) $(DESKTOP_FORMAT_CFLAGS) $(DESKTOP_EXTRA) -MMD -MP -c -o $@ $<

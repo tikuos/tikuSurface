@@ -6,13 +6,15 @@ TikuSurface is the local graphical desktop for [TikuOS](https://github.com/tikuo
 
 **1️⃣ Clone into a TikuOS checkout**
 
-TikuOS ignores `tikuSurface/`. TikuSurface keeps its own Git history and pins Stomme in `foundation/`:
+TikuOS ignores `tikuSurface/`. A recursive clone checks out Stomme, the installable apps and the installable widgets.
 
 ```bash
 git clone --recurse-submodules https://github.com/tikuos/tikuSurface.git tikuSurface
 cd tikuSurface
 sh hygiene/install_hooks.sh
 ```
+
+In an existing checkout, run `git submodule update --init --recursive` after pulling changes.
 
 **2️⃣ Run the host suite and X11 preview**
 
@@ -48,6 +50,17 @@ make MCU=esp32s31 S31_PROFILE=s31-local S31_SURFACE_LCD=1 S31_CPU_MHZ=320 \
 | **Host**<br><sub>Linux</sub> | X11 preview & test harness | 800 × 480 X11 window | Software rendering · fixture media & ASan/UBSan |
 
 ## 🖥️ Desktop and applications
+
+| What you want to change | Source |
+| --- | --- |
+| Desktop, bundled apps and widgets, package loader and SDK | `desktop/`, `apps/`, `platform/tikuos/` and `product/sdk/` in this repository |
+| Apps with their own `.tsp` files | [TikuSurface-apps](https://github.com/tikuos/TikuSurface-apps) in `packages/apps/` |
+| Widgets with their own `.tsp` files | [TikuSurface-widgets](https://github.com/tikuos/TikuSurface-widgets) in `packages/widgets/` |
+| Shared UI kits and shell | [Stomme](https://github.com/tikuos/Stomme) in `foundation/` |
+
+Each package directory holds its manifest and source. Some board profiles link
+the same application into the firmware. See [building packages](docs/build/README.md#package-sources)
+for the board targets and SDK requirements.
 
 - **Workspace:** Windowed desktop, dockable Deskbar (left, right, top or bottom, expanded or mini, auto-hide and light, dark and monochrome themes), global top menu bar and File Manager browsing both local files and the TikuOS VFS.
 - **Built-in applications:** Terminal connected to the local TikuOS shell, Text Editor, Camera and Image Viewer (PNG, JPEG and BMP), Sound Recorder, BASIC Counter and Orbit demo, alongside the host preview's Word Calculator and fixture browser.

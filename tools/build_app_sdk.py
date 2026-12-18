@@ -128,7 +128,10 @@ def main():
             if args.packages:
                 installer = work/"surface_packages.py"
                 shutil.copyfile(ROOT/"tools/surface_packages.py", installer)
-                shutil.copytree(SPEC/"examples", work/"examples")
+                example = ROOT/"packages/apps/swatches"
+                if not (example/"app.manifest").is_file():
+                    p.error("initialize packages/apps with git submodule update --init packages/apps")
+                shutil.copytree(example, work/"examples/swatches")
                 members.append(installer)
                 members.extend(p for p in (work/"examples").rglob("*") if p.is_file())
             for path in sorted([*members, *(work/"include").glob("*.h")]):

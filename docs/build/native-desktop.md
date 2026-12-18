@@ -240,7 +240,7 @@ The P4X board selection builds the shared desktop, Deskbar, Tracker,
 mouse motion and presentation code for a 1024 by 600 surface. The host
 test covers the final row and column, source stride and calibration data.
 Open **TikuOS → Documents → Editor** for a blank document, or double-click
-a text file in Tracker. The P4X links TikuDesktop's Editor with Stomme's
+a text file in Tracker. The P4X links Editor from `packages/apps/editor` with Stomme's
 editor kit. Its Save panel opens in `/home/Documents`. This folder holds
 individual files of up to 16 KiB and takes names of up to 59 bytes.
 For a numbered BASIC program, save with a `.bas` extension and choose
@@ -345,11 +345,17 @@ share the TikuOS shell. Run `ps` to find TikuSurface's PID and
 `read /proc/<pid>/resources` to inspect the desktop worker and its PSRAM
 reservations.
 
+Use `SURFACE_PACKAGES=1` to keep the networked desktop within the flash
+region below the package store. This profile loads Editor and the twelve
+installable widgets from packages. The firmware installer leaves the
+package store in place. [Build and install the packages](#p4x-application-sdk)
+with the SDK for that firmware.
+
 From the matching TikuOS checkout, with the Espressif RISC-V toolchain on
 the path and esptool 5.6 installed in the selected Python interpreter, run
 
 ```sh
-make -j8 -f tikuSurface/desktop/p4x-flash.mk install-p4x-desktop \
+make -j8 -f tikuSurface/desktop/p4x-flash.mk SURFACE_PACKAGES=1 install-p4x-desktop \
     TOOLCHAIN_PREFIX=riscv32-esp-elf- DESKTOP_ASSETS=/path/to/TikuDesktop \
     DESKTOP_FOUNDATION=/path/to/Stomme PORT="$PORT" SERIAL="$P4_SERIAL"
 ```
@@ -408,13 +414,21 @@ application requires its windows to close first. One instance of each ID
 can run on the desktop worker.
 
 Build from the P4X TikuOS checkout with the tool paths from the standalone
-desktop build. The second target builds Editor from the TikuDesktop sources,
-Stomme and the exported SDK.
+desktop build. These targets build Editor, Terminal and the widgets from
+the pinned package repositories. The widget builder checks each module
+against the linked firmware. The packages appear in `$out/packages/`.
+For the flash command above, omit both `SURFACE_EXTERNAL_TERMINAL=1`
+and `surface-p4x-terminal-package` to keep Terminal in the firmware.
+Use the same options for the firmware and package builds so their SDK
+fingerprints match.
 
 ```sh
 make -j8 -f tikuSurface/desktop/p4x-flash.mk SURFACE_PACKAGES=1 \
+    SURFACE_EXTERNAL_TERMINAL=1 \
     DESKTOP_ASSETS="$DESKTOP_ASSETS" TOOLCHAIN_PREFIX="$CROSS_COMPILE" \
-    PYTHON="$PYTHON" BUILD_DIR="$out" surface-p4x-ram surface-p4x-editor-package
+    PYTHON="$PYTHON" APP_SDK_PYTHON="$PYTHON" BUILD_DIR="$out" \
+    surface-p4x-ram surface-p4x-editor-package surface-p4x-terminal-package \
+    surface-p4x-widget-packages
 ```
 
 With this firmware running and exclusive access to its USB console, the

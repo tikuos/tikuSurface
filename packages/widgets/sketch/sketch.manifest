@@ -1,7 +1,0 @@
-version=1
-id=org.tikuos.widget.sketch
-name=Sketchpad
-module=sketch.so
-heap_bytes=262144
-category=widgets
-icon=app_sketch

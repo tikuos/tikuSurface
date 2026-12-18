@@ -1,7 +1,0 @@
-version=1
-id=org.tikuos.widget.todo
-name=Checklist
-module=todo.so
-heap_bytes=262144
-category=widgets
-icon=app_notes

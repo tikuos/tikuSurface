@@ -1,7 +1,0 @@
-version=1
-id=org.tikuos.widget.slideshow
-name=Slideshow
-module=slideshow.so
-heap_bytes=524288
-category=widgets
-icon=image_viewer
