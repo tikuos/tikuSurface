@@ -382,7 +382,7 @@ int main(void)
     step_turn(&now, 50000);
     step_turn(&now, 1200000);
     CHECK(g_store_writes == 2);
-    CHECK(strcmp(g_store, "version=1\nauto_snap=0\n") == 0);
+    CHECK(strcmp(g_store, "version=1\nauto_snap=0\nsnap_on_release=1\n") == 0);
 
     g_launch_count = 0;
     surface_widget_session_reset();
@@ -469,6 +469,39 @@ int main(void)
         step_turn(&now, 50000);
     }
     CHECK(surface_widget_session_auto_snap() == 1);
+
+    /* Alignment can be disabled without rearranging the layout. */
+    CHECK(tiku_trk_builtin_widget_snap_on_release() == 1);
+    surface_widget_session_set_snap_on_release(0);
+    CHECK(!tiku_trk_builtin_widget_snap_on_release());
+    CHECK(surface_widget_session_auto_snap());
+    CHECK(strstr(g_store, "snap_on_release=0\n") != NULL);
+    surface_widget_session_reset();
+    for (int i = 0; i < 6; i++) step_turn(&now, 50000);
+    CHECK(!tiku_trk_builtin_widget_snap_on_release());
+    CHECK(surface_widget_session_auto_snap());
+    surface_widget_session_set_auto_snap(0);
+    CHECK(!tiku_trk_builtin_widget_snap_on_release());
+    CHECK(!surface_widget_session_auto_snap());
+    w = find_win("Clock");
+    CHECK(w != NULL);
+    w->frame.x = find_win("Weather")->frame.x;
+    w->frame.y = find_win("Weather")->frame.y;
+    step_turn(&now, 50000);
+    surface_widget_session_set_snap_on_release(1);
+    step_turn(&now, 400000);
+    CHECK(!no_widget_overlaps());
+    CHECK(!surface_widget_session_auto_snap());
+    CHECK(tiku_trk_builtin_arrange_widgets());
+    CHECK(no_widget_overlaps());
+
+    /* A saved layout from before the release preference keeps its defaults. */
+    strcpy(g_store, "version=1\nauto_snap=1\n");
+    surface_widget_session_reset();
+    step_turn(&now, 20000);
+    step_turn(&now, 20000);
+    CHECK(surface_widget_session_auto_snap());
+    CHECK(tiku_trk_builtin_widget_snap_on_release());
 
     if (g_fails != 0) {
         fprintf(stderr, "test_widget_session: %d/%d checks failed\n",

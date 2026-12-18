@@ -69,9 +69,13 @@ int surface_ui_read_widget_mode(char *buf, size_t cap);
 int surface_ui_write_widget_mode(const char *buf, size_t len);
 /** @brief Snap all open desktop widgets into optimal non-overlapping placement. */
 int surface_ui_write_widgets_snap(const char *buf, size_t len);
-/** @brief Read whether automatic widget snapping is enabled ("0" or "1"). */
+/** @brief Read whether a dropped widget aligns with nearby edges and centers. */
+int surface_ui_read_widgets_snap_on_release(char *buf, size_t cap);
+/** @brief Enable ("1"), disable ("0") or toggle ("t") alignment on release. */
+int surface_ui_write_widgets_snap_on_release(const char *buf, size_t len);
+/** @brief Read whether the desktop arranges widgets automatically. */
 int surface_ui_read_widgets_auto_snap(char *buf, size_t cap);
-/** @brief Enable ("1"), disable ("0") or toggle ("t") automatic widget snapping. */
+/** @brief Enable ("1"), disable ("0") or toggle ("t") automatic layout. */
 int surface_ui_write_widgets_auto_snap(const char *buf, size_t len);
 
 /** @brief Read active wallpaper path or "none". */

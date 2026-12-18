@@ -996,6 +996,8 @@ static int widget_mode_write(const char *b, size_t l) { return ui_write(surface_
 static int widgets_snap_write(const char *b, size_t l) { return ui_write(surface_ui_write_widgets_snap, b, l); }
 static int widgets_autosnap_read(char *b, size_t c) { return ui_read(surface_ui_read_widgets_auto_snap, b, c); }
 static int widgets_autosnap_write(const char *b, size_t l) { return ui_write(surface_ui_write_widgets_auto_snap, b, l); }
+static int widgets_drop_read(char *b, size_t c) { return ui_read(surface_ui_read_widgets_snap_on_release, b, c); }
+static int widgets_drop_write(const char *b, size_t l) { return ui_write(surface_ui_write_widgets_snap_on_release, b, l); }
 static int wallpaper_read(char *b, size_t c) { return ui_read(surface_ui_read_wallpaper, b, c); }
 static int wallpaper_write(const char *b, size_t l) { return ui_write(surface_ui_write_wallpaper, b, l); }
 static int wallpapers_read(char *b, size_t c) { return ui_read(surface_ui_read_wallpapers, b, c); }
@@ -1635,6 +1637,9 @@ static const tiku_vfs_node_t news_children[] = {
 static const tiku_vfs_node_t widgets_children[] = {
     {.name = "snap", .type = TIKU_VFS_FILE, .write = widgets_snap_write,
      .desc = &desc_bool, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "snap_on_release", .type = TIKU_VFS_FILE, .read = widgets_drop_read,
+     .write = widgets_drop_write, .desc = &desc_bool,
+     .req_cap = TIKU_VFS_CAP_SYS},
     {.name = "auto_snap", .type = TIKU_VFS_FILE, .read = widgets_autosnap_read,
      .write = widgets_autosnap_write, .desc = &desc_bool,
      .req_cap = TIKU_VFS_CAP_SYS},

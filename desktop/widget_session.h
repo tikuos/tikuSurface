@@ -40,11 +40,17 @@ int surface_widget_session_snap(const tiku_trk_builtin_shell_snapshot_t *shell);
 /** @brief Queue a best-placement snap on the next desktop turn. */
 void surface_widget_session_request_snap(void);
 
-/** @brief Nonzero when automatic widget snapping is enabled. */
+/** @brief Nonzero when automatic layout of the widget group is enabled. */
 int surface_widget_session_auto_snap(void);
 
-/** @brief Enable or disable automatic widget snapping and persist the setting. */
+/** @brief Save the automatic layout preference and arrange the group when enabled. */
 void surface_widget_session_set_auto_snap(int enabled);
+
+/** @brief Read the alignment preference used by the shell during a drag. */
+int tiku_trk_builtin_widget_snap_on_release(void);
+
+/** @brief Save the alignment preference without moving any widgets. */
+void surface_widget_session_set_snap_on_release(int enabled);
 
 /** @brief Reset in-memory widget session tracking state. */
 void surface_widget_session_reset(void);

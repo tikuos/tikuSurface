@@ -76,6 +76,8 @@ static int  mock_open_news = 0;
 static int  mock_open_clock = 1;
 static int  mock_open_wclk = 0;
 static int  mock_auto_snap = 0;
+static int  mock_snap_on_release = 1;
+static int  refuse_placement;
 static char mock_web_url[224] = "https://example.com/";
 static int  mock_web_refresh_min = 0;
 static int  mock_web_reload_count = 0;
@@ -254,6 +256,8 @@ int tiku_posix_open(const char *path, int flags)
             snprintf(d, cap, "%s\n", mock_clock_mode);
         } else if (strcmp(path, "/surface/widgets/clock/seconds") == 0) {
             snprintf(d, cap, "%d\n", mock_clock_sec);
+        } else if (strcmp(path, "/surface/widgets/snap_on_release") == 0) {
+            snprintf(d, cap, "%d\n", mock_snap_on_release);
         } else if (strcmp(path, "/surface/widgets/auto_snap") == 0) {
             snprintf(d, cap, "%d\n", mock_auto_snap);
         } else if (strcmp(path, "/surface/widgets/worldclock/format") == 0) {
@@ -315,7 +319,11 @@ ssize_t tiku_posix_write(int fd, const void *buf, size_t count)
     } else if (strcmp(p, "/data/ts/dengue") == 0) {
         copy_str(mock_dengue_store, sizeof mock_dengue_store, val);
     } else if (strcmp(p, "/surface/widgets/auto_snap") == 0) {
+        if (refuse_placement) return -1;
         mock_auto_snap = (val[0] == '1');
+    } else if (strcmp(p, "/surface/widgets/snap_on_release") == 0) {
+        if (refuse_placement) return -1;
+        mock_snap_on_release = (val[0] == '1');
     } else if (strcmp(p, "/surface/widgets/dengue/open") == 0) {
         mock_open_dengue = (val[0] == '1');
     } else if (strcmp(p, "/surface/widgets/weather/open") == 0) {
@@ -517,7 +525,8 @@ int main(int argc, char **argv)
     void *state = NULL;
     const char *preview_dir = (argc == 3 && strcmp(argv[1], "--preview") == 0)
                                   ? argv[2] : NULL;
-    int gx = 226, gy = 100, gw = 350;
+    int main_y = 144, list_y = main_y + 2;
+    int gx = 226, gy = main_y + 56, gw = 350;
     int apply_cx = gx + gw - 76 + 33;
     int apply_cy = gy + 22 + 13;
 
@@ -570,23 +579,23 @@ int main(int argc, char **argv)
     key_down(state, TIKU_KEY_RETURN);
     CHECK(text_focus_active == 0);
 
-    click(state, 216 + 370 - 30, 44 + 24);
+    click(state, 216 + 370 - 30, main_y + 24);
     CHECK(mock_open_dengue == 0);
-    click(state, 216 + 370 - 30, 44 + 24);
+    click(state, 216 + 370 - 30, main_y + 24);
     CHECK(mock_open_dengue == 1);
 
-    click(state, 50, 46 + 24 + 12);
-    click(state, 226 + 74 + 200, 100 + 56 + 12);
+    click(state, 50, list_y + 24 + 12);
+    click(state, 226 + 74 + 200, gy + 56 + 12);
     CHECK(strcmp(mock_weather_unit, "F") == 0);
-    click(state, 226 + 74 + 200, 100 + 88 + 12);
+    click(state, 226 + 74 + 200, gy + 88 + 12);
     CHECK(mock_weather_hourly == 1);
 
-    click(state, 50, 46 + 2 * 24 + 12);
-    click(state, 216 + 370 - 30, 44 + 24);
+    click(state, 50, list_y + 2 * 24 + 12);
+    click(state, 216 + 370 - 30, main_y + 24);
     CHECK(mock_open_stocks == 1);
-    click(state, 226 + 74 + 200, 100 + 56 + 12);
+    click(state, 226 + 74 + 200, gy + 56 + 12);
     CHECK(strcmp(mock_stocks_mode, "pts") == 0);
-    click(state, 226 + 74 + 200, 100 + 88 + 12);
+    click(state, 226 + 74 + 200, gy + 88 + 12);
     CHECK(mock_stocks_exp == 1);
 
     key_down(state, TIKU_KEY_DOWN);
@@ -599,7 +608,7 @@ int main(int argc, char **argv)
     CHECK(strcmp(mock_web_url, "https://text.npr.org/") == 0);
     click(state, gx + 68 + 130, gy + 58 + 12);
     CHECK(mock_web_refresh_min == 5);
-    click(state, 216 + 370 - 30, 44 + 24);
+    click(state, 216 + 370 - 30, main_y + 24);
     CHECK(mock_open_web == 1);
     click(state, gx + 10 + 48, gy + 98 + 13);
     CHECK(mock_web_reload_count == 1);
@@ -614,7 +623,7 @@ int main(int argc, char **argv)
     CHECK(mock_news_large == 1);
     click(state, gx + 68 + 230, gy + 112 + 12);
     CHECK(mock_news_refresh_min == 30);
-    click(state, 216 + 370 - 30, 44 + 24);
+    click(state, 216 + 370 - 30, main_y + 24);
     CHECK(mock_open_news == 1);
     click(state, gx + 10 + 48, gy + 146 + 13);
     CHECK(mock_news_reload_count == 1);
@@ -622,13 +631,13 @@ int main(int argc, char **argv)
     CHECK(mock_news_launch_count == 1);
 
     key_down(state, TIKU_KEY_DOWN);
-    click(state, 226 + 82 + 200, 100 + 24 + 12);
+    click(state, 226 + 82 + 200, gy + 24 + 12);
     CHECK(strcmp(mock_clock_mode, "analog") == 0);
-    click(state, 226 + 82 + 40, 100 + 58 + 12);
+    click(state, 226 + 82 + 40, gy + 58 + 12);
     CHECK(mock_clock_sec == 0);
 
     key_down(state, TIKU_KEY_DOWN);
-    click(state, 226 + 68 + 130, 100 + 22 + 12);
+    click(state, 226 + 68 + 130, gy + 22 + 12);
     CHECK(strcmp(mock_wclk_fmt, "12h") == 0);
 
     {
@@ -642,11 +651,11 @@ int main(int argc, char **argv)
      * Rows 7..8 = dynamically discovered .tsp packages (Dengue, Pomodoro). */
 
     /* Row 0: Weather. */
-    click(state, 226 + 74 + 200, 100 + 56 + 12);
+    click(state, 226 + 74 + 200, gy + 56 + 12);
     CHECK(strcmp(mock_weather_unit, "F") == 0);
 
     /* Row 2: Web Page. */
-    click(state, 50, 46 + 2 * 24 + 12);
+    click(state, 50, list_y + 2 * 24 + 12);
     click(state, gx + 68 + 80, gy + 22 + 13);
     CHECK(text_focus_active == 1);
     for (int i = 0; i < 32; i++) key_down(state, TIKU_KEY_BACKSPACE);
@@ -656,20 +665,20 @@ int main(int argc, char **argv)
     CHECK(strcmp(mock_web_url, "https://text.npr.org/") == 0);
 
     /* Row 3: News widget. */
-    click(state, 50, 46 + 3 * 24 + 12);
+    click(state, 50, list_y + 3 * 24 + 12);
     click(state, gx + 68 + 130, gy + 52 + 12);
     CHECK(strcmp(mock_news_source, "BBC World") == 0);
     click(state, gx + 68 + 200, gy + 82 + 12);
     CHECK(mock_news_large == 1);
-    click(state, 216 + 370 - 30, 44 + 24);
+    click(state, 216 + 370 - 30, main_y + 24);
     CHECK(mock_open_news == 1);
 
     /* Row 7: loadable Dengue (Singapore) .tsp package. */
-    click(state, 50, 46 + 7 * 24 + 12);
+    click(state, 50, list_y + 7 * 24 + 12);
 
     /* Toggle Show ON -> writes org.tikuos.widget.dengue to /surface/launch. */
     CHECK(mock_pkg_dengue_open == 0);
-    click(state, 216 + 370 - 30, 44 + 24);
+    click(state, 216 + 370 - 30, main_y + 24);
     CHECK(mock_pkg_dengue_open == 1);
     CHECK(mock_launch_calls == 1);
     CHECK(strcmp(mock_last_launch, "org.tikuos.widget.dengue") == 0);
@@ -704,26 +713,48 @@ int main(int argc, char **argv)
     }
 
     /* Toggle Show OFF -> closes window 42 via /surface/windows/42/close. */
-    click(state, 216 + 370 - 30, 44 + 24);
+    click(state, 216 + 370 - 30, main_y + 24);
     CHECK(mock_pkg_dengue_open == 0);
     CHECK(mock_close_calls == 1);
 
     /* Row 7: loadable Pomodoro .tsp package (no cfg field, currently open=43). */
     key_down(state, TIKU_KEY_DOWN);
     CHECK(mock_pkg_pomo_open == 1);
-    click(state, 216 + 370 - 30, 44 + 24);
+    click(state, 216 + 370 - 30, main_y + 24);
     CHECK(mock_pkg_pomo_open == 0);
     CHECK(mock_close_calls == 2);
 #endif
 
-    /* Header control: Auto-Snap switch beside the active count pill. */
-    {
-        /* Window width 596 -> header x=10..586, y=10..38 (cy=24). */
-        int pill_w = tiku_ui_pill_w("3 active");
-        int autosnap_cx = 586 - pill_w - 10 - 40;
-        CHECK(mock_auto_snap == 0);
-        click(state, autosnap_cx, 24);
-        CHECK(mock_auto_snap == 1);
+    /* Placement remains available with any built-in or package selected. */
+    CHECK(mock_snap_on_release == 1 && mock_auto_snap == 0);
+    click(state, 560, 74);
+    CHECK(mock_snap_on_release == 0 && mock_auto_snap == 0);
+    click(state, 40, 114);
+    CHECK(mock_snap_on_release == 0 && mock_auto_snap == 1);
+    click(state, 40, 74);
+    CHECK(mock_snap_on_release == 1 && mock_auto_snap == 1);
+    refuse_placement = 1;
+    click(state, 560, 114);
+    click(state, 560, 74);
+    CHECK(mock_snap_on_release == 1 && mock_auto_snap == 1);
+    refuse_placement = 0;
+    click(state, 560, 114);
+    CHECK(mock_snap_on_release == 1 && mock_auto_snap == 0);
+
+    /* In a short window the placement controls share the top row. */
+    hc.surf.h = 340;
+    tiku_clip_reset(&hc.surf);
+    tiku_event_t resize = {.type = TIKU_EVENT_RESIZE, .width = hc.surf.w, .height = hc.surf.h};
+    surface_widgets_prefs_app.event(state, &resize);
+    click(state, 40, 22);
+    CHECK(mock_snap_on_release == 0 && mock_auto_snap == 0);
+    click(state, 560, 22);
+    CHECK(mock_snap_on_release == 0 && mock_auto_snap == 1);
+    if (preview_dir) {
+        char p[256];
+        snprintf(p, sizeof p, "%s/widgets_prefs_compact_%d.ppm",
+                 preview_dir, SURFACE_EXTERNAL_WIDGETS);
+        save_ppm(&hc.surf, p);
     }
 
     surface_widgets_prefs_app.stop(state);

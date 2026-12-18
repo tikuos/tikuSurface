@@ -124,7 +124,9 @@ static int               ws_pending_save;
 static int64_t           ws_dirty_since_us;  /**< Start of the current write delay */
 
 static int               ws_auto_snap;
-static int               ws_saved_auto_snap;
+static int               ws_snap_on_release = 1;
+static int               ws_placement_changed;
+static int               ws_arrange_on_enable;
 static int               ws_snap_requested;
 static int               ws_drag_check_pending;
 static int               ws_last_env_valid;
@@ -409,6 +411,10 @@ static int ws_load_store(ws_list_t *out)
             has_ver = 1;
         } else if (strncmp(line, "auto_snap=", 10u) == 0) {
             ws_auto_snap = (line[10] == '1') ? 1 : 0;
+        } else if (strcmp(line, "snap_on_release=0") == 0) {
+            ws_snap_on_release = 0;
+        } else if (strcmp(line, "snap_on_release=1") == 0) {
+            ws_snap_on_release = 1;
         } else if (strncmp(line, "widget=", 7u) == 0 &&
                    out->count < WS_SESSION_MAX) {
             char id[64];
@@ -430,7 +436,7 @@ static int ws_load_store(ws_list_t *out)
     return has_ver ? 1 : 0;
 }
 
-/** @brief Write window positions and the placement preference together. */
+/** @brief Write window positions and both placement preferences together. */
 static void ws_save_store(const ws_list_t *list)
 {
     char buf[1536];
@@ -442,8 +448,8 @@ static void ws_save_store(const ws_list_t *list)
         (uintptr_t)tiku_posix_close == 0u) {
         return;
     }
-    n = snprintf(buf, sizeof buf, "version=1\nauto_snap=%d\n",
-                 ws_auto_snap ? 1 : 0);
+    n = snprintf(buf, sizeof buf, "version=1\nauto_snap=%d\nsnap_on_release=%d\n",
+                 ws_auto_snap, ws_snap_on_release);
     if (n <= 0 || (size_t)n >= sizeof buf) return;
     pos = (size_t)n;
     for (int i = 0; i < list->count; i++) {
@@ -994,25 +1000,43 @@ int surface_widget_session_auto_snap(void)
     return ws_auto_snap != 0;
 }
 
+/** @brief Save both switches with the latest observed widget positions.
+ *  @note A restore must finish before its positions can be saved. */
+static void ws_save_placement(void)
+{
+    if (ws_phase != WS_PHASE_TRACKING) {
+        ws_placement_changed = 1;
+        return;
+    }
+    ws_save_store(&ws_last_obs);
+    ws_last_saved = ws_last_obs;
+    ws_placement_changed = 0;
+    ws_pending_save = 0;
+}
+
 void surface_widget_session_set_auto_snap(int enabled)
 {
     int next = enabled != 0;
 
-    if (ws_auto_snap == next) {
-        if (next) ws_snap_requested = 1;
-        return;
-    }
+    ws_arrange_on_enable = next;
+    if (next == ws_auto_snap) return;
     ws_auto_snap = next;
-    ws_pending_save = 1;
-    if (next) {
-        ws_snap_requested = 1;
-    }
-    if (ws_phase == WS_PHASE_TRACKING) {
-        ws_save_store(&ws_last_obs);
-        ws_last_saved = ws_last_obs;
-        ws_saved_auto_snap = ws_auto_snap;
-        ws_pending_save = 0;
-    }
+    ws_drag_check_pending = 0;
+    ws_save_placement();
+}
+
+int tiku_trk_builtin_widget_snap_on_release(void)
+{
+    return ws_snap_on_release;
+}
+
+void surface_widget_session_set_snap_on_release(int enabled)
+{
+    int next = enabled != 0;
+
+    if (next == ws_snap_on_release) return;
+    ws_snap_on_release = next;
+    ws_save_placement();
 }
 
 void surface_widget_session_sync_at(const tiku_trk_builtin_shell_snapshot_t *shell,
@@ -1026,7 +1050,6 @@ void surface_widget_session_sync_at(const tiku_trk_builtin_shell_snapshot_t *she
     if (ws_phase == WS_PHASE_BOOT) {
         if (++ws_boot_turns < WS_BOOT_SETTLE_TURNS) return;
         ws_begin_boot_restore(shell, now_us);
-        ws_saved_auto_snap = ws_auto_snap;
         ws_record_env(shell);
         if (ws_phase == WS_PHASE_RESTORING) {
             ws_step_restore(shell, now_us);
@@ -1043,20 +1066,16 @@ void surface_widget_session_sync_at(const tiku_trk_builtin_shell_snapshot_t *she
         /* One extra turn so window_frame moves are reflected in shell->wins[]. */
         ws_capture_current(shell, &ws_last_obs);
         ws_last_saved = ws_last_obs;
-        ws_saved_auto_snap = ws_auto_snap;
         ws_record_env(shell);
         ws_pending_save = 0;
         ws_drag_check_pending = 0;
         ws_phase = WS_PHASE_TRACKING;
-        if (ws_snap_requested) {
-            ws_snap_requested = 0;
-            (void)surface_widget_session_snap(shell);
-        }
-        return;
     }
 
-    if (ws_snap_requested) {
+    if (ws_placement_changed) ws_save_placement();
+    if (ws_snap_requested || ws_arrange_on_enable) {
         ws_snap_requested = 0;
+        ws_arrange_on_enable = 0;
         (void)surface_widget_session_snap(shell);
         ws_capture_current(shell, &ws_last_obs);
         ws_dirty_since_us = now_us;
@@ -1103,11 +1122,9 @@ void surface_widget_session_sync_at(const tiku_trk_builtin_shell_snapshot_t *she
         }
     }
     if (ws_pending_save && now_us - ws_dirty_since_us >= WS_SAVE_DEBOUNCE_US) {
-        if (!ws_list_equal(&ws_last_obs, &ws_last_saved) ||
-            ws_auto_snap != ws_saved_auto_snap) {
+        if (!ws_list_equal(&ws_last_obs, &ws_last_saved)) {
             ws_save_store(&ws_last_obs);
             ws_last_saved = ws_last_obs;
-            ws_saved_auto_snap = ws_auto_snap;
         }
         ws_pending_save = 0;
     }
@@ -1135,7 +1152,9 @@ void surface_widget_session_reset(void)
     ws_pending_save = 0;
     ws_dirty_since_us = 0;
     ws_auto_snap = 0;
-    ws_saved_auto_snap = 0;
+    ws_snap_on_release = 1;
+    ws_placement_changed = 0;
+    ws_arrange_on_enable = 0;
     ws_snap_requested = 0;
     ws_drag_check_pending = 0;
     ws_last_env_valid = 0;
