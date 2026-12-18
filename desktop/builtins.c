@@ -21,6 +21,7 @@
 #include "data_sources_preferences.h"
 #include "network_preferences.h"
 #include "widgets_web.h"
+#include "widgets_news.h"
 #endif
 #include "recorder.h"
 #include "orbit.h"
@@ -158,6 +159,7 @@ void surface_builtins_tray_sync(const tiku_trk_builtin_shell_snapshot_t *shell)
     surface_stocks_status_t stocks;
 #if SURFACE_NET_PREFS
     surface_web_widget_status_t web_w;
+    surface_news_widget_status_t news_w;
 #endif
 #if !SURFACE_EXTERNAL_WIDGETS
     int slide_open = 0;
@@ -200,6 +202,7 @@ void surface_builtins_tray_sync(const tiku_trk_builtin_shell_snapshot_t *shell)
 #endif
 #if SURFACE_NET_PREFS
         surface_web_widget_on_timezone_changed();
+        surface_news_widget_on_timezone_changed();
 #endif
     }
     (void)tiku_trk_builtin_shell_trayicon_set("recorder", "sound_recorder",
@@ -215,6 +218,7 @@ void surface_builtins_tray_sync(const tiku_trk_builtin_shell_snapshot_t *shell)
     surface_stocks_widget_status(&stocks);
 #if SURFACE_NET_PREFS
     surface_web_widget_status(&web_w);
+    surface_news_widget_status(&news_w);
 #endif
 #if !SURFACE_EXTERNAL_WIDGETS
     surface_slideshow_widget_status(&slide_open, NULL, NULL, NULL, NULL, 0u);
@@ -239,6 +243,7 @@ void surface_builtins_tray_sync(const tiku_trk_builtin_shell_snapshot_t *shell)
     sync_tray_utility("stocks", "tool_monitor", "Stocks", stocks.open);
 #if SURFACE_NET_PREFS
     sync_tray_utility("web", "reader", "Web Page", web_w.open);
+    sync_tray_utility("news-widget", "doc_pages", "News", news_w.open);
 #endif
 #if !SURFACE_EXTERNAL_WIDGETS
     sync_tray_utility("slideshow", "image_viewer", "Slideshow", slide_open);
@@ -325,6 +330,7 @@ int tiku_trk_builtin_tray_hit(const char *id)
         { "stocks",         "Stocks",            0 },
 #if SURFACE_NET_PREFS
         { "web",            "Web Page",          0 },
+        { "news-widget",    "News",              0 },
 #endif
 #if !SURFACE_EXTERNAL_WIDGETS
         { "slideshow",      "Slideshow",         0 },
@@ -471,6 +477,9 @@ const tiku_trk_builtin_t *tiku_trk_builtins(int *count)
         {.id = "web", .name = "Web Page", .icon = "reader",
          .category = "widgets", .open = surface_web_widget_open,
          .tick = surface_web_widget_tick},
+        {.id = "news-widget", .name = "News", .icon = "doc_pages",
+         .category = "widgets", .open = surface_news_widget_open,
+         .tick = surface_news_widget_tick},
 #endif
 #if !SURFACE_EXTERNAL_WIDGETS
         {.id = "slideshow", .name = "Slideshow", .icon = "image_viewer",

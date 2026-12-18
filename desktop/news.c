@@ -62,9 +62,9 @@ int      tiku_trk_builtin_shell_embed_damage(const char *descriptor_id,
 #define NEWS_IMG_FIT_W          440
 #define NEWS_IMG_FIT_H          225
 #define NEWS_IMG_CACHE_MAX      12
-#define NEWS_CUSTOM_MAX         6
-#define NEWS_BUILTIN_COUNT      6
-#define NEWS_FEEDS_MAX          (NEWS_BUILTIN_COUNT + NEWS_CUSTOM_MAX)
+#define NEWS_CUSTOM_MAX         SURFACE_NEWS_CUSTOM_MAX
+#define NEWS_BUILTIN_COUNT      SURFACE_NEWS_BUILTIN_COUNT
+#define NEWS_FEEDS_MAX          SURFACE_NEWS_FEEDS_MAX
 #define NEWS_ART_QUOTES_MAX     32
 #define NEWS_WORK_PARSE_KEY     "news-parse"
 #define NEWS_WORK_IMG_KEY       "news-img"
@@ -83,11 +83,7 @@ enum {
     NBTN_ADD_CANCEL
 };
 
-typedef struct {
-    char label[28];
-    char url[SURFACE_RSS_LINK_MAX];
-    int  custom;
-} news_feed_entry_t;
+typedef surface_news_feed_entry_t news_feed_entry_t;
 
 static const news_feed_entry_t news_builtin_feeds[NEWS_BUILTIN_COUNT] = {
     { "CNA Singapore",  "https://www.channelnewsasia.com/api/v1/rss-outbound-feed?_format=xml&category=10416", 0 },
@@ -298,6 +294,7 @@ typedef struct {
 static news_state_t                  *active_news;
 static uint32_t                       next_session_gen;
 static char                           pending_feed_url[SURFACE_RSS_LINK_MAX];
+static char                           pending_story_title[SURFACE_RSS_TITLE_MAX];
 static const surface_news_http_ops_t *custom_http_ops;
 static void                          *custom_http_ctx;
 
@@ -309,6 +306,13 @@ void surface_news_set_http_ops(const surface_news_http_ops_t *ops, void *ctx)
 {
     custom_http_ops = ops;
     custom_http_ctx = ctx;
+}
+
+void surface_news_get_http_ops(const surface_news_http_ops_t **ops_out,
+                               void **ctx_out)
+{
+    if (ops_out) *ops_out = custom_http_ops;
+    if (ctx_out) *ctx_out = custom_http_ctx;
 }
 
 static uint32_t news_http_start(const char *url)
@@ -569,30 +573,41 @@ static void derive_feed_label(const char *url, char *out, size_t cap)
     snprintf(out, cap, "Custom Feed");
 }
 
-static void news_feeds_init(news_state_t *st)
+int surface_news_builtin_count(void)
+{
+    return NEWS_BUILTIN_COUNT;
+}
+
+const surface_news_feed_entry_t *surface_news_builtin_feed(int idx)
+{
+    if (idx < 0 || idx >= NEWS_BUILTIN_COUNT) return NULL;
+    return &news_builtin_feeds[idx];
+}
+
+int surface_news_load_feeds(surface_news_feed_entry_t *out, int max_feeds)
 {
     char buf[1536];
     ssize_t got;
-    int fd;
+    int fd, count = 0;
 
-    st->feed_count = NEWS_BUILTIN_COUNT;
-    for (int i = 0; i < NEWS_BUILTIN_COUNT; i++) {
-        st->feeds[i] = news_builtin_feeds[i];
+    if (!out || max_feeds <= 0) return 0;
+    for (int i = 0; i < NEWS_BUILTIN_COUNT && count < max_feeds; i++) {
+        out[count++] = news_builtin_feeds[i];
     }
     if ((uintptr_t)tiku_posix_open == 0u ||
         (uintptr_t)tiku_posix_read == 0u ||
         (uintptr_t)tiku_posix_close == 0u) {
-        return;
+        return count;
     }
     fd = tiku_posix_open(news_store_path, O_RDONLY);
-    if (fd < 0) return;
+    if (fd < 0) return count;
     got = tiku_posix_read(fd, buf, sizeof buf - 1u);
     (void)tiku_posix_close(fd);
-    if (got <= 0) return;
+    if (got <= 0) return count;
     buf[got] = '\0';
 
     char *line = buf;
-    while (*line != '\0' && st->feed_count < NEWS_FEEDS_MAX) {
+    while (*line != '\0' && count < max_feeds) {
         char *nl = strchr(line, '\n');
         char *tab;
         if (nl) *nl = '\0';
@@ -603,7 +618,7 @@ static void news_feeds_init(news_state_t *st)
             if (surface_browser_url_parse(tab + 1, &u) &&
                 (u.scheme == SURFACE_BROWSER_SCHEME_HTTP ||
                  u.scheme == SURFACE_BROWSER_SCHEME_HTTPS)) {
-                news_feed_entry_t *e = &st->feeds[st->feed_count++];
+                surface_news_feed_entry_t *e = &out[count++];
                 snprintf(e->label, sizeof e->label, "%.27s", line);
                 snprintf(e->url, sizeof e->url, "%.319s", tab + 1);
                 e->custom = 1;
@@ -612,6 +627,32 @@ static void news_feeds_init(news_state_t *st)
         if (!nl) break;
         line = nl + 1;
     }
+    return count;
+}
+
+void surface_news_resolve_label(const char *url, char *out, size_t cap)
+{
+    surface_news_feed_entry_t feeds[NEWS_FEEDS_MAX];
+    int n;
+
+    if (!out || cap < 2u) return;
+    if (!url || url[0] == '\0') {
+        snprintf(out, cap, "News");
+        return;
+    }
+    n = surface_news_load_feeds(feeds, NEWS_FEEDS_MAX);
+    for (int i = 0; i < n; i++) {
+        if (strcmp(feeds[i].url, url) == 0) {
+            snprintf(out, cap, "%s", feeds[i].label);
+            return;
+        }
+    }
+    derive_feed_label(url, out, cap);
+}
+
+static void news_feeds_init(news_state_t *st)
+{
+    st->feed_count = surface_news_load_feeds(st->feeds, NEWS_FEEDS_MAX);
 }
 
 static void news_feeds_save(const news_state_t *st)
@@ -971,6 +1012,12 @@ static int resample_to_rgb(const tiku_image_t *src, int dw, int dh,
     return 1;
 }
 
+int surface_news_resample_rgb(const tiku_image_t *src, int dw, int dh,
+                              tiku_rgb_t bg, tiku_image_t *out)
+{
+    return resample_to_rgb(src, dw, dh, bg, out);
+}
+
 /*---------------------------------------------------------------------------*/
 /* TRANSFER ENGINE & WORKER-THREAD JOBS (PARSE + IMAGE DECODE)               */
 /*---------------------------------------------------------------------------*/
@@ -1235,6 +1282,16 @@ static void parse_job_done(void *ctx)
     for (int i = 0; i < st->feed.item_count; i++) {
         st->img_state[i] = (st->feed.items[i].image_url[0] != '\0')
                                ? IMG_PENDING : IMG_NONE;
+    }
+    if (pending_story_title[0] != '\0') {
+        for (int i = 0; i < st->feed.item_count; i++) {
+            if (strcmp(st->feed.items[i].title, pending_story_title) == 0) {
+                st->selected = i;
+                list_ensure_visible(st);
+                break;
+            }
+        }
+        pending_story_title[0] = '\0';
     }
     update_idle_status(st);
     start_next_image_if_idle(st, 1);
@@ -2216,6 +2273,102 @@ static void paint_article_cached(const news_state_t *st, tiku_surface_t *s,
 /*---------------------------------------------------------------------------*/
 
 /** @brief O(N) wrap @p text into at most two lines using tiku_text_advance(). */
+int surface_news_wrap_lines(const tiku_font_t *f, int max_w,
+                            const char *text, int max_lines,
+                            char out[][128])
+{
+    const char *p = text;
+    int line = 0;
+
+    if (!f || !out || max_lines <= 0) return 0;
+    for (int i = 0; i < max_lines; i++) out[i][0] = '\0';
+    if (!text || !text[0] || max_w < 16) return 0;
+
+    while (*p != '\0' && line < max_lines) {
+        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+        if (*p == '\0') break;
+
+        int is_last = (line == max_lines - 1);
+        if (!is_last) {
+            const char *seg_start = p;
+            size_t len = 0u, last_sp = 0u;
+            int cur_w = 0;
+            while (*p != '\0' && *p != '\r' && *p != '\n') {
+                const char *next = p;
+                unsigned cp = news_utf8_next(&next);
+                size_t clen = (size_t)(next - p);
+                int adv = tiku_text_advance(f, cp);
+
+                if (len + clen >= 127u) break;
+                if (cur_w + adv > max_w) {
+                    if (last_sp > 0u) {
+                        len = last_sp;
+                        p = seg_start + last_sp;
+                        while (*p == ' ') p++;
+                    } else if (len == 0u) {
+                        memcpy(out[line], p, clen);
+                        len = clen;
+                        p = next;
+                    }
+                    break;
+                }
+                if (cp == ' ') last_sp = len;
+                memcpy(out[line] + len, p, clen);
+                len += clen;
+                cur_w += adv;
+                p = next;
+            }
+            while (len > 0u && out[line][len - 1u] == ' ') len--;
+            out[line][len] = '\0';
+            if (len > 0u) line++;
+        } else {
+            size_t len = 0u;
+            int cur_w = 0, cut = 0;
+            int dots_w = tiku_text_width(f, "...");
+            while (*p != '\0' && *p != '\r' && *p != '\n') {
+                const char *next = p;
+                unsigned cp = news_utf8_next(&next);
+                size_t clen = (size_t)(next - p);
+                int adv = tiku_text_advance(f, cp);
+
+                if (len + clen + 3u >= 127u || cur_w + adv > max_w) {
+                    cut = 1;
+                    break;
+                }
+                memcpy(out[line] + len, p, clen);
+                len += clen;
+                cur_w += adv;
+                p = next;
+            }
+            if (*p != '\0') cut = 1;
+            if (cut) {
+                while (len > 0u && cur_w + dots_w > max_w) {
+                    while (len > 0u &&
+                           (((unsigned char)out[line][len - 1u] & 0xC0u) == 0x80u)) {
+                        len--;
+                    }
+                    if (len > 0u) {
+                        const char *ch = out[line] + len - 1u;
+                        cur_w -= tiku_text_advance(f, news_utf8_next(&ch));
+                        len--;
+                    }
+                }
+                while (len > 0u && out[line][len - 1u] == ' ') len--;
+                out[line][len] = '.';
+                out[line][len + 1u] = '.';
+                out[line][len + 2u] = '.';
+                out[line][len + 3u] = '\0';
+            } else {
+                while (len > 0u && out[line][len - 1u] == ' ') len--;
+                out[line][len] = '\0';
+            }
+            if (out[line][0] != '\0') line++;
+            break;
+        }
+    }
+    return line;
+}
+
 static void wrap_2lines_fast(const tiku_font_t *f, int max_w, const char *text,
                              char out1[96], char out2[96])
 {
@@ -2952,18 +3105,45 @@ static void news_stop(void *state)
 
 void surface_news_open_feed(const char *url)
 {
-    if (!url || url[0] == '\0') return;
+    surface_news_open_story(url, NULL);
+}
+
+void surface_news_open_story(const char *feed_url, const char *story_title)
+{
+    if (story_title && story_title[0] != '\0') {
+        snprintf(pending_story_title, sizeof pending_story_title, "%s",
+                 story_title);
+    } else {
+        pending_story_title[0] = '\0';
+    }
+    if (!feed_url || feed_url[0] == '\0') return;
     if (active_news != NULL) {
         if (active_news->services && active_news->services->raise_window &&
             active_news->id) {
             (void)active_news->services->raise_window(
                 active_news->services->ctx, active_news->id);
         }
-        tiku_field_start(&active_news->add_field, url);
+        if (active_news->has_feed && active_news->active_feed >= 0 &&
+            active_news->active_feed < active_news->feed_count &&
+            strcmp(active_news->feeds[active_news->active_feed].url,
+                   feed_url) == 0) {
+            if (pending_story_title[0] != '\0') {
+                for (int i = 0; i < active_news->feed.item_count; i++) {
+                    if (strcmp(active_news->feed.items[i].title,
+                               pending_story_title) == 0) {
+                        select_story(active_news, i);
+                        break;
+                    }
+                }
+                pending_story_title[0] = '\0';
+            }
+            return;
+        }
+        tiku_field_start(&active_news->add_field, feed_url);
         commit_add_feed(active_news);
         return;
     }
-    snprintf(pending_feed_url, sizeof pending_feed_url, "%s", url);
+    snprintf(pending_feed_url, sizeof pending_feed_url, "%s", feed_url);
 }
 
 int surface_news_is_loading(void)

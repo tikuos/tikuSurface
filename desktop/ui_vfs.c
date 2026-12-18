@@ -19,6 +19,7 @@
 #include "widgets_more.h"
 #endif
 #if SURFACE_NET_PREFS
+#include "widgets_news.h"
 #include "widgets_web.h"
 #endif
 #include <stdio.h>
@@ -161,7 +162,13 @@ typedef enum {
     UI_CMD_WEB_URL,
     UI_CMD_WEB_REFRESH_MIN,
     UI_CMD_WEB_RELOAD,
-    UI_CMD_WEB_LAUNCH
+    UI_CMD_WEB_LAUNCH,
+    UI_CMD_NEWS_OPEN,
+    UI_CMD_NEWS_URL,
+    UI_CMD_NEWS_SOURCE,
+    UI_CMD_NEWS_REFRESH_MIN,
+    UI_CMD_NEWS_RELOAD,
+    UI_CMD_NEWS_LAUNCH
 #endif
 } ui_cmd_kind_t;
 
@@ -204,6 +211,7 @@ typedef struct {
     surface_stocks_status_t     stocks;
 #if SURFACE_NET_PREFS
     surface_web_widget_status_t web;
+    surface_news_widget_status_t news;
 #endif
 #if !SURFACE_EXTERNAL_WIDGETS
     int      slide_open;
@@ -804,6 +812,25 @@ static void exec_cmd(const ui_cmd_t *cmd)
     case UI_CMD_WEB_LAUNCH:
         surface_web_widget_launch_browser();
         break;
+    case UI_CMD_NEWS_OPEN:
+        if (cmd->arg0) (void)tiku_trk_builtin_shell_launch("news-widget");
+        else surface_news_widget_close();
+        break;
+    case UI_CMD_NEWS_URL:
+        (void)surface_news_widget_set_url(cmd->text);
+        break;
+    case UI_CMD_NEWS_SOURCE:
+        (void)surface_news_widget_set_source_index(cmd->arg0);
+        break;
+    case UI_CMD_NEWS_REFRESH_MIN:
+        (void)surface_news_widget_set_refresh_min(cmd->arg0);
+        break;
+    case UI_CMD_NEWS_RELOAD:
+        surface_news_widget_reload();
+        break;
+    case UI_CMD_NEWS_LAUNCH:
+        surface_news_widget_launch_news();
+        break;
 #endif
     default:
         break;
@@ -857,6 +884,7 @@ void surface_ui_vfs_poll(void)
     surface_stocks_widget_status(&snap[next].stocks);
 #if SURFACE_NET_PREFS
     surface_web_widget_status(&snap[next].web);
+    surface_news_widget_status(&snap[next].news);
 #endif
 #if !SURFACE_EXTERNAL_WIDGETS
     surface_slideshow_widget_status(&snap[next].slide_open,
@@ -963,6 +991,7 @@ static int cur_dengue_open(const ui_snapshot_t *s) { return s->dengue.open; }
 #endif
 #if SURFACE_NET_PREFS
 static int cur_web_open(const ui_snapshot_t *s) { return s->web.open; }
+static int cur_news_open(const ui_snapshot_t *s) { return s->news.open; }
 #endif
 
 int surface_ui_read_theme(char *buf, size_t cap)
@@ -4034,6 +4063,111 @@ int surface_ui_read_web_summary(char *buf, size_t cap)
 
     if (slot < 0) return SURFACE_UI_EIO;
     n = snprintf(buf, cap, "%s\n", s->web.summary);
+    snap_release(slot);
+    return n;
+}
+
+int surface_ui_read_news_open(char *buf, size_t cap)
+{ return read_flag(buf, cap, cur_news_open); }
+
+int surface_ui_write_news_open(const char *buf, size_t len)
+{ return push_toggle_cmd(UI_CMD_NEWS_OPEN, buf, len, cur_news_open); }
+
+int surface_ui_read_news_url(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap, "%s\n", s->news.url);
+    snap_release(slot);
+    return n;
+}
+
+int surface_ui_write_news_url(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    char tmp[UI_CMD_TEXT_MAX];
+    surface_browser_url_t parsed;
+
+    if (!trim_text(buf, len, &n) || n == 0u || n >= sizeof tmp) {
+        return SURFACE_UI_EINVAL;
+    }
+    memcpy(tmp, buf, n);
+    tmp[n] = '\0';
+    if (!surface_browser_url_parse(tmp, &parsed)) {
+        return SURFACE_UI_EINVAL;
+    }
+    return push_str_cmd(UI_CMD_NEWS_URL, tmp, n, UI_CMD_TEXT_MAX, 0);
+}
+
+int surface_ui_read_news_source(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap, "%s\n", s->news.source_label);
+    snap_release(slot);
+    return n;
+}
+
+int surface_ui_write_news_source(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    uint32_t v = 0u;
+
+    if (!trim_text(buf, len, &n) || !parse_u32(buf, n, 31u, &v)) {
+        return SURFACE_UI_EINVAL;
+    }
+    return push_int_cmd(UI_CMD_NEWS_SOURCE, (int)v);
+}
+
+int surface_ui_read_news_refresh_min(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s);
+    unsigned m;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    m = s->news.refresh_min;
+    snap_release(slot);
+    return snprintf(buf, cap, "%u\n", m);
+}
+
+int surface_ui_write_news_refresh_min(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    uint32_t v = 0u;
+
+    if (!trim_text(buf, len, &n) || !parse_u32(buf, n, 60u, &v) ||
+        (v != 0u && v != 15u && v != 30u)) {
+        return SURFACE_UI_EINVAL;
+    }
+    return push_int_cmd(UI_CMD_NEWS_REFRESH_MIN, (int)v);
+}
+
+int surface_ui_write_news_reload(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    if (!trim_text(buf, len, &n) || n == 0u) return SURFACE_UI_EINVAL;
+    return push_int_cmd(UI_CMD_NEWS_RELOAD, 1);
+}
+
+int surface_ui_write_news_launch(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    if (!trim_text(buf, len, &n) || n == 0u) return SURFACE_UI_EINVAL;
+    return push_int_cmd(UI_CMD_NEWS_LAUNCH, 1);
+}
+
+int surface_ui_read_news_status(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap, "%s\n", s->news.status);
     snap_release(slot);
     return n;
 }

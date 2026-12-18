@@ -53,12 +53,18 @@ static int  mock_open_dengue = 1;
 static int  mock_open_weather = 1;
 static int  mock_open_stocks = 0;
 static int  mock_open_web = 0;
+static int  mock_open_news = 0;
 static int  mock_open_clock = 1;
 static int  mock_open_wclk = 0;
 static char mock_web_url[224] = "https://example.com/";
 static int  mock_web_refresh_min = 0;
 static int  mock_web_reload_count = 0;
 static int  mock_web_launch_count = 0;
+static char mock_news_url[224] = "https://www.channelnewsasia.com/api/v1/rss-outbound-feed?_format=xml&category=10416";
+static char mock_news_source[32] = "CNA Singapore";
+static int  mock_news_refresh_min = 15;
+static int  mock_news_reload_count = 0;
+static int  mock_news_launch_count = 0;
 static char mock_dengue_postal[16] = "119077";
 static char mock_dengue_sync_postal[16] = "119077";
 #if !SURFACE_EXTERNAL_WIDGETS
@@ -185,6 +191,14 @@ int tiku_posix_open(const char *path, int flags)
             snprintf(d, cap, "%s\n", mock_web_url);
         } else if (strcmp(path, "/surface/widgets/web/refresh_min") == 0) {
             snprintf(d, cap, "%d\n", mock_web_refresh_min);
+        } else if (strcmp(path, "/surface/widgets/news/open") == 0) {
+            snprintf(d, cap, "%d\n", mock_open_news);
+        } else if (strcmp(path, "/surface/widgets/news/url") == 0) {
+            snprintf(d, cap, "%s\n", mock_news_url);
+        } else if (strcmp(path, "/surface/widgets/news/source") == 0) {
+            snprintf(d, cap, "%s\n", mock_news_source);
+        } else if (strcmp(path, "/surface/widgets/news/refresh_min") == 0) {
+            snprintf(d, cap, "%d\n", mock_news_refresh_min);
         } else if (strcmp(path, "/surface/widgets/clock/open") == 0) {
             snprintf(d, cap, "%d\n", mock_open_clock);
         } else if (strcmp(path, "/surface/widgets/worldclock/open") == 0) {
@@ -291,6 +305,27 @@ ssize_t tiku_posix_write(int fd, const void *buf, size_t count)
         mock_web_reload_count++;
     } else if (strcmp(p, "/surface/widgets/web/launch") == 0) {
         mock_web_launch_count++;
+    } else if (strcmp(p, "/surface/widgets/news/open") == 0) {
+        mock_open_news = (val[0] == '1');
+    } else if (strcmp(p, "/surface/widgets/news/url") == 0) {
+        copy_str(mock_news_url, sizeof mock_news_url, val);
+    } else if (strcmp(p, "/surface/widgets/news/source") == 0) {
+        int si = atoi(val);
+        if (si == 2) {
+            copy_str(mock_news_source, sizeof mock_news_source, "BBC World");
+            copy_str(mock_news_url, sizeof mock_news_url, "https://feeds.bbci.co.uk/news/world/rss.xml");
+        } else if (si == 4) {
+            copy_str(mock_news_source, sizeof mock_news_source, "The Guardian");
+            copy_str(mock_news_url, sizeof mock_news_url, "https://www.theguardian.com/world/rss");
+        } else {
+            copy_str(mock_news_source, sizeof mock_news_source, "CNA Singapore");
+        }
+    } else if (strcmp(p, "/surface/widgets/news/refresh_min") == 0) {
+        mock_news_refresh_min = atoi(val);
+    } else if (strcmp(p, "/surface/widgets/news/reload") == 0) {
+        mock_news_reload_count++;
+    } else if (strcmp(p, "/surface/widgets/news/launch") == 0) {
+        mock_news_launch_count++;
     } else if (strcmp(p, "/surface/widgets/clock/open") == 0) {
         mock_open_clock = (val[0] == '1');
     } else if (strcmp(p, "/surface/widgets/worldclock/open") == 0) {
@@ -538,6 +573,19 @@ int main(int argc, char **argv)
     click(state, gx + 114 + 55, gy + 98 + 13);
     CHECK(mock_web_launch_count == 1);
 
+    /* Next row: News widget (source preset, refresh interval, toggle, reload, launch). */
+    key_down(state, TIKU_KEY_DOWN);
+    click(state, gx + 68 + 130, gy + 56 + 12);
+    CHECK(strcmp(mock_news_source, "BBC World") == 0);
+    click(state, gx + 68 + 230, gy + 88 + 12);
+    CHECK(mock_news_refresh_min == 30);
+    click(state, 216 + 370 - 30, 44 + 24);
+    CHECK(mock_open_news == 1);
+    click(state, gx + 10 + 48, gy + 128 + 13);
+    CHECK(mock_news_reload_count == 1);
+    click(state, gx + 114 + 60, gy + 128 + 13);
+    CHECK(mock_news_launch_count == 1);
+
     key_down(state, TIKU_KEY_DOWN);
     click(state, 226 + 82 + 200, 100 + 24 + 12);
     CHECK(strcmp(mock_clock_mode, "analog") == 0);
@@ -555,8 +603,8 @@ int main(int argc, char **argv)
     for (int i = 0; i < 12; i++) key_down(state, TIKU_KEY_DOWN);
 #else
     /* External widget package mode:
-     * Rows 0..5 = Weather, Stocks, Web Page, Clock, Calendar, Sticky Notes.
-     * Rows 6..7 = dynamically discovered .tsp packages (Dengue, Pomodoro). */
+     * Rows 0..6 = Weather, Stocks, Web Page, News, Clock, Calendar, Sticky Notes.
+     * Rows 7..8 = dynamically discovered .tsp packages (Dengue, Pomodoro). */
 
     /* Row 0: Weather. */
     click(state, 226 + 74 + 200, 100 + 56 + 12);
@@ -572,8 +620,15 @@ int main(int argc, char **argv)
     CHECK(text_focus_active == 0);
     CHECK(strcmp(mock_web_url, "https://text.npr.org/") == 0);
 
-    /* Row 6: loadable Dengue (Singapore) .tsp package. */
-    click(state, 50, 46 + 6 * 24 + 12);
+    /* Row 3: News widget. */
+    click(state, 50, 46 + 3 * 24 + 12);
+    click(state, gx + 68 + 130, gy + 56 + 12);
+    CHECK(strcmp(mock_news_source, "BBC World") == 0);
+    click(state, 216 + 370 - 30, 44 + 24);
+    CHECK(mock_open_news == 1);
+
+    /* Row 7: loadable Dengue (Singapore) .tsp package. */
+    click(state, 50, 46 + 7 * 24 + 12);
 
     /* Toggle Show ON -> writes org.tikuos.widget.dengue to /surface/launch. */
     CHECK(mock_pkg_dengue_open == 0);

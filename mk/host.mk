@@ -723,6 +723,24 @@ news-test: $(BUILD)/test-news
 	$(BUILD)/test-news
 test: news-test
 
+$(BUILD)/test-news-widget: tests/test_news_widget.c desktop/widgets_news.c desktop/widgets_news.h \
+        desktop/news.c desktop/news.h desktop/rss_feed.c desktop/rss_feed.h \
+        desktop/browser_http.c desktop/browser_http.h desktop/widgets_util.h \
+        product/include/tiku_app_http.h foundation/kits/translation/tiku_image.c \
+        foundation/kits/translation/tiku_png_write.c foundation/kits/translation/tiku_deflate.c \
+        foundation/kits/support/tiku_digest.c \
+        foundation/kits/translation/tiku_inflate.c foundation/kits/translation/tiku_jpeg.c \
+        foundation/kits/translation/tiku_iconpaint.c $(LIBS) | $(BUILD)
+	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) $(CFLAGS) -std=gnu11 -Wall -Wextra -Werror \
+	    -Wno-unused-parameter -fsanitize=address,undefined -fno-omit-frame-pointer \
+	    -Iproduct/include -Idesktop -Ifoundation/kits/application -Ifoundation/packages/shell/system/desktop \
+	    $(addprefix -Ifoundation/kits/,interface support translation storage) -ffunction-sections -fdata-sections \
+	    $(filter %.c,$^) $(SDK_LIBRARIES) -Wl,--gc-sections -lm -o $@
+.PHONY: news-widget-test
+news-widget-test: $(BUILD)/test-news-widget
+	$(BUILD)/test-news-widget
+test: news-widget-test
+
 $(BUILD)/test-task-manager-packages: private TASK_MANAGER_CFLAGS := -DSURFACE_APP_PROCESSES=1
 $(BUILD)/test-task-manager $(BUILD)/test-task-manager-packages: tests/test_task_manager.c desktop/task_manager.c desktop/task_manager.h desktop/task_snapshot.h $(LIBS) | $(BUILD)
 	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) $(CFLAGS) $(TASK_MANAGER_CFLAGS) -std=gnu11 -Wall -Wextra -Werror \

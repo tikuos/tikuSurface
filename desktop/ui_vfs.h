@@ -554,6 +554,29 @@ int surface_ui_write_web_launch(const char *buf, size_t len);
 int surface_ui_read_web_status(char *buf, size_t cap);
 /** @brief Read single-line Web Page widget summary. */
 int surface_ui_read_web_summary(char *buf, size_t cap);
+
+/** @brief Read whether the News widget is open ("0" or "1"). */
+int surface_ui_read_news_open(char *buf, size_t cap);
+/** @brief Open ("1"), close ("0") or toggle ("t") the News widget. */
+int surface_ui_write_news_open(const char *buf, size_t len);
+/** @brief Read configured News widget RSS/Atom feed URL. */
+int surface_ui_read_news_url(char *buf, size_t cap);
+/** @brief Set and persist configured News widget RSS/Atom feed URL. */
+int surface_ui_write_news_url(const char *buf, size_t len);
+/** @brief Read active News widget source display label. */
+int surface_ui_read_news_source(char *buf, size_t cap);
+/** @brief Select a built-in/custom TikuNews source index for the News widget. */
+int surface_ui_write_news_source(const char *buf, size_t len);
+/** @brief Read News widget auto-refresh cadence in minutes (0, 15, 30). */
+int surface_ui_read_news_refresh_min(char *buf, size_t cap);
+/** @brief Set News widget auto-refresh cadence in minutes (0, 15, 30). */
+int surface_ui_write_news_refresh_min(const char *buf, size_t len);
+/** @brief Trigger an immediate feed reload in the News widget. */
+int surface_ui_write_news_reload(const char *buf, size_t len);
+/** @brief Open or raise TikuNews on the widget's active source and story. */
+int surface_ui_write_news_launch(const char *buf, size_t len);
+/** @brief Read latest News widget status string. */
+int surface_ui_read_news_status(char *buf, size_t cap);
 #endif
 
 #endif /* SURFACE_UI_VFS_H_ */

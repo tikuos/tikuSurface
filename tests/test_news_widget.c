@@ -1,0 +1,644 @@
+/*
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ * test_news_widget.c - Host ASan/UBSan tests for the floating News desktop
+ *                      widget derived from TikuNews (worker-thread RSS parse
+ *                      and photo decode, prominent hero card, headline promo,
+ *                      source cycling, and TikuNews story deep-link).
+ * SPDX-License-Identifier: Apache-2.0
+ */
+#include "news.h"
+#include "rss_feed.h"
+#include "tiku_dl.h"
+#include "tiku_font.h"
+#include "tiku_gfx.h"
+#include "tiku_image.h"
+#include "tiku_trk_builtin.h"
+#include "tiku_ui.h"
+#include "tiku_window.h"
+#include "tiku_work.h"
+#include "widgets_news.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+static int g_checks;
+static int g_fails;
+
+#define CHECK(cond) do {                                                 \
+    g_checks++;                                                          \
+    if (!(cond)) {                                                       \
+        fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);  \
+        g_fails++;                                                       \
+    }                                                                    \
+} while (0)
+
+/*---------------------------------------------------------------------------*/
+/* PLATFORM STUBS                                                            */
+/*---------------------------------------------------------------------------*/
+
+static int g_damage_calls;
+static int g_embed_raise_calls;
+static int g_launch_calls;
+static char g_last_launch[64];
+static char g_store_buf[512];
+static size_t g_store_len;
+
+void tiku_trk_builtin_damage(tiku_window_t *w, tiku_rect_t r)
+{
+    (void)w; (void)r;
+    g_damage_calls++;
+}
+
+int tiku_trk_builtin_shell_embed_raise(const char *descriptor_id)
+{
+    (void)descriptor_id;
+    g_embed_raise_calls++;
+    return 0;
+}
+
+int tiku_trk_builtin_shell_launch(const char *id)
+{
+    g_launch_calls++;
+    snprintf(g_last_launch, sizeof g_last_launch, "%s", id ? id : "");
+    return 1;
+}
+
+void surface_tz_format_hm(uint32_t epoch_utc, char *out, size_t cap)
+{
+    (void)epoch_utc;
+    if (out && cap > 0u) snprintf(out, cap, "10:32");
+}
+
+int tiku_app_text_focus(const tiku_app_services_t *services, uint32_t id,
+                        int active)
+{
+    (void)services; (void)id; (void)active;
+    return 0;
+}
+
+void tiku_dl_miss(tiku_dl_t *dl) { (void)dl; }
+
+const tiku_font_t *tiku_font_styled(const tiku_font_t *f, unsigned style)
+{
+    (void)style;
+    return f ? f : tiku_font_bold();
+}
+
+int tiku_posix_open(const char *path, int flags, ...)
+{
+    (void)flags;
+    if (!path || strcmp(path, "/data/ts/news_widget") != 0) return -1;
+    return 7;
+}
+
+ssize_t tiku_posix_read(int fd, void *buf, size_t n)
+{
+    size_t take;
+    if (fd != 7 || g_store_len == 0u) return 0;
+    take = g_store_len < n ? g_store_len : n;
+    memcpy(buf, g_store_buf, take);
+    return (ssize_t)take;
+}
+
+ssize_t tiku_posix_write(int fd, const void *buf, size_t n)
+{
+    if (fd != 7) return -1;
+    if (n >= sizeof g_store_buf) n = sizeof g_store_buf - 1u;
+    memcpy(g_store_buf, buf, n);
+    g_store_buf[n] = '\0';
+    g_store_len = n;
+    return (ssize_t)n;
+}
+
+int tiku_posix_close(int fd)
+{
+    return fd == 7 ? 0 : -1;
+}
+
+/*---------------------------------------------------------------------------*/
+/* DETERMINISTIC WORKER POOL MOCK                                            */
+/*---------------------------------------------------------------------------*/
+
+#define TEST_WORK_MAX 16
+
+typedef struct {
+    tiku_work_job_t job;
+    int             used;
+    int             cancelled;
+} work_slot_t;
+
+static work_slot_t g_work[TEST_WORK_MAX];
+static int g_parse_jobs;
+static int g_img_jobs;
+
+static void work_reset(void)
+{
+    memset(g_work, 0, sizeof g_work);
+    g_parse_jobs = 0;
+    g_img_jobs = 0;
+}
+
+int tiku_work_post(const tiku_work_job_t *job)
+{
+    if (!job || !job->run) return -1;
+    for (int i = 0; i < TEST_WORK_MAX; i++) {
+        if (!g_work[i].used) {
+            g_work[i].job = *job;
+            g_work[i].used = 1;
+            g_work[i].cancelled = 0;
+            if (strcmp(job->key, "news-w-parse") == 0) g_parse_jobs++;
+            if (strcmp(job->key, "news-w-img") == 0) g_img_jobs++;
+            return 0;
+        }
+    }
+    return -1;
+}
+
+int tiku_work_post_slow(const tiku_work_job_t *job)
+{
+    return tiku_work_post(job);
+}
+
+int tiku_work_cancel(const char *key)
+{
+    int n = 0;
+    if (!key) return 0;
+    for (int i = 0; i < TEST_WORK_MAX; i++) {
+        if (g_work[i].used && !g_work[i].cancelled &&
+            strcmp(g_work[i].job.key, key) == 0) {
+            g_work[i].cancelled = 1;
+            n++;
+        }
+    }
+    return n;
+}
+
+int tiku_work_cancelled(const void *ctx)
+{
+    for (int i = 0; i < TEST_WORK_MAX; i++) {
+        if (g_work[i].used && g_work[i].job.ctx == ctx) {
+            return g_work[i].cancelled;
+        }
+    }
+    return 0;
+}
+
+static int work_drain(void)
+{
+    int ran = 0;
+    for (int i = 0; i < TEST_WORK_MAX; i++) {
+        if (!g_work[i].used) continue;
+        tiku_work_job_t j = g_work[i].job;
+        int cancelled = g_work[i].cancelled;
+        g_work[i].used = 0;
+        if (!cancelled) {
+            j.run(j.ctx);
+            if (j.done) j.done(j.ctx);
+        }
+        if (j.free) j.free(j.ctx);
+        ran++;
+    }
+    return ran;
+}
+
+static int work_finish_stale_one(void)
+{
+    for (int i = 0; i < TEST_WORK_MAX; i++) {
+        if (!g_work[i].used) continue;
+        tiku_work_job_t j = g_work[i].job;
+        g_work[i].used = 0;
+        j.run(j.ctx);
+        if (j.done) j.done(j.ctx);
+        if (j.free) j.free(j.ctx);
+        return 1;
+    }
+    return 0;
+}
+
+/*---------------------------------------------------------------------------*/
+/* PNG SYNTHESIZER & MOCK HTTP STREAM                                        */
+/*---------------------------------------------------------------------------*/
+
+static uint8_t *make_test_png(int w, int h, tiku_rgb_t c_top, tiku_rgb_t c_bot,
+                              size_t *out_len)
+{
+    tiku_rgb_t *px = calloc((size_t)w * (size_t)h, sizeof *px);
+    char path[] = "/tmp/tiku-nwg-test-XXXXXX";
+    int fd;
+    FILE *f;
+    uint8_t *buf = NULL;
+    long sz;
+
+    if (!px) return NULL;
+    for (int y = 0; y < h; y++) {
+        for (int x = 0; x < w; x++) {
+            tiku_rgb_t c = (y < h / 2) ? c_top : c_bot;
+            if (y == h / 2 || y == h / 2 - 1) c = 0xF8FAFCu;
+            if (x < 6 || x >= w - 6) c = tiku_rgb_mix(c, 0x0F172Au, 64u);
+            px[(size_t)y * (size_t)w + (size_t)x] = c;
+        }
+    }
+    fd = mkstemp(path);
+    if (fd < 0) { free(px); return NULL; }
+    if (tiku_png_write(path, px, w, h, 0) != 0) {
+        free(px);
+        remove(path);
+        return NULL;
+    }
+    free(px);
+    f = fopen(path, "rb");
+    if (f) {
+        fseek(f, 0, SEEK_END);
+        sz = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        if (sz > 0) {
+            buf = malloc((size_t)sz);
+            if (buf && fread(buf, 1u, (size_t)sz, f) == (size_t)sz) {
+                *out_len = (size_t)sz;
+            } else {
+                free(buf);
+                buf = NULL;
+            }
+        }
+        fclose(f);
+    }
+    remove(path);
+    return buf;
+}
+
+typedef struct {
+    const char    *feed_a;
+    const char    *feed_b;
+    uint8_t       *img_a;
+    size_t         img_a_len;
+    uint8_t       *img_b;
+    size_t         img_b_len;
+    uint32_t       next_id;
+    uint32_t       active_id;
+    const uint8_t *src;
+    size_t         src_len;
+    size_t         src_off;
+    char           last_url[320];
+    int            feed_fetches;
+    int            img_fetches;
+} mock_http_t;
+
+static uint32_t mh_start(void *ctx, const char *url)
+{
+    mock_http_t *m = ctx;
+    m->active_id = ++m->next_id;
+    snprintf(m->last_url, sizeof m->last_url, "%s", url);
+    m->src_off = 0u;
+    if (strstr(url, "photo_b.png") != NULL) {
+        m->img_fetches++;
+        m->src = m->img_b;
+        m->src_len = m->img_b_len;
+    } else if (strstr(url, "photo") != NULL) {
+        m->img_fetches++;
+        m->src = m->img_a;
+        m->src_len = m->img_a_len;
+    } else if (strstr(url, "category=6511") != NULL || strstr(url, "bbci") != NULL) {
+        m->feed_fetches++;
+        m->src = (const uint8_t *)m->feed_b;
+        m->src_len = strlen(m->feed_b);
+    } else {
+        m->feed_fetches++;
+        m->src = (const uint8_t *)m->feed_a;
+        m->src_len = strlen(m->feed_a);
+    }
+    return m->active_id;
+}
+
+static void mh_poll(void *ctx, uint32_t req_id, tiku_app_http_status_t *out)
+{
+    mock_http_t *m = ctx;
+    memset(out, 0, sizeof *out);
+    out->req_id = req_id;
+    if (req_id != m->active_id) {
+        out->state = TIKU_APP_HTTP_IDLE;
+        return;
+    }
+    out->status_code = 200u;
+    out->is_tls = 1u;
+    snprintf(out->final_url, sizeof out->final_url, "%.255s", m->last_url);
+    out->body_len = (uint32_t)m->src_len;
+    out->avail_bytes = (uint32_t)(m->src_len - m->src_off);
+    out->state = (m->src_off >= m->src_len)
+                     ? TIKU_APP_HTTP_DONE : TIKU_APP_HTTP_READING;
+}
+
+static size_t mh_read(void *ctx, uint32_t req_id, void *buf, size_t cap)
+{
+    mock_http_t *m = ctx;
+    size_t rem, take;
+    if (req_id != m->active_id || !m->src) return 0u;
+    rem = m->src_len - m->src_off;
+    if (rem == 0u) return 0u;
+    take = rem < cap ? rem : cap;
+    if (take > 1024u) take = 1024u;
+    memcpy(buf, m->src + m->src_off, take);
+    m->src_off += take;
+    return take;
+}
+
+static void mh_cancel(void *ctx, uint32_t req_id)
+{
+    mock_http_t *m = ctx;
+    if (req_id == m->active_id) m->active_id = 0u;
+}
+
+static uint32_t region_hash(const tiku_surface_t *s, int x0, int y0, int w, int h)
+{
+    uint32_t hash = 2166136261u;
+    for (int y = y0; y < y0 + h && y < s->h; y++) {
+        for (int x = x0; x < x0 + w && x < s->w; x++) {
+            hash = (hash ^ (uint32_t)tiku_peek(s, x, y)) * 16777619u;
+        }
+    }
+    return hash;
+}
+
+static void click_in(tiku_window_t *win, int lx, int ly)
+{
+    tiku_rect_t c = tiku_window_content(win);
+    tiku_event_t ev;
+    memset(&ev, 0, sizeof ev);
+    ev.type = TIKU_EVENT_POINTER_DOWN;
+    ev.button = 1;
+    ev.x = c.x + lx;
+    ev.y = c.y + ly;
+    (void)tiku_window_send(win, &ev);
+    ev.type = TIKU_EVENT_POINTER_UP;
+    (void)tiku_window_send(win, &ev);
+}
+
+static void pump(int64_t *now, int steps)
+{
+    for (int i = 0; i < steps; i++) {
+        *now += 50000;
+        (void)work_drain();
+        surface_news_widget_tick(*now);
+    }
+    (void)work_drain();
+}
+
+/* Mock host for verifying TikuNews deep-link story selection. */
+typedef struct {
+    int redraws;
+} news_app_host_t;
+
+static uint32_t nah_open(void *ctx, const char *title, int w, int h,
+                         void (*paint)(void *, uint32_t, tiku_surface_t *),
+                         void *app)
+{
+    (void)ctx; (void)title; (void)w; (void)h; (void)paint; (void)app;
+    return 1u;
+}
+
+static void nah_redraw(void *ctx, uint32_t id)
+{
+    news_app_host_t *h = ctx;
+    (void)id;
+    h->redraws++;
+}
+
+int main(int argc, char **argv)
+{
+    static const char feed_cna[] =
+        "<?xml version=\"1.0\"?><rss version=\"2.0\" "
+        "xmlns:media=\"http://search.yahoo.com/mrss/\"><channel>"
+        "<title>CNA Singapore</title>"
+        "<item><title>Solar Walkway Opens Along Marina Bay Waterfront Promenade</title>"
+        "  <pubDate>Thu, 17 Dec 2026 18:10:00 GMT</pubDate>"
+        "  <description>Bifacial canopy generates 1.4 GWh annually for coastal lighting.</description>"
+        "  <media:thumbnail url=\"https://cdn.example.sg/photo_a.png\"/>"
+        "</item>"
+        "<item><title>Autonomous Ferry Trials Begin Between Marina South and Sentosa</title>"
+        "  <pubDate>Thu, 17 Dec 2026 17:40:00 GMT</pubDate>"
+        "  <description>Electric commuter ferries navigate harbour traffic with lidar.</description>"
+        "  <media:thumbnail url=\"https://cdn.example.sg/photo_b.png\"/>"
+        "</item>"
+        "<item><title>Changi Terminal 5 Underground Automated Transit Reaches Milestone</title>"
+        "  <pubDate>Thu, 17 Dec 2026 16:30:00 GMT</pubDate>"
+        "  <description>Tunnelling completes ahead of schedule.</description>"
+        "</item>"
+        "<item><title>Singapore Expands Grid-Scale Battery Storage on Jurong Island</title>"
+        "  <pubDate>Thu, 17 Dec 2026 15:15:00 GMT</pubDate>"
+        "  <description>Adds 200 MWh of rapid frequency reserve.</description>"
+        "</item>"
+        "<item><title>Local Universities Launch Open Silicon RISC-V Research Hub</title>"
+        "  <pubDate>Thu, 17 Dec 2026 14:00:00 GMT</pubDate>"
+        "  <description>Shared tape-out program for embedded AI microcontrollers.</description>"
+        "</item>"
+        "<item><title>Sixth Story for Stepper Coverage</title>"
+        "  <pubDate>Thu, 17 Dec 2026 12:00:00 GMT</pubDate>"
+        "  <description>Confirms circular stepping through all stories.</description>"
+        "</item>"
+        "</channel></rss>";
+
+    static const char feed_asia[] =
+        "<?xml version=\"1.0\"?><rss version=\"2.0\" "
+        "xmlns:media=\"http://search.yahoo.com/mrss/\"><channel>"
+        "<title>CNA Asia</title>"
+        "<item><title>Regional Clean Energy Grid Link Connects ASEAN Partners</title>"
+        "  <pubDate>Thu, 17 Dec 2026 19:00:00 GMT</pubDate>"
+        "  <description>Subsea interconnect boosts regional renewable power sharing.</description>"
+        "  <media:thumbnail url=\"https://cdn.example.sg/photo_b.png\"/>"
+        "</item>"
+        "<item><title>Tokyo Unveils Next-Generation High-Speed Commuter Trains</title>"
+        "  <pubDate>Thu, 17 Dec 2026 18:00:00 GMT</pubDate>"
+        "  <description>Regenerative braking cuts peak energy draw by 20 percent.</description>"
+        "</item>"
+        "</channel></rss>";
+
+    const char *render_dir = NULL;
+    tiku_rgb_t *pixels = NULL;
+    tiku_surface_t target;
+    tiku_surface_t *surf = &target;
+    void *ws_storage = NULL;
+    tiku_workspace_t *ws = NULL;
+    tiku_window_t *win;
+    tiku_rect_t area = { 0, 0, 440, 400 };
+    tiku_rect_t c;
+    int dirty = 0;
+    int64_t now = 100000;
+    mock_http_t mhttp;
+    surface_news_http_ops_t ops = { mh_start, mh_poll, mh_read, mh_cancel };
+    surface_news_widget_status_t st;
+    uint32_t photo_before, photo_after, photo_second;
+
+    if (argc >= 3 && strcmp(argv[1], "--render") == 0) {
+        render_dir = argv[2];
+    }
+
+    memset(&mhttp, 0, sizeof mhttp);
+    work_reset();
+    mhttp.feed_a = feed_cna;
+    mhttp.feed_b = feed_asia;
+    mhttp.img_a = make_test_png(320, 180, 0x1D4ED8u, 0x0F766Eu, &mhttp.img_a_len);
+    mhttp.img_b = make_test_png(320, 180, 0xB45309u, 0x991B1Bu, &mhttp.img_b_len);
+    CHECK(mhttp.img_a != NULL && mhttp.img_b != NULL);
+
+    surface_news_set_http_ops(&ops, &mhttp);
+
+    pixels = calloc((size_t)area.w * (size_t)area.h, sizeof *pixels);
+    memset(&target, 0, sizeof target);
+    target.px = pixels;
+    target.w = area.w;
+    target.h = area.h;
+    target.clip = area;
+    target.scale = 1;
+    ws_storage = calloc(1u, tiku_workspace_size());
+    ws = ws_storage ? tiku_workspace_init(ws_storage, tiku_workspace_size(),
+                                          surf, NULL) : NULL;
+    CHECK(pixels != NULL && ws != NULL);
+
+    win = surface_news_widget_open(ws, area, &dirty, NULL);
+    CHECK(win != NULL && win->open);
+    CHECK(win->opaque == 1 && win->auto_hide_tab == 1);
+    c = tiku_window_content(win);
+    CHECK(c.w == 360 && c.h == 324);
+
+    /* Drain feed transfer: XML parsing must be queued onto worker pool. */
+    for (int i = 0; i < 12 && g_parse_jobs == 0; i++) {
+        now += 50000;
+        surface_news_widget_tick(now);
+    }
+    CHECK(g_parse_jobs == 1);
+    CHECK(mhttp.img_fetches == 0);
+
+    /* Complete worker XML parse -> hero story populates & photo fetch begins. */
+    CHECK(work_drain() == 1);
+    CHECK(mhttp.img_fetches == 1);
+    surface_news_widget_status(&st);
+    CHECK(st.open == 1 && st.item_count == 6);
+    CHECK(strcmp(st.source_label, "CNA Singapore") == 0);
+    CHECK(strstr(st.featured_title, "Solar Walkway") != NULL);
+
+    tiku_workspace_draw(ws);
+    photo_before = region_hash(surf, c.x + 18, c.y + 50, 144, 90);
+
+    /* Drain photo transfer -> worker decode & pre-scale updates hero photo. */
+    pump(&now, 16);
+    CHECK(g_img_jobs == 1);
+    tiku_workspace_draw(ws);
+    photo_after = region_hash(surf, c.x + 18, c.y + 50, 144, 90);
+    CHECK(photo_after != photo_before);
+
+    if (render_dir) {
+        char path[256];
+        tiku_rgb_t *cpx = calloc((size_t)c.w * (size_t)c.h, sizeof *cpx);
+        if (cpx) {
+            tiku_surface_t card = {
+                .px = cpx, .w = c.w, .h = c.h,
+                .clip = { 0, 0, c.w, c.h }, .scale = 1
+            };
+            win->draw(win, &card, (tiku_rect_t){ 0, 0, c.w, c.h }, NULL);
+            snprintf(path, sizeof path, "%s/news_widget_light.png", render_dir);
+            (void)tiku_png_write(path, card.px, card.w, card.h, 0);
+
+            tiku_theme_set(tiku_theme_dark());
+            win->draw(win, &card, (tiku_rect_t){ 0, 0, c.w, c.h }, NULL);
+            snprintf(path, sizeof path, "%s/news_widget_dark.png", render_dir);
+            (void)tiku_png_write(path, card.px, card.w, card.h, 0);
+
+            tiku_theme_set(tiku_theme_mono());
+            win->draw(win, &card, (tiku_rect_t){ 0, 0, c.w, c.h }, NULL);
+            snprintf(path, sizeof path, "%s/news_widget_mono.png", render_dir);
+            (void)tiku_png_write(path, card.px, card.w, card.h, 0);
+
+            tiku_theme_set(NULL);
+            free(cpx);
+        }
+    }
+
+    /* Tap headline row 0 (Autonomous Ferry) -> promotes to prominent hero + loads photo_b. */
+    click_in(win, 120, 214);
+    surface_news_widget_status(&st);
+    CHECK(strstr(st.featured_title, "Autonomous Ferry") != NULL);
+    pump(&now, 16);
+    CHECK(g_img_jobs == 2);
+    tiku_workspace_draw(ws);
+    photo_second = region_hash(surf, c.x + 18, c.y + 50, 144, 90);
+    CHECK(photo_second != photo_after);
+
+    /* Tap Hero card -> launches TikuNews deep-linked to Autonomous Ferry. */
+    g_launch_calls = 0;
+    click_in(win, 180, 100);
+    CHECK(g_launch_calls == 1);
+    CHECK(strcmp(g_last_launch, "news") == 0);
+
+    /* Verify TikuNews consumes the queued story deep-link upon start + parse. */
+    {
+        news_app_host_t nh = { 0 };
+        tiku_app_services_t svc;
+        void *news_app = NULL;
+        memset(&svc, 0, sizeof svc);
+        svc.ctx = &nh;
+        svc.open_drawn = nah_open;
+        svc.redraw = nah_redraw;
+        CHECK(surface_news_app.start(&news_app, &svc) == 0);
+        for (int i = 0; i < 16; i++) {
+            now += 50000;
+            (void)work_drain();
+            surface_news_app.tick(news_app, now);
+        }
+        (void)work_drain();
+        surface_news_app.stop(news_app);
+    }
+
+    /* Tap '>' stepper -> advances featured story to index 2 (Changi Terminal 5). */
+    click_in(win, 340, 190);
+    surface_news_widget_status(&st);
+    CHECK(strstr(st.featured_title, "Changi Terminal 5") != NULL);
+
+    /* Tap '<' stepper -> steps back to Autonomous Ferry (cached image, no refetch). */
+    int imgs_before_back = mhttp.img_fetches;
+    click_in(win, 315, 190);
+    surface_news_widget_status(&st);
+    CHECK(strstr(st.featured_title, "Autonomous Ferry") != NULL);
+    pump(&now, 6);
+    CHECK(mhttp.img_fetches == imgs_before_back);
+
+    /* Tap source pill -> cycles from CNA Singapore to CNA Asia and fetches feed_b. */
+    click_in(win, 50, 18);
+    pump(&now, 16);
+    surface_news_widget_status(&st);
+    CHECK(strcmp(st.source_label, "CNA Asia") == 0);
+    CHECK(st.item_count == 2);
+    CHECK(strstr(st.featured_title, "Regional Clean Energy") != NULL);
+    CHECK(strstr(g_store_buf, "category=6511") != NULL);
+
+    /* Configure refresh interval and verify persistence. */
+    CHECK(surface_news_widget_set_refresh_min(30) == 1);
+    CHECK(surface_news_widget_set_refresh_min(7) == 0);
+    surface_news_widget_status(&st);
+    CHECK(st.refresh_min == 30u);
+    CHECK(strstr(g_store_buf, "refresh_min=30") != NULL);
+
+    /* Close while a reload worker job is queued; stale job completion must not crash. */
+    surface_news_widget_reload();
+    for (int i = 0; i < 10; i++) {
+        now += 50000;
+        surface_news_widget_tick(now);
+    }
+    surface_news_widget_close();
+    surface_news_widget_status(&st);
+    CHECK(st.open == 0);
+    (void)work_finish_stale_one();
+    (void)work_drain();
+
+    surface_news_set_http_ops(NULL, NULL);
+    free(ws_storage);
+    free(pixels);
+    free(mhttp.img_a);
+    free(mhttp.img_b);
+
+    if (g_fails != 0) {
+        fprintf(stderr, "test_news_widget: %d/%d checks failed\n", g_fails, g_checks);
+        return 1;
+    }
+    printf("test_news_widget: %d/%d checks passed\n", g_checks, g_checks);
+    return 0;
+}

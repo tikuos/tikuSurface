@@ -55,6 +55,7 @@ enum {
     WP_W_STOCKS,
 #if SURFACE_NET_PREFS
     WP_W_WEB,
+    WP_W_NEWS,
 #endif
     WP_W_CLOCK,
 #if !SURFACE_EXTERNAL_WIDGETS
@@ -84,6 +85,7 @@ enum {
     WP_FIELD_PKG  = 2,
 #if SURFACE_NET_PREFS
     WP_FIELD_WEB  = 3,
+    WP_FIELD_NEWS = 4,
 #endif
 #if !SURFACE_EXTERNAL_WIDGETS
     WP_FIELD_POSTAL,
@@ -121,6 +123,7 @@ static const wp_builtin_t wp_builtins[WP_BUILTIN_COUNT] = {
     { "stocks",     "Stocks",       "tool_monitor",   "Market indices & ticker watchlist" },
 #if SURFACE_NET_PREFS
     { "web",        "Web Page",     "reader",         "Pinned live website card & launcher" },
+    { "news",       "News",         "doc_pages",      "Featured photo story & live headlines" },
 #endif
     { "clock",      "Clock",        "app_clock",      "Digital or analog desktop clock" },
 #if !SURFACE_EXTERNAL_WIDGETS
@@ -191,6 +194,9 @@ typedef struct {
 #if SURFACE_NET_PREFS
     char       web_url[224];
     uint16_t   web_refresh_min;
+    char       news_url[224];
+    char       news_source[32];
+    uint16_t   news_refresh_min;
 #endif
 } wp_snap_t;
 
@@ -724,6 +730,18 @@ static void refresh_snapshot(wp_prefs_t *st)
     }
     next.web_refresh_min = (uint16_t)vfs_read_u32("/surface/widgets/web/refresh_min");
     seed_field_if_needed(st, WP_FIELD_WEB, next.web_url);
+
+    /* News */
+    (void)vfs_read_str("/surface/widgets/news/url", next.news_url,
+                       sizeof next.news_url);
+    if (next.news_url[0] == '\0') {
+        snprintf(next.news_url, sizeof next.news_url,
+                 "https://www.channelnewsasia.com/api/v1/rss-outbound-feed?_format=xml&category=10416");
+    }
+    (void)vfs_read_str("/surface/widgets/news/source", next.news_source,
+                       sizeof next.news_source);
+    next.news_refresh_min = (uint16_t)vfs_read_u32("/surface/widgets/news/refresh_min");
+    seed_field_if_needed(st, WP_FIELD_NEWS, next.news_url);
 #endif
 
     st->snap = next;
@@ -861,6 +879,29 @@ static void compute_layout(wp_prefs_t *st, wp_layout_t *L)
         L->seg_n[WP_SEG_A] = 3;
         L->r_sync = (tiku_rect_t){ gx + 10, gy + 98, 96, 26 };
         L->r_open = (tiku_rect_t){ gx + 114, gy + 98, 114, 26 };
+        tiku_dialog_add(&st->dialog, CTL_SYNC_NOW, L->r_sync,
+                        TIKU_DIALOG_BUTTON, 1);
+        tiku_dialog_add(&st->dialog, CTL_OPEN_BROWSER, L->r_open,
+                        TIKU_DIALOG_BUTTON, 1);
+    } else if (bidx == WP_W_NEWS) {
+        int gx = dx + 10;
+        int gw = dw - 20;
+        surface_browser_url_t parsed;
+        int can_apply = surface_browser_url_parse(st->fields[WP_FIELD_NEWS].text,
+                                                  &parsed);
+
+        L->grp_cfg = (tiku_rect_t){ gx, gy, gw, 174 };
+        L->active_field = WP_FIELD_NEWS;
+        L->field_rect = (tiku_rect_t){ gx + 68, gy + 22, gw - 152, 26 };
+        L->r_apply = (tiku_rect_t){ gx + gw - 76, gy + 22, 66, 26 };
+        tiku_dialog_add(&st->dialog, CTL_APPLY, L->r_apply,
+                        TIKU_DIALOG_BUTTON, can_apply);
+        L->seg[WP_SEG_A] = (tiku_rect_t){ gx + 68, gy + 56, gw - 78, 24 };
+        L->seg_n[WP_SEG_A] = 3;
+        L->seg[WP_SEG_B] = (tiku_rect_t){ gx + 68, gy + 88, gw - 78, 24 };
+        L->seg_n[WP_SEG_B] = 3;
+        L->r_sync = (tiku_rect_t){ gx + 10, gy + 128, 96, 26 };
+        L->r_open = (tiku_rect_t){ gx + 114, gy + 128, 120, 26 };
         tiku_dialog_add(&st->dialog, CTL_SYNC_NOW, L->r_sync,
                         TIKU_DIALOG_BUTTON, 1);
         tiku_dialog_add(&st->dialog, CTL_OPEN_BROWSER, L->r_open,
@@ -1205,6 +1246,38 @@ static void wp_paint(void *app, uint32_t id, tiku_surface_t *s)
 
         draw_btn(s, &st->dialog, CTL_SYNC_NOW, "Reload Now", 0);
         draw_btn(s, &st->dialog, CTL_OPEN_BROWSER, "Open Browser", 0);
+    } else if (bidx == WP_W_NEWS) {
+        static const char *const src_lbl[3] = { "CNA SG", "BBC World", "Guardian" };
+        static const char *const ref_lbl[3] = { "Manual", "15 min", "30 min" };
+        int s_idx = (strcmp(st->snap.news_source, "CNA Singapore") == 0) ? 0
+                  : (strcmp(st->snap.news_source, "BBC World") == 0)     ? 1
+                  : (strcmp(st->snap.news_source, "The Guardian") == 0)  ? 2 : -1;
+        int r_idx = (st->snap.news_refresh_min == 30u) ? 2
+                  : (st->snap.news_refresh_min == 15u) ? 1 : 0;
+
+        (void)tiku_ui_group(s, L.grp_cfg, "News Settings");
+        tiku_text(s, font, L.grp_cfg.x + 10,
+                  L.field_rect.y + (L.field_rect.h - font->height) / 2 + font->ascent,
+                  "Feed URL:", TIKU_C_TEXT);
+        tiku_ui_textfield_field(s, L.field_rect, &st->fields[WP_FIELD_NEWS],
+                                &st->finputs[WP_FIELD_NEWS],
+                                st->focus_field == WP_FIELD_NEWS ? TIKU_S_FOCUS : 0u);
+        draw_btn(s, &st->dialog, CTL_APPLY, "Apply", 1);
+
+        tiku_text(s, font, L.grp_cfg.x + 10, L.seg[WP_SEG_A].y + 16,
+                  "Source:", TIKU_C_TEXT);
+        tiku_ui_segmented(s, L.seg[WP_SEG_A], src_lbl, 3, s_idx,
+                          st->press_seg == WP_SEG_A ? st->press_idx : -1,
+                          TIKU_S_NORMAL);
+
+        tiku_text(s, font, L.grp_cfg.x + 10, L.seg[WP_SEG_B].y + 16,
+                  "Refresh:", TIKU_C_TEXT);
+        tiku_ui_segmented(s, L.seg[WP_SEG_B], ref_lbl, 3, r_idx,
+                          st->press_seg == WP_SEG_B ? st->press_idx : -1,
+                          TIKU_S_NORMAL);
+
+        draw_btn(s, &st->dialog, CTL_SYNC_NOW, "Reload Now", 0);
+        draw_btn(s, &st->dialog, CTL_OPEN_BROWSER, "Open TikuNews", 0);
 #endif
     } else if (bidx == WP_W_CLOCK) {
         static const char *const c_lbl[2] = { "Digital", "Analog" };
@@ -1363,6 +1436,24 @@ static void handle_apply(wp_prefs_t *st)
         } else {
             set_notice(st, 1, "Could not save website URL.");
         }
+    } else if (bidx == WP_W_NEWS) {
+        surface_browser_url_t parsed;
+        char norm[224];
+        const char *raw = st->fields[WP_FIELD_NEWS].text;
+        if (!surface_browser_url_parse(raw, &parsed) ||
+            !surface_browser_url_format(&parsed, norm, sizeof norm)) {
+            set_notice(st, 1, "Enter a valid http:// or https:// RSS/Atom URL.");
+            return;
+        }
+        if (vfs_write_str("/surface/widgets/news/url", norm) == 0) {
+            tiku_field_start(&st->fields[WP_FIELD_NEWS], norm);
+            tiku_field_input_init(&st->finputs[WP_FIELD_NEWS]);
+            st->fields[WP_FIELD_NEWS].sel_a = st->fields[WP_FIELD_NEWS].caret;
+            st->fields[WP_FIELD_NEWS].sel_b = st->fields[WP_FIELD_NEWS].caret;
+            set_notice(st, 0, "News feed URL saved.");
+        } else {
+            set_notice(st, 1, "Could not save news feed URL.");
+        }
 #endif
     }
 }
@@ -1390,6 +1481,15 @@ static void handle_segment(wp_prefs_t *st, int seg, int idx)
     } else if (bidx == WP_W_WEB && seg == WP_SEG_A) {
         const char *mins = (idx == 2) ? "15" : (idx == 1) ? "5" : "0";
         (void)vfs_write_str("/surface/widgets/web/refresh_min", mins);
+    } else if (bidx == WP_W_NEWS) {
+        if (seg == WP_SEG_A) {
+            const char *src_i = (idx == 2) ? "4" : (idx == 1) ? "2" : "0";
+            (void)vfs_write_str("/surface/widgets/news/source", src_i);
+            st->field_seeded[WP_FIELD_NEWS] = 0u;
+        } else if (seg == WP_SEG_B) {
+            const char *mins = (idx == 2) ? "30" : (idx == 1) ? "15" : "0";
+            (void)vfs_write_str("/surface/widgets/news/refresh_min", mins);
+        }
 #endif
     } else if (bidx == WP_W_CLOCK) {
         if (seg == WP_SEG_A) {
@@ -1446,6 +1546,11 @@ static void handle_activation(wp_prefs_t *st, int id)
             set_notice(st, rc != 0,
                        rc == 0 ? "Reloading website..."
                                : "Could not reload website.");
+        } else if (bidx == WP_W_NEWS) {
+            int rc = vfs_write_str("/surface/widgets/news/reload", "1");
+            set_notice(st, rc != 0,
+                       rc == 0 ? "Reloading headlines..."
+                               : "Could not reload headlines.");
         } else
 #endif
         {
@@ -1461,16 +1566,29 @@ static void handle_activation(wp_prefs_t *st, int id)
         }
 #if SURFACE_NET_PREFS
     } else if (id == CTL_OPEN_BROWSER) {
-        surface_browser_url_t parsed;
-        char norm[224];
-        if (surface_browser_url_parse(st->fields[WP_FIELD_WEB].text, &parsed) &&
-            surface_browser_url_format(&parsed, norm, sizeof norm)) {
-            (void)vfs_write_str("/surface/widgets/web/url", norm);
+        if (bidx == WP_W_NEWS) {
+            surface_browser_url_t parsed;
+            char norm[224];
+            if (surface_browser_url_parse(st->fields[WP_FIELD_NEWS].text, &parsed) &&
+                surface_browser_url_format(&parsed, norm, sizeof norm)) {
+                (void)vfs_write_str("/surface/widgets/news/url", norm);
+            }
+            int rc = vfs_write_str("/surface/widgets/news/launch", "1");
+            set_notice(st, rc != 0,
+                       rc == 0 ? "Opened in TikuNews."
+                               : "Could not open TikuNews.");
+        } else {
+            surface_browser_url_t parsed;
+            char norm[224];
+            if (surface_browser_url_parse(st->fields[WP_FIELD_WEB].text, &parsed) &&
+                surface_browser_url_format(&parsed, norm, sizeof norm)) {
+                (void)vfs_write_str("/surface/widgets/web/url", norm);
+            }
+            int rc = vfs_write_str("/surface/widgets/web/launch", "1");
+            set_notice(st, rc != 0,
+                       rc == 0 ? "Opened in TikuBrowser."
+                               : "Could not open TikuBrowser.");
         }
-        int rc = vfs_write_str("/surface/widgets/web/launch", "1");
-        set_notice(st, rc != 0,
-                   rc == 0 ? "Opened in TikuBrowser."
-                           : "Could not open TikuBrowser.");
 #endif
     }
     refresh_snapshot(st);

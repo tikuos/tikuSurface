@@ -1209,6 +1209,17 @@ static int web_reload_write(const char *b, size_t l) { return ui_write(surface_u
 static int web_launch_write(const char *b, size_t l) { return ui_write(surface_ui_write_web_launch, b, l); }
 static int web_status_read(char *b, size_t c) { return ui_read(surface_ui_read_web_status, b, c); }
 static int web_sum_read(char *b, size_t c) { return ui_read(surface_ui_read_web_summary, b, c); }
+static int news_open_read(char *b, size_t c) { return ui_read(surface_ui_read_news_open, b, c); }
+static int news_open_write(const char *b, size_t l) { return ui_write(surface_ui_write_news_open, b, l); }
+static int news_url_read(char *b, size_t c) { return ui_read(surface_ui_read_news_url, b, c); }
+static int news_url_write(const char *b, size_t l) { return ui_write(surface_ui_write_news_url, b, l); }
+static int news_src_read(char *b, size_t c) { return ui_read(surface_ui_read_news_source, b, c); }
+static int news_src_write(const char *b, size_t l) { return ui_write(surface_ui_write_news_source, b, l); }
+static int news_refresh_read(char *b, size_t c) { return ui_read(surface_ui_read_news_refresh_min, b, c); }
+static int news_refresh_write(const char *b, size_t l) { return ui_write(surface_ui_write_news_refresh_min, b, l); }
+static int news_reload_write(const char *b, size_t l) { return ui_write(surface_ui_write_news_reload, b, l); }
+static int news_launch_write(const char *b, size_t l) { return ui_write(surface_ui_write_news_launch, b, l); }
+static int news_status_read(char *b, size_t c) { return ui_read(surface_ui_read_news_status, b, c); }
 #endif
 
 static void win_dyn_list_dir(const char *prefix, tiku_vfs_dyn_list_cb cb, void *ctx)
@@ -1575,6 +1586,23 @@ static const tiku_vfs_node_t web_children[] = {
     {.name = "summary", .type = TIKU_VFS_FILE, .read = web_sum_read,
      .desc = &desc_str}
 };
+
+static const tiku_vfs_node_t news_children[] = {
+    {.name = "open", .type = TIKU_VFS_FILE, .read = news_open_read,
+     .write = news_open_write, .desc = &desc_bool, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "url", .type = TIKU_VFS_FILE, .read = news_url_read,
+     .write = news_url_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "source", .type = TIKU_VFS_FILE, .read = news_src_read,
+     .write = news_src_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "refresh_min", .type = TIKU_VFS_FILE, .read = news_refresh_read,
+     .write = news_refresh_write, .desc = &desc_count, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "reload", .type = TIKU_VFS_FILE, .write = news_reload_write,
+     .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "launch", .type = TIKU_VFS_FILE, .write = news_launch_write,
+     .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "status", .type = TIKU_VFS_FILE, .read = news_status_read,
+     .desc = &desc_str}
+};
 #endif
 
 static const tiku_vfs_node_t widgets_children[] = {
@@ -1582,6 +1610,9 @@ static const tiku_vfs_node_t widgets_children[] = {
     {.name = "web", .type = TIKU_VFS_DIR,
      .children = web_children,
      .child_count = sizeof web_children / sizeof web_children[0]},
+    {.name = "news", .type = TIKU_VFS_DIR,
+     .children = news_children,
+     .child_count = sizeof news_children / sizeof news_children[0]},
 #endif
     {.name = "clock", .type = TIKU_VFS_DIR,
      .children = clock_children,

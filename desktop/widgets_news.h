@@ -1,0 +1,75 @@
+/*
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ * widgets_news.h - floating News desktop widget derived from TikuNews.
+ *
+ * Displays one prominent featured story with a pre-scaled photo alongside
+ * quick-switch headlines from any TikuNews RSS/Atom source, using CPU1 worker
+ * threads for XML parsing and image decoding and one-tap handoff to TikuNews.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+#ifndef SURFACE_WIDGETS_NEWS_H_
+#define SURFACE_WIDGETS_NEWS_H_
+
+#include "rss_feed.h"
+#include "tiku_window.h"
+#include <stddef.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+/** @brief Snapshot of the floating News widget state for VFS and settings. */
+typedef struct {
+    int      open;
+    char     url[SURFACE_RSS_LINK_MAX];
+    char     source_label[32];
+    uint16_t refresh_min;
+    uint16_t item_count;
+    uint8_t  loading;
+    char     updated[16];
+    char     status[80];
+    char     featured_title[SURFACE_RSS_TITLE_MAX];
+} surface_news_widget_status_t;
+
+/** @brief Open or raise the floating News desktop widget. */
+tiku_window_t *surface_news_widget_open(tiku_workspace_t *workspace,
+                                        tiku_rect_t area, int *dirty,
+                                        const char *path);
+
+/** @brief Periodic desktop turn hook for the News widget. */
+void surface_news_widget_tick(int64_t now);
+
+/** @brief Copy live News widget state on the desktop thread. */
+void surface_news_widget_status(surface_news_widget_status_t *out);
+
+/** @brief Set and persist the configured RSS/Atom feed URL; return 1 on valid URL. */
+int surface_news_widget_set_url(const char *url);
+
+/** @brief Select built-in or custom TikuNews source @p idx; return 1 on success. */
+int surface_news_widget_set_source_index(int idx);
+
+/** @brief Cycle to the next source in the TikuNews source list. */
+void surface_news_widget_cycle_source(void);
+
+/** @brief Set and persist auto-refresh interval in minutes (0=manual, 15, 30). */
+int surface_news_widget_set_refresh_min(int minutes);
+
+/** @brief Trigger an immediate feed refresh in the News widget. */
+void surface_news_widget_reload(void);
+
+/** @brief Open or raise TikuNews on the widget's active source and featured story. */
+void surface_news_widget_launch_news(void);
+
+/** @brief Close the News widget if open. */
+void surface_news_widget_close(void);
+
+/** @brief Repaint the News widget after a timezone change. */
+void surface_news_widget_on_timezone_changed(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif /* SURFACE_WIDGETS_NEWS_H_ */
