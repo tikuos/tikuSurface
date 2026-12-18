@@ -2,9 +2,10 @@
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  * widgets_news.h - floating News desktop widget derived from TikuNews.
  *
- * Displays one prominent featured story with a pre-scaled photo alongside
- * quick-switch headlines from any TikuNews RSS/Atom source, using CPU1 worker
- * threads for XML parsing and image decoding and one-tap handoff to TikuNews.
+ * Displays one prominent lead story with a cover-cropped photo alongside the
+ * three next most recent headlines from any TikuNews RSS/Atom source, using
+ * CPU1 worker threads for XML parsing and image decoding and one-tap handoff
+ * to TikuNews.
  *
  * SPDX-License-Identifier: Apache-2.0
  */

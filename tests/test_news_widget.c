@@ -498,7 +498,7 @@ int main(int argc, char **argv)
     CHECK(win != NULL && win->open);
     CHECK(win->opaque == 1 && win->auto_hide_tab == 1);
     c = tiku_window_content(win);
-    CHECK(c.w == 360 && c.h == 324);
+    CHECK(c.w == 352 && c.h == 316);
 
     /* Drain feed transfer: XML parsing must be queued onto worker pool. */
     for (int i = 0; i < 12 && g_parse_jobs == 0; i++) {
@@ -517,13 +517,13 @@ int main(int argc, char **argv)
     CHECK(strstr(st.featured_title, "Solar Walkway") != NULL);
 
     tiku_workspace_draw(ws);
-    photo_before = region_hash(surf, c.x + 18, c.y + 50, 144, 90);
+    photo_before = region_hash(surf, c.x + 18, c.y + 52, 136, 90);
 
-    /* Drain photo transfer -> worker decode & pre-scale updates hero photo. */
+    /* Drain photo transfer -> worker decode & cover-crop updates hero photo. */
     pump(&now, 16);
     CHECK(g_img_jobs == 1);
     tiku_workspace_draw(ws);
-    photo_after = region_hash(surf, c.x + 18, c.y + 50, 144, 90);
+    photo_after = region_hash(surf, c.x + 18, c.y + 52, 136, 90);
     CHECK(photo_after != photo_before);
 
     if (render_dir) {
@@ -553,21 +553,30 @@ int main(int argc, char **argv)
         }
     }
 
-    /* Tap headline row 0 (Autonomous Ferry) -> promotes to prominent hero + loads photo_b. */
-    click_in(win, 120, 214);
-    surface_news_widget_status(&st);
-    CHECK(strstr(st.featured_title, "Autonomous Ferry") != NULL);
-    pump(&now, 16);
-    CHECK(g_img_jobs == 2);
-    tiku_workspace_draw(ws);
-    photo_second = region_hash(surf, c.x + 18, c.y + 50, 144, 90);
-    CHECK(photo_second != photo_after);
-
-    /* Tap Hero card -> launches TikuNews deep-linked to Autonomous Ferry. */
+    /* Tapping old Sync / Open / Prev / Next spots must be no-ops (no buttons). */
     g_launch_calls = 0;
-    click_in(win, 180, 100);
+    {
+        int fetches_before = mhttp.feed_fetches;
+        click_in(win, 320, 22); /* top-right masthead timestamp area */
+        click_in(win, 260, 22); /* old Sync spot */
+        CHECK(mhttp.feed_fetches == fetches_before);
+        CHECK(g_launch_calls == 0);
+    }
+
+    /* Tap Hero card -> launches TikuNews deep-linked to Solar Walkway. */
+    g_launch_calls = 0;
+    click_in(win, 180, 96);
     CHECK(g_launch_calls == 1);
     CHECK(strcmp(g_last_launch, "news") == 0);
+
+    /* Tap headline row 0 (Autonomous Ferry) -> launches TikuNews directly
+     * without reshuffling the featured top story. */
+    g_launch_calls = 0;
+    click_in(win, 160, 178);
+    CHECK(g_launch_calls == 1);
+    CHECK(strcmp(g_last_launch, "news") == 0);
+    surface_news_widget_status(&st);
+    CHECK(strstr(st.featured_title, "Solar Walkway") != NULL);
 
     /* Verify TikuNews consumes the queued story deep-link upon start + parse. */
     {
@@ -588,27 +597,17 @@ int main(int argc, char **argv)
         surface_news_app.stop(news_app);
     }
 
-    /* Tap '>' stepper -> advances featured story to index 2 (Changi Terminal 5). */
-    click_in(win, 340, 190);
-    surface_news_widget_status(&st);
-    CHECK(strstr(st.featured_title, "Changi Terminal 5") != NULL);
-
-    /* Tap '<' stepper -> steps back to Autonomous Ferry (cached image, no refetch). */
-    int imgs_before_back = mhttp.img_fetches;
-    click_in(win, 315, 190);
-    surface_news_widget_status(&st);
-    CHECK(strstr(st.featured_title, "Autonomous Ferry") != NULL);
-    pump(&now, 6);
-    CHECK(mhttp.img_fetches == imgs_before_back);
-
-    /* Tap source pill -> cycles from CNA Singapore to CNA Asia and fetches feed_b. */
-    click_in(win, 50, 18);
+    /* Tap masthead source label -> cycles from CNA Singapore to CNA Asia and fetches feed_b. */
+    click_in(win, 50, 22);
     pump(&now, 16);
     surface_news_widget_status(&st);
     CHECK(strcmp(st.source_label, "CNA Asia") == 0);
     CHECK(st.item_count == 2);
     CHECK(strstr(st.featured_title, "Regional Clean Energy") != NULL);
     CHECK(strstr(g_store_buf, "category=6511") != NULL);
+    tiku_workspace_draw(ws);
+    photo_second = region_hash(surf, c.x + 18, c.y + 52, 136, 90);
+    CHECK(photo_second != photo_after);
 
     /* Configure refresh interval and verify persistence. */
     CHECK(surface_news_widget_set_refresh_min(30) == 1);
