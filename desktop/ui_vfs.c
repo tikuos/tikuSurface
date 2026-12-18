@@ -31,6 +31,9 @@ extern int surface_keyboard_height(void) __attribute__((weak));
 extern void surface_builtins_tray_sync(
     const tiku_trk_builtin_shell_snapshot_t *shell) __attribute__((weak));
 extern void surface_widget_session_reset(void) __attribute__((weak));
+extern void surface_widget_session_request_snap(void) __attribute__((weak));
+extern int  surface_widget_session_auto_snap(void) __attribute__((weak));
+extern void surface_widget_session_set_auto_snap(int enabled) __attribute__((weak));
 
 #define UI_CMD_SLOTS    24u
 #define UI_CMD_TEXT_MAX 224u
@@ -44,6 +47,8 @@ extern void surface_widget_session_reset(void) __attribute__((weak));
 typedef enum {
     UI_CMD_THEME = 1,
     UI_CMD_WIDGET_MODE,
+    UI_CMD_WIDGETS_SNAP,
+    UI_CMD_WIDGETS_AUTO_SNAP,
     UI_CMD_WALLPAPER,
     UI_CMD_CLIPBOARD,
     UI_CMD_NOTIFY,
@@ -198,6 +203,7 @@ typedef struct {
     tiku_trk_builtin_shell_snapshot_t shell;
     int      touch_magnifier;
     int      keyboard_visible;
+    int      widgets_auto_snap;
     uint16_t mouse_speed;
     uint8_t  mouse_cursor_px;
     int      clock_open;
@@ -423,6 +429,16 @@ static void exec_cmd(const ui_cmd_t *cmd)
         break;
     case UI_CMD_WIDGET_MODE:
         (void)tiku_trk_builtin_shell_set_widget_mode(cmd->arg0);
+        break;
+    case UI_CMD_WIDGETS_SNAP:
+        if ((uintptr_t)surface_widget_session_request_snap != 0u) {
+            surface_widget_session_request_snap();
+        }
+        break;
+    case UI_CMD_WIDGETS_AUTO_SNAP:
+        if ((uintptr_t)surface_widget_session_set_auto_snap != 0u) {
+            surface_widget_session_set_auto_snap(cmd->arg0 != 0);
+        }
         break;
     case UI_CMD_WALLPAPER:
         (void)tiku_trk_builtin_shell_set_wallpaper(cmd->text);
@@ -874,6 +890,9 @@ void surface_ui_vfs_poll(void)
     snap[next].keyboard_visible =
         (uintptr_t)surface_keyboard_height != 0u &&
         surface_keyboard_height() > 0;
+    snap[next].widgets_auto_snap =
+        (uintptr_t)surface_widget_session_auto_snap != 0u &&
+        surface_widget_session_auto_snap() != 0;
     ms = surface_mouse_settings();
     snap[next].mouse_speed = ms.speed;
     snap[next].mouse_cursor_px = ms.size;
@@ -970,6 +989,7 @@ void surface_ui_vfs_reset(void)
 }
 
 static int cur_widget_mode(const ui_snapshot_t *s) { return s->shell.widget_mode; }
+static int cur_widgets_auto_snap(const ui_snapshot_t *s) { return s->widgets_auto_snap; }
 static int cur_touch_mag(const ui_snapshot_t *s) { return s->touch_magnifier; }
 static int cur_deskbar_clock(const ui_snapshot_t *s) { return s->shell.deskbar_clock; }
 static int cur_menubar(const ui_snapshot_t *s) { return s->shell.global_menubar; }
@@ -1047,6 +1067,37 @@ int surface_ui_read_widget_mode(char *buf, size_t cap)
 int surface_ui_write_widget_mode(const char *buf, size_t len)
 {
     return push_toggle_cmd(UI_CMD_WIDGET_MODE, buf, len, cur_widget_mode);
+}
+
+int surface_ui_write_widgets_snap(const char *buf, size_t len)
+{
+    ui_cmd_t cmd;
+    size_t n = 0u;
+
+    if (!trim_text(buf, len, &n) || n == 0u) {
+        return SURFACE_UI_EINVAL;
+    }
+    memset(&cmd, 0, sizeof cmd);
+    cmd.kind = UI_CMD_WIDGETS_SNAP;
+    return cmd_push(&cmd);
+}
+
+int surface_ui_read_widgets_auto_snap(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s);
+    int v;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    v = s->widgets_auto_snap != 0;
+    snap_release(slot);
+    return snprintf(buf, cap, "%d\n", v);
+}
+
+int surface_ui_write_widgets_auto_snap(const char *buf, size_t len)
+{
+    return push_toggle_cmd(UI_CMD_WIDGETS_AUTO_SNAP, buf, len,
+                           cur_widgets_auto_snap);
 }
 
 int surface_ui_read_wallpaper(char *buf, size_t cap)

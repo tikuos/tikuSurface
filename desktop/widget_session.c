@@ -33,10 +33,17 @@ extern int     surface_package_resource_read(const char *id, const char *name,
 #define WS_STORE_PATH          "/data/ts/widget_session"
 #define WS_CATALOG_MAX         32
 #define WS_SESSION_MAX         16
+#define WS_FREE_MAX            96
 #define WS_BOOT_SETTLE_TURNS   2
 #define WS_SAVE_DEBOUNCE_US    1000000LL
+#define WS_DRAG_SETTLE_US      350000LL
 #define WS_PKG_STAGGER_US      250000LL
 #define WS_RESTORE_TIMEOUT_US  5000000LL
+#define WS_SNAP_MARGIN         12
+#define WS_SNAP_GAP            12
+#define WS_WIDGET_PILL_TOP     48
+#define WS_GBAR_TOP            36
+#define WS_PILL_EXCLUSION_W    230
 
 typedef enum {
     WS_PHASE_BOOT = 0,
@@ -90,6 +97,27 @@ static ws_list_t         ws_last_obs;
 static ws_list_t         ws_last_saved;
 static int               ws_pending_save;
 static int64_t           ws_dirty_since_us;
+
+static int               ws_auto_snap;
+static int               ws_saved_auto_snap;
+static int               ws_snap_requested;
+static int               ws_drag_check_pending;
+static int               ws_last_env_valid;
+static int               ws_last_widget_mode;
+static int               ws_last_deskbar_dock;
+static int               ws_last_screen_w;
+static int               ws_last_screen_h;
+
+typedef struct {
+    uint32_t    win_id;
+    tiku_rect_t frame;
+    tiku_rect_t dst;
+    uint8_t     placed;
+} ws_snap_item_t;
+
+static tiku_rect_t       ws_free_rects[WS_FREE_MAX];
+static ws_snap_item_t    ws_snap_items[WS_SESSION_MAX];
+static tiku_trk_builtin_shell_snapshot_t ws_arrange_snap;
 
 static int64_t ws_mono_now_us(void)
 {
@@ -327,6 +355,8 @@ static int ws_load_store(ws_list_t *out)
         }
         if (strcmp(line, "version=1") == 0) {
             has_ver = 1;
+        } else if (strncmp(line, "auto_snap=", 10u) == 0) {
+            ws_auto_snap = (line[10] == '1') ? 1 : 0;
         } else if (strncmp(line, "widget=", 7u) == 0 &&
                    out->count < WS_SESSION_MAX) {
             char id[64];
@@ -359,7 +389,8 @@ static void ws_save_store(const ws_list_t *list)
         (uintptr_t)tiku_posix_close == 0u) {
         return;
     }
-    n = snprintf(buf, sizeof buf, "version=1\n");
+    n = snprintf(buf, sizeof buf, "version=1\nauto_snap=%d\n",
+                 ws_auto_snap ? 1 : 0);
     if (n <= 0 || (size_t)n >= sizeof buf) return;
     pos = (size_t)n;
     for (int i = 0; i < list->count; i++) {
@@ -526,6 +557,379 @@ static void ws_step_restore(const tiku_trk_builtin_shell_snapshot_t *shell,
     }
 }
 
+static void ws_record_env(const tiku_trk_builtin_shell_snapshot_t *shell)
+{
+    if (!shell) return;
+    ws_last_widget_mode = shell->widget_mode != 0;
+    ws_last_deskbar_dock = shell->deskbar_dock;
+    ws_last_screen_w = shell->screen_w;
+    ws_last_screen_h = shell->screen_h;
+    ws_last_env_valid = 1;
+}
+
+static int ws_env_changed(const tiku_trk_builtin_shell_snapshot_t *shell)
+{
+    if (!shell || !ws_last_env_valid) return 0;
+    return (shell->widget_mode != 0) != ws_last_widget_mode ||
+           shell->deskbar_dock != ws_last_deskbar_dock ||
+           shell->screen_w != ws_last_screen_w ||
+           shell->screen_h != ws_last_screen_h;
+}
+
+static int ws_shape_equal(const ws_list_t *a, const ws_list_t *b)
+{
+    if (a->count != b->count) return 0;
+    for (int i = 0; i < a->count; i++) {
+        int found = 0;
+        for (int j = 0; j < b->count; j++) {
+            if (strcmp(a->items[i].id, b->items[j].id) == 0 &&
+                a->items[i].w == b->items[j].w &&
+                a->items[i].h == b->items[j].h) {
+                found = 1;
+                break;
+            }
+        }
+        if (!found) return 0;
+    }
+    return 1;
+}
+
+static tiku_rect_t ws_compute_work_area(
+    const tiku_trk_builtin_shell_snapshot_t *shell, int max_item_h,
+    int *use_pill_excl)
+{
+    int x0 = WS_SNAP_MARGIN;
+    int y0 = WS_SNAP_MARGIN;
+    int x1 = shell->screen_w - WS_SNAP_MARGIN;
+    int y1 = shell->screen_h - WS_SNAP_MARGIN;
+
+    if (use_pill_excl) *use_pill_excl = 0;
+    if (shell->widget_mode) {
+        if (max_item_h <= y1 - WS_WIDGET_PILL_TOP) {
+            y0 = WS_WIDGET_PILL_TOP;
+        } else if (use_pill_excl) {
+            *use_pill_excl = 1;
+        }
+    } else {
+        tiku_rect_t bf = shell->deskbar_frame;
+        if (shell->global_menubar && y0 < WS_GBAR_TOP) {
+            y0 = WS_GBAR_TOP;
+        }
+        if (bf.w > 0 && bf.h > 0) {
+            if (bf.h > bf.w && bf.x > shell->screen_w / 2) {
+                if (bf.x - WS_SNAP_MARGIN < x1) x1 = bf.x - WS_SNAP_MARGIN;
+            } else if (bf.h > bf.w && bf.x <= shell->screen_w / 2) {
+                if (bf.x + bf.w + WS_SNAP_MARGIN > x0) {
+                    x0 = bf.x + bf.w + WS_SNAP_MARGIN;
+                }
+            } else if (bf.w >= bf.h && bf.y < shell->screen_h / 2) {
+                if (bf.y + bf.h + WS_SNAP_MARGIN > y0) {
+                    y0 = bf.y + bf.h + WS_SNAP_MARGIN;
+                }
+            } else if (bf.w >= bf.h && bf.y >= shell->screen_h / 2) {
+                if (bf.y - WS_SNAP_MARGIN < y1) y1 = bf.y - WS_SNAP_MARGIN;
+            }
+        }
+    }
+    if (x1 < x0 + 64) {
+        x0 = WS_SNAP_MARGIN;
+        x1 = shell->screen_w - WS_SNAP_MARGIN;
+    }
+    if (y1 < y0 + 64) {
+        y0 = WS_SNAP_MARGIN;
+        y1 = shell->screen_h - WS_SNAP_MARGIN;
+    }
+    return (tiku_rect_t){ x0, y0, x1 - x0, y1 - y0 };
+}
+
+static int ws_rects_overlap(tiku_rect_t a, tiku_rect_t b)
+{
+    return a.x < b.x + b.w && a.x + a.w > b.x &&
+           a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+static int ws_rect_contains(tiku_rect_t outer, tiku_rect_t inner)
+{
+    return inner.x >= outer.x && inner.y >= outer.y &&
+           inner.x + inner.w <= outer.x + outer.w &&
+           inner.y + inner.h <= outer.y + outer.h;
+}
+
+static void ws_free_prune(int *count)
+{
+    int n = *count;
+
+    for (int i = 0; i < n; i++) {
+        if (ws_free_rects[i].w <= 0 || ws_free_rects[i].h <= 0) {
+            ws_free_rects[i] = ws_free_rects[--n];
+            i--;
+            continue;
+        }
+        for (int j = 0; j < n; j++) {
+            if (i == j) continue;
+            if (ws_rect_contains(ws_free_rects[j], ws_free_rects[i])) {
+                ws_free_rects[i] = ws_free_rects[--n];
+                i--;
+                break;
+            }
+        }
+    }
+    *count = n;
+}
+
+static void ws_free_subtract(int *count, tiku_rect_t used)
+{
+    int n = *count;
+    int orig = n;
+
+    for (int i = 0; i < orig; i++) {
+        tiku_rect_t r = ws_free_rects[i];
+        int rx1, ry1, ux1, uy1;
+
+        if (!ws_rects_overlap(r, used)) continue;
+        ws_free_rects[i] = (tiku_rect_t){ 0, 0, 0, 0 };
+        rx1 = r.x + r.w;
+        ry1 = r.y + r.h;
+        ux1 = used.x + used.w;
+        uy1 = used.y + used.h;
+
+        if (used.x > r.x && n < WS_FREE_MAX) {
+            ws_free_rects[n++] = (tiku_rect_t){ r.x, r.y, used.x - r.x, r.h };
+        }
+        if (ux1 < rx1 && n < WS_FREE_MAX) {
+            ws_free_rects[n++] = (tiku_rect_t){ ux1, r.y, rx1 - ux1, r.h };
+        }
+        if (used.y > r.y && n < WS_FREE_MAX) {
+            ws_free_rects[n++] = (tiku_rect_t){ r.x, r.y, r.w, used.y - r.y };
+        }
+        if (uy1 < ry1 && n < WS_FREE_MAX) {
+            ws_free_rects[n++] = (tiku_rect_t){ r.x, uy1, r.w, ry1 - uy1 };
+        }
+    }
+    *count = n;
+    ws_free_prune(count);
+}
+
+static int ws_collect_snap_items(const tiku_trk_builtin_shell_snapshot_t *shell)
+{
+    int count = 0;
+
+    for (int i = 0; i < shell->win_count && count < WS_SESSION_MAX; i++) {
+        const tiku_trk_builtin_win_t *w = &shell->wins[i];
+        if (w->minimized || w->title[0] == '\0' ||
+            w->frame.w <= 0 || w->frame.h <= 0) {
+            continue;
+        }
+        if (ws_cat_find_title(w->title) < 0) continue;
+        ws_snap_items[count].win_id = w->id;
+        ws_snap_items[count].frame = w->frame;
+        ws_snap_items[count].dst = w->frame;
+        ws_snap_items[count].placed = 0u;
+        count++;
+    }
+    return count;
+}
+
+static int ws_has_overlap_or_oob(const tiku_trk_builtin_shell_snapshot_t *shell)
+{
+    int n, max_h = 0, use_pill_excl = 0;
+    tiku_rect_t work;
+
+    n = ws_collect_snap_items(shell);
+    if (n <= 0) return 0;
+    for (int i = 0; i < n; i++) {
+        if (ws_snap_items[i].frame.h > max_h) max_h = ws_snap_items[i].frame.h;
+    }
+    work = ws_compute_work_area(shell, max_h, &use_pill_excl);
+    for (int i = 0; i < n; i++) {
+        tiku_rect_t a = ws_snap_items[i].frame;
+        if (a.x < work.x - 4 || a.y < work.y - 4 ||
+            a.x + a.w > work.x + work.w + 4 ||
+            a.y + a.h > work.y + work.h + 4) {
+            return 1;
+        }
+        if (use_pill_excl) {
+            tiku_rect_t pill = { shell->screen_w - WS_PILL_EXCLUSION_W, 0,
+                                 WS_PILL_EXCLUSION_W, WS_WIDGET_PILL_TOP };
+            if (ws_rects_overlap(a, pill)) return 1;
+        }
+        for (int j = i + 1; j < n; j++) {
+            if (ws_rects_overlap(a, ws_snap_items[j].frame)) return 1;
+        }
+    }
+    return 0;
+}
+
+int surface_widget_session_snap(const tiku_trk_builtin_shell_snapshot_t *shell)
+{
+    int n, max_h = 0, use_pill_excl = 0, free_n = 0, overflow = 0;
+    tiku_rect_t work;
+    int min_x = 0, min_y = 0, max_x = 0, max_y = 0;
+
+    if (!shell || shell->screen_w <= 0 || shell->screen_h <= 0) return 0;
+    ws_refresh_catalog();
+    n = ws_collect_snap_items(shell);
+    if (n <= 0) return 0;
+
+    /* Sort tallest first (tie-break widest, then existing top-left order). */
+    for (int i = 0; i < n; i++) {
+        for (int j = i + 1; j < n; j++) {
+            const ws_snap_item_t *a = &ws_snap_items[i];
+            const ws_snap_item_t *b = &ws_snap_items[j];
+            int swap = 0;
+            if (b->frame.h > a->frame.h) swap = 1;
+            else if (b->frame.h == a->frame.h && b->frame.w > a->frame.w) swap = 1;
+            else if (b->frame.h == a->frame.h && b->frame.w == a->frame.w &&
+                     (b->frame.x < a->frame.x ||
+                      (b->frame.x == a->frame.x && b->frame.y < a->frame.y))) {
+                swap = 1;
+            }
+            if (swap) {
+                ws_snap_item_t tmp = ws_snap_items[i];
+                ws_snap_items[i] = ws_snap_items[j];
+                ws_snap_items[j] = tmp;
+            }
+        }
+        if (ws_snap_items[i].frame.h > max_h) max_h = ws_snap_items[i].frame.h;
+    }
+
+    work = ws_compute_work_area(shell, max_h, &use_pill_excl);
+    ws_free_rects[0] = (tiku_rect_t){
+        work.x, work.y, work.w + WS_SNAP_GAP, work.h + WS_SNAP_GAP
+    };
+    free_n = 1;
+    if (use_pill_excl) {
+        tiku_rect_t pill = { shell->screen_w - WS_PILL_EXCLUSION_W, 0,
+                             WS_PILL_EXCLUSION_W, WS_WIDGET_PILL_TOP };
+        ws_free_subtract(&free_n, pill);
+    }
+
+    for (int i = 0; i < n; i++) {
+        int iw = ws_snap_items[i].frame.w;
+        int ih = ws_snap_items[i].frame.h;
+        int best = -1;
+        int best_score = 0;
+
+        for (int f = 0; f < free_n; f++) {
+            tiku_rect_t r = ws_free_rects[f];
+            int score;
+
+            if (r.w < iw + WS_SNAP_GAP || r.h < ih + WS_SNAP_GAP) continue;
+            if (r.x + iw > work.x + work.w || r.y + ih > work.y + work.h) continue;
+            score = (r.y - work.y) * 4 + (r.x - work.x);
+            if (best < 0 || score < best_score) {
+                best = f;
+                best_score = score;
+            }
+        }
+
+        if (best >= 0) {
+            tiku_rect_t r = ws_free_rects[best];
+            ws_snap_items[i].dst = (tiku_rect_t){ r.x, r.y, iw, ih };
+            ws_snap_items[i].placed = 1u;
+            ws_free_subtract(&free_n, (tiku_rect_t){
+                r.x, r.y, iw + WS_SNAP_GAP, ih + WS_SNAP_GAP
+            });
+        } else {
+            int cx = work.x + (overflow % 6) * 28;
+            int cy = work.y + (overflow % 6) * 28;
+            int max_cx = work.x + work.w - iw;
+            int max_cy = work.y + work.h - ih;
+            if (max_cx < work.x) max_cx = work.x;
+            if (max_cy < work.y) max_cy = work.y;
+            if (cx > max_cx) cx = max_cx;
+            if (cy > max_cy) cy = max_cy;
+            ws_snap_items[i].dst = (tiku_rect_t){ cx, cy, iw, ih };
+            ws_snap_items[i].placed = 0u;
+            overflow++;
+        }
+    }
+
+    /* Center the packed block cleanly when all widgets fit without overflow. */
+    if (overflow == 0 && !use_pill_excl) {
+        int dx, dy;
+
+        min_x = ws_snap_items[0].dst.x;
+        min_y = ws_snap_items[0].dst.y;
+        max_x = min_x + ws_snap_items[0].dst.w;
+        max_y = min_y + ws_snap_items[0].dst.h;
+        for (int i = 1; i < n; i++) {
+            tiku_rect_t d = ws_snap_items[i].dst;
+            if (d.x < min_x) min_x = d.x;
+            if (d.y < min_y) min_y = d.y;
+            if (d.x + d.w > max_x) max_x = d.x + d.w;
+            if (d.y + d.h > max_y) max_y = d.y + d.h;
+        }
+        dx = (work.w - (max_x - min_x)) / 2;
+        dy = (work.h - (max_y - min_y)) / 3;
+        if (dx < 0) dx = 0;
+        if (dy < 0) dy = 0;
+        if (dy > 44) dy = 44;
+        for (int i = 0; i < n; i++) {
+            int max_px = shell->screen_w - ws_snap_items[i].dst.w;
+            int max_py = shell->screen_h - ws_snap_items[i].dst.h;
+            ws_snap_items[i].dst.x += dx;
+            ws_snap_items[i].dst.y += dy;
+            if (max_px < 0) max_px = 0;
+            if (max_py < 0) max_py = 0;
+            if (ws_snap_items[i].dst.x > max_px) ws_snap_items[i].dst.x = max_px;
+            if (ws_snap_items[i].dst.y > max_py) ws_snap_items[i].dst.y = max_py;
+        }
+    }
+
+    for (int i = 0; i < n; i++) {
+        tiku_rect_t cur = ws_snap_items[i].frame;
+        tiku_rect_t dst = ws_snap_items[i].dst;
+        if (dst.x != cur.x || dst.y != cur.y) {
+            (void)tiku_trk_builtin_shell_window_frame(ws_snap_items[i].win_id,
+                                                      dst);
+        }
+    }
+    ws_record_env(shell);
+    ws_drag_check_pending = 0;
+    return 1;
+}
+
+int tiku_trk_builtin_arrange_widgets(void)
+{
+    if (!tiku_trk_builtin_shell_snapshot(&ws_arrange_snap)) {
+        return 0;
+    }
+    (void)surface_widget_session_snap(&ws_arrange_snap);
+    return 1;
+}
+
+void surface_widget_session_request_snap(void)
+{
+    ws_snap_requested = 1;
+}
+
+int surface_widget_session_auto_snap(void)
+{
+    return ws_auto_snap != 0;
+}
+
+void surface_widget_session_set_auto_snap(int enabled)
+{
+    int next = enabled != 0;
+
+    if (ws_auto_snap == next) {
+        if (next) ws_snap_requested = 1;
+        return;
+    }
+    ws_auto_snap = next;
+    ws_pending_save = 1;
+    if (next) {
+        ws_snap_requested = 1;
+    }
+    if (ws_phase == WS_PHASE_TRACKING) {
+        ws_save_store(&ws_last_obs);
+        ws_last_saved = ws_last_obs;
+        ws_saved_auto_snap = ws_auto_snap;
+        ws_pending_save = 0;
+    }
+}
+
 void surface_widget_session_sync_at(const tiku_trk_builtin_shell_snapshot_t *shell,
                                     int64_t now_us)
 {
@@ -537,6 +941,8 @@ void surface_widget_session_sync_at(const tiku_trk_builtin_shell_snapshot_t *she
     if (ws_phase == WS_PHASE_BOOT) {
         if (++ws_boot_turns < WS_BOOT_SETTLE_TURNS) return;
         ws_begin_boot_restore(shell, now_us);
+        ws_saved_auto_snap = ws_auto_snap;
+        ws_record_env(shell);
         if (ws_phase == WS_PHASE_RESTORING) {
             ws_step_restore(shell, now_us);
         }
@@ -552,21 +958,71 @@ void surface_widget_session_sync_at(const tiku_trk_builtin_shell_snapshot_t *she
         /* One extra turn so window_frame moves are reflected in shell->wins[]. */
         ws_capture_current(shell, &ws_last_obs);
         ws_last_saved = ws_last_obs;
+        ws_saved_auto_snap = ws_auto_snap;
+        ws_record_env(shell);
         ws_pending_save = 0;
+        ws_drag_check_pending = 0;
         ws_phase = WS_PHASE_TRACKING;
+        if (ws_snap_requested) {
+            ws_snap_requested = 0;
+            (void)surface_widget_session_snap(shell);
+        }
+        return;
+    }
+
+    if (ws_snap_requested) {
+        ws_snap_requested = 0;
+        (void)surface_widget_session_snap(shell);
+        ws_capture_current(shell, &ws_last_obs);
+        ws_dirty_since_us = now_us;
+        ws_pending_save = 1;
         return;
     }
 
     ws_capture_current(shell, &cur);
+    if (ws_auto_snap) {
+        int env_chg = ws_env_changed(shell);
+        int shape_chg = !ws_shape_equal(&cur, &ws_last_obs);
+
+        if (env_chg || shape_chg) {
+            ws_record_env(shell);
+            if (cur.count > 0) {
+                (void)surface_widget_session_snap(shell);
+                ws_last_obs = cur;
+                ws_dirty_since_us = now_us;
+                ws_pending_save = 1;
+                ws_drag_check_pending = 0;
+                return;
+            }
+        }
+    } else {
+        ws_record_env(shell);
+    }
+
     if (!ws_list_equal(&cur, &ws_last_obs)) {
         ws_last_obs = cur;
         ws_dirty_since_us = now_us;
         ws_pending_save = 1;
+        if (ws_auto_snap) {
+            ws_drag_check_pending = 1;
+        }
+    }
+    if (ws_auto_snap && ws_drag_check_pending &&
+        now_us - ws_dirty_since_us >= WS_DRAG_SETTLE_US) {
+        ws_drag_check_pending = 0;
+        if (ws_has_overlap_or_oob(shell)) {
+            (void)surface_widget_session_snap(shell);
+            ws_dirty_since_us = now_us;
+            ws_pending_save = 1;
+            return;
+        }
     }
     if (ws_pending_save && now_us - ws_dirty_since_us >= WS_SAVE_DEBOUNCE_US) {
-        if (!ws_list_equal(&ws_last_obs, &ws_last_saved)) {
+        if (!ws_list_equal(&ws_last_obs, &ws_last_saved) ||
+            ws_auto_snap != ws_saved_auto_snap) {
             ws_save_store(&ws_last_obs);
             ws_last_saved = ws_last_obs;
+            ws_saved_auto_snap = ws_auto_snap;
         }
         ws_pending_save = 0;
     }
@@ -593,4 +1049,13 @@ void surface_widget_session_reset(void)
     memset(&ws_last_saved, 0, sizeof ws_last_saved);
     ws_pending_save = 0;
     ws_dirty_since_us = 0;
+    ws_auto_snap = 0;
+    ws_saved_auto_snap = 0;
+    ws_snap_requested = 0;
+    ws_drag_check_pending = 0;
+    ws_last_env_valid = 0;
+    ws_last_widget_mode = 0;
+    ws_last_deskbar_dock = 0;
+    ws_last_screen_w = 0;
+    ws_last_screen_h = 0;
 }

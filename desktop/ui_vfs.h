@@ -46,6 +46,12 @@ int surface_ui_write_theme(const char *buf, size_t len);
 int surface_ui_read_widget_mode(char *buf, size_t cap);
 /** @brief Enter ("1"), exit ("0") or toggle ("t") Widgets-only mode. */
 int surface_ui_write_widget_mode(const char *buf, size_t len);
+/** @brief Snap all open desktop widgets into optimal non-overlapping placement. */
+int surface_ui_write_widgets_snap(const char *buf, size_t len);
+/** @brief Read whether automatic widget snapping is enabled ("0" or "1"). */
+int surface_ui_read_widgets_auto_snap(char *buf, size_t cap);
+/** @brief Enable ("1"), disable ("0") or toggle ("t") automatic widget snapping. */
+int surface_ui_write_widgets_auto_snap(const char *buf, size_t len);
 
 /** @brief Read active wallpaper path or "none". */
 int surface_ui_read_wallpaper(char *buf, size_t cap);

@@ -106,7 +106,10 @@ enum {
     CTL_SHOW_SWITCH  = 10,
     CTL_APPLY        = 11,
     CTL_SYNC_NOW     = 12,
-    CTL_OPEN_BROWSER = 13
+    CTL_OPEN_BROWSER = 13,
+    CTL_AUTO_SNAP_SW = 14,
+    CTL_SNAP_NOW     = 15,
+    CTL_WIDGET_MODE  = 16
 };
 
 typedef struct {
@@ -176,6 +179,7 @@ typedef struct {
     wp_entry_t items[WP_ITEM_MAX];
     uint8_t    open[WP_ITEM_MAX];
     int        active_count;
+    uint8_t    auto_snap;
 #if !SURFACE_EXTERNAL_WIDGETS
     char       dengue_postal[12];
     char       dengue_sync_eff[16];
@@ -229,6 +233,9 @@ typedef struct {
 
 typedef struct {
     tiku_rect_t header;
+    tiku_rect_t r_autosnap;
+    tiku_rect_t r_snap;
+    tiku_rect_t r_wmode;
     tiku_rect_t list_outer;
     tiku_rect_t list_rows;
     tiku_rect_t list_sb;
@@ -712,6 +719,7 @@ static void refresh_snapshot(wp_prefs_t *st)
                        sizeof next.clock_mode);
     if (next.clock_mode[0] == '\0') snprintf(next.clock_mode, sizeof next.clock_mode, "digital");
     next.clock_seconds = (uint8_t)(vfs_read_u32("/surface/widgets/clock/seconds") != 0u);
+    next.auto_snap = (uint8_t)(vfs_read_u32("/surface/widgets/auto_snap") != 0u);
 
 #if !SURFACE_EXTERNAL_WIDGETS
     /* Built-in World Clock */
@@ -791,6 +799,27 @@ static void compute_layout(wp_prefs_t *st, wp_layout_t *L)
     tiku_dialog_begin(&st->dialog, TIKU_DIALOG_NONE, TIKU_DIALOG_NONE);
 
     L->header = (tiku_rect_t){ x, y, bw, 28 };
+    {
+        char pill_txt[24];
+        int pw, rx, wmode_w = 94, snap_w = 58, asw_w;
+        int cy = y + (L->header.h - 24) / 2;
+
+        snprintf(pill_txt, sizeof pill_txt, "%d active", st->snap.active_count);
+        pw = tiku_ui_pill_w(pill_txt);
+        rx = x + bw - pw - 8;
+        L->r_wmode = (tiku_rect_t){ rx - wmode_w, cy, wmode_w, 24 };
+        rx = L->r_wmode.x - 6;
+        L->r_snap = (tiku_rect_t){ rx - snap_w, cy, snap_w, 24 };
+        rx = L->r_snap.x - 8;
+        asw_w = tiku_ui_switch_w("Auto-Snap");
+        L->r_autosnap = (tiku_rect_t){ rx - asw_w, cy, asw_w, 24 };
+        tiku_dialog_add(&st->dialog, CTL_AUTO_SNAP_SW, L->r_autosnap,
+                        TIKU_DIALOG_TOGGLE, 1);
+        tiku_dialog_add(&st->dialog, CTL_SNAP_NOW, L->r_snap,
+                        TIKU_DIALOG_BUTTON, st->snap.active_count > 0);
+        tiku_dialog_add(&st->dialog, CTL_WIDGET_MODE, L->r_wmode,
+                        TIKU_DIALOG_BUTTON, 1);
+    }
     L->list_outer = (tiku_rect_t){ x, main_y, WP_LIST_W, main_h };
     L->list_rows = (tiku_rect_t){ x + 2, main_y + 2, WP_LIST_W - WP_SB_W - 4,
                                   main_h - 4 };
@@ -1016,11 +1045,21 @@ static void wp_paint(void *app, uint32_t id, tiku_surface_t *s)
 
     tiku_ui_panel(s, (tiku_rect_t){ 0, 0, s->w, s->h });
 
-    /* Window header: icon, title, active count pill. */
+    /* Window header: icon, title, Auto-Snap toggle, Snap, Widget Mode, count pill. */
     (void)tiku_icon_paint(s, "app_sensors", L.header.x, L.header.y, 26);
     tiku_text(s, bold, L.header.x + 34,
               L.header.y + (L.header.h - bold->height) / 2 + bold->ascent,
               "Widgets", TIKU_C_TEXT);
+    {
+        const tiku_dialog_control_t *asw = find_ctl(&st->dialog, CTL_AUTO_SNAP_SW);
+        if (asw != NULL) {
+            unsigned fl = tiku_ui_dialog_flags(&st->dialog, CTL_AUTO_SNAP_SW, 1) |
+                          (st->snap.auto_snap ? TIKU_S_ON : 0u);
+            tiku_ui_switch(s, asw->rect, "Auto-Snap", fl);
+        }
+    }
+    draw_btn(s, &st->dialog, CTL_SNAP_NOW, "Snap", 0);
+    draw_btn(s, &st->dialog, CTL_WIDGET_MODE, "Widget Mode", 0);
     snprintf(line, sizeof line, "%d active", st->snap.active_count);
     {
         int pw = tiku_ui_pill_w(line);
@@ -1551,6 +1590,27 @@ static void handle_activation(wp_prefs_t *st, int id)
         } else {
             set_notice(st, 1, "Could not toggle widget.");
         }
+    } else if (id == CTL_AUTO_SNAP_SW) {
+        int want = !st->snap.auto_snap;
+        int rc = vfs_write_str("/surface/widgets/auto_snap", want ? "1" : "0");
+        if (rc == 0) {
+            st->snap.auto_snap = (uint8_t)want;
+            set_notice(st, 0,
+                       want ? "Auto-Snap enabled."
+                            : "Auto-Snap disabled (manual placement).");
+        } else {
+            set_notice(st, 1, "Could not update Auto-Snap.");
+        }
+    } else if (id == CTL_SNAP_NOW) {
+        int rc = vfs_write_str("/surface/widgets/snap", "1");
+        set_notice(st, rc != 0,
+                   rc == 0 ? "Widgets snapped into best placement."
+                           : "Could not snap widgets.");
+    } else if (id == CTL_WIDGET_MODE) {
+        int rc = vfs_write_str("/surface/widget_mode", "1");
+        set_notice(st, rc != 0,
+                   rc == 0 ? "Switched to Widget Mode."
+                           : "Could not switch to Widget Mode.");
     } else if (id == CTL_APPLY) {
         handle_apply(st);
     } else if (id == CTL_SYNC_NOW) {

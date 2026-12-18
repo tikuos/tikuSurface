@@ -188,6 +188,13 @@ int tiku_trk_builtin_shell_launch(const char *id)
     return 0;
 }
 
+int tiku_trk_builtin_shell_snapshot(tiku_trk_builtin_shell_snapshot_t *out)
+{
+    if (!out) return 0;
+    *out = g_shell;
+    return 1;
+}
+
 int tiku_trk_builtin_shell_window_frame(uint32_t id, tiku_rect_t frame)
 {
     for (int i = 0; i < g_shell.win_count; i++) {
@@ -221,6 +228,26 @@ static void step_turn(int64_t *now, int64_t dt_us)
         }
     }
     surface_widget_session_sync_at(&g_shell, *now);
+}
+
+static int rects_overlap(tiku_rect_t a, tiku_rect_t b)
+{
+    return a.x < b.x + b.w && a.x + a.w > b.x &&
+           a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+static int no_widget_overlaps(void)
+{
+    for (int i = 0; i < g_shell.win_count; i++) {
+        if (strcmp(g_shell.wins[i].title, "TikuNews") == 0) continue;
+        for (int j = i + 1; j < g_shell.win_count; j++) {
+            if (strcmp(g_shell.wins[j].title, "TikuNews") == 0) continue;
+            if (rects_overlap(g_shell.wins[i].frame, g_shell.wins[j].frame)) {
+                return 0;
+            }
+        }
+    }
+    return 1;
 }
 
 int main(void)
@@ -330,7 +357,7 @@ int main(void)
     step_turn(&now, 50000);
     step_turn(&now, 1200000);
     CHECK(g_store_writes == 2);
-    CHECK(strcmp(g_store, "version=1\n") == 0);
+    CHECK(strcmp(g_store, "version=1\nauto_snap=0\n") == 0);
 
     g_launch_count = 0;
     surface_widget_session_reset();
@@ -338,6 +365,85 @@ int main(void)
         step_turn(&now, 50000);
     }
     CHECK(g_launch_count == 0);
+
+    /* 6. Best-placement 2D snap in Widget Mode (1024x600): 5 overlapping
+     *    heterogeneous widgets pack with zero overlap below floating pills. */
+    memset(&g_shell, 0, sizeof g_shell);
+    g_shell.screen_w = 1024;
+    g_shell.screen_h = 600;
+    g_shell.widget_mode = 1;
+    add_win("News",        10, 10, 352, 502, 0);
+    add_win("Dengue (SG)", 20, 20, 296, 282, 0);
+    add_win("Weather",     30, 30, 288, 236, 0);
+    add_win("Stocks",      40, 40, 320, 218, 0);
+    add_win("Clock",       50, 50, 200, 216, 0);
+    CHECK(!no_widget_overlaps());
+    CHECK(tiku_trk_builtin_arrange_widgets() == 1);
+    CHECK(no_widget_overlaps());
+    for (int i = 0; i < g_shell.win_count; i++) {
+        tiku_rect_t f = g_shell.wins[i].frame;
+        CHECK(f.x >= 12 && f.x + f.w <= 1024 - 12);
+        CHECK(f.y >= 48 && f.y + f.h <= 600 - 12);
+    }
+
+    /* 7. Desktop Mode snap with right-docked Deskbar (168px) + Global Menu Bar:
+     *    all widgets clear Deskbar and top bar with zero overlap. */
+    memset(&g_shell, 0, sizeof g_shell);
+    g_shell.screen_w = 1024;
+    g_shell.screen_h = 600;
+    g_shell.widget_mode = 0;
+    g_shell.global_menubar = 1;
+    g_shell.deskbar_frame = (tiku_rect_t){ 1024 - 168, 26, 168, 360 };
+    add_win("News",    900, 10, 352, 502, 0);
+    add_win("Weather", 900, 10, 288, 236, 0);
+    add_win("Clock",   900, 10, 200, 216, 0);
+    CHECK(surface_widget_session_snap(&g_shell) == 1);
+    CHECK(no_widget_overlaps());
+    for (int i = 0; i < g_shell.win_count; i++) {
+        tiku_rect_t f = g_shell.wins[i].frame;
+        CHECK(f.x >= 12 && f.x + f.w <= 1024 - 168 - 12);
+        CHECK(f.y >= 36 && f.y + f.h <= 600 - 12);
+    }
+
+    /* 8. Auto-Snap toggle persists across reboots and auto-snaps on widget
+     *    resize or overlapping drag drop. */
+    g_store_exists = 0;
+    g_store[0] = '\0';
+    g_store_writes = 0;
+    memset(&g_shell, 0, sizeof g_shell);
+    g_shell.screen_w = 1024;
+    g_shell.screen_h = 600;
+    g_shell.deskbar_frame = (tiku_rect_t){ 1024 - 168, 0, 168, 320 };
+    surface_widget_session_reset();
+    step_turn(&now, 20000);
+    step_turn(&now, 20000);
+    add_win("Weather", 20, 20, 288, 236, 0);
+    add_win("Clock",   30, 30, 200, 216, 0);
+    step_turn(&now, 20000);
+    CHECK(!no_widget_overlaps());
+    surface_widget_session_set_auto_snap(1);
+    CHECK(surface_widget_session_auto_snap() == 1);
+    CHECK(strstr(g_store, "auto_snap=1") != NULL);
+    step_turn(&now, 20000);
+    CHECK(no_widget_overlaps());
+
+    /* Drag Clock onto Weather -> after 350ms settle Auto-Snap separates them. */
+    w = find_win("Clock");
+    CHECK(w != NULL);
+    w->frame.x = find_win("Weather")->frame.x + 10;
+    w->frame.y = find_win("Weather")->frame.y + 10;
+    step_turn(&now, 50000);
+    CHECK(!no_widget_overlaps()); /* still dragging / before settle */
+    step_turn(&now, 400000);
+    CHECK(no_widget_overlaps());
+
+    /* Reboot preserves auto_snap=1. */
+    surface_widget_session_reset();
+    CHECK(surface_widget_session_auto_snap() == 0);
+    for (int i = 0; i < 6; i++) {
+        step_turn(&now, 50000);
+    }
+    CHECK(surface_widget_session_auto_snap() == 1);
 
     if (g_fails != 0) {
         fprintf(stderr, "test_widget_session: %d/%d checks failed\n",
