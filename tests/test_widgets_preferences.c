@@ -58,8 +58,6 @@ static int  mock_open_news = 0;
 static int  mock_open_clock = 1;
 static int  mock_open_wclk = 0;
 static int  mock_auto_snap = 0;
-static int  mock_snap_calls = 0;
-static int  mock_widget_mode_calls = 0;
 static char mock_web_url[224] = "https://example.com/";
 static int  mock_web_refresh_min = 0;
 static int  mock_web_reload_count = 0;
@@ -300,10 +298,6 @@ ssize_t tiku_posix_write(int fd, const void *buf, size_t count)
         copy_str(mock_dengue_store, sizeof mock_dengue_store, val);
     } else if (strcmp(p, "/surface/widgets/auto_snap") == 0) {
         mock_auto_snap = (val[0] == '1');
-    } else if (strcmp(p, "/surface/widgets/snap") == 0) {
-        mock_snap_calls++;
-    } else if (strcmp(p, "/surface/widget_mode") == 0) {
-        mock_widget_mode_calls++;
     } else if (strcmp(p, "/surface/widgets/dengue/open") == 0) {
         mock_open_dengue = (val[0] == '1');
     } else if (strcmp(p, "/surface/widgets/weather/open") == 0) {
@@ -700,20 +694,14 @@ int main(int argc, char **argv)
     CHECK(mock_close_calls == 2);
 #endif
 
-    /* Header controls: Auto-Snap switch, Snap button, and Widget Mode button. */
+    /* Header control: Auto-Snap switch beside the active count pill. */
     {
         /* Window width 596 -> header x=10..586, y=10..38 (cy=24). */
         int pill_w = tiku_ui_pill_w("3 active");
-        int wmode_cx = 586 - pill_w - 8 - 47;
-        int snap_cx = 586 - pill_w - 8 - 94 - 6 - 29;
-        int autosnap_cx = 586 - pill_w - 8 - 94 - 6 - 58 - 8 - 40;
+        int autosnap_cx = 586 - pill_w - 10 - 40;
         CHECK(mock_auto_snap == 0);
         click(state, autosnap_cx, 24);
         CHECK(mock_auto_snap == 1);
-        click(state, snap_cx, 24);
-        CHECK(mock_snap_calls == 1);
-        click(state, wmode_cx, 24);
-        CHECK(mock_widget_mode_calls == 1);
     }
 
     surface_widgets_prefs_app.stop(state);

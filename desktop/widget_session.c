@@ -630,6 +630,11 @@ static tiku_rect_t ws_compute_work_area(
                 if (bf.y - WS_SNAP_MARGIN < y1) y1 = bf.y - WS_SNAP_MARGIN;
             }
         }
+        /* Keep Desktop-mode widgets above the discrete lower-left Widgets pill. */
+        if (max_item_h <= (shell->screen_h - 44) - y0 &&
+            shell->screen_h - 44 < y1) {
+            y1 = shell->screen_h - 44;
+        }
     }
     if (x1 < x0 + 64) {
         x0 = WS_SNAP_MARGIN;
