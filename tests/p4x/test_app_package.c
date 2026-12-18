@@ -49,6 +49,17 @@ int main(void)
     heap_reservation("heap_bytes=-4096", 0, 0);
     heap_reservation("heap_bytes=4096B", 0, 0);
     heap_reservation("heap_bytes=4096\nheap_bytes=8192", 0, 0);
+    {
+        static const char widget_manifest[] =
+            "version=1\nid=org.tikuos.widget.dengue\nname=Dengue (Singapore)\n"
+            "module=dengue.so\nheap_bytes=262144\ncategory=widgets\nicon=app_sensors\n";
+        tiku_manifest_t wm = {0};
+        uint32_t wheap = 0;
+        assert(tiku_manifest_parse_package(widget_manifest,
+                                           sizeof widget_manifest - 1, &wm,
+                                           &wheap) == 0);
+        assert(!strcmp(wm.category, "widgets") && wheap == 262144u);
+    }
     memcpy(data, "TSAPP001", 8);
     data[8] = sizeof manifest - 1;
     data[12] = 4;
