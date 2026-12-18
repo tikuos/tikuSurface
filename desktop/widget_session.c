@@ -41,7 +41,7 @@ extern int     surface_package_resource_read(const char *id, const char *name,
 #define WS_RESTORE_TIMEOUT_US  5000000LL
 #define WS_SNAP_MARGIN         12
 #define WS_SNAP_GAP            12
-#define WS_WIDGET_PILL_TOP     48
+#define WS_WIDGET_PILL_BOTTOM  48
 #define WS_GBAR_TOP            36
 #define WS_PILL_EXCLUSION_W    230
 
@@ -605,8 +605,9 @@ static tiku_rect_t ws_compute_work_area(
 
     if (use_pill_excl) *use_pill_excl = 0;
     if (shell->widget_mode) {
-        if (max_item_h <= y1 - WS_WIDGET_PILL_TOP) {
-            y0 = WS_WIDGET_PILL_TOP;
+        if (max_item_h <= (shell->screen_h - WS_WIDGET_PILL_BOTTOM) - y0 &&
+            shell->screen_h - WS_WIDGET_PILL_BOTTOM < y1) {
+            y1 = shell->screen_h - WS_WIDGET_PILL_BOTTOM;
         } else if (use_pill_excl) {
             *use_pill_excl = 1;
         }
@@ -630,10 +631,10 @@ static tiku_rect_t ws_compute_work_area(
                 if (bf.y - WS_SNAP_MARGIN < y1) y1 = bf.y - WS_SNAP_MARGIN;
             }
         }
-        /* Keep Desktop-mode widgets above the discrete lower-left Widgets pill. */
-        if (max_item_h <= (shell->screen_h - 44) - y0 &&
-            shell->screen_h - 44 < y1) {
-            y1 = shell->screen_h - 44;
+        /* Keep Desktop-mode widgets above the lower-left Widgets toggle pill. */
+        if (max_item_h <= (shell->screen_h - WS_WIDGET_PILL_BOTTOM) - y0 &&
+            shell->screen_h - WS_WIDGET_PILL_BOTTOM < y1) {
+            y1 = shell->screen_h - WS_WIDGET_PILL_BOTTOM;
         }
     }
     if (x1 < x0 + 64) {
@@ -754,8 +755,8 @@ static int ws_has_overlap_or_oob(const tiku_trk_builtin_shell_snapshot_t *shell)
             return 1;
         }
         if (use_pill_excl) {
-            tiku_rect_t pill = { shell->screen_w - WS_PILL_EXCLUSION_W, 0,
-                                 WS_PILL_EXCLUSION_W, WS_WIDGET_PILL_TOP };
+            tiku_rect_t pill = { 0, shell->screen_h - WS_WIDGET_PILL_BOTTOM,
+                                 WS_PILL_EXCLUSION_W, WS_WIDGET_PILL_BOTTOM };
             if (ws_rects_overlap(a, pill)) return 1;
         }
         for (int j = i + 1; j < n; j++) {
@@ -804,8 +805,8 @@ int surface_widget_session_snap(const tiku_trk_builtin_shell_snapshot_t *shell)
     };
     free_n = 1;
     if (use_pill_excl) {
-        tiku_rect_t pill = { shell->screen_w - WS_PILL_EXCLUSION_W, 0,
-                             WS_PILL_EXCLUSION_W, WS_WIDGET_PILL_TOP };
+        tiku_rect_t pill = { 0, shell->screen_h - WS_WIDGET_PILL_BOTTOM,
+                             WS_PILL_EXCLUSION_W, WS_WIDGET_PILL_BOTTOM };
         ws_free_subtract(&free_n, pill);
     }
 

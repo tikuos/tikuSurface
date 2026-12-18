@@ -367,7 +367,7 @@ int main(void)
     CHECK(g_launch_count == 0);
 
     /* 6. Best-placement 2D snap in Widget Mode (1024x600): 5 overlapping
-     *    heterogeneous widgets pack with zero overlap below floating pills. */
+     *    heterogeneous widgets pack with zero overlap above lower-left pills. */
     memset(&g_shell, 0, sizeof g_shell);
     g_shell.screen_w = 1024;
     g_shell.screen_h = 600;
@@ -383,7 +383,7 @@ int main(void)
     for (int i = 0; i < g_shell.win_count; i++) {
         tiku_rect_t f = g_shell.wins[i].frame;
         CHECK(f.x >= 12 && f.x + f.w <= 1024 - 12);
-        CHECK(f.y >= 48 && f.y + f.h <= 600 - 12);
+        CHECK(f.y >= 12 && f.y + f.h <= 600 - 48);
     }
 
     /* 7. Desktop Mode snap with right-docked Deskbar (168px) + Global Menu Bar:
