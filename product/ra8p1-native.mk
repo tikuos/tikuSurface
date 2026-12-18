@@ -41,6 +41,9 @@ include compat/posix/posix.mk
 
 APPL_SRCS += $(filter-out compat/posix/tiku_posix_lock.c,$(POSIX_SRCS)) compat/posix/tiku_posix_media.c
 APPL_SRCS += kernel/process/tiku_process_resources.c
+ifeq ($(SURFACE_NET_PREFS),1)
+APPL_SRCS += $(SURFACE_ROOT)/platform/tikuos/wifi_store.c
+endif
 APPL_SRCS += $(addprefix $(SURFACE_ROOT)/platform/tikuos/,bindings.c diagnostics.c \
     desktop_bindings.c desktop_hash.c basic_loader.c console_io.c terminal_io.c input.c \
     process_io.c p4x_unavailable.c ra8p1_boot.c ra8p1_display.c ra8p1_settings.c)

@@ -87,6 +87,7 @@ function tiku_font_mono
 function tiku_font_mono_cell
 function tiku_font_plain
 function tiku_font_size
+function tiku_font_small
 function tiku_frame
 function tiku_grey
 function tiku_hline
@@ -109,6 +110,7 @@ function tiku_posix_readdir
 function tiku_posix_stat
 function tiku_posix_write
 function tiku_preferences_actions
+function tiku_rgb_mix
 function tiku_scroll_drag
 function tiku_scroll_init
 function tiku_scroll_max
@@ -118,6 +120,10 @@ function tiku_scroll_release
 function tiku_scroll_set_range
 function tiku_scroll_thumb
 function tiku_scroll_to
+function tiku_split_draw
+function tiku_split_event
+function tiku_split_init
+function tiku_split_layout
 function tiku_surface_free
 function tiku_surface_new
 function tiku_text
@@ -125,16 +131,20 @@ function tiku_text_input_event
 function tiku_text_input_reset
 function tiku_text_width
 function tiku_theme
+function tiku_theme_color
+function tiku_theme_is_dark
 function tiku_tint
 function tiku_ui_arrow
 function tiku_ui_button
 function tiku_ui_checkbox
+function tiku_ui_chip_w
 function tiku_ui_group
 function tiku_ui_panel
 function tiku_ui_scrollbar
 function tiku_ui_scrollbar_thumb
 function tiku_ui_sunken
 function tiku_ui_textfield
+function tiku_ui_textfield_field
 function tiku_ui_textfield_scroll
 function tiku_vline
 function unlink
