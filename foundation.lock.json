@@ -1,8 +1,8 @@
 {
   "foundation_id": "desktop-foundation",
   "profile": "portable-ui",
-  "revision": "5c7e21e5d2cfd12e9ef24530f82ae6e6835d2158",
-  "source_sha256": "0201cdb9413168ce721f1d453cf262f31b095f6a5a70041d846537c277fc683d",
+  "revision": "c61b351f78606b283cb3168f06318dea760abca0",
+  "source_sha256": "b98ef4c92f9980a78a987e6141b9030cd62e75b63efc470fedcb96786068b3a1",
   "revision_kind": "source-content",
   "remote": "https://github.com/tikuos/Stomme.git"
 }

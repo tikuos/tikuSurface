@@ -201,7 +201,6 @@ int tiku_trk_builtin_shell_set_theme(int mode) { mock.theme = mode; return 1; }
 int tiku_trk_builtin_shell_set_widget_mode(int enabled)
 {
     mock.widget_mode = enabled != 0;
-    mock.theme = mock.widget_mode ? 1 : 0;
     return 1;
 }
 
@@ -920,17 +919,20 @@ int main(void)
     assert(tiku_vfs_write("/surface/open", "relative", 8u) == TIKU_VFS_EINVAL);
     assert(tiku_vfs_write("/surface/screenshot", "/home/Pictures/shot.png", 23u) == TIKU_VFS_OK);
 
-    /* Widgets-only mode VFS toggle, readback, and theme side effect. */
+    /* Switching views keeps the theme, including a choice made in Widgets. */
     assert(tiku_vfs_read("/surface/widget_mode", buf, sizeof buf) > 0 && strcmp(buf, "0\n") == 0);
     assert(tiku_vfs_write("/surface/widget_mode", "maybe", 5u) == TIKU_VFS_EINVAL);
     assert(tiku_vfs_write("/surface/widget_mode", "1", 1u) == TIKU_VFS_OK);
     tiku_trk_builtin_turn_hook();
     assert(tiku_vfs_read("/surface/widget_mode", buf, sizeof buf) > 0 && strcmp(buf, "1\n") == 0);
+    assert(tiku_vfs_read("/surface/theme", buf, sizeof buf) > 0 && strcmp(buf, "light\n") == 0);
+    assert(tiku_vfs_write("/surface/theme", "dark", 4u) == TIKU_VFS_OK);
+    tiku_trk_builtin_turn_hook();
     assert(tiku_vfs_read("/surface/theme", buf, sizeof buf) > 0 && strcmp(buf, "dark\n") == 0);
     assert(tiku_vfs_write("/surface/widget_mode", "t", 1u) == TIKU_VFS_OK);
     tiku_trk_builtin_turn_hook();
     assert(tiku_vfs_read("/surface/widget_mode", buf, sizeof buf) > 0 && strcmp(buf, "0\n") == 0);
-    assert(tiku_vfs_read("/surface/theme", buf, sizeof buf) > 0 && strcmp(buf, "light\n") == 0);
+    assert(tiku_vfs_read("/surface/theme", buf, sizeof buf) > 0 && strcmp(buf, "dark\n") == 0);
     assert(tiku_vfs_write("/surface/screenshot", "nope.png", 8u) == TIKU_VFS_EINVAL);
     tiku_trk_builtin_turn_hook();
     assert(tiku_vfs_read("/surface/touch_magnifier", buf, sizeof buf) > 0 && strcmp(buf, "0\n") == 0);
