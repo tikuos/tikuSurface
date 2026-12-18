@@ -33,21 +33,24 @@ extern void     tiku_app_http_poll(uint32_t req_id, tiku_app_http_status_t *out)
 extern size_t   tiku_app_http_read(uint32_t req_id, void *buf, size_t cap)
     __attribute__((weak));
 extern void     tiku_app_http_cancel(uint32_t req_id) __attribute__((weak));
+extern int      surface_sync_app_http_busy(void) __attribute__((weak));
 extern int      tiku_posix_open(const char *path, int flags, ...) __attribute__((weak));
 extern ssize_t  tiku_posix_read(int fd, void *buf, size_t n) __attribute__((weak));
 extern ssize_t  tiku_posix_write(int fd, const void *buf, size_t n) __attribute__((weak));
 extern int      tiku_posix_close(int fd) __attribute__((weak));
 
 #define NWG_W               352
-#define NWG_H               316
 #define NWG_OUTER_PAD       6
 #define NWG_CARD_PAD        12
 #define NWG_MAST_H          34
 #define NWG_HERO_H          114
 #define NWG_PHOTO_W         136
 #define NWG_PHOTO_H         90
-#define NWG_HEADLINE_ROWS   3
-#define NWG_ROW_H           50
+#define NWG_COMPACT_ROWS    3
+#define NWG_LARGE_ROWS_MAX  8
+#define NWG_ROW_H           48
+#define NWG_BASE_H          (2 * NWG_OUTER_PAD + NWG_MAST_H + NWG_HERO_H + 6)
+#define NWG_H               (NWG_BASE_H + NWG_COMPACT_ROWS * NWG_ROW_H)
 #define NWG_HERO_LINES_MAX  4
 #define NWG_ROW_LINES_MAX   2
 
@@ -56,6 +59,9 @@ extern int      tiku_posix_close(int fd) __attribute__((weak));
 #define NWG_FEED_BYTES_MAX  (256u * 1024u)
 #define NWG_IMG_BYTES_MAX   (256u * 1024u)
 #define NWG_IMG_CACHE_MAX   4
+#define NWG_RETRY_MIN_SEC   15u
+#define NWG_RETRY_MAX_SEC   60u
+#define NWG_PREEMPT_DELAY_S 5u
 #define NWG_WORK_PARSE_KEY  "news-w-parse"
 #define NWG_WORK_IMG_KEY    "news-w-img"
 
@@ -80,9 +86,7 @@ enum {
     NWG_HIT_NONE = 0,
     NWG_HIT_SOURCE,
     NWG_HIT_HERO,
-    NWG_HIT_ROW0,
-    NWG_HIT_ROW1,
-    NWG_HIT_ROW2
+    NWG_HIT_ROW0 = 10
 };
 
 typedef struct {
@@ -93,7 +97,8 @@ typedef struct {
     tiku_rect_t hero_card;
     tiku_rect_t photo_box;
     int         hero_sep_y;
-    tiku_rect_t rows[NWG_HEADLINE_ROWS];
+    int         visible_rows;
+    tiku_rect_t rows[NWG_LARGE_ROWS_MAX];
 } nwg_layout_t;
 
 typedef struct {
@@ -101,12 +106,13 @@ typedef struct {
     uint32_t feed_gen;
     int      featured;
     int      font_h;
+    int      row_cap;
     int      hero_lines;
     char     hero_title[NWG_HERO_LINES_MAX][128];
     int      row_count;
-    int      row_idx[NWG_HEADLINE_ROWS];
-    int      row_lines[NWG_HEADLINE_ROWS];
-    char     row_text[NWG_HEADLINE_ROWS][NWG_ROW_LINES_MAX][128];
+    int      row_idx[NWG_LARGE_ROWS_MAX];
+    int      row_lines[NWG_LARGE_ROWS_MAX];
+    char     row_text[NWG_LARGE_ROWS_MAX][NWG_ROW_LINES_MAX][128];
 } nwg_text_cache_t;
 
 typedef struct {
@@ -150,6 +156,7 @@ typedef struct {
 static tiku_workspace_t *nwg_ws;
 static tiku_window_t    *nwg_win;
 static int              *nwg_dirty;
+static tiku_rect_t       nwg_area;
 static wmore_drag_t      nwg_drag;
 static int               nwg_press_hit;
 
@@ -157,6 +164,7 @@ static int               nwg_cfg_loaded;
 static char              nwg_url[SURFACE_RSS_LINK_MAX];
 static char              nwg_label[32];
 static uint16_t          nwg_refresh_min = 15u;
+static int               nwg_large;
 
 static uint32_t          nwg_session_gen;
 static uint32_t          nwg_feed_gen;
@@ -182,7 +190,10 @@ static int               nwg_decode_pending;
 
 static int64_t           nwg_last_poll_us;
 static int64_t           nwg_next_fetch_us;
+static int64_t           nwg_next_img_us;
 static int64_t           nwg_last_now_us;
+static uint32_t          nwg_pending_delay_s;
+static uint32_t          nwg_retry_sec;
 
 static nwg_text_cache_t  nwg_cache;
 
@@ -267,7 +278,7 @@ static void nwg_format_now_hhmm(char *out, size_t cap)
 
 static void nwg_cfg_save(void)
 {
-    char buf[448];
+    char buf[480];
     int n, fd;
 
     if ((uintptr_t)tiku_posix_open == 0u ||
@@ -275,8 +286,8 @@ static void nwg_cfg_save(void)
         (uintptr_t)tiku_posix_close == 0u) {
         return;
     }
-    n = snprintf(buf, sizeof buf, "url=%s\nrefresh_min=%u\n",
-                 nwg_url, (unsigned)nwg_refresh_min);
+    n = snprintf(buf, sizeof buf, "url=%s\nrefresh_min=%u\nlarge=%d\n",
+                 nwg_url, (unsigned)nwg_refresh_min, nwg_large ? 1 : 0);
     if (n <= 0 || (size_t)n >= sizeof buf) return;
     fd = tiku_posix_open(nwg_store_path, O_WRONLY | O_CREAT | O_TRUNC);
     if (fd < 0) return;
@@ -287,7 +298,7 @@ static void nwg_cfg_save(void)
 static void nwg_ensure_cfg(void)
 {
     const surface_news_feed_entry_t *def;
-    char buf[448];
+    char buf[480];
     ssize_t got;
     int fd;
 
@@ -302,6 +313,7 @@ static void nwg_ensure_cfg(void)
         snprintf(nwg_label, sizeof nwg_label, "News");
     }
     nwg_refresh_min = 15u;
+    nwg_large = 0;
 
     if ((uintptr_t)tiku_posix_open == 0u ||
         (uintptr_t)tiku_posix_read == 0u ||
@@ -336,6 +348,8 @@ static void nwg_ensure_cfg(void)
             if (mins == 0 || mins == 15 || mins == 30) {
                 nwg_refresh_min = (uint16_t)mins;
             }
+        } else if (strncmp(line, "large=", 6u) == 0) {
+            nwg_large = (atoi(line + 6) != 0) ? 1 : 0;
         }
         if (!nl) break;
         line = nl + 1;
@@ -453,14 +467,130 @@ static void nwg_start_featured_image_if_needed(void)
     nwg_img_state[nwg_featured] = NWG_IMG_LOADING;
 }
 
-static void nwg_schedule_next_refresh(void)
+static void nwg_schedule_delay(uint32_t delay_sec)
 {
-    if (nwg_refresh_min > 0u && nwg_last_now_us > 0) {
-        nwg_next_fetch_us = nwg_last_now_us +
-                            (int64_t)nwg_refresh_min * 60LL * 1000000LL;
+    if (delay_sec == 0u) {
+        nwg_next_fetch_us = 0;
+        nwg_pending_delay_s = 0u;
+        return;
+    }
+    if (nwg_last_now_us > 0) {
+        nwg_next_fetch_us = nwg_last_now_us + (int64_t)delay_sec * 1000000LL;
+        nwg_pending_delay_s = 0u;
     } else {
         nwg_next_fetch_us = 0;
+        nwg_pending_delay_s = delay_sec;
     }
+}
+
+static void nwg_schedule_next_refresh(void)
+{
+    if (nwg_refresh_min > 0u) {
+        nwg_schedule_delay((uint32_t)nwg_refresh_min * 60u);
+    } else {
+        nwg_schedule_delay(0u);
+    }
+}
+
+static void nwg_schedule_retry(void)
+{
+    uint32_t delay;
+
+    if (nwg_retry_sec == 0u) {
+        delay = NWG_RETRY_MIN_SEC;
+    } else {
+        delay = nwg_retry_sec * 2u;
+        if (delay > NWG_RETRY_MAX_SEC) delay = NWG_RETRY_MAX_SEC;
+    }
+    nwg_retry_sec = delay;
+    if (!nwg_has_feed || nwg_refresh_min > 0u) {
+        nwg_schedule_delay(delay);
+    } else {
+        nwg_schedule_delay(0u);
+    }
+}
+
+static void nwg_copy_rss_feed(const surface_rss_feed_t *src, nwg_feed_t *dst)
+{
+    int count;
+
+    if (!src || !dst) return;
+    count = src->item_count;
+    if (count > SURFACE_RSS_ITEMS_MAX) count = SURFACE_RSS_ITEMS_MAX;
+    dst->item_count = count;
+    for (int i = 0; i < count; i++) {
+        snprintf(dst->items[i].title, sizeof dst->items[i].title, "%s",
+                 src->items[i].title);
+        snprintf(dst->items[i].image_url, sizeof dst->items[i].image_url, "%s",
+                 src->items[i].image_url);
+        snprintf(dst->items[i].published, sizeof dst->items[i].published, "%s",
+                 src->items[i].published);
+        snprintf(dst->items[i].summary, sizeof dst->items[i].summary, "%s",
+                 src->items[i].summary);
+    }
+}
+
+static void nwg_apply_parsed_feed(nwg_feed_t *incoming)
+{
+    int new_featured = 0;
+    tiku_image_t kept_img;
+    int kept_ready = 0;
+
+    memset(&kept_img, 0, sizeof kept_img);
+    if (!incoming || incoming->item_count <= 0) {
+        free(incoming);
+        return;
+    }
+
+    /* Always promote the newest story with a photo among the top stories. */
+    if (incoming->items[0].image_url[0] == '\0') {
+        for (int i = 1; i < incoming->item_count && i < 5; i++) {
+            if (incoming->items[i].image_url[0] != '\0') {
+                new_featured = i;
+                break;
+            }
+        }
+    }
+
+    /* Reuse the decoded hero photo only when the highlighted story's photo URL
+     * did not change; otherwise fetch and decode the new highlighted photo. */
+    if (nwg_has_feed && nwg_feed && nwg_featured >= 0 &&
+        nwg_featured < nwg_feed->item_count &&
+        nwg_img_state[nwg_featured] == NWG_IMG_READY &&
+        nwg_imgs[nwg_featured].px != NULL &&
+        incoming->items[new_featured].image_url[0] != '\0' &&
+        strcmp(nwg_feed->items[nwg_featured].image_url,
+               incoming->items[new_featured].image_url) == 0) {
+        kept_img = nwg_imgs[nwg_featured];
+        nwg_imgs[nwg_featured].px = NULL;
+        kept_ready = 1;
+    }
+
+    nwg_clear_images();
+    free(nwg_feed);
+    nwg_feed = incoming;
+    nwg_has_feed = 1;
+    nwg_featured = new_featured;
+    nwg_error[0] = '\0';
+    nwg_retry_sec = 0u;
+    nwg_next_img_us = 0;
+    nwg_cache.valid = 0;
+    nwg_format_now_hhmm(nwg_updated, sizeof nwg_updated);
+
+    for (int i = 0; i < nwg_feed->item_count; i++) {
+        nwg_img_state[i] = (nwg_feed->items[i].image_url[0] != '\0')
+                               ? NWG_IMG_PENDING : NWG_IMG_NONE;
+    }
+    if (kept_ready) {
+        nwg_imgs[nwg_featured] = kept_img;
+        nwg_img_state[nwg_featured] = NWG_IMG_READY;
+        nwg_img_loaded_count = 1;
+    }
+
+    nwg_update_idle_status();
+    nwg_schedule_next_refresh();
+    nwg_start_featured_image_if_needed();
+    nwg_redraw();
 }
 
 static void nwg_parse_job_run(void *ctx)
@@ -475,21 +605,7 @@ static void nwg_parse_job_run(void *ctx)
         full->item_count > 0) {
         j->out_feed = calloc(1u, sizeof *j->out_feed);
         if (j->out_feed) {
-            j->out_feed->item_count = full->item_count;
-            for (int i = 0; i < full->item_count; i++) {
-                snprintf(j->out_feed->items[i].title,
-                         sizeof j->out_feed->items[i].title, "%s",
-                         full->items[i].title);
-                snprintf(j->out_feed->items[i].image_url,
-                         sizeof j->out_feed->items[i].image_url, "%s",
-                         full->items[i].image_url);
-                snprintf(j->out_feed->items[i].published,
-                         sizeof j->out_feed->items[i].published, "%s",
-                         full->items[i].published);
-                snprintf(j->out_feed->items[i].summary,
-                         sizeof j->out_feed->items[i].summary, "%s",
-                         full->items[i].summary);
-            }
+            nwg_copy_rss_feed(full, j->out_feed);
             j->ok = 1;
         }
     }
@@ -513,38 +629,16 @@ static void nwg_parse_job_done(void *ctx)
                  (unsigned)j->status_code);
         snprintf(nwg_status, sizeof nwg_status, "No stories found");
         nwg_cache.valid = 0;
-        nwg_schedule_next_refresh();
+        nwg_schedule_retry();
         nwg_redraw();
         return;
     }
 
-    free(nwg_feed);
-    nwg_feed = j->out_feed;
-    j->out_feed = NULL;
-    nwg_has_feed = 1;
-    nwg_featured = 0;
-    nwg_error[0] = '\0';
-    nwg_cache.valid = 0;
-    nwg_format_now_hhmm(nwg_updated, sizeof nwg_updated);
-
-    /* Prefer the first story with a photo as the initial prominent story. */
-    for (int i = 0; i < nwg_feed->item_count; i++) {
-        nwg_img_state[i] = (nwg_feed->items[i].image_url[0] != '\0')
-                               ? NWG_IMG_PENDING : NWG_IMG_NONE;
+    {
+        nwg_feed_t *incoming = j->out_feed;
+        j->out_feed = NULL;
+        nwg_apply_parsed_feed(incoming);
     }
-    if (nwg_feed->item_count > 0 && nwg_img_state[0] != NWG_IMG_PENDING) {
-        for (int i = 1; i < nwg_feed->item_count && i < 5; i++) {
-            if (nwg_img_state[i] == NWG_IMG_PENDING) {
-                nwg_featured = i;
-                break;
-            }
-        }
-    }
-
-    nwg_update_idle_status();
-    nwg_schedule_next_refresh();
-    nwg_start_featured_image_if_needed();
-    nwg_redraw();
 }
 
 static void nwg_parse_job_free(void *ctx)
@@ -675,7 +769,7 @@ static void nwg_finish_feed_xfer(const tiku_app_http_status_t *hs)
         free(raw);
         snprintf(nwg_error, sizeof nwg_error, "%.110s", err);
         snprintf(nwg_status, sizeof nwg_status, "Error: %.60s", err);
-        nwg_schedule_next_refresh();
+        nwg_schedule_retry();
         nwg_redraw();
         return;
     }
@@ -768,7 +862,7 @@ static void nwg_finish_img_xfer(const tiku_app_http_status_t *hs)
     nwg_img_state[idx] = NWG_IMG_DECODING;
 }
 
-static void nwg_start_feed_fetch(void)
+static void nwg_start_feed_fetch(int keep_existing)
 {
     uint32_t id;
 
@@ -780,21 +874,29 @@ static void nwg_start_feed_fetch(void)
     nwg_parse_pending = 0;
     nwg_decode_pending = 0;
     nwg_feed_gen++;
-    nwg_clear_images();
+    if (!keep_existing) {
+        nwg_has_feed = 0;
+        free(nwg_feed);
+        nwg_feed = NULL;
+        nwg_clear_images();
+        nwg_cache.valid = 0;
+    }
     nwg_error[0] = '\0';
-    nwg_cache.valid = 0;
+    nwg_next_fetch_us = 0;
+    nwg_pending_delay_s = 0u;
 
     id = nwg_http_start(nwg_url);
     if (id == 0u) {
         snprintf(nwg_error, sizeof nwg_error, "Network unavailable");
         snprintf(nwg_status, sizeof nwg_status, "Network unavailable");
-        nwg_schedule_next_refresh();
+        nwg_schedule_retry();
         nwg_redraw();
         return;
     }
     nwg_xfer_kind = NWG_XFER_FEED;
     nwg_req_id = id;
-    snprintf(nwg_status, sizeof nwg_status, "Loading %s...", nwg_label);
+    snprintf(nwg_status, sizeof nwg_status, "%s %s...",
+             nwg_has_feed ? "Updating" : "Loading", nwg_label);
     nwg_redraw();
 }
 
@@ -809,6 +911,25 @@ static void nwg_poll_xfer(void)
     max_bytes = (nwg_xfer_kind == NWG_XFER_FEED) ? NWG_FEED_BYTES_MAX
                                                  : NWG_IMG_BYTES_MAX;
     nwg_http_poll(nwg_req_id, &hs);
+
+    /* Another app preempted the shared app HTTP slot; release and retry soon. */
+    if (hs.state == TIKU_APP_HTTP_IDLE) {
+        nwg_xfer_t kind = nwg_xfer_kind;
+        int idx = nwg_xfer_item;
+        nwg_req_id = 0u;
+        nwg_cancel_xfer();
+        if (kind == NWG_XFER_IMG) {
+            if (nwg_feed && idx >= 0 && idx < nwg_feed->item_count) {
+                nwg_img_state[idx] = NWG_IMG_PENDING;
+            }
+            nwg_next_img_us = nwg_last_now_us +
+                              (int64_t)NWG_PREEMPT_DELAY_S * 1000000LL;
+        } else {
+            nwg_schedule_delay(NWG_PREEMPT_DELAY_S);
+        }
+        nwg_redraw();
+        return;
+    }
 
     while (reads < 8) {
         size_t got = nwg_http_read(nwg_req_id, chunk, sizeof chunk);
@@ -924,13 +1045,19 @@ static void nwg_compute_layout(tiku_rect_t c, nwg_layout_t *L)
     L->hero_sep_y = L->mast_sep_y + NWG_HERO_H;
 
     y = L->hero_sep_y + 1;
-    for (int i = 0; i < NWG_HEADLINE_ROWS; i++) {
-        L->rows[i] = (tiku_rect_t){
-            L->card.x + 4,
-            y + i * NWG_ROW_H,
-            L->card.w - 8,
-            NWG_ROW_H - 2
-        };
+    {
+        int avail_rows = (L->card.y + L->card.h - 4 - y) / NWG_ROW_H;
+        if (avail_rows < 1) avail_rows = 1;
+        if (avail_rows > NWG_LARGE_ROWS_MAX) avail_rows = NWG_LARGE_ROWS_MAX;
+        L->visible_rows = avail_rows;
+        for (int i = 0; i < L->visible_rows; i++) {
+            L->rows[i] = (tiku_rect_t){
+                L->card.x + 4,
+                y + i * NWG_ROW_H,
+                L->card.w - 8,
+                NWG_ROW_H - 2
+            };
+        }
     }
 }
 
@@ -950,7 +1077,8 @@ static void nwg_ensure_text_cache(const nwg_layout_t *L)
     }
     if (nwg_cache.valid && nwg_cache.feed_gen == nwg_feed_gen &&
         nwg_cache.featured == nwg_featured &&
-        nwg_cache.font_h == bold->height) {
+        nwg_cache.font_h == bold->height &&
+        nwg_cache.row_cap == L->visible_rows) {
         return;
     }
 
@@ -959,6 +1087,7 @@ static void nwg_ensure_text_cache(const nwg_layout_t *L)
     nwg_cache.feed_gen = nwg_feed_gen;
     nwg_cache.featured = nwg_featured;
     nwg_cache.font_h = bold->height;
+    nwg_cache.row_cap = L->visible_rows;
 
     hero_tw = (L->card.x + L->card.w - NWG_CARD_PAD) -
               (L->photo_box.x + L->photo_box.w + 12);
@@ -976,9 +1105,9 @@ static void nwg_ensure_text_cache(const nwg_layout_t *L)
                                                        nwg_cache.hero_title);
     }
 
-    /* Keep the three next most recent stories in feed order. */
+    /* Keep the most recent stories in feed order up to L->visible_rows. */
     for (int i = 0;
-         i < nwg_feed->item_count && nwg_cache.row_count < NWG_HEADLINE_ROWS;
+         i < nwg_feed->item_count && nwg_cache.row_count < L->visible_rows;
          i++) {
         int r;
         if (i == nwg_featured) continue;
@@ -1199,7 +1328,7 @@ static int nwg_hit_test(const nwg_layout_t *L, int x, int y)
 {
     if (wmore_pt_in(L->source_btn, x, y)) return NWG_HIT_SOURCE;
     if (wmore_pt_in(L->hero_card, x, y)) return NWG_HIT_HERO;
-    for (int r = 0; r < nwg_cache.row_count && r < NWG_HEADLINE_ROWS; r++) {
+    for (int r = 0; r < nwg_cache.row_count && r < L->visible_rows; r++) {
         if (wmore_pt_in(L->rows[r], x, y)) {
             return NWG_HIT_ROW0 + r;
         }
@@ -1229,6 +1358,7 @@ static int nwg_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
 
     (void)ctx;
     nwg_compute_layout(c, &L);
+    nwg_ensure_text_cache(&L);
 
     if (ev->type == TIKU_EVENT_POINTER_DOWN && ev->button == 1u) {
         nwg_press_hit = nwg_hit_test(&L, ev->x, ev->y);
@@ -1257,13 +1387,13 @@ static int nwg_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
             } else if (hit == NWG_HIT_HERO) {
                 if (!nwg_has_feed && nwg_xfer_kind == NWG_XFER_NONE &&
                     !nwg_parse_pending) {
-                    nwg_start_feed_fetch();
+                    nwg_start_feed_fetch(0);
                 } else {
                     nwg_launch_story(nwg_featured);
                     nwg_redraw();
                 }
             } else if (hit >= NWG_HIT_ROW0 &&
-                       hit < NWG_HIT_ROW0 + NWG_HEADLINE_ROWS) {
+                       hit < NWG_HIT_ROW0 + L.visible_rows) {
                 int r = hit - NWG_HIT_ROW0;
                 if (r < nwg_cache.row_count) {
                     nwg_launch_story(nwg_cache.row_idx[r]);
@@ -1299,6 +1429,64 @@ static void nwg_destroy(tiku_window_t *w, void *ctx)
     nwg_win = NULL;
 }
 
+static int nwg_target_content_h(tiku_rect_t area)
+{
+    int chrome;
+    int avail_h;
+    int rows;
+
+    if (!nwg_large) return NWG_H;
+    chrome = tiku_window_tab_h() + 2 * TIKU_WINDOW_BORDER;
+    avail_h = area.h;
+    if (avail_h <= 0) {
+        tiku_surface_t *ws_s = nwg_ws ? tiku_workspace_surface(nwg_ws) : NULL;
+        avail_h = ws_s ? (ws_s->h - 28) : 572;
+    }
+    rows = (avail_h - 14 - chrome - NWG_BASE_H) / NWG_ROW_H;
+    if (rows < NWG_COMPACT_ROWS + 1) rows = NWG_COMPACT_ROWS + 1;
+    if (rows > NWG_LARGE_ROWS_MAX) rows = NWG_LARGE_ROWS_MAX;
+    /* Never exceed the available desktop height on smaller screens. */
+    while (rows > NWG_COMPACT_ROWS &&
+           NWG_BASE_H + rows * NWG_ROW_H + chrome + 8 > avail_h) {
+        rows--;
+    }
+    return NWG_BASE_H + rows * NWG_ROW_H;
+}
+
+static void nwg_apply_height(void)
+{
+    int target_ch, target_fh;
+    tiku_surface_t *ws_s;
+
+    if (!nwg_win || !nwg_win->open) return;
+    target_ch = nwg_target_content_h(nwg_area);
+    target_fh = target_ch + tiku_window_tab_h() + 2 * TIKU_WINDOW_BORDER;
+    if (nwg_win->frame.h != target_fh) {
+        tiku_rect_t old_frame = nwg_win->frame;
+        int top, bot;
+
+        tiku_trk_builtin_damage(nwg_win, old_frame);
+        nwg_win->frame.h = target_fh;
+        ws_s = nwg_ws ? tiku_workspace_surface(nwg_ws) : NULL;
+        top = (nwg_area.h > 0) ? (nwg_area.y + 6) : 28;
+        bot = (nwg_area.h > 0) ? (nwg_area.y + nwg_area.h - 6)
+                               : (ws_s ? (ws_s->h - 6) : 594);
+        if (nwg_win->frame.y + target_fh > bot) {
+            nwg_win->frame.y = bot - target_fh;
+        }
+        if (nwg_win->frame.y < top) {
+            nwg_win->frame.y = top;
+        }
+        if (nwg_ws) tiku_workspace_cache_forget(nwg_ws, nwg_win);
+        (void)tiku_trk_builtin_shell_window_frame(
+            (uint32_t)nwg_win->generation, nwg_win->frame);
+        tiku_trk_builtin_damage(nwg_win, nwg_win->frame);
+        if (nwg_dirty) *nwg_dirty = 1;
+    }
+    nwg_cache.valid = 0;
+    nwg_redraw();
+}
+
 /*---------------------------------------------------------------------------*/
 /* PUBLIC API                                                                */
 /*---------------------------------------------------------------------------*/
@@ -1308,8 +1496,10 @@ tiku_window_t *surface_news_widget_open(tiku_workspace_t *workspace,
                                         const char *path)
 {
     tiku_rect_t frame;
+    int ch;
 
     nwg_ensure_cfg();
+    nwg_area = area;
     if (path && path[0] != '\0') {
         (void)surface_news_widget_set_url(path);
     }
@@ -1324,12 +1514,19 @@ tiku_window_t *surface_news_widget_open(tiku_workspace_t *workspace,
     if (nwg_session_gen == 0u) nwg_session_gen++;
     nwg_press_hit = NWG_HIT_NONE;
 
-    frame = wmore_place(area, NWG_W, NWG_H, 5);
+    ch = nwg_target_content_h(area);
+    frame = wmore_place(area, NWG_W, ch, 5);
+    if (nwg_large && area.h > 0) {
+        int top = area.y + 6;
+        int bot = area.y + area.h - 6;
+        if (frame.y + frame.h > bot) frame.y = bot - frame.h;
+        if (frame.y < top) frame.y = top;
+    }
     nwg_win = wmore_open_win(workspace, "News", frame,
                              nwg_paint, nwg_event, nwg_destroy);
     if (!nwg_win) return NULL;
     if (!nwg_has_feed) {
-        nwg_start_feed_fetch();
+        nwg_start_feed_fetch(0);
     } else {
         nwg_start_featured_image_if_needed();
         nwg_redraw();
@@ -1339,8 +1536,15 @@ tiku_window_t *surface_news_widget_open(tiku_workspace_t *workspace,
 
 void surface_news_widget_tick(int64_t now)
 {
+    int http_busy = 0;
+
     nwg_last_now_us = now;
     if (!nwg_win || !nwg_win->open) return;
+
+    if (nwg_pending_delay_s > 0u && now > 0) {
+        nwg_next_fetch_us = now + (int64_t)nwg_pending_delay_s * 1000000LL;
+        nwg_pending_delay_s = 0u;
+    }
 
     if (nwg_xfer_kind != NWG_XFER_NONE) {
         if (now - nwg_last_poll_us < NWG_POLL_US && now >= nwg_last_poll_us) {
@@ -1357,15 +1561,30 @@ void surface_news_widget_tick(int64_t now)
     }
     nwg_last_poll_us = now;
 
+    if ((uintptr_t)surface_sync_app_http_busy != 0u) {
+        http_busy = surface_sync_app_http_busy();
+    }
+
     if (nwg_has_feed && nwg_feed && nwg_featured >= 0 &&
         nwg_featured < nwg_feed->item_count &&
-        nwg_img_state[nwg_featured] == NWG_IMG_PENDING) {
+        nwg_img_state[nwg_featured] == NWG_IMG_PENDING &&
+        !http_busy &&
+        (nwg_next_img_us == 0 || now >= nwg_next_img_us)) {
+        nwg_next_img_us = 0;
         nwg_start_featured_image_if_needed();
         return;
     }
 
-    if (nwg_refresh_min > 0u && nwg_next_fetch_us > 0 && now >= nwg_next_fetch_us) {
-        nwg_start_feed_fetch();
+    if (nwg_next_fetch_us == 0 && nwg_refresh_min > 0u && now > 0) {
+        nwg_schedule_next_refresh();
+    }
+
+    if (nwg_next_fetch_us > 0 && now >= nwg_next_fetch_us) {
+        if (http_busy) {
+            nwg_schedule_delay(NWG_PREEMPT_DELAY_S);
+        } else {
+            nwg_start_feed_fetch(nwg_has_feed);
+        }
     }
 }
 
@@ -1378,6 +1597,7 @@ void surface_news_widget_status(surface_news_widget_status_t *out)
     snprintf(out->url, sizeof out->url, "%s", nwg_url);
     snprintf(out->source_label, sizeof out->source_label, "%s", nwg_label);
     out->refresh_min = nwg_refresh_min;
+    out->large = nwg_large ? 1u : 0u;
     out->item_count = (nwg_has_feed && nwg_feed) ? (uint16_t)nwg_feed->item_count : 0u;
     out->loading = (nwg_xfer_kind != NWG_XFER_NONE ||
                     nwg_parse_pending || nwg_decode_pending) ? 1u : 0u;
@@ -1406,8 +1626,7 @@ int surface_news_widget_set_url(const char *url)
     surface_news_resolve_label(nwg_url, nwg_label, sizeof nwg_label);
     nwg_cfg_save();
     if (nwg_win && nwg_win->open) {
-        nwg_has_feed = 0;
-        nwg_start_feed_fetch();
+        nwg_start_feed_fetch(0);
     }
     return 1;
 }
@@ -1423,8 +1642,7 @@ int surface_news_widget_set_source_index(int idx)
     snprintf(nwg_label, sizeof nwg_label, "%s", feeds[idx].label);
     nwg_cfg_save();
     if (nwg_win && nwg_win->open) {
-        nwg_has_feed = 0;
-        nwg_start_feed_fetch();
+        nwg_start_feed_fetch(0);
     }
     return 1;
 }
@@ -1456,12 +1674,48 @@ int surface_news_widget_set_refresh_min(int minutes)
     return 1;
 }
 
+void surface_news_widget_set_large(int large)
+{
+    int next = large ? 1 : 0;
+
+    nwg_ensure_cfg();
+    if (nwg_large == next) return;
+    nwg_large = next;
+    nwg_cfg_save();
+    nwg_apply_height();
+}
+
 void surface_news_widget_reload(void)
 {
     nwg_ensure_cfg();
     if (nwg_win && nwg_win->open) {
-        nwg_start_feed_fetch();
+        nwg_start_feed_fetch(nwg_has_feed);
     }
+}
+
+void surface_news_widget_on_feed_updated(const char *feed_url,
+                                         const surface_rss_feed_t *feed)
+{
+    nwg_feed_t *incoming;
+
+    if (!nwg_win || !nwg_win->open || !feed_url || !feed ||
+        feed->item_count <= 0) {
+        return;
+    }
+    nwg_ensure_cfg();
+    if (strcmp(feed_url, nwg_url) != 0) return;
+
+    incoming = calloc(1u, sizeof *incoming);
+    if (!incoming) return;
+    nwg_copy_rss_feed(feed, incoming);
+
+    nwg_cancel_xfer();
+    (void)tiku_work_cancel(NWG_WORK_PARSE_KEY);
+    (void)tiku_work_cancel(NWG_WORK_IMG_KEY);
+    nwg_parse_pending = 0;
+    nwg_decode_pending = 0;
+    nwg_feed_gen++;
+    nwg_apply_parsed_feed(incoming);
 }
 
 void surface_news_widget_launch_news(void)

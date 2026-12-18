@@ -151,7 +151,11 @@ static int         sync_active_feed = -1;
 static uint32_t    sync_ready_since_s;
 static uint32_t    sync_last_ntp_try_s;
 static uint32_t    sync_ready_link_gen;
+static uint32_t    sync_news_link_gen;
 static uint32_t    sync_ntp_attempted_gen;
+
+extern int surface_ui_write_news_reload(const char *buf, size_t len)
+    __attribute__((weak));
 static uint32_t    sync_ntp_synced_gen;
 static uint8_t     sync_ntp_in_flight;
 static uint8_t     wifi_auto_state; /* 0=pending, 1=activating, 2=done */
@@ -1709,6 +1713,7 @@ static void sync_step_once(void)
         }
         tiku_atomic_exit();
         sync_ready_link_gen = 0u;
+        sync_news_link_gen = 0u;
         sync_ready_since_s = 0u;
         sync_last_ntp_try_s = 0u;
         sync_ntp_attempted_gen = 0u;
@@ -2241,6 +2246,14 @@ static void sync_step_once(void)
         }
 #endif
     }
+
+    /* Trigger one News widget refresh per new READY link once scheduled feeds settle. */
+    if (sync_news_link_gen != ns.link_gen) {
+        sync_news_link_gen = ns.link_gen;
+        if ((uintptr_t)surface_ui_write_news_reload != 0u) {
+            (void)surface_ui_write_news_reload("1", 1u);
+        }
+    }
 }
 
 TIKU_PROCESS_THREAD(surface_sync_process, ev, data)
@@ -2396,6 +2409,17 @@ uint32_t tiku_app_http_start_stream(const char *url)
     return app_http_start_common(url, 1u);
 }
 
+int surface_sync_app_http_busy(void)
+{
+    int busy;
+
+    tiku_atomic_enter();
+    busy = (app_http_req.active_id != 0u || app_http_req.pending_id != 0u)
+               ? 1 : 0;
+    tiku_atomic_exit();
+    return busy;
+}
+
 size_t tiku_app_http_read(uint32_t req_id, void *buf, size_t cap)
 {
     uint32_t head, tail, avail;
@@ -2539,6 +2563,11 @@ void tiku_app_http_poll(uint32_t req_id, tiku_app_http_status_t *out)
 void tiku_app_http_cancel(uint32_t req_id)
 {
     (void)req_id;
+}
+
+int surface_sync_app_http_busy(void)
+{
+    return 0;
 }
 
 void surface_sync_service_start(void)

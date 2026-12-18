@@ -27,6 +27,7 @@ typedef struct {
     char     url[SURFACE_RSS_LINK_MAX];
     char     source_label[32];
     uint16_t refresh_min;
+    uint8_t  large;
     uint16_t item_count;
     uint8_t  loading;
     char     updated[16];
@@ -57,8 +58,15 @@ void surface_news_widget_cycle_source(void);
 /** @brief Set and persist auto-refresh interval in minutes (0=manual, 15, 30). */
 int surface_news_widget_set_refresh_min(int minutes);
 
+/** @brief Toggle between Compact (0) and screen-height Large (1) layout. */
+void surface_news_widget_set_large(int large);
+
 /** @brief Trigger an immediate feed refresh in the News widget. */
 void surface_news_widget_reload(void);
+
+/** @brief Apply a freshly parsed feed from TikuNews when its URL matches. */
+void surface_news_widget_on_feed_updated(const char *feed_url,
+                                         const surface_rss_feed_t *feed);
 
 /** @brief Open or raise TikuNews on the widget's active source and featured story. */
 void surface_news_widget_launch_news(void);

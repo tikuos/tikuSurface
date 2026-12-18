@@ -571,6 +571,10 @@ int surface_ui_write_news_source(const char *buf, size_t len);
 int surface_ui_read_news_refresh_min(char *buf, size_t cap);
 /** @brief Set News widget auto-refresh cadence in minutes (0, 15, 30). */
 int surface_ui_write_news_refresh_min(const char *buf, size_t len);
+/** @brief Read whether the News widget uses Large screen-height view ("0" or "1"). */
+int surface_ui_read_news_large(char *buf, size_t cap);
+/** @brief Set News widget layout to Compact ("0") or Large ("1"). */
+int surface_ui_write_news_large(const char *buf, size_t len);
 /** @brief Trigger an immediate feed reload in the News widget. */
 int surface_ui_write_news_reload(const char *buf, size_t len);
 /** @brief Open or raise TikuNews on the widget's active source and story. */

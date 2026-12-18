@@ -798,6 +798,9 @@ static int sync_refresh_write(const char *b, size_t l)
     if (n == 3u && memcmp(b, "all", 3u) == 0) {
         int r1 = surface_sync_request_refresh(SURFACE_SYNC_FEED_WEATHER);
         int r2 = surface_sync_request_refresh(SURFACE_SYNC_FEED_STOCKS);
+#if SURFACE_NET_PREFS
+        (void)surface_ui_write_news_reload("1", 1u);
+#endif
 #if !SURFACE_EXTERNAL_WIDGETS
         int r3 = surface_sync_request_refresh(SURFACE_SYNC_FEED_DENGUE);
         return (r1 == SURFACE_SYNC_OK || r2 == SURFACE_SYNC_OK ||
@@ -1217,6 +1220,8 @@ static int news_src_read(char *b, size_t c) { return ui_read(surface_ui_read_new
 static int news_src_write(const char *b, size_t l) { return ui_write(surface_ui_write_news_source, b, l); }
 static int news_refresh_read(char *b, size_t c) { return ui_read(surface_ui_read_news_refresh_min, b, c); }
 static int news_refresh_write(const char *b, size_t l) { return ui_write(surface_ui_write_news_refresh_min, b, l); }
+static int news_large_read(char *b, size_t c) { return ui_read(surface_ui_read_news_large, b, c); }
+static int news_large_write(const char *b, size_t l) { return ui_write(surface_ui_write_news_large, b, l); }
 static int news_reload_write(const char *b, size_t l) { return ui_write(surface_ui_write_news_reload, b, l); }
 static int news_launch_write(const char *b, size_t l) { return ui_write(surface_ui_write_news_launch, b, l); }
 static int news_status_read(char *b, size_t c) { return ui_read(surface_ui_read_news_status, b, c); }
@@ -1596,6 +1601,8 @@ static const tiku_vfs_node_t news_children[] = {
      .write = news_src_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
     {.name = "refresh_min", .type = TIKU_VFS_FILE, .read = news_refresh_read,
      .write = news_refresh_write, .desc = &desc_count, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "large", .type = TIKU_VFS_FILE, .read = news_large_read,
+     .write = news_large_write, .desc = &desc_bool, .req_cap = TIKU_VFS_CAP_SYS},
     {.name = "reload", .type = TIKU_VFS_FILE, .write = news_reload_write,
      .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
     {.name = "launch", .type = TIKU_VFS_FILE, .write = news_launch_write,

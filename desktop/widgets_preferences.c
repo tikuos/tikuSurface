@@ -98,7 +98,8 @@ enum {
     WP_SEG_NONE  = -1,
     WP_SEG_A     = 0,
     WP_SEG_B     = 1,
-    WP_SEG_COUNT = 2
+    WP_SEG_C     = 2,
+    WP_SEG_COUNT = 3
 };
 
 enum {
@@ -197,6 +198,7 @@ typedef struct {
     char       news_url[224];
     char       news_source[32];
     uint16_t   news_refresh_min;
+    uint8_t    news_large;
 #endif
 } wp_snap_t;
 
@@ -741,6 +743,7 @@ static void refresh_snapshot(wp_prefs_t *st)
     (void)vfs_read_str("/surface/widgets/news/source", next.news_source,
                        sizeof next.news_source);
     next.news_refresh_min = (uint16_t)vfs_read_u32("/surface/widgets/news/refresh_min");
+    next.news_large = (uint8_t)(vfs_read_u32("/surface/widgets/news/large") ? 1u : 0u);
     seed_field_if_needed(st, WP_FIELD_NEWS, next.news_url);
 #endif
 
@@ -890,18 +893,20 @@ static void compute_layout(wp_prefs_t *st, wp_layout_t *L)
         int can_apply = surface_browser_url_parse(st->fields[WP_FIELD_NEWS].text,
                                                   &parsed);
 
-        L->grp_cfg = (tiku_rect_t){ gx, gy, gw, 174 };
+        L->grp_cfg = (tiku_rect_t){ gx, gy, gw, 188 };
         L->active_field = WP_FIELD_NEWS;
-        L->field_rect = (tiku_rect_t){ gx + 68, gy + 22, gw - 152, 26 };
-        L->r_apply = (tiku_rect_t){ gx + gw - 76, gy + 22, 66, 26 };
+        L->field_rect = (tiku_rect_t){ gx + 68, gy + 20, gw - 152, 26 };
+        L->r_apply = (tiku_rect_t){ gx + gw - 76, gy + 20, 66, 26 };
         tiku_dialog_add(&st->dialog, CTL_APPLY, L->r_apply,
                         TIKU_DIALOG_BUTTON, can_apply);
-        L->seg[WP_SEG_A] = (tiku_rect_t){ gx + 68, gy + 56, gw - 78, 24 };
+        L->seg[WP_SEG_A] = (tiku_rect_t){ gx + 68, gy + 52, gw - 78, 24 };
         L->seg_n[WP_SEG_A] = 3;
-        L->seg[WP_SEG_B] = (tiku_rect_t){ gx + 68, gy + 88, gw - 78, 24 };
+        L->seg[WP_SEG_C] = (tiku_rect_t){ gx + 68, gy + 82, gw - 78, 24 };
+        L->seg_n[WP_SEG_C] = 2;
+        L->seg[WP_SEG_B] = (tiku_rect_t){ gx + 68, gy + 112, gw - 78, 24 };
         L->seg_n[WP_SEG_B] = 3;
-        L->r_sync = (tiku_rect_t){ gx + 10, gy + 128, 96, 26 };
-        L->r_open = (tiku_rect_t){ gx + 114, gy + 128, 120, 26 };
+        L->r_sync = (tiku_rect_t){ gx + 10, gy + 146, 96, 26 };
+        L->r_open = (tiku_rect_t){ gx + 114, gy + 146, 120, 26 };
         tiku_dialog_add(&st->dialog, CTL_SYNC_NOW, L->r_sync,
                         TIKU_DIALOG_BUTTON, 1);
         tiku_dialog_add(&st->dialog, CTL_OPEN_BROWSER, L->r_open,
@@ -1248,6 +1253,7 @@ static void wp_paint(void *app, uint32_t id, tiku_surface_t *s)
         draw_btn(s, &st->dialog, CTL_OPEN_BROWSER, "Open Browser", 0);
     } else if (bidx == WP_W_NEWS) {
         static const char *const src_lbl[3] = { "CNA SG", "BBC World", "Guardian" };
+        static const char *const sz_lbl[2]  = { "Compact", "Large" };
         static const char *const ref_lbl[3] = { "Manual", "15 min", "30 min" };
         int s_idx = (strcmp(st->snap.news_source, "CNA Singapore") == 0) ? 0
                   : (strcmp(st->snap.news_source, "BBC World") == 0)     ? 1
@@ -1268,6 +1274,12 @@ static void wp_paint(void *app, uint32_t id, tiku_surface_t *s)
                   "Source:", TIKU_C_TEXT);
         tiku_ui_segmented(s, L.seg[WP_SEG_A], src_lbl, 3, s_idx,
                           st->press_seg == WP_SEG_A ? st->press_idx : -1,
+                          TIKU_S_NORMAL);
+
+        tiku_text(s, font, L.grp_cfg.x + 10, L.seg[WP_SEG_C].y + 16,
+                  "Size:", TIKU_C_TEXT);
+        tiku_ui_segmented(s, L.seg[WP_SEG_C], sz_lbl, 2, st->snap.news_large ? 1 : 0,
+                          st->press_seg == WP_SEG_C ? st->press_idx : -1,
                           TIKU_S_NORMAL);
 
         tiku_text(s, font, L.grp_cfg.x + 10, L.seg[WP_SEG_B].y + 16,
@@ -1486,6 +1498,8 @@ static void handle_segment(wp_prefs_t *st, int seg, int idx)
             const char *src_i = (idx == 2) ? "4" : (idx == 1) ? "2" : "0";
             (void)vfs_write_str("/surface/widgets/news/source", src_i);
             st->field_seeded[WP_FIELD_NEWS] = 0u;
+        } else if (seg == WP_SEG_C) {
+            (void)vfs_write_str("/surface/widgets/news/large", idx ? "1" : "0");
         } else if (seg == WP_SEG_B) {
             const char *mins = (idx == 2) ? "30" : (idx == 1) ? "15" : "0";
             (void)vfs_write_str("/surface/widgets/news/refresh_min", mins);

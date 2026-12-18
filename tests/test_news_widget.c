@@ -40,6 +40,8 @@ static int g_fails;
 static int g_damage_calls;
 static int g_embed_raise_calls;
 static int g_launch_calls;
+static int g_frame_calls;
+static int g_http_busy;
 static char g_last_launch[64];
 static char g_store_buf[512];
 static size_t g_store_len;
@@ -48,6 +50,18 @@ void tiku_trk_builtin_damage(tiku_window_t *w, tiku_rect_t r)
 {
     (void)w; (void)r;
     g_damage_calls++;
+}
+
+int tiku_trk_builtin_shell_window_frame(uint32_t id, tiku_rect_t frame)
+{
+    (void)id; (void)frame;
+    g_frame_calls++;
+    return 1;
+}
+
+int surface_sync_app_http_busy(void)
+{
+    return g_http_busy;
 }
 
 int tiku_trk_builtin_shell_embed_raise(const char *descriptor_id)
@@ -431,9 +445,45 @@ int main(int argc, char **argv)
         "  <pubDate>Thu, 17 Dec 2026 14:00:00 GMT</pubDate>"
         "  <description>Shared tape-out program for embedded AI microcontrollers.</description>"
         "</item>"
-        "<item><title>Sixth Story for Stepper Coverage</title>"
+        "<item><title>Tuas Desalination Plant Adds Energy-Recovery Membrane Line</title>"
+        "  <pubDate>Thu, 17 Dec 2026 13:20:00 GMT</pubDate>"
+        "  <description>Reduces specific power draw across coastal treatment trains.</description>"
+        "</item>"
+        "<item><title>MRT Thomson-East Coast Line Expands Off-Peak Train Frequency</title>"
+        "  <pubDate>Thu, 17 Dec 2026 12:45:00 GMT</pubDate>"
+        "  <description>Shorter waits across eastern residential interchanges.</description>"
+        "</item>"
+        "<item><title>National Library Opens Restored Heritage Map Reading Room</title>"
         "  <pubDate>Thu, 17 Dec 2026 12:00:00 GMT</pubDate>"
-        "  <description>Confirms circular stepping through all stories.</description>"
+        "  <description>Digitised maritime charts now accessible to the public.</description>"
+        "</item>"
+        "<item><title>Port of Singapore Tests Autonomous Harbour Tug Coordination</title>"
+        "  <pubDate>Thu, 17 Dec 2026 11:30:00 GMT</pubDate>"
+        "  <description>Multi-vessel berthing trials cut idle fuel burn.</description>"
+        "</item>"
+        "</channel></rss>";
+
+    static const char feed_cna_updated[] =
+        "<?xml version=\"1.0\"?><rss version=\"2.0\" "
+        "xmlns:media=\"http://search.yahoo.com/mrss/\"><channel>"
+        "<title>CNA Singapore</title>"
+        "<item><title>Breaking: Tuas Mega Port Opens Automated Phase 2 Container Berth</title>"
+        "  <pubDate>Thu, 17 Dec 2026 19:30:00 GMT</pubDate>"
+        "  <description>Driverless prime movers handle first ultra-large vessel.</description>"
+        "  <media:thumbnail url=\"https://cdn.example.sg/photo_b.png\"/>"
+        "</item>"
+        "<item><title>Solar Walkway Opens Along Marina Bay Waterfront Promenade</title>"
+        "  <pubDate>Thu, 17 Dec 2026 18:10:00 GMT</pubDate>"
+        "  <description>Bifacial canopy generates 1.4 GWh annually for coastal lighting.</description>"
+        "  <media:thumbnail url=\"https://cdn.example.sg/photo_a.png\"/>"
+        "</item>"
+        "<item><title>Autonomous Ferry Trials Begin Between Marina South and Sentosa</title>"
+        "  <pubDate>Thu, 17 Dec 2026 17:40:00 GMT</pubDate>"
+        "  <description>Electric commuter ferries navigate harbour traffic with lidar.</description>"
+        "</item>"
+        "<item><title>Changi Terminal 5 Underground Automated Transit Reaches Milestone</title>"
+        "  <pubDate>Thu, 17 Dec 2026 16:30:00 GMT</pubDate>"
+        "  <description>Tunnelling completes ahead of schedule.</description>"
         "</item>"
         "</channel></rss>";
 
@@ -459,14 +509,15 @@ int main(int argc, char **argv)
     void *ws_storage = NULL;
     tiku_workspace_t *ws = NULL;
     tiku_window_t *win;
-    tiku_rect_t area = { 0, 0, 440, 400 };
+    tiku_rect_t screen = { 0, 0, 440, 600 };
+    tiku_rect_t area = { 0, 28, 440, 572 };
     tiku_rect_t c;
     int dirty = 0;
     int64_t now = 100000;
     mock_http_t mhttp;
     surface_news_http_ops_t ops = { mh_start, mh_poll, mh_read, mh_cancel };
     surface_news_widget_status_t st;
-    uint32_t photo_before, photo_after, photo_second;
+    uint32_t photo_before, photo_after, photo_second, photo_synced;
 
     if (argc >= 3 && strcmp(argv[1], "--render") == 0) {
         render_dir = argv[2];
@@ -482,12 +533,12 @@ int main(int argc, char **argv)
 
     surface_news_set_http_ops(&ops, &mhttp);
 
-    pixels = calloc((size_t)area.w * (size_t)area.h, sizeof *pixels);
+    pixels = calloc((size_t)screen.w * (size_t)screen.h, sizeof *pixels);
     memset(&target, 0, sizeof target);
     target.px = pixels;
-    target.w = area.w;
-    target.h = area.h;
-    target.clip = area;
+    target.w = screen.w;
+    target.h = screen.h;
+    target.clip = screen;
     target.scale = 1;
     ws_storage = calloc(1u, tiku_workspace_size());
     ws = ws_storage ? tiku_workspace_init(ws_storage, tiku_workspace_size(),
@@ -498,7 +549,7 @@ int main(int argc, char **argv)
     CHECK(win != NULL && win->open);
     CHECK(win->opaque == 1 && win->auto_hide_tab == 1);
     c = tiku_window_content(win);
-    CHECK(c.w == 352 && c.h == 316);
+    CHECK(c.w == 352 && c.h == 310);
 
     /* Drain feed transfer: XML parsing must be queued onto worker pool. */
     for (int i = 0; i < 12 && g_parse_jobs == 0; i++) {
@@ -512,7 +563,7 @@ int main(int argc, char **argv)
     CHECK(work_drain() == 1);
     CHECK(mhttp.img_fetches == 1);
     surface_news_widget_status(&st);
-    CHECK(st.open == 1 && st.item_count == 6);
+    CHECK(st.open == 1 && st.item_count == 9 && st.large == 0u);
     CHECK(strcmp(st.source_label, "CNA Singapore") == 0);
     CHECK(strstr(st.featured_title, "Solar Walkway") != NULL);
 
@@ -535,23 +586,103 @@ int main(int argc, char **argv)
                 .clip = { 0, 0, c.w, c.h }, .scale = 1
             };
             win->draw(win, &card, (tiku_rect_t){ 0, 0, c.w, c.h }, NULL);
-            snprintf(path, sizeof path, "%s/news_widget_light.png", render_dir);
+            snprintf(path, sizeof path, "%s/news_widget_compact_light.png", render_dir);
             (void)tiku_png_write(path, card.px, card.w, card.h, 0);
 
             tiku_theme_set(tiku_theme_dark());
             win->draw(win, &card, (tiku_rect_t){ 0, 0, c.w, c.h }, NULL);
-            snprintf(path, sizeof path, "%s/news_widget_dark.png", render_dir);
-            (void)tiku_png_write(path, card.px, card.w, card.h, 0);
-
-            tiku_theme_set(tiku_theme_mono());
-            win->draw(win, &card, (tiku_rect_t){ 0, 0, c.w, c.h }, NULL);
-            snprintf(path, sizeof path, "%s/news_widget_mono.png", render_dir);
+            snprintf(path, sizeof path, "%s/news_widget_compact_dark.png", render_dir);
             (void)tiku_png_write(path, card.px, card.w, card.h, 0);
 
             tiku_theme_set(NULL);
             free(cpx);
         }
     }
+
+    /* Switch to Large View: grows height to fill P4X screen and persists. */
+    surface_news_widget_set_large(1);
+    c = tiku_window_content(win);
+    CHECK(c.w == 352 && c.h >= 490 && c.h <= 560);
+    CHECK(win->frame.y >= area.y && win->frame.y + win->frame.h <= screen.h);
+    surface_news_widget_status(&st);
+    CHECK(st.large == 1u);
+    CHECK(strstr(g_store_buf, "large=1") != NULL);
+    CHECK(g_frame_calls >= 1);
+
+    if (render_dir) {
+        char path[256];
+        tiku_rgb_t *cpx = calloc((size_t)c.w * (size_t)c.h, sizeof *cpx);
+        if (cpx) {
+            tiku_surface_t card = {
+                .px = cpx, .w = c.w, .h = c.h,
+                .clip = { 0, 0, c.w, c.h }, .scale = 1
+            };
+            win->draw(win, &card, (tiku_rect_t){ 0, 0, c.w, c.h }, NULL);
+            snprintf(path, sizeof path, "%s/news_widget_large_light.png", render_dir);
+            (void)tiku_png_write(path, card.px, card.w, card.h, 0);
+
+            tiku_theme_set(tiku_theme_dark());
+            win->draw(win, &card, (tiku_rect_t){ 0, 0, c.w, c.h }, NULL);
+            snprintf(path, sizeof path, "%s/news_widget_large_dark.png", render_dir);
+            (void)tiku_png_write(path, card.px, card.w, card.h, 0);
+
+            tiku_theme_set(NULL);
+            free(cpx);
+        }
+    }
+
+    /* Tap 6th recent headline row (visible in Large View) -> opens TikuNews. */
+    g_launch_calls = 0;
+    click_in(win, 160, 160 + 5 * 48 + 20);
+    CHECK(g_launch_calls == 1);
+    CHECK(strcmp(g_last_launch, "news") == 0);
+
+    /* Periodic auto-refresh arrives with a new breaking top story + new photo:
+     * both highlighted story title, photo, and headlines must update. */
+    mhttp.feed_a = feed_cna_updated;
+    now += 15LL * 60LL * 1000000LL + 1000000LL;
+    pump(&now, 24);
+    surface_news_widget_status(&st);
+    CHECK(strstr(st.featured_title, "Tuas Mega Port") != NULL);
+    CHECK(st.item_count == 4);
+    tiku_workspace_draw(ws);
+    photo_synced = region_hash(surf, c.x + 18, c.y + 52, 136, 90);
+    CHECK(photo_synced != photo_after);
+
+    /* Reload when top story photo URL is unchanged -> preserves cached photo
+     * without re-downloading it. */
+    {
+        int imgs_before = mhttp.img_fetches;
+        surface_news_widget_reload();
+        pump(&now, 16);
+        CHECK(mhttp.img_fetches == imgs_before);
+    }
+
+    /* TikuNews cross-sync immediately updates widget lead story & headlines. */
+    {
+        surface_rss_feed_t *live = calloc(1u, sizeof *live);
+        CHECK(live != NULL);
+        if (live) {
+            CHECK(surface_rss_parse(feed_cna, strlen(feed_cna), st.url, live) == 1);
+            surface_news_widget_on_feed_updated(st.url, live);
+            free(live);
+        }
+        surface_news_widget_status(&st);
+        CHECK(strstr(st.featured_title, "Solar Walkway") != NULL);
+        CHECK(st.item_count == 9);
+        pump(&now, 16);
+    }
+
+    /* Switch back to Compact View: shrinks cleanly back to 310px height. */
+    surface_news_widget_set_large(0);
+    c = tiku_window_content(win);
+    CHECK(c.w == 352 && c.h == 310);
+    surface_news_widget_status(&st);
+    CHECK(st.large == 0u);
+    CHECK(strstr(g_store_buf, "large=0") != NULL);
+
+    /* Restore original feed_a for remaining interaction checks. */
+    mhttp.feed_a = feed_cna;
 
     /* Tapping old Sync / Open / Prev / Next spots must be no-ops (no buttons). */
     g_launch_calls = 0;

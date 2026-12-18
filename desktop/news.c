@@ -40,6 +40,9 @@ int      tiku_posix_close(int fd) __attribute__((weak));
 int      tiku_trk_builtin_shell_embed_damage(const char *descriptor_id,
                                              uint32_t win_id,
                                              tiku_rect_t rect) __attribute__((weak));
+void     surface_news_widget_on_feed_updated(const char *feed_url,
+                                             const surface_rss_feed_t *feed)
+    __attribute__((weak));
 
 #define NEWS_WIN_W              820
 #define NEWS_WIN_H              476
@@ -1294,6 +1297,11 @@ static void parse_job_done(void *ctx)
         pending_story_title[0] = '\0';
     }
     update_idle_status(st);
+    if ((uintptr_t)surface_news_widget_on_feed_updated != 0u &&
+        st->active_feed >= 0 && st->active_feed < st->feed_count) {
+        surface_news_widget_on_feed_updated(st->feeds[st->active_feed].url,
+                                            &st->feed);
+    }
     start_next_image_if_idle(st, 1);
     publish_menus(st);
     request_redraw(st);
