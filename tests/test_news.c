@@ -332,9 +332,35 @@ typedef struct {
     void          *paint_app;
     uint32_t       win_id;
     int            redraw_count;
+    int            partial_redraw_count;
+    tiku_rect_t    last_damage;
     int            menu_updates;
     tiku_menuset_t last_menus;
 } mock_host_t;
+
+static mock_host_t *g_active_host;
+
+int tiku_trk_builtin_shell_embed_damage(const char *descriptor_id,
+                                        uint32_t win_id,
+                                        tiku_rect_t rect)
+{
+    mock_host_t *mh = g_active_host;
+    tiku_rect_t saved;
+
+    if (!mh || !descriptor_id || strcmp(descriptor_id, surface_news_app.id) != 0 ||
+        win_id != mh->win_id || rect.w <= 0 || rect.h <= 0) {
+        return 0;
+    }
+    mh->partial_redraw_count++;
+    mh->last_damage = rect;
+    if (mh->paint && mh->px) {
+        saved = mh->surf.clip;
+        mh->surf.clip = rect;
+        mh->paint(mh->paint_app, mh->win_id, &mh->surf);
+        mh->surf.clip = saved;
+    }
+    return 1;
+}
 
 static uint32_t mh_open_drawn(void *ctx, const char *title, int w, int h,
                               void (*paint)(void *app, uint32_t id,
@@ -610,11 +636,12 @@ static void test_news_app_flow(const char *render_dir)
     int64_t now = 100000;
     uint32_t thumb_before, hero_before, thumb_after, hero_after;
     const tiku_menu_entry_t *ent;
-    int redraws_before_stall;
+    int redraws_before_stall, partial_before_stall;
 
     memset(&mh, 0, sizeof mh);
     memset(&mhttp, 0, sizeof mhttp);
     memset(&svc, 0, sizeof svc);
+    g_active_host = &mh;
     test_work_reset();
 
     mhttp.feed_xml = mock_rss;
@@ -647,12 +674,16 @@ static void test_news_app_flow(const char *render_dir)
     CHECK(ent != NULL && ent->marked == 1u);
 
     redraws_before_stall = mh.redraw_count;
+    partial_before_stall = mh.partial_redraw_count;
     for (int k = 0; k < 12; k++) {
         now += 50000;
         surface_news_app.tick(app, now);
     }
-    /* Unchanged "Securing CNA Singapore..." status must redraw at most once. */
-    CHECK(mh.redraw_count - redraws_before_stall <= 1);
+    /* Unchanged "Securing CNA Singapore..." status must redraw at most once,
+     * and only the bottom status strip via bounded sub-rect damage. */
+    CHECK(mh.redraw_count == redraws_before_stall);
+    CHECK(mh.partial_redraw_count - partial_before_stall <= 1);
+    CHECK(mh.last_damage.y >= mh.h - 24 && mh.last_damage.h <= 24);
 
     /* Drain feed bytes; XML parsing must be queued onto the worker pool, not inline. */
     for (int k = 0; k < 8 && g_work_parse_posted == 0; k++) {
@@ -688,24 +719,32 @@ static void test_news_app_flow(const char *render_dir)
     CHECK(thumb_after != thumb_before);
     CHECK(hero_after != hero_before);
 
-    /* Scroll article down and back up; clamped scroll must not emit useless redraws. */
+    /* Scroll article down and back up; must use right-pane sub-rect damage only,
+     * never touch the left list, and emit zero redraws once clamped. */
     {
         tiku_event_t wev;
+        uint32_t left_before = region_hash(&mh.surf, 8, 8, 290, 430);
+        uint32_t right_before = region_hash(&mh.surf, 330, 8, 470, 430);
         memset(&wev, 0, sizeof wev);
         wev.type = TIKU_EVENT_WHEEL;
         wev.x = 500;
         wev.y = 200;
         wev.dy = -2;
         int rc0 = mh.redraw_count;
+        int pc0 = mh.partial_redraw_count;
         (void)surface_news_app.event(app, &wev);
-        int rc1 = mh.redraw_count;
-        CHECK(rc1 == rc0 + 1);
+        CHECK(mh.redraw_count == rc0);
+        CHECK(mh.partial_redraw_count == pc0 + 1);
+        CHECK(mh.last_damage.x > 300 && mh.last_damage.w < mh.w);
+        CHECK(region_hash(&mh.surf, 8, 8, 290, 430) == left_before);
+        CHECK(region_hash(&mh.surf, 330, 8, 470, 430) != right_before);
         /* Scrolling up when already at top (after scrolling back) does zero redraws. */
         wev.dy = 20;
         (void)surface_news_app.event(app, &wev);
-        int rc2 = mh.redraw_count;
+        int pc2 = mh.partial_redraw_count;
         (void)surface_news_app.event(app, &wev);
-        CHECK(mh.redraw_count == rc2);
+        CHECK(mh.redraw_count == rc0);
+        CHECK(mh.partial_redraw_count == pc2);
     }
 
     if (render_dir) {
@@ -732,6 +771,44 @@ static void test_news_app_flow(const char *render_dir)
     /* Visible-only rule: must NOT fetch all 10 stories when scrolled at top! */
     CHECK(mhttp.img_fetches >= 5 && mhttp.img_fetches <= 7);
     CHECK(surface_news_is_loading() == 0);
+
+    /* Touch-drag left story list: strictly bounded to left pane, zero full
+     * redraws, right article pixels unchanged, and pixel-identical to full paint. */
+    {
+        tiku_event_t ev;
+        uint32_t left_before = region_hash(&mh.surf, 8, 8, 303, 444);
+        uint32_t right_before = region_hash(&mh.surf, 320, 8, 480, 444);
+        int rc0 = mh.redraw_count;
+        int pc0 = mh.partial_redraw_count;
+
+        memset(&ev, 0, sizeof ev);
+        ev.type = TIKU_EVENT_POINTER_DOWN;
+        ev.button = 1;
+        ev.x = 120;
+        ev.y = 260;
+        (void)surface_news_app.event(app, &ev);
+        CHECK(mh.redraw_count == rc0 && mh.partial_redraw_count == pc0);
+
+        ev.type = TIKU_EVENT_POINTER_MOVE;
+        ev.y = 140;
+        (void)surface_news_app.event(app, &ev);
+        CHECK(mh.redraw_count == rc0);
+        CHECK(mh.partial_redraw_count == pc0 + 1);
+        CHECK(mh.last_damage.x < 16 && mh.last_damage.x + mh.last_damage.w < 330);
+        CHECK(mh.last_damage.y + mh.last_damage.h < mh.h - 18);
+
+        ev.type = TIKU_EVENT_POINTER_UP;
+        (void)surface_news_app.event(app, &ev);
+        CHECK(mh.redraw_count == rc0);
+
+        uint32_t left_partial = region_hash(&mh.surf, 8, 8, 303, 444);
+        CHECK(left_partial != left_before);
+        CHECK(region_hash(&mh.surf, 320, 8, 480, 444) == right_before);
+
+        /* Full repaint must match the sub-rect painted left pane pixel-for-pixel. */
+        mh_redraw(&mh, 1u);
+        CHECK(region_hash(&mh.surf, 8, 8, 303, 444) == left_partial);
+    }
 
     /* Add a third-party source via 'Sources' -> 'Add Third-Party Source...'. */
     ent = find_menu_entry(&mh.last_menus, "Sources", "Add Third-Party Source...");
@@ -783,6 +860,7 @@ static void test_news_app_flow(const char *render_dir)
     (void)test_work_drain();
 
     surface_news_set_http_ops(NULL, NULL);
+    g_active_host = NULL;
     free(mhttp.img_good);
     free(mhttp.img_tiny);
     free(mh.px);
