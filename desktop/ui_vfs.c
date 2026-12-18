@@ -864,18 +864,37 @@ int surface_ui_vfs_pending(void)
            __atomic_load_n(&cmd_tail, __ATOMIC_ACQUIRE);
 }
 
+#if defined(TIKU_SURFACE_TIKUOS) && TIKU_SURFACE_TIKUOS
+static uint64_t next_snap_us;
+#endif
+
 void surface_ui_vfs_poll(void)
 {
     unsigned tail = __atomic_load_n(&cmd_tail, __ATOMIC_RELAXED);
     unsigned head = __atomic_load_n(&cmd_head, __ATOMIC_ACQUIRE);
     unsigned next;
+    int ran_cmd = 0;
     surface_mouse_settings_t ms;
 
     while (tail != head) {
         exec_cmd(&cmd_ring[tail % UI_CMD_SLOTS]);
         tail++;
+        ran_cmd = 1;
         __atomic_store_n(&cmd_tail, tail, __ATOMIC_RELEASE);
     }
+#if defined(TIKU_SURFACE_TIKUOS) && TIKU_SURFACE_TIKUOS
+    {
+        uint64_t now = surface_desktop_now_us();
+
+        if (!ran_cmd && __atomic_load_n(&snap_ready, __ATOMIC_RELAXED) != 0u &&
+            now < next_snap_us) {
+            return;
+        }
+        next_snap_us = now + 150000u;
+    }
+#else
+    (void)ran_cmd;
+#endif
     next = __atomic_load_n(&snap_active, __ATOMIC_RELAXED) ^ 1u;
     if (__atomic_load_n(&snap_readers[next], __ATOMIC_ACQUIRE) != 0u) {
         return;
@@ -977,6 +996,9 @@ void surface_ui_vfs_reset(void)
     snap_readers[0] = 0u;
     snap_readers[1] = 0u;
     snap_ready = 0u;
+#if defined(TIKU_SURFACE_TIKUOS) && TIKU_SURFACE_TIKUOS
+    next_snap_us = 0u;
+#endif
     cmd_head = 0u;
     cmd_tail = 0u;
 #if !SURFACE_EXTERNAL_WIDGETS

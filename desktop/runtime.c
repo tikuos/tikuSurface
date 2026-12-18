@@ -334,6 +334,12 @@ static int paint_block(uint32_t *first, unsigned stride, const uint32_t *source,
     /* Each DMA row owns whole cache lines. The worker paints both edges. */
     unsigned mask = line_pixels - 1u;
     if (width < 2u * line_pixels || (stride & mask) || width * height < min_area) return 0;
+#if !defined(TIKU_BOARD_EK_RA8P1)
+    /* PPA cache maintenance invalidates one contiguous span across the full
+     * row stride; narrow blocks (such as floating widgets on a wide surface)
+     * thrash L2 and are faster on the CPU. */
+    if (width * 2u < stride) return 0;
+#endif
     unsigned left = (unsigned)(-(uintptr_t)first & (line_pixels * sizeof *first - 1u)) /
                     sizeof *first;
     unsigned aligned = (width - left) & ~mask;

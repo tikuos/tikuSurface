@@ -127,6 +127,9 @@ static void raster_edges(void)
     int calls = dispatches;
     assert(!tiku_gfx_native_fill(paint_pixels, 256, 3, 4, 0));
     assert(!tiku_gfx_native_fill(paint_pixels, 255, 246, 95, 0));
+    /* Narrow blocks whose width is less than half the stride stay on CPU. */
+    assert(!tiku_gfx_native_fill(paint_pixels, 256, 96, 200, 0));
+    assert(!tiku_gfx_native_blit(paint_pixels, 256, paint_source, 96, 96, 200));
     assert(dispatches == calls);
 }
 
