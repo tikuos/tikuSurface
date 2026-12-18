@@ -439,6 +439,7 @@ typedef struct {
     size_t      src_off;
     uint16_t    status_code;
     int         stall_tls_polls;
+    int         read_calls;
     char        last_url[320];
     int         start_count;
     int         cancel_count;
@@ -502,6 +503,7 @@ static size_t mhttp_read(void *ctx, uint32_t req_id, void *buf, size_t cap)
 {
     mock_http_t *m = ctx;
     size_t rem, take;
+    m->read_calls++;
     if (req_id != m->active_id || m->src == NULL || m->stall_tls_polls > 0) {
         return 0u;
     }
@@ -519,6 +521,41 @@ static void mhttp_cancel(void *ctx, uint32_t req_id)
     mock_http_t *m = ctx;
     m->cancel_count++;
     if (req_id == m->active_id) m->active_id = 0u;
+}
+
+/** @brief Supply a full ring read and count the calls in one desktop turn. */
+static size_t read_block(void *ctx, uint32_t req_id, void *buf, size_t cap)
+{
+    int *calls = ctx;
+    (void)req_id;
+    memset(buf, ++*calls, cap);
+    return cap;
+}
+
+/** @brief Exercise both read budgets and the exact feed size limit. */
+static void test_transfer_budget(void)
+{
+    int calls = 0;
+    surface_news_http_ops_t ops = {.read = read_block};
+    surface_news_body_t body = {0};
+    size_t limit = 256u * 1024u;
+
+    surface_news_set_http_ops(&ops, &calls);
+    CHECK(surface_news_drain(&body, 1, 0, 0) == 0);
+    CHECK(body.data == NULL && calls == 0);
+    CHECK(surface_news_drain(&body, 1, limit, 1) == 1);
+    CHECK(body.len == 4096 && calls == 1);
+    CHECK(surface_news_drain(&body, 1, limit - body.len, 0) == 1);
+    CHECK(body.len == 4096 + 32768 && calls == 2);
+    CHECK(body.data[4095] == 1 && body.data[4096] == 2 && body.data[body.len] == 0);
+    for (int i = 0; i < 6; ++i)
+        CHECK(surface_news_drain(&body, 1, limit - body.len, 0) == 1);
+    CHECK(surface_news_drain(&body, 1, limit - body.len, 0) == 0);
+    CHECK(body.len == limit && body.data[limit] == 0 && calls == 9);
+    CHECK(surface_news_drain(&body, 1, 1, 0) == -1);
+    CHECK(body.len == limit && calls == 9);
+    free(body.data);
+    surface_news_set_http_ops(NULL, NULL);
 }
 
 static uint32_t region_hash(const tiku_surface_t *s, int x0, int y0, int w, int h)
@@ -584,6 +621,15 @@ static void test_news_app_flow(const char *render_dir)
         "        <li>Lowers daytime walkway temperatures by up to 4 C.</li></ul>"
         "    <blockquote>The canopy turns everyday commuting into clean local "
         "       energy generation while keeping pedestrians cool.</blockquote>"
+        "    <p>At the ferry terminal the path turns inland and joins the "
+        "       riverside trail. Passengers can walk to the station under "
+        "       cover, with benches at each entrance.</p>"
+        "    <p>The next section runs along the canal to the reservoir. "
+        "       A new bridge will connect the two banks in June.</p>"
+        "    <p>Crews will measure power production at noon and after rain. "
+        "       The council will publish the readings each month.</p>"
+        "    <p>Residents can visit the western end of the walkway on Saturday "
+        "       to see how the panels supply the lamps and ticket machines.</p>"
         "  ]]></description>"
         "  <media:thumbnail url=\"https://cdn.example.sg/photo0.png\" width=\"320\"/>"
         "</item>"
@@ -684,6 +730,7 @@ static void test_news_app_flow(const char *render_dir)
     CHECK(mh.redraw_count == redraws_before_stall);
     CHECK(mh.partial_redraw_count - partial_before_stall <= 1);
     CHECK(mh.last_damage.y >= mh.h - 24 && mh.last_damage.h <= 24);
+    CHECK(mhttp.read_calls == 0);
 
     /* Drain feed bytes; XML parsing must be queued onto the worker pool, not inline. */
     for (int k = 0; k < 8 && g_work_parse_posted == 0; k++) {
@@ -707,6 +754,31 @@ static void test_news_app_flow(const char *render_dir)
         surface_news_app.tick(app, now);
     }
     CHECK(g_work_img_posted == 1);
+
+    /* Keep the same text under a held finger when a photo above it arrives. */
+    {
+        tiku_event_t drag = {.type = TIKU_EVENT_POINTER_DOWN, .button = 1,
+                             .x = 500, .y = 400};
+        int full = mh.redraw_count;
+        (void)surface_news_app.event(app, &drag);
+        drag.type = TIKU_EVENT_POINTER_MOVE;
+        drag.y = 160;
+        (void)surface_news_app.event(app, &drag);
+        CHECK(surface_news_in_motion(now));
+        uint32_t body = region_hash(&mh.surf, 350, 20, 400, 350);
+        CHECK(test_work_drain() == 1);
+        CHECK(region_hash(&mh.surf, 350, 20, 400, 350) == body);
+        drag.y -= 5;
+        (void)surface_news_app.event(app, &drag);
+        CHECK(region_hash(&mh.surf, 350, 15, 400, 350) == body);
+        drag.type = TIKU_EVENT_POINTER_UP;
+        (void)surface_news_app.event(app, &drag);
+        CHECK(!surface_news_in_motion(now));
+        drag.type = TIKU_EVENT_WHEEL;
+        drag.dy = 20;
+        (void)surface_news_app.event(app, &drag);
+        CHECK(mh.redraw_count == full);
+    }
 
     /* Pump all three visible photos (photo0 -> tiny1 rejected -> photo2). */
     pump_until_idle(app, &now, 32);
@@ -738,6 +810,12 @@ static void test_news_app_flow(const char *render_dir)
         CHECK(mh.last_damage.x > 300 && mh.last_damage.w < mh.w);
         CHECK(region_hash(&mh.surf, 8, 8, 290, 430) == left_before);
         CHECK(region_hash(&mh.surf, 330, 8, 470, 430) != right_before);
+        /* Repaint a strip through the photo and its frame over fresh pixels. */
+        uint32_t scrolled = region_hash(&mh.surf, 0, 0, mh.w, mh.h);
+        tiku_rect_t strip = {345, 82, 430, 39};
+        tiku_fill(&mh.surf, strip, 0xff00ff);
+        CHECK(tiku_trk_builtin_shell_embed_damage(surface_news_app.id, mh.win_id, strip));
+        CHECK(region_hash(&mh.surf, 0, 0, mh.w, mh.h) == scrolled);
         /* Scrolling up when already at top (after scrolling back) does zero redraws. */
         wev.dy = 20;
         (void)surface_news_app.event(app, &wev);
@@ -745,6 +823,20 @@ static void test_news_app_flow(const char *render_dir)
         (void)surface_news_app.event(app, &wev);
         CHECK(mh.redraw_count == rc0);
         CHECK(mh.partial_redraw_count == pc2);
+    }
+
+    /* Switching stories updates the cards, reader and status in place. */
+    {
+        int full = mh.redraw_count;
+        uint32_t first = region_hash(&mh.surf, 0, 0, mh.w, mh.h);
+        send_key(app, TIKU_KEY_DOWN);
+        uint32_t second = region_hash(&mh.surf, 0, 0, mh.w, mh.h);
+        CHECK(first != second && mh.redraw_count == full);
+        mh_redraw(&mh, 1u);
+        CHECK(region_hash(&mh.surf, 0, 0, mh.w, mh.h) == second);
+        send_key(app, TIKU_KEY_UP);
+        CHECK(mh.redraw_count == full + 1);
+        CHECK(region_hash(&mh.surf, 0, 0, mh.w, mh.h) == first);
     }
 
     if (render_dir) {
@@ -873,6 +965,7 @@ int main(int argc, char **argv)
         render_dir = argv[2];
     }
     test_rss_and_atom_parser();
+    test_transfer_budget();
     test_news_app_flow(render_dir);
     if (g_fails != 0) {
         fprintf(stderr, "test_news: %d/%d checks failed\n", g_fails, g_checks);

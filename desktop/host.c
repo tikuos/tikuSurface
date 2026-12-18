@@ -19,6 +19,8 @@ struct tiku_host {
     uint64_t frames, bytes, rectangles;
     int x, y;
     uint32_t pointer_seq;
+    int pressed;
+    uint64_t motion_until_us;
     const tiku_surface_t *surface;
 };
 
@@ -141,11 +143,22 @@ void tiku_host_wait(tiku_host_t *host, int64_t timeout_us)
     surface_os_desktop_wait(surface_desktop_input_ready, NULL, (uint64_t)timeout_us);
 }
 
+int surface_host_motion_recent(uint64_t now_us)
+{
+    return now_us < panel.motion_until_us;
+}
+
 int tiku_host_poll(tiku_host_t *host, tiku_event_t *event)
 {
     if (host == NULL || event == NULL) return 0;
     int source = surface_desktop_input(event);
     if (source <= 0) return 0;
+    if (event->type == TIKU_EVENT_POINTER_DOWN) host->pressed = 1;
+    if (event->type == TIKU_EVENT_POINTER_UP) host->pressed = 0;
+    if (event->type == TIKU_EVENT_WHEEL ||
+        (event->type == TIKU_EVENT_POINTER_MOVE && host->pressed)) {
+        host->motion_until_us = (uint64_t)event->time_us + 120000u;
+    }
     if (event->type == TIKU_EVENT_POINTER_DOWN || event->type == TIKU_EVENT_POINTER_UP ||
         event->type == TIKU_EVENT_POINTER_MOVE) {
         surface_desktop_pointer_source(source == 2);

@@ -42,6 +42,22 @@ void surface_news_set_http_ops(const surface_news_http_ops_t *ops, void *ctx);
 void surface_news_get_http_ops(const surface_news_http_ops_t **ops_out,
                                void **ctx_out);
 
+/** @brief The current feed or image body, passed to the worker at completion. */
+typedef struct {
+    uint8_t *data; /**< Received bytes followed by a zero byte. */
+    size_t len;    /**< Number of received bytes. */
+    size_t cap;    /**< Allocated payload capacity, excluding the terminator. */
+} surface_news_body_t;
+
+/** @brief Read up to one turn's budget from the HTTP ring into @p body.
+ *  @return 0 when the snapshot is drained, 1 if bytes remain, -1 on overflow
+ *  or allocation failure. The caller owns the accumulated prefix. */
+int surface_news_drain(surface_news_body_t *body, uint32_t req_id,
+                       size_t available, int moving);
+
+/** @brief Whether a drag or scroll takes priority over background news work. */
+int surface_news_in_motion(int64_t now_us);
+
 /** @brief Return the number of built-in TikuNews sources. */
 int surface_news_builtin_count(void);
 

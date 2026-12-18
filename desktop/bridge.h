@@ -83,6 +83,8 @@ unsigned surface_desktop_card_foreign(void);
 void surface_desktop_card_published(void);
 /** @brief Monotonic microseconds since boot. */
 uint64_t surface_desktop_now_us(void);
+/** @brief Whether the desktop has handled a drag or wheel event in the last 120 ms. */
+int surface_host_motion_recent(uint64_t now_us);
 /** @brief On the desktop thread: hand the kernel camera request @p kind with
  *  its buffers.  @return 0 when handed, -1 while the last one runs. */
 int surface_desktop_camera(int kind, void *frame, uint8_t *out, uint32_t cap,

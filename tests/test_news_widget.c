@@ -551,6 +551,9 @@ int main(int argc, char **argv)
     c = tiku_window_content(win);
     CHECK(c.w == 352 && c.h == 310);
 
+    int loading_damage = g_damage_calls;
+    tiku_workspace_draw(ws);
+    uint32_t loading_pixels = region_hash(surf, c.x, c.y, c.w, c.h);
     /* Drain feed transfer: XML parsing must be queued onto worker pool. */
     for (int i = 0; i < 12 && g_parse_jobs == 0; i++) {
         now += 50000;
@@ -558,9 +561,15 @@ int main(int argc, char **argv)
     }
     CHECK(g_parse_jobs == 1);
     CHECK(mhttp.img_fetches == 0);
+    surface_news_widget_status(&st);
+    CHECK(strstr(st.status, "Parsing") != NULL);
+    tiku_workspace_draw(ws);
+    CHECK(region_hash(surf, c.x, c.y, c.w, c.h) == loading_pixels);
+    CHECK(g_damage_calls == loading_damage);
 
     /* Complete worker XML parse -> hero story populates & photo fetch begins. */
     CHECK(work_drain() == 1);
+    CHECK(g_damage_calls == loading_damage + 1);
     CHECK(mhttp.img_fetches == 1);
     surface_news_widget_status(&st);
     CHECK(st.open == 1 && st.item_count == 9 && st.large == 0u);
@@ -661,6 +670,7 @@ int main(int argc, char **argv)
 
     /* TikuNews cross-sync immediately updates widget lead story & headlines. */
     {
+        int requests = mhttp.img_fetches;
         surface_rss_feed_t *live = calloc(1u, sizeof *live);
         CHECK(live != NULL);
         if (live) {
@@ -671,7 +681,13 @@ int main(int argc, char **argv)
         surface_news_widget_status(&st);
         CHECK(strstr(st.featured_title, "Solar Walkway") != NULL);
         CHECK(st.item_count == 9);
+        CHECK(mhttp.img_fetches == requests);
+        g_http_busy = 1;
+        pump(&now, 6);
+        CHECK(mhttp.img_fetches == requests);
+        g_http_busy = 0;
         pump(&now, 16);
+        CHECK(mhttp.img_fetches == requests + 1);
     }
 
     /* Tap the toggle button again -> shrinks cleanly back to Compact (310px). */

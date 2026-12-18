@@ -886,9 +886,13 @@ void surface_ui_vfs_poll(void)
     {
         uint64_t now = surface_desktop_now_us();
 
-        if (!ran_cmd && __atomic_load_n(&snap_ready, __ATOMIC_RELAXED) != 0u &&
-            now < next_snap_us) {
-            return;
+        /* Keep commands immediate. During motion a periodic snapshot can
+         * wait up to 350 ms past its usual 150 ms deadline. */
+        if (!ran_cmd && __atomic_load_n(&snap_ready, __ATOMIC_RELAXED) != 0u) {
+            if (now < next_snap_us ||
+                (now - next_snap_us < 350000u && surface_host_motion_recent(now))) {
+                return;
+            }
         }
         next_snap_us = now + 150000u;
     }

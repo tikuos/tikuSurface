@@ -262,11 +262,19 @@ int main(void)
     post(TIKU_EVENT_POINTER_UP, 3, 4, 4);
     int before = dispatches;
     assert(tiku_host_poll(host, &event) && event.type == TIKU_EVENT_POINTER_DOWN);
+    assert(!surface_host_motion_recent(1));
     assert(tiku_host_poll(host, &event) && event.type == TIKU_EVENT_POINTER_MOVE && event.x == 3);
+    assert(surface_host_motion_recent(3));
     assert(tiku_host_poll(host, &event) && event.type == TIKU_EVENT_POINTER_UP);
     assert(!tiku_host_poll(host, &event) && dispatches == before + 3);
-
     assert(!mouse_source);
+    assert(surface_host_motion_recent(120002) && !surface_host_motion_recent(120003));
+    post_button(TIKU_EVENT_POINTER_MOVE, 7, 8, 0, 1, 150000);
+    assert(tiku_host_poll(host, &event) && !surface_host_motion_recent(150000));
+    post(TIKU_EVENT_WHEEL, 7, 8, 160000);
+    assert(tiku_host_poll(host, &event) && surface_host_motion_recent(160000));
+    assert(!surface_host_motion_recent(280000));
+
     rt.pointer = (surface_mouse_position_t){.x=400,.y=240};
     samples_ready = 2;
     assert(mouse_input(8) && rt.presentation.mark_on == 2);
