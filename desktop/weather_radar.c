@@ -63,7 +63,7 @@ typedef struct {
     tiku_image_t image;
 } radar_job_t;
 
-static struct {
+static struct radar_state {
     tiku_window_t *window;
     uint32_t generation;
     char location[SURFACE_SYNC_LOC_MAX];
@@ -138,11 +138,32 @@ static int locate(const char *location)
     return 1;
 }
 
-/** @brief Refresh the Weather card when its frame or transfer status changes. */
+/** @brief Fit the map between the controls and the observation time. */
+static tiku_rect_t radar_map(tiku_rect_t r)
+{
+    int width = r.w - 20 < RADAR_VIEW ? r.w - 20 : RADAR_VIEW;
+    int height = r.h - 78 < width ? r.h - 78 : width;
+    return (tiku_rect_t){ r.x + (r.w - width) / 2, r.y + 46 + (r.h - 78 - height) / 2,
+                          width, height };
+}
+
+/** @brief Repaint the loading line or the status beside the observation time. */
 static void show_status(const char *text)
 {
+    if (radar.status == text || (text && radar.status && !strcmp(text, radar.status)))
+        return;
     radar.status = text;
-    if (radar.window) tiku_trk_builtin_damage(radar.window, radar.window->frame);
+    tiku_rect_t r = tiku_window_content(radar.window);
+    tiku_rect_t map = radar_map(r);
+    tiku_rect_t line = weather_radar_credit(r);
+
+    if (radar.image.px) {
+        line.w = line.x - map.x;
+        line.x = map.x;
+    } else {
+        line = (tiku_rect_t){ map.x, map.y + map.h / 2 - 16, map.w, 32 };
+    }
+    tiku_trk_builtin_damage(radar.window, line);
 }
 
 /** @brief Release the current response buffer and cancel an unfinished GET. */
@@ -155,27 +176,14 @@ static void end_request(void)
     radar.len = radar.cap = 0;
 }
 
-void weather_radar_stop(int closing)
+void weather_radar_stop(void)
 {
-    if (!closing && !radar.window) return;
+    if (!radar.window) return;
     ++radar.generation;
-    radar.window = NULL;
     end_request();
     if (radar.decoding) (void)tiku_work_cancel(RADAR_WORK);
-    radar.decoding = 0;
-    radar.pending = (surface_radar_frame_t){0};
-    if (closing) {
-        radar.status = NULL;
-        tiku_image_free(&radar.image);
-        radar.image = (tiku_image_t){0};
-        radar.shown = (surface_radar_frame_t){0};
-        radar.location[0] = radar.city[0] = '\0';
-        radar.next = 0;
-    } else if (!radar.image.px) {
-        radar.next = 0;
-    } else if (radar.now >= radar.next) {
-        radar.status = "Cached";
-    }
+    tiku_image_free(&radar.image);
+    radar = (struct radar_state){ .generation = radar.generation };
 }
 
 /** @brief Keep the timestamp on a previous frame while waiting to retry. */
@@ -246,6 +254,7 @@ static void tile_done(void *context)
     radar.echoes = job->echoes;
     radar.next = radar.now + RADAR_REFRESH;
     show_status(NULL);
+    tiku_trk_builtin_damage(radar.window, radar_map(tiku_window_content(radar.window)));
 }
 
 /** @brief Release the response and any image the window did not take. */
@@ -356,32 +365,26 @@ void weather_radar_tick(tiku_window_t *window, int64_t now)
 {
     surface_sync_config_t cfg;
 
-    radar.now = now;
     if (surface_sync_effective_mode(SURFACE_SYNC_FEED_WEATHER) !=
         SURFACE_SYNC_SRC_INTERNET) {
         if (radar.location[0] || !radar.window) {
-            weather_radar_stop(1);
+            weather_radar_stop();
             radar.window = window;
-            show_status("Set Weather to Internet");
+            radar.status = "Set Weather to Internet";
+            tiku_trk_builtin_damage(window, window->frame);
         }
         return;
     }
     surface_sync_get_config(&cfg);
-    if (strcmp(radar.location, cfg.weather_location) != 0 ||
-        (!radar.location[0] && !radar.window)) {
-        weather_radar_stop(1);
+    if (!radar.window || strcmp(radar.location, cfg.weather_location) != 0) {
+        weather_radar_stop();
         radar.window = window;
         memcpy(radar.location, cfg.weather_location, sizeof radar.location);
-        if (!locate(radar.location)) {
-            show_status("Set city, latitude, longitude");
-            return;
-        }
-        show_status("Waiting for network...");
+        radar.status = locate(radar.location) ? "Waiting for network..." :
+                                               "Set city, latitude, longitude";
+        tiku_trk_builtin_damage(window, window->frame);
     }
-    if (!radar.window) {
-        radar.window = window;
-        show_status(radar.status);
-    }
+    radar.now = now;
     if (!radar.city[0] || radar.decoding) return;
     if (radar.request) {
         poll_request();
@@ -414,7 +417,6 @@ static void paint_scope(tiku_surface_t *s, tiku_rect_t map)
 
     if (!font) font = tiku_font_small();
     tiku_clip_set(s, tiku_rect_intersect(saved, map));
-    tiku_fill(s, map, RADAR_SKY);
     if (radar.window && radar.image.px) {
         tiku_surface_t tile = { .px = radar.image.px, .w = radar.image.w,
                                 .h = radar.image.h, .scale = 1 };
@@ -422,7 +424,10 @@ static void paint_scope(tiku_surface_t *s, tiku_rect_t map)
 
         tiku_rect_t at = { map.x, y - map.w / 2, map.w, map.w };
         if (tile.w == at.w) tiku_blit(s, at.x, at.y, &tile);
-        else tiku_blend_scaled(s, at, &tile, 1.0f);
+        else {
+            tiku_fill(s, map, RADAR_SKY);
+            tiku_blend_scaled(s, at, &tile, 1.0f);
+        }
         tiku_fill_circle(s, x, y, 6, RADAR_SKY);
         tiku_fill_circle(s, x, y, 5, 0xffffff);
         tiku_fill_circle(s, x, y, 3, 0xf05b38);
@@ -439,25 +444,39 @@ static void paint_scope(tiku_surface_t *s, tiku_rect_t map)
                                "No echoes or no coverage", 0xffffff);
         }
     } else {
+        tiku_fill(s, map, RADAR_SKY);
         tiku_text_centered(s, font, map, radar.window && radar.status ? radar.status : "Rain radar",
                            0xffffff);
     }
     tiku_clip_set(s, saved);
 }
 
+/** @brief Fill the margins around the opaque map. */
+static void paint_margins(tiku_surface_t *s, tiku_rect_t r, tiku_rect_t map)
+{
+    int right = map.x + map.w, bottom = map.y + map.h;
+
+    if (tiku_rect_empty(map)) {
+        tiku_ui_panel(s, r);
+        return;
+    }
+    tiku_ui_panel(s, (tiku_rect_t){ r.x, r.y, r.w, map.y - r.y });
+    tiku_ui_panel(s, (tiku_rect_t){ r.x, bottom, r.w, r.y + r.h - bottom });
+    tiku_ui_panel(s, (tiku_rect_t){ r.x, map.y, map.x - r.x, map.h });
+    tiku_ui_panel(s, (tiku_rect_t){ right, map.y, r.x + r.w - right, map.h });
+}
+
 void weather_radar_paint(tiku_surface_t *s, tiku_rect_t r, unsigned pressed)
 {
     tiku_rect_t back = weather_radar_button(r);
     tiku_rect_t credit = weather_radar_credit(r);
-    int width = r.w - 20 < RADAR_VIEW ? r.w - 20 : RADAR_VIEW;
-    int height = r.h - 78 < width ? r.h - 78 : width;
-    tiku_rect_t map = { r.x + (r.w - width) / 2, r.y + 46 + (r.h - 78 - height) / 2,
-                        width, height };
+    tiku_rect_t map = radar_map(r);
     tiku_rect_t saved = s->clip;
     const tiku_font_t *font = tiku_font_small();
     const char *title = radar.window && radar.city[0] ? radar.city : "Rain radar";
     char info[40] = "Rain radar";
 
+    paint_margins(s, r, map);
     tiku_clip_set(s, tiku_rect_intersect(saved, (tiku_rect_t){
         map.x, back.y, back.x - map.x - 4, back.h }));
     const tiku_font_t *bold = tiku_font_bold();
@@ -465,7 +484,8 @@ void weather_radar_paint(tiku_surface_t *s, tiku_rect_t r, unsigned pressed)
               title, TIKU_C_TEXT);
     tiku_clip_set(s, saved);
     tiku_ui_button(s, back, "Forecast", pressed);
-    paint_scope(s, map);
+    if (tiku_rect_overlaps(saved, map)) paint_scope(s, map);
+    if (saved.y + saved.h <= credit.y) return;
     if (radar.window && radar.image.px) {
         time_t stamp = (time_t)radar.shown.epoch;
         struct tm tm;

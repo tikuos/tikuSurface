@@ -2285,7 +2285,6 @@ static void weather_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
     (void)ctx;
     if (!unit_f) unit_f = bold;
     weather_ensure_loaded();
-    tiku_ui_panel(s, r);
 
 #if SURFACE_NET_PREFS
     if (weather_show_radar) {
@@ -2295,6 +2294,7 @@ static void weather_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
 #endif
 
     /* Main weather card with condition-tinted sky banner. */
+    tiku_ui_panel(s, r);
     tiku_fill_round(s, hero, 6, TIKU_CORNER_ALL, hero_bg);
     tiku_fill_round(s, banner, 6, TIKU_CORNER_TOP, banner_bg);
     tiku_hline(s, hero.x + 1, banner.y + banner.h, hero.w - 2,
@@ -2312,6 +2312,7 @@ static void weather_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
     tiku_ui_button(s, radar_btn, "Radar", widget_btn_pressed(&weather_drag, radar_btn));
 #endif
 
+    if (saved.y + saved.h <= banner.y + banner.h) return;
     w_draw_icon(s, icon_box, weather_cond, 0, hero_bg);
     snprintf(num_s, sizeof num_s, "%d", weather_disp_temp(weather_temp_c));
     snprintf(unit_s, sizeof unit_s, "\xC2\xB0%s",
@@ -2470,7 +2471,7 @@ static int weather_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
     int tapped = widget_drag_step(&weather_drag, w, ev, weather_dirty);
 #if SURFACE_NET_PREFS
     if (tapped && pressed && pt_in(button, ev->x, ev->y)) {
-        if (weather_show_radar) weather_radar_stop(0);
+        if (weather_show_radar) weather_radar_stop();
         weather_apply_size(!weather_show_radar);
         return 0;
     } else if (tapped && weather_show_radar) {
@@ -2478,7 +2479,8 @@ static int weather_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
         if (pt_in(link, weather_drag.start_x, weather_drag.start_y) &&
             pt_in(link, ev->x, ev->y)) surface_browser_open_url("https://www.rainviewer.com/");
     }
-    if (pressed != widget_btn_pressed(&weather_drag, button)) weather_redraw();
+    if (pressed != widget_btn_pressed(&weather_drag, button))
+        tiku_trk_builtin_damage(w, button);
 #else
     (void)tapped;
 #endif
@@ -2491,7 +2493,7 @@ static void weather_destroy(tiku_window_t *w, void *ctx)
     (void)ctx;
     widget_drag_cancel(&weather_drag, w);
 #if SURFACE_NET_PREFS
-    weather_radar_stop(1);
+    weather_radar_stop();
     weather_show_radar = 0;
 #endif
     weather_win = NULL;
@@ -2536,7 +2538,7 @@ void surface_weather_widget_tick(int64_t now)
 #if SURFACE_NET_PREFS
     if (weather_show_radar && weather_win && weather_win->open) {
         if (weather_win->hidden || weather_win->minimized) {
-            weather_radar_stop(0);
+            weather_radar_stop();
         } else {
             weather_radar_tick(weather_win, now);
         }
@@ -2568,13 +2570,22 @@ void surface_weather_widget_status(surface_weather_status_t *out)
     snprintf(out->hourly, sizeof out->hourly, "%s", weather_hourly);
 }
 
+/** @brief Keep forecast updates off the screen while Radar is visible. */
+static void weather_forecast_redraw(void)
+{
+#if SURFACE_NET_PREFS
+    if (weather_show_radar) return;
+#endif
+    weather_redraw();
+}
+
 void surface_weather_widget_set_city(const char *city)
 {
     if (!city || !weather_valid_text(city, strlen(city))) return;
     weather_ensure_loaded();
     snprintf(weather_city, sizeof weather_city, "%s", city);
     weather_save();
-    weather_redraw();
+    weather_forecast_redraw();
 }
 
 void surface_weather_widget_set_temp(int temp_c)
@@ -2582,7 +2593,7 @@ void surface_weather_widget_set_temp(int temp_c)
     weather_ensure_loaded();
     weather_temp_c = weather_clamp(temp_c, -60, 60);
     weather_save();
-    weather_redraw();
+    weather_forecast_redraw();
 }
 
 void surface_weather_widget_set_feels(int feels_c)
@@ -2590,7 +2601,7 @@ void surface_weather_widget_set_feels(int feels_c)
     weather_ensure_loaded();
     weather_feels_c = weather_clamp(feels_c, -60, 60);
     weather_save();
-    weather_redraw();
+    weather_forecast_redraw();
 }
 
 void surface_weather_widget_set_high(int high_c)
@@ -2598,7 +2609,7 @@ void surface_weather_widget_set_high(int high_c)
     weather_ensure_loaded();
     weather_high_c = weather_clamp(high_c, -60, 60);
     weather_save();
-    weather_redraw();
+    weather_forecast_redraw();
 }
 
 void surface_weather_widget_set_low(int low_c)
@@ -2606,7 +2617,7 @@ void surface_weather_widget_set_low(int low_c)
     weather_ensure_loaded();
     weather_low_c = weather_clamp(low_c, -60, 60);
     weather_save();
-    weather_redraw();
+    weather_forecast_redraw();
 }
 
 int surface_weather_widget_set_condition(const char *cond)
@@ -2617,7 +2628,7 @@ int surface_weather_widget_set_condition(const char *cond)
     weather_ensure_loaded();
     weather_cond = c;
     weather_save();
-    weather_redraw();
+    weather_forecast_redraw();
     return 1;
 }
 
@@ -2626,7 +2637,7 @@ void surface_weather_widget_set_humidity(int humidity)
     weather_ensure_loaded();
     weather_humidity = weather_clamp(humidity, 0, 100);
     weather_save();
-    weather_redraw();
+    weather_forecast_redraw();
 }
 
 void surface_weather_widget_set_wind(int wind_kmh)
@@ -2634,7 +2645,7 @@ void surface_weather_widget_set_wind(int wind_kmh)
     weather_ensure_loaded();
     weather_wind_kmh = weather_clamp(wind_kmh, 0, 300);
     weather_save();
-    weather_redraw();
+    weather_forecast_redraw();
 }
 
 void surface_weather_widget_set_fahrenheit(int fahrenheit)
@@ -2642,7 +2653,7 @@ void surface_weather_widget_set_fahrenheit(int fahrenheit)
     weather_ensure_loaded();
     weather_fahrenheit = fahrenheit != 0;
     weather_save();
-    weather_redraw();
+    weather_forecast_redraw();
 }
 
 void surface_weather_widget_set_updated(const char *updated)
@@ -2651,7 +2662,7 @@ void surface_weather_widget_set_updated(const char *updated)
     weather_ensure_loaded();
     snprintf(weather_updated, sizeof weather_updated, "%s", updated);
     weather_save();
-    weather_redraw();
+    weather_forecast_redraw();
 }
 
 int surface_weather_widget_set_forecast(const char *forecast)
@@ -2671,7 +2682,7 @@ int surface_weather_widget_set_forecast(const char *forecast)
     memcpy(weather_days, parsed, sizeof parsed);
     weather_day_count = n;
     weather_save();
-    weather_redraw();
+    weather_forecast_redraw();
     return 1;
 }
 
@@ -2704,7 +2715,7 @@ int surface_weather_widget_set_hourly(const char *hourly)
     memcpy(weather_hours, parsed, sizeof parsed);
     weather_hour_count = n;
     weather_save();
-    weather_redraw();
+    weather_forecast_redraw();
     return 1;
 }
 

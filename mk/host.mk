@@ -752,7 +752,7 @@ $(BUILD)/test-weather-widget: tests/test_weather_widget.c desktop/widgets.c desk
 	    -DSURFACE_NET_PREFS=1 -DSURFACE_EXTERNAL_WIDGETS=1 -Wno-unused-parameter -fsanitize=address,undefined -fno-omit-frame-pointer \
 	    -Iproduct/include -Idesktop -Ifoundation/kits/application -Ifoundation/packages/shell/system/desktop \
 	    $(addprefix -Ifoundation/kits/,interface support translation storage) -ffunction-sections -fdata-sections \
-	    $(filter %.c,$^) $(SDK_LIBRARIES) -Wl,--gc-sections -lm -o $@
+	    $(filter %.c,$^) $(SDK_LIBRARIES) -Wl,--gc-sections -Wl,--wrap=tiku_image_free -lm -o $@
 .PHONY: weather-widget-test
 weather-widget-test: $(BUILD)/test-weather-widget
 	$(BUILD)/test-weather-widget

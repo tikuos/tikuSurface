@@ -17,6 +17,7 @@
 /*---------------------------------------------------------------------------*/
 
 #include "widgets.h"
+#include "weather_radar.h"
 #include "data_sources.h"
 #include "tiku_app_http.h"
 #include "tiku_image.h"
@@ -45,6 +46,8 @@ static size_t tile_len;
 static const uint8_t *response;
 static size_t left;
 static unsigned requests, decoded, busy, links;
+static unsigned releases, damages;
+static tiku_rect_t damage;
 static int http_code = 200;
 static char url[256];
 static tiku_work_job_t queued;
@@ -146,7 +149,21 @@ static void advance(int64_t now)
     for (int i = 0; i < 48; i++) surface_weather_widget_tick(now + i * 50000);
 }
 
-void tiku_trk_builtin_damage(tiku_window_t *w, tiku_rect_t r) { (void)w; (void)r; }
+void tiku_trk_builtin_damage(tiku_window_t *w, tiku_rect_t r)
+{
+    assert(w && w->open);
+    damage = r;
+    damages++;
+}
+
+void __real_tiku_image_free(tiku_image_t *image);
+
+/** @brief Count releases of the display image, excluding the source tile. */
+void __wrap_tiku_image_free(tiku_image_t *image)
+{
+    if (image && image->px && image->w == 384 && image->h == 384) releases++;
+    __real_tiku_image_free(image);
+}
 
 int tiku_trk_builtin_shell_window_frame(uint32_t id, tiku_rect_t r)
 {
@@ -295,6 +312,40 @@ static void observation_time(tiku_window_t *w, tiku_surface_t *s)
     assert(changed > 0);
 }
 
+/** @brief A bounded repaint must match a full redraw of the new state. */
+static void check_repaint(tiku_window_t *w, tiku_surface_t *s)
+{
+    static tiku_rgb_t partial[1024 * 600];
+    tiku_rect_t r = tiku_window_content(w);
+
+    tiku_clip_damage(s, &damage);
+    w->draw(w, s, r, NULL);
+    tiku_clip_damage(s, NULL);
+    memcpy(partial, s->px, sizeof partial);
+    w->draw(w, s, r, NULL);
+    assert(!memcmp(partial, s->px, sizeof partial));
+}
+
+/** @brief Press the button and release outside it without changing views. */
+static void button_damage(tiku_window_t *w, tiku_surface_t *s)
+{
+    tiku_rect_t r = tiku_window_content(w);
+    tiku_rect_t button = weather_radar_button(r);
+    tiku_event_t ev = { .type = TIKU_EVENT_POINTER_DOWN, .button = 1,
+                        .x = button.x + 10, .y = button.y + 10 };
+
+    w->draw(w, s, r, NULL);
+    for (int i = 0; i < 2; i++) {
+        damages = 0;
+        tiku_window_send(w, &ev);
+        assert(damages == 1 && damage.x == button.x && damage.y == button.y);
+        assert(damage.w == button.w && damage.h == button.h);
+        check_repaint(w, s);
+        ev.type = TIKU_EVENT_POINTER_UP;
+        ev.x = button.x - 1;
+    }
+}
+
 /** @brief Verify gating, location changes, caching and cancellation. */
 static void radar_view(tiku_window_t *w, tiku_surface_t *s)
 {
@@ -312,6 +363,7 @@ static void radar_view(tiku_window_t *w, tiku_surface_t *s)
     for (size_t i = 0; i < 256 * 256; i++) png[i] = 0xff39bb73;
     assert(!tiku_png_rgba_stream(png, 256, 256, emit, NULL));
     surface_sync_reset();
+    button_damage(w, s);
     switch_view(w);
     r = tiku_window_content(w);
     advance(1000);
@@ -320,8 +372,12 @@ static void radar_view(tiku_window_t *w, tiku_surface_t *s)
     busy = 1;
     advance(3000000);
     assert(!requests);
+    w->draw(w, s, r, NULL);
     busy = 0;
+    damages = 0;
     advance(6000000);
+    assert(damages == 1 && damage.y > r.y && damage.h <= 32);
+    check_repaint(w, s);
     assert(requests == 2 && !decoded);
     assert(!strcmp(url, "https://tilecache.rainviewer.com/v2/radar/f734badc/"
                         "256/7/1.3521/103.8198/2/1_0.png"));
@@ -334,43 +390,39 @@ static void radar_view(tiku_window_t *w, tiku_surface_t *s)
     assert((tiku_peek(s, mid + 190, r.y + 100) & 0xffffff) == 0x39bb73);
     click(w, r.w - 64, r.h - 15);
     assert(links == 1);
-    switch_view(w);
-    surface_weather_widget_status(&state);
-    assert(state.hourly_open && w->frame.h == 344);
-    advance(9000000);
-    switch_view(w);
-    advance(12000000);
-    assert(requests == 2 && decoded == 1);
+    button_damage(w, s);
+    damages = 0;
+    surface_weather_widget_set_temp(27);
+    assert(!damages);
     advance(620000000);
     assert(requests == 3 && !queued.ctx);
+    assert(damages == 2 && damage.y >= r.y + r.h - 32 && damage.h <= 32);
     http_code = 503;
     advance(1250000000);
     assert(requests == 4 && !queued.ctx);
-    w->draw(w, s, r, NULL);
+    check_repaint(w, s);
     assert((tiku_peek(s, r.x + 75, r.y + 80) & 0xffffff) == 0x39bb73);
-    /* Reopening during the retry interval keeps the cached frame label. */
-    tiku_rgb_t label[30][104];
-    for (int y = 0; y < 30; y++) {
-        for (int x = 0; x < 104; x++)
-            label[y][x] = tiku_peek(s, r.x + 10 + x, r.y + r.h - 31 + y);
-    }
+    assert(!releases);
     switch_view(w);
-    switch_view(w);
+    assert(releases == 1);
+    surface_weather_widget_status(&state);
+    assert(state.hourly_open && w->frame.h == 344);
     advance(1255000000);
-    w->draw(w, s, r, NULL);
-    for (int y = 0; y < 30; y++) {
-        for (int x = 0; x < 104; x++)
-            assert(label[y][x] == tiku_peek(s, r.x + 10 + x, r.y + r.h - 31 + y));
-    }
+    assert(requests == 4);
     http_code = 200;
+    switch_view(w);
+    advance(1257500000);
+    assert(requests == 6 && queued.ctx);
+    decode();
+    assert(decoded == 2);
     assert(!surface_sync_set_weather_location(bad, strlen(bad)));
     advance(1260000000);
-    assert(requests == 4);
+    assert(requests == 6 && releases == 2);
     w->draw(w, s, r, NULL);
     assert((tiku_peek(s, r.x + 75, r.y + 80) & 0xffffff) != 0x39bb73);
     assert(!surface_sync_set_weather_location(other, strlen(other)));
     advance(1270000000);
-    assert(requests == 6 && strstr(url, "/35.68/139.0/"));
+    assert(requests == 8 && strstr(url, "/35.68/139.0/"));
     assert(queued.ctx);
     switch_view(w);
     assert(!queued.ctx);
@@ -380,7 +432,17 @@ static void radar_view(tiku_window_t *w, tiku_surface_t *s)
     switch_view(w);
     assert(!left);
     advance(2200000000LL);
-    assert(requests == 7);
+    assert(requests == 9);
+
+    switch_view(w);
+    advance(2210000000LL);
+    decode();
+    w->hidden = 1;
+    advance(2220000000LL);
+    assert(releases == 3 && requests == 11);
+    w->hidden = 0;
+    switch_view(w);
+    assert(releases == 3);
 }
 
 int main(void)

@@ -28,8 +28,8 @@
 /** @brief Advance the visible view on the desktop thread at monotonic @p now. */
 void weather_radar_tick(tiku_window_t *window, int64_t now);
 
-/** @brief Cancel transfers and release the image when the window closes. */
-void weather_radar_stop(int closing);
+/** @brief Cancel pending work and release the image when Radar leaves the screen. */
+void weather_radar_stop(void);
 
 /** @brief Paint the cached view and its return button. */
 void weather_radar_paint(tiku_surface_t *s, tiku_rect_t r, unsigned pressed);
