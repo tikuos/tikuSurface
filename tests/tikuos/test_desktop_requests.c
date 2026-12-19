@@ -298,6 +298,24 @@ int main(void)
     assert(tiku_host_poll(host, &event) && event.type == TIKU_EVENT_POINTER_UP);
     assert(!tiku_host_poll(host, &event) && dispatches == before + 3);
     assert(!mouse_source);
+
+    /* The host clock reads 8 us and the press was posted at 1 us. */
+    surface_frame_stats_t sample;
+    assert(surface_runtime_frame_stats(&sample) && !sample.input_frame);
+    refuse_frame = 0;
+    waits = 0;
+    rt.region_px = 16;
+    assert(tiku_host_present_in(host, &surface, &damage) == 0);
+    assert(surface_runtime_frame_stats(&sample));
+    assert(sample.input_frame == sample.completed && sample.input_us == 7);
+    assert(sample.input_pixels == 16 && sample.input_present_us == sample.frame_us);
+    unsigned first = sample.input_frame;
+    waits = 0;
+    rt.region_px = 32;
+    assert(tiku_host_present_in(host, &surface, &damage) == 0);
+    assert(surface_runtime_frame_stats(&sample) && sample.completed == first + 1);
+    assert(sample.input_frame == first && sample.input_pixels == 16);
+
     assert(surface_host_motion_recent(120002) && !surface_host_motion_recent(120003));
     post_button(TIKU_EVENT_POINTER_MOVE, 7, 8, 0, 1, 150000);
     assert(tiku_host_poll(host, &event) && !surface_host_motion_recent(150000));

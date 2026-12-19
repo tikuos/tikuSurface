@@ -132,6 +132,10 @@ typedef struct {
 typedef struct {
     uint32_t frame_us, max_frame_us, foreground, completed, pending;
     uint32_t request_us, max_request_us, requested, presented_request;
+    uint32_t input_frame;        /**< First completed frame following a pointer press. */
+    uint32_t input_us;           /**< Time from posting the press to display handoff. */
+    uint32_t input_present_us;   /**< Presentation time within that interval. */
+    uint32_t input_pixels;       /**< Pixels converted for the sampled frame. */
 } surface_frame_stats_t;
 /** @brief Copy live LCD frame counters; zero means no running LCD runtime. */
 int surface_runtime_frame_stats(surface_frame_stats_t *out);

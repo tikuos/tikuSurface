@@ -190,7 +190,6 @@ static struct {
     uint32_t convert_cpu_last;   /**< the same for the last frame */
     uint64_t input_at;        /* when a down event was posted, until a frame
                                * the desktop drew after taking it is shown */
-    uint32_t input_us;           /**< that delay for the last down event */
     int stacks_on;   /**< stack samples are being taken */
     uint32_t stacks_taken;       /**< stack samples taken by this request */
     uint32_t stacks_dump;   /**< next stack sample the dump prints, or UINT32_MAX */
@@ -861,10 +860,6 @@ static void post_button(tiku_event_type_t type, int x, int y, unsigned button, i
     unsigned head = devices.head;
 
     if (head - devices.tail >= SURFACE_DESKTOP_EVENTS) return;
-    if (type == TIKU_EVENT_POINTER_DOWN) {
-        rt.input_at = now;
-        devices.down_taken = 0;
-    }
     devices.from_mouse[head % SURFACE_DESKTOP_EVENTS] = (uint8_t)mouse;
     devices.events[head % SURFACE_DESKTOP_EVENTS] = (tiku_input_event_t){
         .type = type, .button = button, .x = x, .y = y,
@@ -1015,6 +1010,7 @@ static int take_input(void *arg)
     }
     __atomic_store_n(&devices.tail, tail, __ATOMIC_RELEASE);
     if (event->type == TIKU_EVENT_POINTER_DOWN) {
+        rt.input_at = (uint64_t)event->time_us;
         devices.down_serial = devices.serial;
         devices.down_taken = 1;
     }
@@ -1331,9 +1327,13 @@ int tiku_framebuffer_complete(tiku_framebuffer_t *owner, uint64_t token,
     rt.frame.completed++;
     rt.frame.frame_us = (uint32_t)(now - rt.frame_started);
     if (rt.frame.frame_us > rt.frame.max_frame_us) rt.frame.max_frame_us = rt.frame.frame_us;
-    if (rt.input_at != 0u && devices.down_taken && token > devices.down_serial) {
-        rt.input_us = (uint32_t)(now - rt.input_at);
-        rt.input_at = 0;
+    if (result == TIKU_PRESENT_OK && devices.down_taken && token > devices.down_serial) {
+        uint64_t elapsed = now - rt.input_at;
+        rt.frame.input_frame = rt.frame.completed;
+        rt.frame.input_us = elapsed > UINT32_MAX ? UINT32_MAX : (uint32_t)elapsed;
+        rt.frame.input_present_us = rt.frame.frame_us;
+        rt.frame.input_pixels = rt.region_px;
+        devices.down_taken = 0;
     }
     release_frame(result == TIKU_PRESENT_OK ? 0 : -1);
     return 1;
@@ -1753,7 +1753,7 @@ int surface_runtime_poll(void)
                      lock_mutexes, lock_conds, lock_refused,
                      (unsigned long)console, (unsigned long)files, (unsigned long)calls, last,
                      (unsigned long)(begin / 1000u), (unsigned long)rt.frame.frame_us,
-                     (unsigned long)rt.frame.max_frame_us, (unsigned long)rt.input_us,
+                     (unsigned long)rt.frame.max_frame_us, (unsigned long)rt.frame.input_us,
                      (unsigned long)rt.phase_us[1], (unsigned long)rt.phase_us[2],
                      (unsigned long)rt.phase_us[3], (unsigned long)rt.region_px,
                      (unsigned long)rt.convert_cpu_last, (unsigned long)card_requests,

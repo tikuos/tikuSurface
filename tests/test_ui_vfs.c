@@ -116,7 +116,12 @@ int surface_os_free_bytes(uint32_t *b) { *b = 12345678u; return 1; }
 int tiku_application_start(void) { return 1; }
 void tiku_application_stop(void) {}
 void surface_runtime_stats(surface_runtime_stats_t *s) { memset(s, 0, sizeof *s); s->running = 1u; }
-int surface_runtime_frame_stats(surface_frame_stats_t *s) { memset(s, 0, sizeof *s); return 1; }
+int surface_runtime_frame_stats(surface_frame_stats_t *s)
+{
+    *s = (surface_frame_stats_t){ .input_frame = 17, .input_us = 13000,
+        .input_present_us = 5100, .input_pixels = 2880 };
+    return 1;
+}
 int surface_runtime_input_stats(surface_input_stats_t *s) { memset(s, 0, sizeof *s); return 1; }
 int surface_runtime_touch_log(char *b, size_t c) { return snprintf(b, c, "empty\n"); }
 int surface_runtime_calibration(surface_touch_map_t *m, unsigned *st) { memset(m, 0, sizeof *m); *st = 0u; return 1; }
@@ -947,8 +952,12 @@ int main(void)
     tiku_vfs_caller_cap_set(TIKU_VFS_CAP_ALL);
     owner = 0;
     assert(tiku_vfs_read("/surface/screen", buf, sizeof buf) == TIKU_VFS_EACCES);
+    assert(tiku_vfs_read("/surface/input_timing", buf, sizeof buf) == TIKU_VFS_EACCES);
     assert(tiku_vfs_write("/surface/open", "/home", 5u) == TIKU_VFS_EACCES);
     owner = 1;
+
+    assert(tiku_vfs_read("/surface/input_timing", buf, sizeof buf) > 0);
+    assert(strcmp(buf, "input_frame=17 input_us=13000 present_us=5100 pixels=2880\n") == 0);
 
     /* Screen, memory, touch_magnifier, keyboard, wallpapers, open, screenshot. */
     assert(tiku_vfs_read("/surface/screen", buf, sizeof buf) > 0 && strstr(buf, "width=1024 height=600"));

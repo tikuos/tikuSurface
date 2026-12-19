@@ -1001,6 +1001,19 @@ static int widgets_drop_write(const char *b, size_t l) { return ui_write(surface
 static int wallpaper_read(char *b, size_t c) { return ui_read(surface_ui_read_wallpaper, b, c); }
 static int wallpaper_write(const char *b, size_t l) { return ui_write(surface_ui_write_wallpaper, b, l); }
 static int wallpapers_read(char *b, size_t c) { return ui_read(surface_ui_read_wallpapers, b, c); }
+/** @brief Keep the last completed press sample stable across later redraws. */
+static int input_timing_read(char *buffer, size_t capacity)
+{
+    surface_frame_stats_t s;
+
+    if (!surface_os_in_owner()) return TIKU_VFS_EACCES;
+    if (!surface_runtime_frame_stats(&s)) return TIKU_VFS_EIO;
+    return snprintf(buffer, capacity,
+        "input_frame=%lu input_us=%lu present_us=%lu pixels=%lu\n",
+        (unsigned long)s.input_frame, (unsigned long)s.input_us,
+        (unsigned long)s.input_present_us, (unsigned long)s.input_pixels);
+}
+
 static int screen_read(char *b, size_t c) { return ui_read(surface_ui_read_screen, b, c); }
 static int memory_read(char *b, size_t c) { return ui_read(surface_ui_read_memory, b, c); }
 static int touch_mag_read(char *b, size_t c) { return ui_read(surface_ui_read_touch_magnifier, b, c); }
@@ -1806,6 +1819,7 @@ static const tiku_vfs_node_t children[] = {
     {.name = "display", .type = TIKU_VFS_FILE, .read = display_read, .desc = &desc_str},
     {.name = "timing", .type = TIKU_VFS_FILE, .read = timing_read, .desc = &desc_str},
 #if SURFACE_NATIVE_DESKTOP
+    {.name = "input_timing", .type = TIKU_VFS_FILE, .read = input_timing_read, .desc = &desc_str},
     {.name = "screen", .type = TIKU_VFS_FILE, .read = screen_read, .desc = &desc_str},
     {.name = "memory", .type = TIKU_VFS_FILE, .read = memory_read, .desc = &desc_str},
     {.name = "touch_magnifier", .type = TIKU_VFS_FILE, .read = touch_mag_read,
