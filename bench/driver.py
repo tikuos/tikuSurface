@@ -1,0 +1,636 @@
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
+# Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# driver.py - Board shell driver
+#
+# Drives a TikuSurface board through the TikuOS shell's read and write
+# commands over a byte link: records and lists checked against schemas,
+# writes followed by polls, framed streams, reset detection, the fixture
+# package and a guard that restores the desktop on every exit.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""Read, write and stream through the TikuOS shell, and restore the desktop afterwards.
+
+The link is any object with ``write(data)`` and ``read(timeout)``; ``read``
+returns the bytes that arrived within ``timeout`` seconds, or ``b''``.
+"""
+import hashlib
+import re
+import time
+
+# The shell keeps 255 bytes of a line and drops the rest (TIKU_SHELL_LINE_SIZE).
+LINE_MAX = 255
+# A read prints at most this many bytes of a node and cuts a longer one
+# (TIKU_SHELL_READ_MAX less the VFS's terminator).  `read <path> <line>` pages
+# within the same bytes, so the rest of a cut node is out of reach.
+READ_MAX = 8191
+# /sys/uptime value below which a reset cannot be told from elapsed time.
+UPTIME_FLOOR = 3
+
+_CSI = re.compile(r'\x1b\[[0-9;?]*[@-~]')
+_OPEN_ESCAPE = re.compile(r'\x1b(?:\[[0-9;?]*)?$')
+_PROMPT = re.compile(r'tikuOS(?::[^>\n]*)?> ')
+_TOKEN = re.compile(r"^[!#-&(-~]+$")
+# What the shell prints for a Ctrl-C before its prompt.  The driver never sends
+# one; a Terminal that closes injects one into the shell's input line.
+INTERRUPTED = '^C\n'
+_SHELL_ERRORS = (
+    re.compile(r"^(?:read|write): cannot (?:read|write) '[^']*' \(([^)]*)\)$"),
+    re.compile(r'^(Unknown command): '),
+    re.compile(r'^(Usage): '),
+    re.compile(r'^shell: (.*)$'),
+)
+
+
+class DriverError(RuntimeError):
+    """A command could not be sent, or its reply is not what the shell prints."""
+
+
+class LinkLost(DriverError):
+    """The link failed, or no prompt arrived before the deadline."""
+
+
+class ShellError(DriverError):
+    """The shell refused the command; ``status`` names the reason it printed."""
+
+    def __init__(self, message, status):
+        super().__init__(message)
+        self.status = status
+
+
+class RecordError(DriverError):
+    """A reply does not match the schema or the list layout it was read against."""
+
+
+class StreamError(DriverError):
+    """A framed stream ended early, carried a bad row or exceeded its bound."""
+
+
+class WaitError(DriverError):
+    """A condition did not hold by its deadline; ``last`` is the last value observed."""
+
+    def __init__(self, message, last):
+        super().__init__(message)
+        self.last = last
+
+
+class FixtureError(DriverError):
+    """The fixture package was not installed, or the inventory disagrees with it."""
+
+
+class CleanupError(DriverError):
+    """The desktop guard could not restore what it saved."""
+
+
+class PackageStatus(RuntimeError):
+    """A package channel request returned a nonzero status."""
+
+    def __init__(self, op, status):
+        super().__init__(f'package command {op} returned {status}')
+        self.status = status
+
+
+class Field:
+    """One field of a record.
+
+    ``kind`` is ``uint``, ``int``, ``enum`` (one of ``choices``), ``hex``
+    (lower-case digits, ``length`` of them when given) or ``text``.  A field
+    with a ``unit`` is printed as ``<name>_<unit>``.  ``lo`` and ``hi`` bound
+    numbers.
+    """
+
+    def __init__(self, name, kind='uint', unit=None, lo=None, hi=None, choices=None,
+                 length=None):
+        self.name, self.kind, self.unit = name, kind, unit
+        self.lo, self.hi, self.choices, self.length = lo, hi, choices, length
+        self.key = name if unit is None else f'{name}_{unit}'
+
+    def parse(self, value, where):
+        if self.kind in ('uint', 'int'):
+            if not re.fullmatch(r'\d+' if self.kind == 'uint' else r'-?\d+', value):
+                raise RecordError(f'{where}: {self.key}={value!r} is not a{"n unsigned" if self.kind == "uint" else "n"} integer')
+            number = int(value)
+            if (self.lo is not None and number < self.lo) or (self.hi is not None and number > self.hi):
+                raise RecordError(f'{where}: {self.key}={number} is out of range '
+                                  f'{self.lo if self.lo is not None else ""}..{self.hi if self.hi is not None else ""}')
+            return number
+        if self.kind == 'enum':
+            if value not in self.choices:
+                raise RecordError(f'{where}: {self.key}={value!r} is not one of {", ".join(self.choices)}')
+            return value
+        if self.kind == 'hex':
+            if not re.fullmatch(r'[0-9a-f]+', value) or (self.length and len(value) != self.length):
+                raise RecordError(f'{where}: {self.key}={value!r} is not {self.length or "some"} hex digits')
+            return value
+        if not value:
+            raise RecordError(f'{where}: {self.key} is empty')
+        return value
+
+
+class Schema:
+    """A versioned record layout: required ``fields`` in any order and ``optional`` ones.
+
+    A ``stamped`` record begins with ``schema=<version>``.
+    """
+
+    def __init__(self, name, version, fields, optional=(), stamped=False):
+        self.name, self.version = name, version
+        self.fields, self.optional, self.stamped = tuple(fields), tuple(optional), stamped
+
+
+def parse_record(line, schema):
+    """Parse one ``key=value`` line against ``schema`` and return values by field name."""
+    where = f'{schema.name} v{schema.version}'
+    seen = {}
+    order = []
+    for token in line.split():
+        key, equals, value = token.partition('=')
+        if not equals:
+            raise RecordError(f'{where}: {token!r} has no value; the line may be truncated')
+        if key in seen:
+            raise RecordError(f'{where}: duplicate field {key}')
+        seen[key] = value
+        order.append(key)
+    if schema.stamped:
+        if not order or order[0] != 'schema' or seen['schema'] != str(schema.version):
+            raise RecordError(f'{where}: the record does not begin with schema={schema.version}')
+        del seen['schema']
+    known = {field.key: field for field in schema.fields + schema.optional}
+    for key in seen:
+        if key in known:
+            continue
+        for field in schema.fields + schema.optional:
+            if field.unit and key.startswith(field.name + '_') and key[len(field.name) + 1:].isalpha():
+                raise RecordError(f'{where}: {key} has unit {key[len(field.name) + 1:]}, '
+                                  f'the schema has {field.unit}')
+        raise RecordError(f'{where}: unknown field {key}')
+    values = {}
+    for field in schema.fields:
+        if field.key not in seen:
+            raise RecordError(f'{where}: missing field {field.key}')
+        values[field.name] = field.parse(seen[field.key], where)
+    for field in schema.optional:
+        if field.key in seen:
+            values[field.name] = field.parse(seen[field.key], where)
+    return values
+
+
+def parse_rows(text, columns, key, where):
+    """Split a list node's text into rows of ``columns`` tab-separated cells.
+
+    The last cell keeps any further tabs.  ``key`` is the column that must be
+    unique.  A value of one line end is an empty list.
+    """
+    if text == '':
+        raise RecordError(f'{where}: empty reply')
+    if text == '\n':
+        return []
+    if not text.endswith('\n'):
+        raise RecordError(f'{where}: the reply does not end with a line end')
+    rows, ids = [], set()
+    for line in text[:-1].split('\n'):
+        cells = line.split('\t', columns - 1)
+        if len(cells) != columns or not all(cells):
+            raise RecordError(f'{where}: truncated row {line!r}')
+        if cells[key] in ids:
+            raise RecordError(f'{where}: duplicate ID {cells[key]}')
+        ids.add(cells[key])
+        rows.append(cells)
+    return rows
+
+
+def reset_seen(prev, now, host_elapsed, prev_count=None, now_count=None):
+    """Return True when the board reset between two reads of /sys/uptime.
+
+    ``prev`` and ``now`` are whole seconds since boot and ``host_elapsed`` the
+    host's seconds between the reads.  A reset is seen when ``now`` is below
+    ``prev + host_elapsed - 2``, or when a counter read beside them went
+    backwards.  Raises ValueError for ``prev`` below UPTIME_FLOOR, where a
+    reset straight after the first read cannot be told apart.
+    """
+    if prev < UPTIME_FLOOR:
+        raise ValueError(f'uptime {prev} s is below {UPTIME_FLOOR} s: a reset would not be seen')
+    if now < prev + host_elapsed - 2:
+        return True
+    return prev_count is not None and now_count is not None and now_count < prev_count
+
+
+def _shell_error(reply, what):
+    """Raise ShellError when the first line of ``reply`` is one the shell prints on refusal."""
+    first = reply.split('\n', 1)[0]
+    for pattern in _SHELL_ERRORS:
+        found = pattern.match(first)
+        if found:
+            raise ShellError(f'{what}: {first}', found.group(1))
+
+
+class Driver:
+    """Send shell commands over ``link`` and parse their replies.
+
+    ``clock`` and ``sleep`` measure and pass time; ``timeout`` is the default
+    number of seconds a command waits for its prompt.
+    """
+
+    def __init__(self, link, clock=time.monotonic, sleep=time.sleep, timeout=2.0):
+        self.link, self.clock, self.sleep, self.timeout = link, clock, sleep, timeout
+        self._raw = ''
+        self._text = ''
+
+    # Bytes
+
+    def _send(self, data):
+        try:
+            self.link.write(data)
+        except OSError as e:
+            raise LinkLost(f'link failed: {e}') from e
+
+    def _fill(self, deadline):
+        """Move arrived bytes into the text buffer; return False once ``deadline`` has passed."""
+        remaining = deadline - self.clock()
+        if remaining <= 0:
+            return False
+        try:
+            data = self.link.read(min(remaining, 0.05))
+        except OSError as e:
+            raise LinkLost(f'link failed: {e}') from e
+        if data:
+            self._raw += data.decode('latin-1')
+            cut = _OPEN_ESCAPE.search(self._raw)
+            done = self._raw[:cut.start()] if cut else self._raw
+            self._raw = self._raw[len(done):]
+            self._text += _CSI.sub('', done).replace('\r', '')
+        return True
+
+    def _until_prompt(self, deadline, what):
+        while True:
+            found = _PROMPT.search(self._text)
+            if found:
+                before = self._text[:found.start()]
+                self._text = self._text[found.end():]
+                return before
+            if not self._fill(deadline):
+                raise LinkLost(f'{what}: no prompt within the deadline')
+
+    @staticmethod
+    def _check_line(line):
+        if any(ord(c) < 0x20 or ord(c) == 0x7f for c in line):
+            raise DriverError(f'{line!r}: a control byte in a command line acts on the shell\'s line editor')
+        if len(line.encode()) > LINE_MAX:
+            raise DriverError(f'{line[:40]!r}...: {len(line.encode())} bytes; the shell keeps {LINE_MAX}')
+
+    @staticmethod
+    def _check_token(text, what):
+        if not _TOKEN.match(text or ''):
+            raise DriverError(f'{what} {text!r} is not one shell token')
+
+    # Commands
+
+    def command(self, line, timeout=None):
+        """Send ``line`` and return what the shell printed before its next prompt.
+
+        The echo, or the line end printed in its place, is removed; a reply
+        that begins with neither raises DriverError.  The shell's answer to a
+        Ctrl-C it took before the line's first byte is skipped.
+        """
+        self._check_line(line)
+        self._send(line.encode() + b'\n')
+        deadline = self.clock() + (timeout or self.timeout)
+        reply = self._until_prompt(deadline, line)
+        while reply == INTERRUPTED:
+            reply = self._until_prompt(deadline, line)
+        reply = reply.replace('\b \b', '')
+        if reply.startswith(line + '\n'):
+            reply = reply[len(line) + 1:]
+        elif reply.startswith('\n'):
+            reply = reply[1:]
+        else:
+            raise DriverError(f'{line}: the reply does not begin with the echo: {reply[:60]!r}')
+        return reply.encode('latin-1').decode('utf-8', 'replace')
+
+    def resync(self, timeout=None):
+        """Erase the shell's input line, send an empty line and wait for its prompt.
+
+        Backspaces erase the line: one for each byte it can hold and two for an
+        arrow-key sequence left open, whose decoder takes the two bytes after
+        ESC.  Ctrl-C is not used because it also deletes the shell's scheduled
+        jobs and rules.  Bytes after the prompt are dropped.
+        """
+        self._send(b'\x7f' * (LINE_MAX + 2) + b'\n')
+        self._until_prompt(self.clock() + (timeout or self.timeout), 'resync')
+        quiet = self.clock() + 0.2
+        while self._fill(quiet):
+            pass
+        self._raw = self._text = ''
+
+    def read_text(self, path, timeout=None):
+        """Return the value ``read`` prints for ``path``, ending with a line end.
+
+        A reply of READ_MAX bytes or more may be a cut node and raises
+        RecordError.
+        """
+        self._check_token(path, 'path')
+        reply = self.command(f'read {path}', timeout)
+        if reply == '':
+            raise RecordError(f'read {path}: empty reply')
+        _shell_error(reply, f'read {path}')
+        if len(reply.encode()) >= READ_MAX:
+            raise RecordError(f'read {path}: the reply fills the shell\'s {READ_MAX}-byte read, '
+                              f'so the node may be cut')
+        return reply
+
+    def read_record(self, path, schema, timeout=None):
+        """Read the one-line record at ``path`` and parse it with parse_record()."""
+        text = self.read_text(path, timeout)
+        if text.count('\n') != 1 or not text.endswith('\n'):
+            raise RecordError(f'{path}: expected one line, read {text.count(chr(10))}')
+        return parse_record(text[:-1], schema)
+
+    def read_list(self, path, columns, key=0, timeout=None):
+        """Read the list at ``path`` in one read as rows of ``columns`` cells; see parse_rows()."""
+        return parse_rows(self.read_text(path, timeout), columns, key, path)
+
+    def write(self, path, value, timeout=None):
+        """Write ``value``, one shell token, to ``path``; raise ShellError if refused."""
+        self._check_token(path, 'path')
+        self._check_token(value, 'value')
+        reply = self.command(f'write {path} {value}', timeout)
+        if reply.strip():
+            _shell_error(reply, f'write {path}')
+            raise ShellError(f'write {path}: {reply.strip()}', reply.strip())
+
+    def write_and_wait(self, path, value, predicate, deadline, observe=None, interval=0.1):
+        """Write ``value`` to ``path`` and poll until ``predicate(observed)`` holds.
+
+        ``observe`` returns the observed value; by default it reads ``path``.
+        Returns the value that satisfied the predicate.  Raises WaitError
+        after ``deadline`` seconds, naming whether the value changed at all.
+        """
+        observe = observe or (lambda: self.read_text(path))
+        before = observe()
+        self.write(path, value)
+        end = self.clock() + deadline
+        last, changed = before, False
+        while True:
+            last = observe()
+            changed = changed or last != before
+            if predicate(last):
+                return last
+            if self.clock() >= end:
+                break
+            self.sleep(interval)
+        reason = 'deadline passed' if changed else 'write accepted and nothing changed'
+        raise WaitError(f'write {path} {value}: {reason} after {deadline:g} s; last {last!r}', last)
+
+    def read_stream(self, command, begin, end, max_bytes, row=None, timeout=None):
+        """Send ``command`` and return the line starting with ``begin`` and the rows up to ``end``.
+
+        ``row(line, index)`` may raise ValueError to reject a row.  A prompt
+        before the end line, more than ``max_bytes`` of rows or no end line
+        within the timeout raises StreamError; the shell's answer to a Ctrl-C
+        it took before the command is skipped.  The prompt after the end line
+        is consumed.
+        """
+        self._check_line(command)
+        self._send(command.encode() + b'\n')
+        deadline = self.clock() + (timeout or self.timeout)
+        head, rows, size, line = None, [], 0, None
+        while True:
+            newline = self._text.find('\n')
+            prompt = _PROMPT.search(self._text)
+            if prompt and (newline < 0 or prompt.start() < newline):
+                if head is None and prompt.start() == 0 and line == INTERRUPTED[:-1]:
+                    self._text = self._text[prompt.end():]
+                    line = None
+                    continue
+                if head is None:
+                    raise StreamError(f'{command}: prompt before the line {begin!r}')
+                raise StreamError(f'{command}: prompt inside the stream after {len(rows)} rows')
+            if newline < 0:
+                if not self._fill(deadline):
+                    raise StreamError(f'{command}: no end line {end!r} within the deadline, '
+                                      f'{len(rows)} rows read')
+                continue
+            line = self._text[:newline]
+            self._text = self._text[newline + 1:]
+            if head is None:
+                if line.startswith(begin):
+                    head = line
+                continue
+            if line.startswith(end):
+                break
+            size += len(line) + 1
+            if size > max_bytes:
+                raise StreamError(f'{command}: more than {max_bytes} bytes of rows')
+            if row:
+                try:
+                    row(line, len(rows))
+                except ValueError as e:
+                    raise StreamError(f'{command}: {e}') from e
+            rows.append(line)
+        self._until_prompt(deadline, command)
+        return head, rows
+
+    def wait_uptime(self, minimum=UPTIME_FLOOR, deadline=10.0, interval=0.5):
+        """Poll /sys/uptime until it reads at least ``minimum`` seconds and return it."""
+        end = self.clock() + deadline
+        while True:
+            text = self.read_text('/sys/uptime').strip()
+            if not text.isdigit():
+                raise RecordError(f'/sys/uptime: {text!r} is not whole seconds')
+            if int(text) >= minimum:
+                return int(text)
+            if self.clock() >= end:
+                raise WaitError(f'/sys/uptime stayed below {minimum} s for {deadline:g} s', int(text))
+            self.sleep(interval)
+
+
+class SessionLink:
+    """A link over a TikuBench ShellSession: writes go through ``send_raw()``,
+    reads come from the port the session holds at the time.
+
+    Hand the session over drained, with no reply pending.
+    """
+
+    def __init__(self, session, clock=time.monotonic, sleep=time.sleep, poll=0.005):
+        self.session, self.clock, self.sleep, self.poll = session, clock, sleep, poll
+
+    def write(self, data):
+        self.session.send_raw(bytes(data))
+
+    def read(self, timeout):
+        end = self.clock() + timeout
+        while True:
+            port = self.session.ser
+            waiting = port.in_waiting
+            if waiting:
+                return port.read(waiting)
+            left = end - self.clock()
+            if left <= 0:
+                return b''
+            self.sleep(min(self.poll, left))
+
+
+def _package_reason(status):
+    if status in (-2, -3):
+        return 'store full'
+    if status == -8:
+        return 'digest mismatch at commit'
+    if status == -9:
+        return 'store busy'
+    return 'package refused'
+
+
+class DesktopGuard:
+    """Save what a test may change and restore it on every exit.
+
+    On entry it reads each path in ``settings``, the window list and, when
+    ``packages`` names a node, the package list.  On exit, by any path, it
+    releases a held pointer, disarms fixtures, removes the fixture package,
+    closes windows that were not open on entry and waits up to
+    ``close_deadline`` seconds for them to leave the list, restores settings,
+    frames and focus, and reads each back.  ``cleanup_ok`` is False when any step failed
+    or read back differently, and ``problems`` says which.  An exception from
+    the test carries the problems as a note; when the test passed, they raise
+    CleanupError.  ``installer`` has ``install(data)``, returning the package
+    ID, and ``remove(package)``.
+    """
+
+    WINDOWS = '/surface/windows/list'
+    CONTROL = '/surface/control'
+
+    def __init__(self, driver, settings=(), installer=None, packages='/surface/packages',
+                 close_deadline=2.0):
+        self.driver, self.settings, self.installer, self.packages = (
+            driver, tuple(settings), installer, packages)
+        self.close_deadline = close_deadline
+        self.cleanup_ok = None
+        self.problems = []
+        self._held = None
+        self._armed = False
+        self._installed = None
+
+    def _windows(self):
+        rows = self.driver.read_list(self.WINDOWS, 5)
+        frames = {row[0]: row[3] for row in rows}
+        focus = next((row[0] for row in rows if row[1] == '1'), None)
+        return frames, focus
+
+    def _package_ids(self):
+        return [row[0] for row in self.driver.read_list(self.packages, 4)]
+
+    def __enter__(self):
+        self.saved = {path: self.driver.read_text(path).rstrip('\n') for path in self.settings}
+        self.frames, self.focus = self._windows()
+        self.package_ids = self._package_ids() if self.packages else None
+        return self
+
+    def pointer(self, kind, x, y):
+        """Post a ``down``, ``move``, ``up`` or ``tap`` at ``x``, ``y`` and track a held pointer."""
+        self.driver.write(self.CONTROL, f'{kind}={x},{y}')
+        if kind in ('down', 'move'):
+            self._held = (x, y)
+        elif kind in ('up', 'tap'):
+            self._held = None
+
+    def arm(self, package):
+        """Serve fixture URLs from ``package`` until the guard exits."""
+        self.driver.write(self.CONTROL, f'fixture=arm:{package}')
+        self._armed = True
+
+    def fixtures(self, bundle):
+        """Install the fixture package ``bundle`` and confirm its digest in the package list.
+
+        Its removal is registered before the digest is checked.  Raises
+        FixtureError when the channel refuses it or the list disagrees.
+        """
+        if not self.installer or not self.packages:
+            raise FixtureError('fixtures need a package channel and a package list')
+        try:
+            package = self.installer.install(bundle)
+        except Exception as e:  # noqa: BLE001 - a channel status names the reason
+            status = getattr(e, 'status', None)
+            if isinstance(status, int):
+                raise FixtureError(f'fixture package not installed: {_package_reason(status)} '
+                                   f'(status {status})') from e
+            raise
+        self._installed = package
+        digest = hashlib.sha256(bundle).hexdigest()[:16]
+        rows = {row[0]: row for row in self.driver.read_list(self.packages, 4)}
+        if package not in rows:
+            raise FixtureError(f'{package} is not in {self.packages} after its install')
+        if rows[package][2] != digest:
+            raise FixtureError(f'{package}: digest {rows[package][2]} in {self.packages}, '
+                               f'{digest} sent')
+        return package
+
+    def _step(self, what, action):
+        try:
+            action()
+        except Exception as e:  # noqa: BLE001 - every step runs and is reported
+            self.problems.append(f'{what}: {type(e).__name__}: {e}')
+
+    def _restore(self):
+        drv = self.driver
+        if self._held:
+            x, y = self._held
+            self._step('release the pointer', lambda: self.pointer('up', x, y))
+        if self._armed:
+            self._step('disarm fixtures', lambda: drv.write(self.CONTROL, 'fixture=off'))
+        if self._installed:
+            self._step(f'remove {self._installed}', lambda: self.installer.remove(self._installed))
+
+        def windows():
+            frames, focus = self._windows()
+            opened = [wid for wid in frames if wid not in self.frames]
+            for wid in opened:
+                drv.write(f'/surface/windows/{wid}/close', '1')
+            if opened:
+                end = drv.clock() + self.close_deadline
+                while True:
+                    frames, focus = self._windows()
+                    if not any(wid in frames for wid in opened):
+                        break
+                    if drv.clock() >= end:
+                        raise CleanupError(f'windows {", ".join(opened)} still open '
+                                           f'{self.close_deadline:g} s after closing')
+                    drv.sleep(0.1)
+            for wid, frame in self.frames.items():
+                if wid in frames and frames[wid] != frame:
+                    drv.write(f'/surface/windows/{wid}/frame', frame)
+            if self.focus and focus != self.focus:
+                drv.write(f'/surface/windows/{self.focus}/focused', '1')
+        self._step('restore windows', windows)
+        for path, value in self.saved.items():
+            def setting(path=path, value=value):
+                if drv.read_text(path).rstrip('\n') != value:
+                    drv.write(path, value)
+            self._step(f'restore {path}', setting)
+
+        def read_back():
+            for path, value in self.saved.items():
+                now = drv.read_text(path).rstrip('\n')
+                if now != value:
+                    self.problems.append(f'{path} reads {now!r} after restoring {value!r}')
+            frames, focus = self._windows()
+            if frames != self.frames or focus != self.focus:
+                self.problems.append(f'windows read {frames} focus {focus} after restoring '
+                                     f'{self.frames} focus {self.focus}')
+            if self.packages and self._package_ids() != self.package_ids:
+                self.problems.append(f'{self.packages} differs from the list saved on entry')
+        self._step('read back', read_back)
+
+    def __exit__(self, kind, error, trace):
+        self._restore()
+        self.cleanup_ok = not self.problems
+        if self.problems:
+            text = 'cleanup: ' + '; '.join(self.problems)
+            if error is not None:
+                error.add_note(text)
+                return False
+            raise CleanupError(text)
+        return False

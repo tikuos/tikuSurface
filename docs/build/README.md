@@ -131,6 +131,55 @@ Runtime `peak_bytes` includes its own state, alignment and allocation gaps.
 `live_bytes` counts currently allocated payloads. Admission uses the peak extent
 against the complete PSRAM reservation.
 
+## TikuBench suites
+
+`bench/` holds TikuSurface's suites for
+[TikuBench](https://github.com/tikuos/TikuBench). TikuBench loads them when
+`TIKUBENCH_SUITES` names the directory and runs each only when it is named.
+Both suites run on the host and open no board port. Run them from the TikuBench
+checkout of the TikuOS checkout that holds this one:
+
+```sh
+cd /path/to/tikuOS/TikuBench
+TIKUBENCH_SUITES=/path/to/tikuOS/tikuSurface/bench python3 -m tikubench run tikusurface-host
+TIKUBENCH_SUITES=/path/to/tikuOS/tikuSurface/bench python3 -m tikubench run tikusurface-size \
+    --target-manifest /path/to/candidate/candidate.json
+```
+
+`tikusurface-host` runs five categories in this order: `check` (`make check`),
+`sdk` (`make sdk-host`), `host` (`make test-host`), `tikuos` (`make test-tikuos
+test-display test-input test-settings` against that TikuOS checkout) and `asan`
+(`make test-asan`). `host`, `tikuos` and `asan` build on the SDK that `sdk`
+exports; when `sdk` fails they are reported blocked and do not run. `--only check,sdk`
+runs the named categories. Each category writes its make output to
+`results/tikusurface-host/<attempt>/<category>.log` in the TikuBench checkout,
+and a failed category prints the last 40 lines of its log.
+
+`tikusurface-size` measures a built P4X candidate: a directory holding
+`worker.bin`, `assets.bin`, `worker.elf` and `native.map` from one link, and a
+`candidate.json` that names the board:
+
+```json
+{"board": "p4x_function_ev"}
+```
+
+The suite reports each region's used, limit and remaining bytes. The flash
+slots come from `tools/install_p4x.py`, the `.surface_assets` bound from the
+map's `SIZEOF` assertion, the `.surface_zero` bound from the `ZEROS` region and
+the HP SRAM tier from `__tier_sram_start` and `__tier_sram_end`, which
+`worker.elf` and the map must agree on. A region fails when it uses more than
+its limit or keeps fewer bytes than its `min_remaining` in
+`bench/limits/p4x_function_ev.json`. An optional `parent_regions` object, a
+region name to `{"remaining": n}` each, adds each region's change from that
+parent to the record.
+
+Each entry under `bench/limits/` carries the reason for its figure. Run records
+and logs stay in the TikuBench checkout. `bench/driver.py` drives a board
+through the TikuOS shell's `read` and `write` commands over a byte link.
+`make test-tools` runs the unit tests of `bench/host.py`, `bench/size.py` and
+`bench/driver.py`, which load each module by path and need no TikuBench
+checkout.
+
 ## Package sources
 
 Use the package name to find its directory in

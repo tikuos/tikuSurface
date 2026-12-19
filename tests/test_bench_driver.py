@@ -1,0 +1,717 @@
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
+# Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# test_bench_driver.py - Board shell driver tests
+#
+# Drives the bench shell driver against a scripted TikuOS shell: commands,
+# records, lists, writes, streams, reset detection, fixtures and the desktop
+# guard, each with the faults it must reject.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""The shell driver parses replies strictly and restores the desktop on every exit."""
+import hashlib
+import importlib.util
+from pathlib import Path
+import unittest
+
+spec = importlib.util.spec_from_file_location('surface_bench_driver',
+        Path(__file__).resolve().parents[1] / 'bench/driver.py')
+driver = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(driver)
+
+PROMPT = b'\x1b[32m\x1b[1mtikuOS:/> \x1b[0m'
+
+
+class Clock:
+    """Time that moves only when the driver sleeps or waits for bytes."""
+
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+class Board:
+    """A scripted TikuOS shell behind a byte link.
+
+    ``nodes`` maps a path to its text or to a function returning it.  A write
+    calls ``on_write[path](value)``, which may return an error status;
+    without a handler the value replaces the node's text.
+    """
+
+    def __init__(self, clock, nodes=None, echo=True):
+        self.clock = clock
+        self.nodes = dict(nodes or {})
+        self.echo = echo
+        self.on_write = {}
+        self.out = bytearray()
+        self.line = bytearray()
+        self.executed = []
+        self.silent = False
+        self.dead = False
+        self.streams = {}
+        self.escape = 0
+        self.injected = bytearray()
+
+    # Link side
+    def write(self, data):
+        if self.dead:
+            raise OSError(5, 'Input/output error')
+        # The shell takes bytes from the injection queue before the wire's.
+        data, self.injected = bytes(self.injected) + bytes(data), bytearray()
+        for byte in data:
+            # The arrow-key decoder takes ESC and the two bytes after it.
+            if self.escape:
+                self.escape = 2 if self.escape == 1 and byte == ord('[') else 0
+                continue
+            if byte == 0x1b:
+                self.escape = 1
+            elif byte == 3:
+                self.line.clear()
+                self.out += b'^C\r\n' + PROMPT
+            elif byte in (8, 127):
+                if self.line:
+                    self.line.pop()
+                    if self.echo:
+                        self.out += b'\b \b'
+            elif byte in (10, 13):
+                self.out += b'\r\n'
+                line = self.line.decode()
+                self.line.clear()
+                if line:
+                    self.executed.append(line)
+                    self.execute(line)
+                if not self.silent:
+                    self.out += PROMPT
+            elif len(self.line) < 255:
+                self.line.append(byte)
+                if self.echo:
+                    self.out.append(byte)
+
+    def read(self, timeout):
+        if self.dead:
+            raise OSError(5, 'Input/output error')
+        if not self.out:
+            self.clock.sleep(timeout)
+            return b''
+        data = bytes(self.out[:64])
+        del self.out[:64]
+        return data
+
+    # Shell side
+    def value(self, path):
+        node = self.nodes.get(path)
+        return node() if callable(node) else node
+
+    def say(self, text):
+        self.out += text.replace('\n', '\r\n').encode()
+
+    def execute(self, line):
+        words = line.split(' ')
+        if words[0] in self.streams:
+            self.out += self.streams[words[0]]
+            return
+        if words[0] == 'read' and len(words) >= 2:
+            text = self.value(words[1])
+            if text is None:
+                self.say(f"read: cannot read '{words[1]}' (ENOENT)\n")
+                return
+            text = text[:8191]
+            self.say(text if text.endswith('\n') else text + '\n')
+        elif words[0] == 'write' and len(words) == 3:
+            handler = self.on_write.get(words[1])
+            status = handler(words[2]) if handler else None
+            if handler is None:
+                if words[1] not in self.nodes:
+                    status = 'ENOENT'
+                else:
+                    self.nodes[words[1]] = words[2] + '\n'
+            if status:
+                self.say(f"write: cannot write '{words[1]}' ({status})\n")
+        else:
+            self.say(f"Unknown command: {words[0]}\nType 'help' for a list of commands.\n")
+
+
+def make(nodes=None, echo=True):
+    clock = Clock()
+    board = Board(clock, nodes, echo)
+    return board, driver.Driver(board, clock=clock, sleep=clock.sleep, timeout=2.0)
+
+
+TIMING = driver.Schema('surface.timing', 1, (
+    driver.Field('frame', unit='us'), driver.Field('max_frame', unit='us'),
+    driver.Field('frame_app', hi=64), driver.Field('frame_count'),
+    driver.Field('pending', hi=1)))
+
+RECORD = 'frame_us=20000 max_frame_us=21000 frame_app=3 frame_count=118 pending=0\n'
+
+
+class CommandTests(unittest.TestCase):
+    def test_reply_loses_its_echo_and_prompt(self):
+        board, drv = make({'/a': 'one\n'})
+        self.assertEqual('one\n', drv.command('read /a'))
+        board, drv = make({'/a': 'one\n'}, echo=False)
+        self.assertEqual('one\n', drv.command('read /a'))
+
+    def test_line_over_255_bytes_is_refused_before_sending(self):
+        board, drv = make()
+        with self.assertRaisesRegex(driver.DriverError, '255'):
+            drv.command('read /' + 'x' * 250)
+        self.assertEqual([], board.executed)
+
+    def test_control_bytes_are_refused(self):
+        board, drv = make()
+        for line in ('read /a\nread /b', 'read\t/a', 'read /a\x03'):
+            with self.assertRaises(driver.DriverError):
+                drv.command(line)
+        self.assertEqual([], board.executed)
+
+    def test_no_prompt_is_a_lost_link(self):
+        board, drv = make({'/a': 'one\n'})
+        board.silent = True
+        with self.assertRaisesRegex(driver.LinkLost, 'read /a'):
+            drv.command('read /a')
+
+    def test_link_error_is_a_lost_link(self):
+        board, drv = make({'/a': 'one\n'})
+        board.dead = True
+        with self.assertRaises(driver.LinkLost):
+            drv.command('read /a')
+
+    def test_output_before_the_echo_is_refused(self):
+        board, drv = make({'/a': 'one\n'})
+        board.out += b'late log line\r\n'
+        with self.assertRaisesRegex(driver.DriverError, 'echo'):
+            drv.command('read /a')
+
+    def test_stray_bytes_change_the_command_until_resync(self):
+        board, drv = make({'/a': 'one\n'})
+        board.line += b'xy'
+        with self.assertRaises(driver.DriverError):
+            drv.read_text('/a')
+        self.assertEqual('xyread /a', board.executed[-1])
+        board.line += b'zz'
+        ran = len(board.executed)
+        drv.resync()
+        self.assertEqual('one\n', drv.read_text('/a'))
+        self.assertEqual(['read /a'], board.executed[ran:])
+
+    def test_answer_to_a_ctrl_c_taken_before_the_command_is_skipped(self):
+        board, drv = make({'/a': 'one\n'})
+        board.injected.append(3)
+        self.assertEqual('one\n', drv.read_text('/a'))
+        self.assertEqual(['read /a'], board.executed)
+
+    def test_resync_clears_a_full_line_and_an_open_escape(self):
+        board, drv = make({'/a': 'one\n'})
+        board.write(b'x' * 255 + b'\x1b[')
+        drv.resync()
+        self.assertEqual('one\n', drv.read_text('/a'))
+        self.assertEqual(['read /a'], board.executed)
+
+    def test_read_with_nothing_before_the_prompt_fails(self):
+        board, drv = make({'/a': 'one\n'})
+        board.streams['read'] = b''
+        with self.assertRaisesRegex(driver.RecordError, 'empty reply'):
+            drv.read_text('/a')
+
+    def test_resync_without_a_prompt_fails(self):
+        board, drv = make()
+        board.silent = True
+        with self.assertRaisesRegex(driver.LinkLost, 'resync'):
+            drv.resync()
+
+
+class RecordTests(unittest.TestCase):
+    def read(self, text, schema=TIMING):
+        board, drv = make({'/surface/timing': text})
+        return drv.read_record('/surface/timing', schema)
+
+    def test_fields_types_and_units(self):
+        rec = self.read(RECORD)
+        self.assertEqual({'frame': 20000, 'max_frame': 21000, 'frame_app': 3,
+                          'frame_count': 118, 'pending': 0}, rec)
+
+    def test_truncated_line_fails(self):
+        with self.assertRaisesRegex(driver.RecordError, "'frame_co' has no value"):
+            self.read('frame_us=20000 max_frame_us=21000 frame_app=3 frame_co\n')
+
+    def test_duplicate_field_fails(self):
+        with self.assertRaisesRegex(driver.RecordError, 'duplicate.*frame_app'):
+            self.read(RECORD.replace('pending=0', 'pending=0 frame_app=4'))
+
+    def test_missing_field_fails(self):
+        with self.assertRaisesRegex(driver.RecordError, 'missing.*pending'):
+            self.read(RECORD.replace(' pending=0', ''))
+
+    def test_out_of_range_value_fails(self):
+        with self.assertRaisesRegex(driver.RecordError, 'pending.*range'):
+            self.read(RECORD.replace('pending=0', 'pending=2'))
+        with self.assertRaisesRegex(driver.RecordError, 'frame_count'):
+            self.read(RECORD.replace('frame_count=118', 'frame_count=-1'))
+
+    def test_wrong_unit_fails(self):
+        with self.assertRaisesRegex(driver.RecordError, 'unit ms.*us'):
+            self.read(RECORD.replace('frame_us=', 'frame_ms='))
+
+    def test_unknown_trailing_field_fails_unless_optional(self):
+        with self.assertRaisesRegex(driver.RecordError, 'unknown.*heap_live'):
+            self.read(RECORD.replace('\n', ' heap_live=5\n'))
+        schema = driver.Schema('surface.timing', 1, TIMING.fields,
+                               optional=(driver.Field('heap_live'),))
+        self.assertEqual(5, self.read(RECORD.replace('\n', ' heap_live=5\n'), schema)['heap_live'])
+        self.assertNotIn('heap_live', self.read(RECORD, schema))
+
+    def test_stamped_schema_needs_its_version_first(self):
+        schema = driver.Schema('surface.build', 1, (
+            driver.Field('board', kind='text'),
+            driver.Field('profile', kind='enum', choices=('flash', 'ram')),
+            driver.Field('input_id', kind='hex', length=16)), stamped=True)
+        good = 'schema=1 board=p4x_function_ev profile=flash input_id=0123456789abcdef\n'
+        self.assertEqual('flash', self.read(good, schema)['profile'])
+        for bad in (good.replace('schema=1 ', ''), good.replace('schema=1', 'schema=2'),
+                    good.replace('flash', 'rom'), good.replace('0123456789abcdef', '0123'),
+                    good.replace('0123456789abcdef', '0123456789abcdeg')):
+            with self.assertRaises(driver.RecordError, msg=bad):
+                self.read(bad, schema)
+
+    def test_error_reply_names_the_status(self):
+        board, drv = make()
+        with self.assertRaisesRegex(driver.ShellError, 'ENOENT') as caught:
+            drv.read_record('/surface/nope', TIMING)
+        self.assertEqual('ENOENT', caught.exception.status)
+
+    def test_two_lines_fail(self):
+        with self.assertRaisesRegex(driver.RecordError, 'one line'):
+            self.read(RECORD + RECORD)
+
+
+WINDOWS = '4\t0\t0\t564,20,212,136\tClock\n7\t1\t0\t520,172,256,196\tWeather Radar\n'
+
+
+class ListTests(unittest.TestCase):
+    def test_one_read_gives_rows_of_columns(self):
+        board, drv = make({'/surface/windows/list': WINDOWS})
+        rows = drv.read_list('/surface/windows/list', 5)
+        self.assertEqual([['4', '0', '0', '564,20,212,136', 'Clock'],
+                          ['7', '1', '0', '520,172,256,196', 'Weather Radar']], rows)
+        self.assertEqual(['read /surface/windows/list'], board.executed)
+
+    def test_truncated_row_fails(self):
+        board, drv = make({'/surface/windows/list': WINDOWS + '9\t0\t0\n'})
+        with self.assertRaisesRegex(driver.RecordError, 'truncated row'):
+            drv.read_list('/surface/windows/list', 5)
+
+    def test_duplicate_id_fails(self):
+        board, drv = make({'/surface/windows/list': WINDOWS + '4\t0\t0\t1,1,1,1\tAgain\n'})
+        with self.assertRaisesRegex(driver.RecordError, 'duplicate.*4'):
+            drv.read_list('/surface/windows/list', 5)
+
+    def test_empty_reply_fails_and_an_empty_list_is_no_rows(self):
+        board, drv = make({'/surface/windows/list': ''})
+        self.assertEqual([], drv.read_list('/surface/windows/list', 5))
+        board.streams['read'] = b''
+        with self.assertRaisesRegex(driver.RecordError, 'empty reply'):
+            drv.read_list('/surface/windows/list', 5)
+
+    def test_error_reply_fails(self):
+        board, drv = make()
+        with self.assertRaises(driver.ShellError):
+            drv.read_list('/surface/launch', 3)
+
+    def big(self, count):
+        return ''.join(f'app{i:04d}\tTools\tApplication number {i:04d} with a long name\n'
+                       for i in range(count))
+
+    def test_list_that_fills_one_read_fails(self):
+        board, drv = make({'/surface/launch': self.big(148)})
+        self.assertEqual(148, len(drv.read_list('/surface/launch', 3)))
+        board.nodes['/surface/launch'] = self.big(149)
+        with self.assertRaisesRegex(driver.RecordError, '8191'):
+            drv.read_list('/surface/launch', 3)
+
+
+class WriteTests(unittest.TestCase):
+    def test_refused_write_raises_with_its_status(self):
+        board, drv = make({'/surface/theme': 'light\n'})
+        board.on_write['/surface/theme'] = lambda value: 'EINVAL'
+        with self.assertRaisesRegex(driver.ShellError, 'EINVAL'):
+            drv.write('/surface/theme', 'plaid')
+
+    def test_value_that_is_not_one_token_is_refused(self):
+        board, drv = make({'/surface/theme': 'light\n'})
+        for value in ('two words', '', 'a"b'):
+            with self.assertRaises(driver.DriverError):
+                drv.write('/surface/theme', value)
+        self.assertEqual([], board.executed)
+
+    def test_wait_returns_the_value_that_satisfied_the_predicate(self):
+        state = {'polls': 0}
+        board, drv = make()
+
+        def theme():
+            state['polls'] += 1
+            return 'dark\n' if state['polls'] >= 4 else 'light\n'
+        board.nodes['/surface/theme'] = theme
+        board.on_write['/surface/theme'] = lambda value: None
+        self.assertEqual('dark\n', drv.write_and_wait('/surface/theme', 'dark',
+                                                       lambda v: v == 'dark\n', 5.0))
+
+    def test_accepted_write_without_change_names_it(self):
+        board, drv = make({'/surface/theme': 'light\n'})
+        board.on_write['/surface/theme'] = lambda value: None
+        with self.assertRaisesRegex(driver.WaitError, 'nothing changed') as caught:
+            drv.write_and_wait('/surface/theme', 'dark', lambda v: v == 'dark\n', 1.0)
+        self.assertEqual('light\n', caught.exception.last)
+
+    def test_deadline_keeps_the_last_value(self):
+        values = iter(['light\n'] + ['dusk\n'] * 100)
+        board, drv = make({'/surface/theme': lambda: next(values)})
+        board.on_write['/surface/theme'] = lambda value: None
+        with self.assertRaisesRegex(driver.WaitError, 'deadline') as caught:
+            drv.write_and_wait('/surface/theme', 'dark', lambda v: v == 'dark\n', 1.0)
+        self.assertEqual('dusk\n', caught.exception.last)
+
+
+def capture(rows, width=4, end=True, prompt_after=None):
+    out = b'CAPTURE BEGIN %d %d front=1\r\n' % (width, len(rows))
+    for index, row in enumerate(rows):
+        if prompt_after == index:
+            out += PROMPT
+        out += row.encode() + b'\r\n'
+    if end:
+        out += b'CAPTURE END\r\n'
+    return out
+
+
+def row_check(width):
+    expected = {'next': 0}
+
+    def check(line, index):
+        number, _, runs = line.partition(' ')
+        if number != f'F{expected["next"]}':
+            raise ValueError(f'row {expected["next"]} missing before {number}')
+        if sum(int(run.split('x')[0]) for run in runs.split()) != width:
+            raise ValueError(f'{number}: width is not {width}')
+        expected['next'] += 1
+    return check
+
+
+ROWS = ['F0 4x0000', 'F1 2x0000 2xffff', 'F2 4xffff']
+
+
+class StreamTests(unittest.TestCase):
+    def stream(self, data, **kw):
+        board, drv = make()
+        board.streams['capture'] = data
+        return drv.read_stream('capture', 'CAPTURE BEGIN ', 'CAPTURE END', 1 << 16,
+                               row=row_check(4), **kw)
+
+    def test_rows_between_the_begin_and_end_lines(self):
+        begin, rows = self.stream(capture(ROWS))
+        self.assertEqual('CAPTURE BEGIN 4 3 front=1', begin)
+        self.assertEqual(ROWS, rows)
+
+    def test_answer_to_a_ctrl_c_before_the_stream_is_skipped(self):
+        board, drv = make()
+        board.streams['capture'] = capture(ROWS)
+        board.injected.append(3)
+        begin, rows = drv.read_stream('capture', 'CAPTURE BEGIN ', 'CAPTURE END', 1 << 16)
+        self.assertEqual(ROWS, rows)
+
+    def test_missing_end_line_fails(self):
+        board, drv = make()
+        board.streams['capture'] = capture(ROWS, end=False)
+        board.silent = True
+        with self.assertRaisesRegex(driver.StreamError, 'end line'):
+            drv.read_stream('capture', 'CAPTURE BEGIN ', 'CAPTURE END', 1 << 16)
+
+    def test_dropped_row_fails(self):
+        with self.assertRaisesRegex(driver.StreamError, 'row 1 missing'):
+            self.stream(capture([ROWS[0], ROWS[2]]))
+
+    def test_wrong_width_fails(self):
+        with self.assertRaisesRegex(driver.StreamError, 'width'):
+            self.stream(capture([ROWS[0], 'F1 3x0000']))
+
+    def test_prompt_inside_the_stream_fails(self):
+        with self.assertRaisesRegex(driver.StreamError, 'prompt'):
+            self.stream(capture(ROWS, prompt_after=1))
+
+    def test_stream_over_its_byte_bound_fails(self):
+        board, drv = make()
+        board.streams['capture'] = capture(ROWS)
+        with self.assertRaisesRegex(driver.StreamError, 'bytes'):
+            drv.read_stream('capture', 'CAPTURE BEGIN ', 'CAPTURE END', 20)
+
+
+class ResetTests(unittest.TestCase):
+    def test_reset_between_two_reads(self):
+        self.assertTrue(driver.reset_seen(100, 5, 10.0))
+
+    def test_reset_straight_after_the_first_read(self):
+        self.assertTrue(driver.reset_seen(3, 0, 0.2))
+        self.assertTrue(driver.reset_seen(3, 1, 1.5))
+
+    def test_first_read_below_three_seconds_is_refused(self):
+        with self.assertRaises(ValueError):
+            driver.reset_seen(2, 3, 1.0)
+
+    def test_whole_second_rounding_is_not_a_reset(self):
+        self.assertFalse(driver.reset_seen(100, 109, 10.4))
+        self.assertFalse(driver.reset_seen(100, 108, 10.0))
+        self.assertTrue(driver.reset_seen(100, 107, 10.0))
+
+    def test_frame_counter_that_went_backwards_is_a_reset(self):
+        self.assertTrue(driver.reset_seen(100, 110, 10.0, prev_count=500, now_count=20))
+        self.assertFalse(driver.reset_seen(100, 110, 10.0, prev_count=500, now_count=500))
+
+    def test_wait_for_uptime_reaches_the_floor(self):
+        ticks = iter(['1\n', '2\n', '3\n'])
+        board, drv = make({'/sys/uptime': lambda: next(ticks)})
+        self.assertEqual(3, drv.wait_uptime(deadline=10.0))
+        board, drv = make({'/sys/uptime': '1\n'})
+        with self.assertRaises(driver.WaitError):
+            drv.wait_uptime(deadline=2.0)
+
+
+class Port:
+    """A serial port over a scripted board: ``in_waiting`` and ``read(n)``."""
+
+    def __init__(self, board):
+        self.board = board
+
+    @property
+    def in_waiting(self):
+        return len(self.board.out)
+
+    def read(self, n):
+        data = bytes(self.board.out[:n])
+        del self.board.out[:n]
+        return data
+
+
+class Session:
+    """The parts of a TikuBench ShellSession the link uses."""
+
+    def __init__(self, board):
+        self.board = board
+        self.ser = Port(board)
+
+    def send_raw(self, data):
+        self.board.write(data)
+
+
+class SessionLinkTests(unittest.TestCase):
+    def test_commands_run_through_a_session(self):
+        clock = Clock()
+        board = Board(clock, {'/a': 'one\n'})
+        link = driver.SessionLink(Session(board), clock=clock, sleep=clock.sleep)
+        drv = driver.Driver(link, clock=clock, sleep=clock.sleep)
+        self.assertEqual('one\n', drv.read_text('/a'))
+
+    def test_reads_the_port_the_session_holds_after_a_reopen(self):
+        clock = Clock()
+        board = Board(clock)
+        session = Session(board)
+        link = driver.SessionLink(session, clock=clock, sleep=clock.sleep)
+        board.out += b'before'
+        self.assertEqual(b'before', link.read(1.0))
+        reopened = Board(clock)
+        reopened.out += b'after'
+        session.ser = Port(reopened)
+        self.assertEqual(b'after', link.read(1.0))
+
+    def test_read_returns_nothing_at_its_timeout(self):
+        clock = Clock()
+        link = driver.SessionLink(Session(Board(clock)), clock=clock, sleep=clock.sleep)
+        self.assertEqual(b'', link.read(0.5))
+        self.assertGreaterEqual(clock.now, 0.5)
+
+
+class Installer:
+    """A scripted package channel."""
+
+    def __init__(self, board, status=0):
+        self.board = board
+        self.status = status
+        self.calls = []
+
+    def install(self, data):
+        self.calls.append(('install', len(data)))
+        if self.status:
+            raise driver.PackageStatus('C', self.status)
+        digest = hashlib.sha256(data).hexdigest()[:16]
+        self.board.nodes['/surface/packages'] = f'news\t9000\t{"1" * 16}\t{"a" * 16}\n' \
+                                                f'tsb-fixtures\t{len(data)}\t{digest}\t{"a" * 16}\n'
+        return 'tsb-fixtures'
+
+    def remove(self, package):
+        self.calls.append(('remove', package))
+        self.board.nodes['/surface/packages'] = f'news\t9000\t{"1" * 16}\t{"a" * 16}\n'
+
+
+def desktop(windows=WINDOWS):
+    board, drv = make({'/surface/theme': 'light\n', '/surface/reduce_motion': '0\n',
+                       '/surface/windows/list': windows,
+                       '/surface/packages': f'news\t9000\t{"1" * 16}\t{"a" * 16}\n',
+                       '/surface/control': None})
+    log = []
+    board.on_write['/surface/control'] = lambda value: log.append(value)
+    frames = {'4': '564,20,212,136', '7': '520,172,256,196'}
+
+    def windows_list():
+        return ''.join(f'{i}\t{int(i == board.focus)}\t0\t{frame}\t{"T" + i}\n'
+                       for i, frame in frames.items())
+    board.focus = '7'
+    board.nodes['/surface/windows/list'] = windows_list
+    for i in ('4', '7', '9'):
+        board.on_write[f'/surface/windows/{i}/frame'] = (
+            lambda value, i=i: frames.__setitem__(i, value))
+        board.on_write[f'/surface/windows/{i}/focused'] = (
+            lambda value, i=i: setattr(board, 'focus', i))
+        board.on_write[f'/surface/windows/{i}/close'] = (
+            lambda value, i=i: frames.pop(i, None) and None)
+    return board, drv, log, frames
+
+
+BUNDLE = b'TSAPP001' + b'fixture bytes' * 10
+
+
+class GuardTests(unittest.TestCase):
+    def test_restores_settings_windows_and_focus_after_a_pass(self):
+        board, drv, log, frames = desktop()
+        with driver.DesktopGuard(drv, settings=('/surface/theme', '/surface/reduce_motion')) as guard:
+            drv.write('/surface/theme', 'dark')
+            drv.write('/surface/reduce_motion', '1')
+            frames['9'] = '10,10,100,100'
+            board.focus = '9'
+            drv.write('/surface/windows/4/frame', '0,0,50,50')
+        self.assertTrue(guard.cleanup_ok, guard.problems)
+        self.assertEqual('light\n', board.nodes['/surface/theme'])
+        self.assertEqual('0\n', board.nodes['/surface/reduce_motion'])
+        self.assertEqual({'4': '564,20,212,136', '7': '520,172,256,196'}, frames)
+        self.assertEqual('7', board.focus)
+
+    def test_closing_a_terminal_lets_its_ctrl_c_pass_before_reading_back(self):
+        board, drv, log, frames = desktop()
+        board.on_write['/surface/windows/9/close'] = lambda value: (
+            frames.pop('9'), board.injected.append(3)) and None
+        with driver.DesktopGuard(drv) as guard:
+            frames['9'] = '0,0,640,400'
+        self.assertTrue(guard.cleanup_ok, guard.problems)
+        self.assertNotIn('9', frames)
+
+    def test_waits_for_a_closed_window_to_leave_the_list(self):
+        board, drv, log, frames = desktop()
+        reads = {'left': 3}
+        listed = board.nodes['/surface/windows/list']
+
+        def windows_list():
+            if '9' in frames and board.closing:
+                reads['left'] -= 1
+                if not reads['left']:
+                    frames.pop('9')
+            return listed()
+        board.closing = False
+        board.nodes['/surface/windows/list'] = windows_list
+        board.on_write['/surface/windows/9/close'] = lambda value: setattr(board, 'closing', True)
+        with driver.DesktopGuard(drv) as guard:
+            frames['9'] = '0,0,640,400'
+        self.assertTrue(guard.cleanup_ok, guard.problems)
+        self.assertNotIn('9', frames)
+
+    def test_window_that_stays_open_fails_the_cleanup(self):
+        board, drv, log, frames = desktop()
+        board.on_write['/surface/windows/9/close'] = lambda value: None
+        with self.assertRaisesRegex(driver.CleanupError, 'windows 9 still open'):
+            with driver.DesktopGuard(drv, close_deadline=1.0) as guard:
+                frames['9'] = '0,0,640,400'
+        self.assertFalse(guard.cleanup_ok)
+
+    def test_exception_mid_test_still_cleans_up_and_propagates(self):
+        board, drv, log, frames = desktop()
+        with self.assertRaisesRegex(AssertionError, 'radar never ready'):
+            with driver.DesktopGuard(drv, settings=('/surface/theme',)) as guard:
+                drv.write('/surface/theme', 'dark')
+                raise AssertionError('radar never ready')
+        self.assertTrue(guard.cleanup_ok)
+        self.assertEqual('light\n', board.nodes['/surface/theme'])
+
+    def test_held_pointer_is_released(self):
+        board, drv, log, frames = desktop()
+        with driver.DesktopGuard(drv) as guard:
+            guard.pointer('down', 300, 200)
+            guard.pointer('move', 340, 210)
+        self.assertEqual(['down=300,200', 'move=340,210', 'up=340,210'], log)
+        self.assertTrue(guard.cleanup_ok)
+
+    def test_lost_connection_marks_cleanup_failed_beside_the_first_failure(self):
+        board, drv, log, frames = desktop()
+        with self.assertRaises(driver.LinkLost) as caught:
+            with driver.DesktopGuard(drv, settings=('/surface/theme',)) as guard:
+                drv.write('/surface/theme', 'dark')
+                board.dead = True
+                drv.read_text('/surface/theme')
+        self.assertFalse(guard.cleanup_ok)
+        self.assertTrue(guard.problems)
+        self.assertTrue(any('cleanup' in note for note in caught.exception.__notes__))
+
+    def test_restore_that_does_not_take_fails_the_attempt(self):
+        board, drv, log, frames = desktop()
+        board.on_write['/surface/theme'] = lambda value: (
+            board.nodes.__setitem__('/surface/theme', 'dark\n') if value == 'dark' else None)
+        with self.assertRaisesRegex(driver.CleanupError, '/surface/theme'):
+            with driver.DesktopGuard(drv, settings=('/surface/theme',)) as guard:
+                drv.write('/surface/theme', 'dark')
+        self.assertFalse(guard.cleanup_ok)
+        self.assertIn("'light'", guard.problems[0])
+
+    def test_fixtures_install_confirm_and_leave_in_order(self):
+        board, drv, log, frames = desktop()
+        installer = Installer(board)
+        with driver.DesktopGuard(drv, installer=installer) as guard:
+            guard.fixtures(BUNDLE)
+            guard.arm('tsb-fixtures')
+            self.assertIn('tsb-fixtures', board.nodes['/surface/packages'])
+        self.assertEqual(['fixture=arm:tsb-fixtures', 'fixture=off'], log)
+        self.assertEqual([('install', len(BUNDLE)), ('remove', 'tsb-fixtures')], installer.calls)
+        self.assertNotIn('tsb-fixtures', board.nodes['/surface/packages'])
+        self.assertTrue(guard.cleanup_ok, guard.problems)
+
+    def test_fixture_digest_mismatch_fails(self):
+        board, drv, log, frames = desktop()
+        installer = Installer(board)
+        original = installer.install
+
+        def corrupt(data):
+            original(data)
+            board.nodes['/surface/packages'] = board.nodes['/surface/packages'].replace(
+                hashlib.sha256(data).hexdigest()[:16], '0' * 16)
+            return 'tsb-fixtures'
+        installer.install = corrupt
+        with self.assertRaisesRegex(driver.FixtureError, 'digest'):
+            with driver.DesktopGuard(drv, installer=installer) as guard:
+                guard.fixtures(BUNDLE)
+        self.assertIn(('remove', 'tsb-fixtures'), installer.calls)
+
+    def test_store_full_and_refused_package_are_named(self):
+        for status, words in ((-2, 'store full'), (-3, 'store full'), (-8, 'digest'),
+                              (-1, 'refused')):
+            board, drv, log, frames = desktop()
+            with self.assertRaisesRegex(driver.FixtureError, words):
+                with driver.DesktopGuard(drv, installer=Installer(board, status)) as guard:
+                    guard.fixtures(BUNDLE)
+
+
+if __name__ == '__main__':
+    unittest.main()

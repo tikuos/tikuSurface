@@ -73,6 +73,9 @@ uses the pinned foundation's commit checker. Git worktrees share local config;
 the installed absolute hook path refers to the checkout that ran the installer.
 Follow `foundation/comment-style.md`, `foundation/prose-style.md` and
 `foundation/hygiene/commit-style.md`. Keep plans and evidence outside this repo.
+Reviewed expectations that bench runs are judged against, such as
+`bench/limits/`, are committed under `bench/`; captures, run records and logs
+stay out.
 
 Present subject, configured author and body for approval before committing.
 Use plain `git commit` without author overrides or assistant trailers. An

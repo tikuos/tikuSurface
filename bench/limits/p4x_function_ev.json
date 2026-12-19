@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "board": "p4x_function_ev",
+  "regions": {
+    "worker.bin": {
+      "min_remaining": 0,
+      "reason": "The boot image fits the flash slot from 0x2000 to the desktop slot."
+    },
+    "assets.bin": {
+      "min_remaining": 32768,
+      "reason": "The desktop slot keeps 32 KiB free for changes that follow."
+    },
+    ".surface_zero": {
+      "min_remaining": 0,
+      "reason": "The zeroed PSRAM section fits the ZEROS region of platform/tikuos/p4x.ld."
+    },
+    "HP SRAM tier": {
+      "min_remaining": 0,
+      "reason": "platform/tikuos/p4x.ld sets no floor for the tier; the link asserts only that it does not overlap the boot stack."
+    }
+  }
+}
