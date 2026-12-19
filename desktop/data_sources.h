@@ -214,6 +214,15 @@ int surface_sync_fail_fetch(surface_sync_feed_t feed,
                             const char *err_msg);
 void surface_sync_cancel_inflight(surface_sync_feed_t feed, const char *reason);
 
+typedef struct {
+    uint32_t epoch;   /**< Frame generation time in UTC seconds. */
+    char id[48];      /**< RainViewer tile identifier. */
+} surface_radar_frame_t;
+
+/** @brief Select the newest observed radar frame. Return zero on invalid input. */
+int surface_sync_parse_radar(const uint8_t *raw, size_t len,
+                             surface_radar_frame_t *out);
+
 /* Pure worker JSON parsers over bounded response copies (no kernel/VFS calls). */
 int surface_sync_parse_weather_json(const uint8_t *raw, size_t len,
                                     const char *default_location,

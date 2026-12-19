@@ -742,9 +742,14 @@ news-widget-test: $(BUILD)/test-news-widget
 test: news-widget-test
 
 $(BUILD)/test-weather-widget: tests/test_weather_widget.c desktop/widgets.c desktop/widgets.h \
-        $(LIBS) | $(BUILD)
-	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) $(CFLAGS) -std=gnu11 -Wall -Wextra -Werror \
-	    -Wno-unused-parameter -fsanitize=address,undefined -fno-omit-frame-pointer \
+        desktop/weather_radar.c desktop/weather_radar.h desktop/data_sources.c desktop/data_sources.h \
+        product/include/tiku_app_http.h foundation/kits/translation/tiku_image.c \
+        foundation/kits/translation/tiku_png_stream.c foundation/kits/translation/tiku_deflate.c \
+        foundation/kits/support/tiku_digest.c \
+        foundation/kits/translation/tiku_inflate.c foundation/kits/translation/tiku_jpeg.c \
+        foundation/kits/translation/tiku_iconpaint.c $(LIBS) | $(BUILD)
+	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) $(CFLAGS) -O1 -std=gnu11 -Wall -Wextra -Werror \
+	    -DSURFACE_NET_PREFS=1 -DSURFACE_EXTERNAL_WIDGETS=1 -Wno-unused-parameter -fsanitize=address,undefined -fno-omit-frame-pointer \
 	    -Iproduct/include -Idesktop -Ifoundation/kits/application -Ifoundation/packages/shell/system/desktop \
 	    $(addprefix -Ifoundation/kits/,interface support translation storage) -ffunction-sections -fdata-sections \
 	    $(filter %.c,$^) $(SDK_LIBRARIES) -Wl,--gc-sections -lm -o $@

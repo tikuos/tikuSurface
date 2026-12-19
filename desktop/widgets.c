@@ -20,6 +20,8 @@
 #include "widgets.h"
 #if SURFACE_NET_PREFS
 #include "data_sources.h"
+#include "browser.h"
+#include "weather_radar.h"
 #endif
 #include "tiku_font.h"
 #include "tiku_gfx.h"
@@ -1523,6 +1525,9 @@ static int *weather_dirty;
 static widget_drag_t weather_drag;
 static int weather_loaded;
 static int weather_hourly_open;
+#if SURFACE_NET_PREFS
+static int weather_show_radar;
+#endif
 static int weather_temp_c = 30;
 static int weather_feels_c = 34;
 static int weather_high_c = 32;
@@ -2212,6 +2217,14 @@ static tiku_rect_t weather_unit_btn(tiku_rect_t r)
     return (tiku_rect_t){ r.x + r.w - 58, r.y + 13, 44, 26 };
 }
 
+#if SURFACE_NET_PREFS
+/** @brief Keep the radar switch alongside the current temperature. */
+static tiku_rect_t weather_radar_btn(tiku_rect_t r)
+{
+    return (tiku_rect_t){ r.x + r.w - 84, r.y + 50, 70, 28 };
+}
+#endif
+
 /** @brief Paint the floating Weather widget card, optional hourly strip, and 3-day row. */
 static void weather_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
                           void *ctx)
@@ -2241,13 +2254,23 @@ static void weather_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
     int rx = icon_box.x + icon_box.w + 10;
     tiku_rect_t saved = s->clip;
     uint32_t w_epoch = 0u;
-    int num_w, unit_w, temp_end, upd_right, upd_avail;
+    int num_w;
+#if !SURFACE_NET_PREFS
+    int unit_w, temp_end, upd_right, upd_avail;
+#endif
 
     (void)w;
     (void)ctx;
     if (!unit_f) unit_f = bold;
     weather_ensure_loaded();
     tiku_ui_panel(s, r);
+
+#if SURFACE_NET_PREFS
+    if (weather_show_radar) {
+        weather_radar_paint(s, r, widget_btn_pressed(&weather_drag, weather_radar_back(r)));
+        return;
+    }
+#endif
 
     /* Main weather card with condition-tinted sky banner. */
     tiku_fill_round(s, hero, 6, TIKU_CORNER_ALL, hero_bg);
@@ -2270,27 +2293,31 @@ static void weather_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
     tiku_ui_button(s, unit_btn, weather_fahrenheit ? "\xC2\xB0" "F" : "\xC2\xB0" "C",
                    widget_btn_pressed(&weather_drag, unit_btn));
 
-    /* Hero weather illustration, temperature readout, and right-aligned updated time. */
+    /* Leave space below the rain and lightning for the observation time. */
+#if SURFACE_NET_PREFS
+    icon_box.h = 44;
+#endif
     w_draw_icon(s, icon_box, weather_cond, 0, hero_bg);
     snprintf(num_s, sizeof num_s, "%d", weather_disp_temp(weather_temp_c));
     snprintf(unit_s, sizeof unit_s, "\xC2\xB0%s",
              weather_fahrenheit ? "F" : "C");
     num_w = tiku_text_width(big, num_s);
-    unit_w = tiku_text_width(unit_f, unit_s);
-    temp_end = rx + num_w + 2 + unit_w;
     tiku_text(s, big, rx, hero.y + 43 + big->ascent, num_s, TIKU_C_TEXT);
     tiku_text(s, unit_f, rx + num_w + 2, hero.y + 45 + unit_f->ascent,
               unit_s, quiet);
 
-    upd_right = hero.x + hero.w - 10;
-    upd_avail = upd_right - (temp_end + 8);
     upd_badge[0] = '\0';
 #if SURFACE_NET_PREFS
-    {
-        surface_sync_feed_status_t fst;
-        surface_sync_get_feed_status(SURFACE_SYNC_FEED_WEATHER, &fst);
-        if (fst.last_success_epoch != 0u) w_epoch = fst.last_success_epoch;
-    }
+    tiku_rect_t radar_btn = weather_radar_btn(r);
+    tiku_ui_button(s, radar_btn, "Radar", widget_btn_pressed(&weather_drag, radar_btn));
+    surface_sync_feed_status_t fst;
+    surface_sync_get_feed_status(SURFACE_SYNC_FEED_WEATHER, &fst);
+    w_epoch = fst.last_success_epoch;
+#else
+    unit_w = tiku_text_width(unit_f, unit_s);
+    temp_end = rx + num_w + 2 + unit_w;
+    upd_right = hero.x + hero.w - 10;
+    upd_avail = upd_right - (temp_end + 8);
 #endif
     if (w_epoch != 0u) {
         time_t t = (time_t)w_epoch;
@@ -2298,35 +2325,29 @@ static void weather_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
         char hm[8];
         (void)localtime_r(&t, &tmv);
         snprintf(hm, sizeof hm, "%02d:%02d", tmv.tm_hour, tmv.tm_min);
-        snprintf(upd_badge, sizeof upd_badge, "Updated %s", hm);
-        if (tiku_text_width(sf, upd_badge) > upd_avail) {
-            snprintf(upd_badge, sizeof upd_badge, "Upd %s", hm);
-        }
-        if (tiku_text_width(sf, upd_badge) > upd_avail) {
-            snprintf(upd_badge, sizeof upd_badge, "%s", hm);
-        }
-    } else if (strlen(weather_updated) == 5u && weather_updated[2] == ':') {
-        snprintf(upd_badge, sizeof upd_badge, "Updated %s", weather_updated);
-        if (tiku_text_width(sf, upd_badge) > upd_avail) {
-            snprintf(upd_badge, sizeof upd_badge, "Upd %s", weather_updated);
-        }
-        if (tiku_text_width(sf, upd_badge) > upd_avail) {
-            snprintf(upd_badge, sizeof upd_badge, "%s", weather_updated);
-        }
+        snprintf(upd_badge, sizeof upd_badge, "%s", hm);
     } else {
         snprintf(upd_badge, sizeof upd_badge, "%s", weather_updated);
     }
-    if (upd_badge[0] != '\0' && upd_avail >= 16) {
-        int uw = tiku_text_width(sf, upd_badge);
-        int ux = upd_right - uw;
-
+#if SURFACE_NET_PREFS
+    tiku_rect_t update = { icon_box.x, hero.y + 94, icon_box.w, 16 };
+    tiku_clip_set(s, clip_intersect(saved, update));
+    tiku_text_centered(s, sf, update, upd_badge, quiet);
+#else
+    if (upd_avail >= 16) {
+        char text[44];
+        snprintf(text, sizeof text, "Updated %s", upd_badge);
+        const char *label = strlen(upd_badge) == 5 && upd_badge[2] == ':' &&
+            tiku_text_width(sf, text) <= upd_avail ? text : upd_badge;
+        int ux = upd_right - tiku_text_width(sf, label);
         if (ux < temp_end + 6) ux = temp_end + 6;
         tiku_clip_set(s, clip_intersect(saved,
             (tiku_rect_t){ temp_end + 6, hero.y + 40,
                            upd_right - (temp_end + 6), 24 }));
-        tiku_text(s, sf, ux, hero.y + 46 + sf->ascent, upd_badge, quiet);
-        tiku_clip_set(s, saved);
+        tiku_text(s, sf, ux, hero.y + 46 + sf->ascent, label, quiet);
     }
+#endif
+    tiku_clip_set(s, saved);
 
     tiku_text(s, bold, rx, hero.y + 75 + bold->ascent,
               weather_cond_label(weather_cond), accent_text);
@@ -2432,24 +2453,53 @@ static void weather_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
     }
 }
 
-/** @brief Handle Weather widget body dragging, Hourly toggle, and °C/°F tap. */
+/** @brief Route a tap to a single Weather control after drag tracking ends. */
 static int weather_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
 {
     tiku_rect_t r = tiku_window_content(w);
     tiku_rect_t hp = weather_hourly_btn(r);
     tiku_rect_t ub = weather_unit_btn(r);
     int had_press;
+#if SURFACE_NET_PREFS
+    tiku_rect_t radar_btn = weather_show_radar ? weather_radar_back(r) : weather_radar_btn(r);
+    if (weather_show_radar) {
+        hp = (tiku_rect_t){0};
+        ub = (tiku_rect_t){0};
+    }
+#endif
 
     (void)ctx;
     if (ev->type == TIKU_EVENT_KEY_DOWN && ev->key == TIKU_KEY_ESCAPE) return 1;
     had_press = widget_btn_pressed(&weather_drag, hp) ||
                 widget_btn_pressed(&weather_drag, ub);
+#if SURFACE_NET_PREFS
+    had_press |= widget_btn_pressed(&weather_drag, radar_btn);
+#endif
     if (!widget_drag_step(&weather_drag, w, ev, weather_dirty)) {
         int now_press = widget_btn_pressed(&weather_drag, hp) ||
                         widget_btn_pressed(&weather_drag, ub);
+#if SURFACE_NET_PREFS
+        now_press |= widget_btn_pressed(&weather_drag, radar_btn);
+#endif
         if (had_press != now_press) weather_redraw();
         return 0;
     }
+#if SURFACE_NET_PREFS
+    if (pt_in(radar_btn, weather_drag.start_x, weather_drag.start_y) &&
+        pt_in(radar_btn, ev->x, ev->y)) {
+        weather_show_radar = !weather_show_radar;
+        if (!weather_show_radar) weather_radar_stop(0);
+        weather_redraw();
+        return 0;
+    }
+    if (weather_show_radar) {
+        tiku_rect_t link = weather_radar_credit(r);
+        if (pt_in(link, weather_drag.start_x, weather_drag.start_y) &&
+            pt_in(link, ev->x, ev->y)) surface_browser_open_url("https://www.rainviewer.com/");
+        if (had_press) weather_redraw();
+        return 0;
+    }
+#endif
     if (pt_in(hp, weather_drag.start_x, weather_drag.start_y) &&
         pt_in(hp, ev->x, ev->y)) {
         weather_hourly_open = !weather_hourly_open;
@@ -2473,6 +2523,10 @@ static void weather_destroy(tiku_window_t *w, void *ctx)
 {
     (void)ctx;
     widget_drag_cancel(&weather_drag, w);
+#if SURFACE_NET_PREFS
+    weather_radar_stop(1);
+    weather_show_radar = 0;
+#endif
     weather_win = NULL;
 }
 
@@ -2509,7 +2563,17 @@ tiku_window_t *surface_weather_widget_open(tiku_workspace_t *workspace,
 
 void surface_weather_widget_tick(int64_t now)
 {
+#if SURFACE_NET_PREFS
+    if (weather_show_radar && weather_win && weather_win->open) {
+        if (weather_win->hidden || weather_win->minimized) {
+            weather_radar_stop(0);
+        } else {
+            weather_radar_tick(weather_win, now);
+        }
+    }
+#else
     (void)now;
+#endif
 }
 
 void surface_weather_widget_status(surface_weather_status_t *out)

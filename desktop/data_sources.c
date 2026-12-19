@@ -1280,6 +1280,59 @@ static int json_array_elem(const char *arr_s, const char *arr_e, int idx,
     return 0;
 }
 
+/** @brief Read the newest complete observation from the RainViewer index. */
+int surface_sync_parse_radar(const uint8_t *raw, size_t len,
+                             surface_radar_frame_t *out)
+{
+    static const char host[] = "\"https://tilecache.rainviewer.com\"";
+    static const char prefix[] = "\"/v2/radar/";
+    const char *s = (const char *)raw, *e, *rs, *re, *a, *b, *v;
+    surface_radar_frame_t frame = {0};
+
+    if (!s || !out || !len || len > SURFACE_SYNC_BODY_MAX ||
+        !json_validate_braces(s, len)) return 0;
+    e = s + len;
+    v = json_find_value(s, e, "host");
+    if (!v || (size_t)(e - v) < sizeof host - 1 ||
+        memcmp(v, host, sizeof host - 1) ||
+        !json_find_container(s, e, "radar", '{', &rs, &re) ||
+        !json_find_container(rs, re, "past", '[', &a, &b)) return 0;
+
+    /* Each past frame has a timestamp and a path with an opaque tile ID. */
+    for (int i = 0; i < 32 && json_array_elem(a, b, i, &s); i++) {
+        uint32_t epoch = 0;
+        const char *id;
+        size_t n;
+
+        if (*s != '{') continue;
+        e = memchr(s, '}', (size_t)(b - s));
+        if (!e) return 0;
+        v = json_find_value(s, e, "time");
+        if (!v) continue;
+        while (v < e && *v >= '0' && *v <= '9') {
+            unsigned d = (unsigned)(*v++ - '0');
+            if (epoch > (UINT32_MAX - d) / 10u) return 0;
+            epoch = epoch * 10u + d;
+        }
+        v = skip_ws(v, e);
+        if (epoch <= frame.epoch || (v < e && *v != ',')) continue;
+        v = json_find_value(s, e, "path");
+        if (!v || (size_t)(e - v) < sizeof prefix ||
+            memcmp(v, prefix, sizeof prefix - 1)) continue;
+        id = v + sizeof prefix - 1;
+        v = id;
+        while (v < e && (isalnum((unsigned char)*v) || *v == '-' || *v == '_')) v++;
+        n = (size_t)(v - id);
+        if (!n || n >= sizeof frame.id || v == e || *v != '"') continue;
+        memcpy(frame.id, id, n);
+        frame.id[n] = '\0';
+        frame.epoch = epoch;
+    }
+    if (!frame.epoch) return 0;
+    *out = frame;
+    return 1;
+}
+
 /* Sakamoto algorithm: return 3-letter weekday for YYYY-MM-DD, or "Day". */
 static const char *iso_date_weekday(const char *iso)
 {
