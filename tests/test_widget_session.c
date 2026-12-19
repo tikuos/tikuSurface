@@ -20,6 +20,7 @@
 #include "tiku_trk_builtin.h"
 #include "tiku_trk_package.h"
 #include "widget_session.h"
+#include "widgets.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,6 +28,14 @@
 /*---------------------------------------------------------------------------*/
 /* PRIVATE STATE                                                             */
 /*---------------------------------------------------------------------------*/
+
+static uint32_t radar_id;
+static tiku_rect_t forecast_frame;
+
+tiku_rect_t surface_weather_widget_layout_frame(uint32_t id, tiku_rect_t frame)
+{
+    return radar_id && radar_id == id ? forecast_frame : frame;
+}
 
 static int g_checks;
 static int g_fails;
@@ -451,6 +460,24 @@ int main(void)
     CHECK(strstr(g_store, "auto_snap=1") != NULL);
     step_turn(&now, 20000);
     CHECK(no_widget_overlaps());
+
+    /* Opening Radar leaves the saved layout and the other widgets in place. */
+    step_turn(&now, 50000);
+    step_turn(&now, 1500000);
+    step_turn(&now, 1500000);
+    w = find_win("Weather");
+    radar_id = w->id;
+    forecast_frame = w->frame;
+    int writes = g_store_writes, moves = g_move_count;
+    w->frame = (tiku_rect_t){ 12, 24, 429, 516 };
+    step_turn(&now, 50000);
+    step_turn(&now, 1500000);
+    step_turn(&now, 1500000);
+    CHECK(g_store_writes == writes && g_move_count == moves);
+    w->frame = forecast_frame;
+    radar_id = 0;
+    step_turn(&now, 50000);
+    CHECK(g_move_count == moves);
 
     /* Drag Clock onto Weather -> after 350ms settle Auto-Snap separates them. */
     w = find_win("Clock");

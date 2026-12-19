@@ -18,6 +18,7 @@
 /*---------------------------------------------------------------------------*/
 
 #include "widget_session.h"
+#include "widgets.h"
 #if TIKU_SHELL_PACKAGE_HOST
 #include "tiku_trk_package.h"
 #endif
@@ -336,6 +337,16 @@ static int ws_list_equal(const ws_list_t *a, const ws_list_t *b)
     return 1;
 }
 
+/** @brief Keep temporary view changes out of layout and persistence. */
+static tiku_rect_t ws_layout_frame(const tiku_trk_builtin_win_t *w)
+{
+#if SURFACE_NET_PREFS
+    return surface_weather_widget_layout_frame(w->id, w->frame);
+#else
+    return w->frame;
+#endif
+}
+
 /** @brief Collect the open widget frames from a shell snapshot. */
 static void ws_capture_current(const tiku_trk_builtin_shell_snapshot_t *shell,
                                ws_list_t *out)
@@ -356,10 +367,11 @@ static void ws_capture_current(const tiku_trk_builtin_shell_snapshot_t *shell,
 
         ws_copy_str(out->items[out->count].id,
                     sizeof out->items[out->count].id, ws_cat[ci].id);
-        out->items[out->count].x = w->frame.x;
-        out->items[out->count].y = w->frame.y;
-        out->items[out->count].w = w->frame.w;
-        out->items[out->count].h = w->frame.h;
+        tiku_rect_t frame = ws_layout_frame(w);
+        out->items[out->count].x = frame.x;
+        out->items[out->count].y = frame.y;
+        out->items[out->count].w = frame.w;
+        out->items[out->count].h = frame.h;
         out->count++;
     }
 
@@ -808,8 +820,8 @@ static int ws_collect_snap_items(const tiku_trk_builtin_shell_snapshot_t *shell)
         }
         if (ws_cat_find_title(w->title) < 0) continue;
         ws_snap_items[count].win_id = w->id;
-        ws_snap_items[count].frame = w->frame;
-        ws_snap_items[count].dst = w->frame;
+        ws_snap_items[count].frame = ws_layout_frame(w);
+        ws_snap_items[count].dst = ws_snap_items[count].frame;
         ws_snap_items[count].placed = 0u;
         count++;
     }

@@ -167,6 +167,55 @@ const tiku_font_t *tiku_font_styled(const tiku_font_t *face, unsigned style)
 /* TESTS                                                                     */
 /*---------------------------------------------------------------------------*/
 
+/** @brief Tap the shared button using the current view width. */
+static void switch_view(tiku_window_t *w)
+{
+    click(w, tiku_window_content(w).w - 60, 24);
+}
+
+/** @brief Check both layouts against the right and bottom screen edges. */
+static void radar_size(tiku_window_t *w, tiku_surface_t *s)
+{
+    for (int hourly = 0; hourly < 2; ++hourly) {
+        surface_weather_widget_set_hourly_open(hourly);
+        w->frame.x = s->w - w->frame.w;
+        w->frame.y = s->h - w->frame.h;
+        tiku_rect_t original = w->frame;
+        switch_view(w);
+        assert(w->frame.w == 429 && w->frame.h == (hourly ? 516 : 378));
+        tiku_rect_t saved = surface_weather_widget_layout_frame(w->generation, w->frame);
+        assert(saved.x == original.x && saved.y == original.y);
+        assert(saved.w == original.w && saved.h == original.h);
+        assert(w->frame.x >= 0 && w->frame.x + w->frame.w <= s->w);
+        assert(w->frame.y >= 0 && w->frame.y + w->frame.h <= s->h);
+        switch_view(w);
+        assert(w->frame.x == original.x && w->frame.y == original.y);
+        assert(w->frame.w == original.w && w->frame.h == original.h);
+    }
+
+    w->frame.x = 32;
+    w->frame.y = 42;
+    switch_view(w);
+    assert(w->frame.x == 32 && w->frame.y == 42);
+    surface_weather_widget_set_hourly_open(0);
+    assert(w->frame.h == 378);
+    w->frame.x += 24;
+    switch_view(w);
+    assert(w->frame.w == 286 && w->frame.h == 252 && w->frame.x == 56);
+    surface_weather_widget_set_hourly_open(1);
+
+    int width = s->w, height = s->h;
+    s->w = 360;
+    s->h = 400;
+    switch_view(w);
+    assert(w->frame.x >= 0 && w->frame.x + w->frame.w <= s->w);
+    assert(w->frame.y >= 0 && w->frame.y + w->frame.h <= s->h);
+    switch_view(w);
+    assert(w->frame.w == 286 && w->frame.h == 344);
+    s->w = width;
+    s->h = height;
+}
+
 /** @brief Settings own the units and height across view changes. */
 static void weather_settings(tiku_window_t *w)
 {
@@ -176,14 +225,14 @@ static void weather_settings(tiku_window_t *w)
     surface_weather_widget_status(&st);
     assert(!st.fahrenheit && st.hourly_open && w->frame.h == 344);
     click(w, r.w - 36, 26);
-    click(w, r.w - 102, 26);
+    switch_view(w);
     surface_weather_widget_status(&st);
     assert(!st.fahrenheit && st.hourly_open && w->frame.h == 344);
 
     surface_weather_widget_set_fahrenheit(1);
     surface_weather_widget_set_hourly_open(0);
     click(w, r.w - 102, 26);
-    click(w, r.w - 36, 26);
+    switch_view(w);
     surface_weather_widget_status(&st);
     assert(st.fahrenheit && !st.hourly_open && w->frame.h == 252);
     surface_weather_widget_set_fahrenheit(0);
@@ -263,7 +312,8 @@ static void radar_view(tiku_window_t *w, tiku_surface_t *s)
     for (size_t i = 0; i < 256 * 256; i++) png[i] = 0xff39bb73;
     assert(!tiku_png_rgba_stream(png, 256, 256, emit, NULL));
     surface_sync_reset();
-    click(w, r.w - 60, 24);
+    switch_view(w);
+    r = tiku_window_content(w);
     advance(1000);
     assert(!requests);
     assert(!surface_sync_set_global_mode(SURFACE_SYNC_SRC_INTERNET));
@@ -278,13 +328,17 @@ static void radar_view(tiku_window_t *w, tiku_surface_t *s)
     decode();
     w->draw(w, s, r, NULL);
     assert((tiku_peek(s, r.x + 75, r.y + 80) & 0xffffff) == 0x39bb73);
+    /* Both edges of the larger map carry radar data. */
+    int mid = r.x + r.w / 2;
+    assert((tiku_peek(s, mid - 190, r.y + 100) & 0xffffff) == 0x39bb73);
+    assert((tiku_peek(s, mid + 190, r.y + 100) & 0xffffff) == 0x39bb73);
     click(w, r.w - 64, r.h - 15);
     assert(links == 1);
-    click(w, r.w - 60, 24);
+    switch_view(w);
     surface_weather_widget_status(&state);
     assert(state.hourly_open && w->frame.h == 344);
     advance(9000000);
-    click(w, r.w - 60, 24);
+    switch_view(w);
     advance(12000000);
     assert(requests == 2 && decoded == 1);
     advance(620000000);
@@ -300,8 +354,8 @@ static void radar_view(tiku_window_t *w, tiku_surface_t *s)
         for (int x = 0; x < 104; x++)
             label[y][x] = tiku_peek(s, r.x + 10 + x, r.y + r.h - 31 + y);
     }
-    click(w, r.w - 60, 24);
-    click(w, r.w - 60, 24);
+    switch_view(w);
+    switch_view(w);
     advance(1255000000);
     w->draw(w, s, r, NULL);
     for (int y = 0; y < 30; y++) {
@@ -318,12 +372,12 @@ static void radar_view(tiku_window_t *w, tiku_surface_t *s)
     advance(1270000000);
     assert(requests == 6 && strstr(url, "/35.68/139.0/"));
     assert(queued.ctx);
-    click(w, r.w - 60, 24);
+    switch_view(w);
     assert(!queued.ctx);
-    click(w, r.w - 60, 24);
+    switch_view(w);
     surface_weather_widget_tick(1300000000);
     assert(left);
-    click(w, r.w - 60, 24);
+    switch_view(w);
     assert(!left);
     advance(2200000000LL);
     assert(requests == 7);
@@ -331,8 +385,8 @@ static void radar_view(tiku_window_t *w, tiku_surface_t *s)
 
 int main(void)
 {
-    static tiku_rgb_t pixels[360 * 400];
-    tiku_surface_t s = { .w = 360, .h = 400, .scale = 1, .px = pixels };
+    static tiku_rgb_t pixels[1024 * 600];
+    tiku_surface_t s = { .w = 1024, .h = 600, .scale = 1, .px = pixels };
     tiku_rect_t area = { 0, 0, s.w, s.h };
     int dirty = 0;
     void *memory = calloc(1, tiku_workspace_size());
@@ -342,6 +396,7 @@ int main(void)
     assert(ws);
     tiku_window_t *w = surface_weather_widget_open(ws, area, &dirty, NULL);
     assert(w);
+    radar_size(w, &s);
     weather_settings(w);
     daily_icons(w, &s, 0);
     daily_icons(w, &s, 1);

@@ -40,6 +40,7 @@
 #define RADAR_RETRY     60000000LL
 #define RADAR_TIMEOUT   45000000LL
 #define RADAR_TILE     256
+#define RADAR_VIEW     (RADAR_TILE * 3 / 2)
 #define RADAR_MAX      (RADAR_TILE * RADAR_TILE * 4u + 4096u)
 #define RADAR_SKY      0x10273b
 
@@ -201,15 +202,23 @@ static void decode_tile(void *context)
 
     if (job->len < sizeof header || memcmp(job->data, header, sizeof header) ||
         tiku_image_decode(job->data, job->len, &job->image) != TIKU_IMG_OK) return;
-    for (int y = 0; y < RADAR_TILE; ++y) {
-        for (int x = 0; x < RADAR_TILE; ++x) {
-            uint32_t *pixel = &job->image.px[y * RADAR_TILE + x];
+    /* Scale once on the worker and draw the range grid at display resolution. */
+    tiku_image_t enlarged = {0};
+    if (tiku_image_thumb(&job->image, RADAR_VIEW, &enlarged) == 0) {
+        tiku_image_free(&job->image);
+        job->image = enlarged;
+    }
+    int size = job->image.w;
+    int radius = (job->radius * size + RADAR_TILE / 2) / RADAR_TILE;
+    for (int y = 0; y < size; ++y) {
+        for (int x = 0; x < size; ++x) {
+            uint32_t *pixel = &job->image.px[y * size + x];
             unsigned alpha = *pixel >> 24;
-            int dx = x - RADAR_TILE / 2, dy = y - RADAR_TILE / 2;
+            int dx = x - size / 2, dy = y - size / 2;
             int d2 = dx * dx + dy * dy;
             uint32_t bg = dx && dy ? RADAR_SKY : 0x2b4960;
 
-            for (int r = job->radius; r <= 128; r += job->radius) {
+            for (int r = radius; r <= size / 2; r += radius) {
                 if (abs(d2 - r * r) <= r) bg = 0x406178;
             }
             if (alpha) job->echoes = 1;
@@ -395,7 +404,7 @@ tiku_rect_t weather_radar_credit(tiku_rect_t r)
     return (tiku_rect_t){ r.x + r.w - 132, r.y + r.h - 31, 124, 28 };
 }
 
-/** @brief Clip the centred tile to the available height without changing scale. */
+/** @brief Centre the city and crop the square map vertically in Compact mode. */
 static void paint_scope(tiku_surface_t *s, tiku_rect_t map)
 {
     tiku_rect_t saved = s->clip;
@@ -407,11 +416,13 @@ static void paint_scope(tiku_surface_t *s, tiku_rect_t map)
     tiku_clip_set(s, tiku_rect_intersect(saved, map));
     tiku_fill(s, map, RADAR_SKY);
     if (radar.window && radar.image.px) {
-        tiku_surface_t tile = { .px = radar.image.px, .w = RADAR_TILE,
-                                .h = RADAR_TILE, .stride = RADAR_TILE, .scale = 1 };
+        tiku_surface_t tile = { .px = radar.image.px, .w = radar.image.w,
+                                .h = radar.image.h, .scale = 1 };
         char label[32];
 
-        tiku_blit(s, x - RADAR_TILE / 2, y - RADAR_TILE / 2, &tile);
+        tiku_rect_t at = { map.x, y - map.w / 2, map.w, map.w };
+        if (tile.w == at.w) tiku_blit(s, at.x, at.y, &tile);
+        else tiku_blend_scaled(s, at, &tile, 1.0f);
         tiku_fill_circle(s, x, y, 6, RADAR_SKY);
         tiku_fill_circle(s, x, y, 5, 0xffffff);
         tiku_fill_circle(s, x, y, 3, 0xf05b38);
@@ -438,8 +449,10 @@ void weather_radar_paint(tiku_surface_t *s, tiku_rect_t r, unsigned pressed)
 {
     tiku_rect_t back = weather_radar_button(r);
     tiku_rect_t credit = weather_radar_credit(r);
-    tiku_rect_t map = { r.x + (r.w - RADAR_TILE) / 2, r.y + 46, RADAR_TILE,
-                        r.h - 78 };
+    int width = r.w - 20 < RADAR_VIEW ? r.w - 20 : RADAR_VIEW;
+    int height = r.h - 78 < width ? r.h - 78 : width;
+    tiku_rect_t map = { r.x + (r.w - width) / 2, r.y + 46 + (r.h - 78 - height) / 2,
+                        width, height };
     tiku_rect_t saved = s->clip;
     const tiku_font_t *font = tiku_font_small();
     const char *title = radar.window && radar.city[0] ? radar.city : "Rain radar";

@@ -120,6 +120,11 @@ tiku_window_t *surface_weather_widget_open(tiku_workspace_t *workspace,
                                            tiku_rect_t area, int *dirty,
                                            const char *path);
 
+#if SURFACE_NET_PREFS
+/** @brief Return the forecast frame for session storage while Radar is open. */
+tiku_rect_t surface_weather_widget_layout_frame(uint32_t id, tiku_rect_t frame);
+#endif
+
 /** @brief Periodic desktop turn hook for the Weather widget. */
 void surface_weather_widget_tick(int64_t now);
 
