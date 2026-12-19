@@ -34,8 +34,8 @@ void weather_radar_stop(int closing);
 /** @brief Paint the cached view and its return button. */
 void weather_radar_paint(tiku_surface_t *s, tiku_rect_t r, unsigned pressed);
 
-/** @brief Return the Forecast button bounds in the content rectangle. */
-tiku_rect_t weather_radar_back(tiku_rect_t r);
+/** @brief Return the shared Radar and Forecast button bounds. */
+tiku_rect_t weather_radar_button(tiku_rect_t r);
 
 /** @brief Return the RainViewer credit link bounds in the content rectangle. */
 tiku_rect_t weather_radar_credit(tiku_rect_t r);

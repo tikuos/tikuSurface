@@ -385,9 +385,9 @@ void weather_radar_tick(tiku_window_t *window, int64_t now)
 /* DRAWING                                                                   */
 /*---------------------------------------------------------------------------*/
 
-tiku_rect_t weather_radar_back(tiku_rect_t r)
+tiku_rect_t weather_radar_button(tiku_rect_t r)
 {
-    return (tiku_rect_t){ r.x + r.w - 108, r.y + 10, 98, 30 };
+    return (tiku_rect_t){ r.x + r.w - 110, r.y + 11, 96, 30 };
 }
 
 tiku_rect_t weather_radar_credit(tiku_rect_t r)
@@ -436,7 +436,7 @@ static void paint_scope(tiku_surface_t *s, tiku_rect_t map)
 
 void weather_radar_paint(tiku_surface_t *s, tiku_rect_t r, unsigned pressed)
 {
-    tiku_rect_t back = weather_radar_back(r);
+    tiku_rect_t back = weather_radar_button(r);
     tiku_rect_t credit = weather_radar_credit(r);
     tiku_rect_t map = { r.x + (r.w - RADAR_TILE) / 2, r.y + 46, RADAR_TILE,
                         r.h - 78 };

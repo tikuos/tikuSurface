@@ -167,6 +167,29 @@ const tiku_font_t *tiku_font_styled(const tiku_font_t *face, unsigned style)
 /* TESTS                                                                     */
 /*---------------------------------------------------------------------------*/
 
+/** @brief Settings own the units and height across view changes. */
+static void weather_settings(tiku_window_t *w)
+{
+    surface_weather_status_t st;
+    tiku_rect_t r = tiku_window_content(w);
+
+    surface_weather_widget_status(&st);
+    assert(!st.fahrenheit && st.hourly_open && w->frame.h == 344);
+    click(w, r.w - 36, 26);
+    click(w, r.w - 102, 26);
+    surface_weather_widget_status(&st);
+    assert(!st.fahrenheit && st.hourly_open && w->frame.h == 344);
+
+    surface_weather_widget_set_fahrenheit(1);
+    surface_weather_widget_set_hourly_open(0);
+    click(w, r.w - 102, 26);
+    click(w, r.w - 36, 26);
+    surface_weather_widget_status(&st);
+    assert(st.fahrenheit && !st.hourly_open && w->frame.h == 252);
+    surface_weather_widget_set_fahrenheit(0);
+    surface_weather_widget_set_hourly_open(1);
+}
+
 /** @brief Keep the labels and temperatures fixed while changing each icon. */
 static void daily_icons(tiku_window_t *w, tiku_surface_t *s, int hourly)
 {
@@ -197,21 +220,30 @@ static void daily_icons(tiku_window_t *w, tiku_surface_t *s, int hourly)
     for (int i = 0; i < 3; i++) assert(changed[i] > 60);
 }
 
-/** @brief Keep precipitation symbols clear of the observation time. */
+/** @brief Changing the observation time leaves the precipitation symbol intact. */
 static void observation_time(tiku_window_t *w, tiku_surface_t *s)
 {
-    static const char *conditions[] = { "drizzle", "heavy_rain", "storm" };
+    static tiku_rgb_t before[68][260];
     tiku_rect_t r = tiku_window_content(w);
-    int x = r.x + 18;
-    int y = r.y + 7 + 93;
+    int changed = 0;
 
+    assert(surface_weather_widget_set_condition("drizzle"));
     surface_weather_widget_set_updated("13:57");
-    for (size_t i = 0; i < sizeof conditions / sizeof conditions[0]; ++i) {
-        assert(surface_weather_widget_set_condition(conditions[i]));
-        w->draw(w, s, r, NULL);
-        for (int j = 1; j < 64; ++j)
-            assert(tiku_peek(s, x + j, y) == tiku_peek(s, x, y));
+    w->draw(w, s, r, NULL);
+    for (int y = 0; y < 68; ++y) {
+        for (int x = 0; x < 260; ++x)
+            before[y][x] = tiku_peek(s, r.x + 8 + x, r.y + 48 + y);
     }
+    surface_weather_widget_set_updated("00:00");
+    w->draw(w, s, r, NULL);
+    for (int y = 0; y < 68; ++y) {
+        for (int x = 0; x < 260; ++x) {
+            if (before[y][x] == tiku_peek(s, r.x + 8 + x, r.y + 48 + y)) continue;
+            assert(x > 130);
+            ++changed;
+        }
+    }
+    assert(changed > 0);
 }
 
 /** @brief Verify gating, location changes, caching and cancellation. */
@@ -231,7 +263,7 @@ static void radar_view(tiku_window_t *w, tiku_surface_t *s)
     for (size_t i = 0; i < 256 * 256; i++) png[i] = 0xff39bb73;
     assert(!tiku_png_rgba_stream(png, 256, 256, emit, NULL));
     surface_sync_reset();
-    click(w, r.w - 50, 64);
+    click(w, r.w - 60, 24);
     advance(1000);
     assert(!requests);
     assert(!surface_sync_set_global_mode(SURFACE_SYNC_SRC_INTERNET));
@@ -252,7 +284,7 @@ static void radar_view(tiku_window_t *w, tiku_surface_t *s)
     surface_weather_widget_status(&state);
     assert(state.hourly_open && w->frame.h == 344);
     advance(9000000);
-    click(w, r.w - 50, 64);
+    click(w, r.w - 60, 24);
     advance(12000000);
     assert(requests == 2 && decoded == 1);
     advance(620000000);
@@ -269,7 +301,7 @@ static void radar_view(tiku_window_t *w, tiku_surface_t *s)
             label[y][x] = tiku_peek(s, r.x + 10 + x, r.y + r.h - 31 + y);
     }
     click(w, r.w - 60, 24);
-    click(w, r.w - 50, 64);
+    click(w, r.w - 60, 24);
     advance(1255000000);
     w->draw(w, s, r, NULL);
     for (int y = 0; y < 30; y++) {
@@ -288,7 +320,7 @@ static void radar_view(tiku_window_t *w, tiku_surface_t *s)
     assert(queued.ctx);
     click(w, r.w - 60, 24);
     assert(!queued.ctx);
-    click(w, r.w - 50, 64);
+    click(w, r.w - 60, 24);
     surface_weather_widget_tick(1300000000);
     assert(left);
     click(w, r.w - 60, 24);
@@ -310,6 +342,7 @@ int main(void)
     assert(ws);
     tiku_window_t *w = surface_weather_widget_open(ws, area, &dirty, NULL);
     assert(w);
+    weather_settings(w);
     daily_icons(w, &s, 0);
     daily_icons(w, &s, 1);
     observation_time(w, &s);
