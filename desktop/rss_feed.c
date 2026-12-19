@@ -593,7 +593,7 @@ static void format_pub_date(const char *raw, char *out, size_t cap)
         while (*q == ' ' || *q == '\t') q++;
         if (sscanf(q, "%d %3s %d %d:%d", &dy, mon, &yr, &hh, &mm) >= 4 &&
             dy >= 1 && dy <= 31) {
-            if (hh >= 0 && mm >= 0) {
+            if (hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59) {
                 snprintf(out, cap, "%d %s %02d:%02d", dy, mon, hh, mm);
             } else {
                 snprintf(out, cap, "%d %s", dy, mon);

@@ -342,6 +342,29 @@ static void test_rss_and_atom_parser(void)
     CHECK(strcmp(feed.items[0].image_url, "https://tech.example.com/img/riscv.png") == 0);
     CHECK(strcmp(feed.items[0].author, "A. Engineer") == 0);
     CHECK(strcmp(feed.items[0].published, "17 Dec 08:45") == 0);
+
+    /* An RFC 2822 time outside 00:00 to 23:59 keeps the date and drops the time. */
+    {
+        static const char times_xml[] =
+            "<rss version=\"2.0\"><channel><title>Times</title>"
+            "<item><title>A</title><link>https://t.example/a</link>"
+            "<pubDate>Thu, 17 Dec 2026 23:59:00 GMT</pubDate></item>"
+            "<item><title>B</title><link>https://t.example/b</link>"
+            "<pubDate>Thu, 17 Dec 2026 99:99:00 GMT</pubDate></item>"
+            "<item><title>C</title><link>https://t.example/c</link>"
+            "<pubDate>Thu, 17 Dec 2026 24:00:00 GMT</pubDate></item>"
+            "<item><title>D</title><link>https://t.example/d</link>"
+            "<pubDate>Thu, 17 Dec 2026 12:60:00 GMT</pubDate></item>"
+            "</channel></rss>";
+
+        CHECK(surface_rss_parse(times_xml, strlen(times_xml),
+                                "https://t.example/rss.xml", &feed) == 1);
+        CHECK(feed.item_count == 4);
+        CHECK(strcmp(feed.items[0].published, "17 Dec 23:59") == 0);
+        CHECK(strcmp(feed.items[1].published, "17 Dec") == 0);
+        CHECK(strcmp(feed.items[2].published, "17 Dec") == 0);
+        CHECK(strcmp(feed.items[3].published, "17 Dec") == 0);
+    }
 }
 
 /*---------------------------------------------------------------------------*/
