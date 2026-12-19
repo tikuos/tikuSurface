@@ -1316,6 +1316,18 @@ int main(void)
         assert(tiku_vfs_read("/surface/widgets/dengue/open", buf, sizeof buf) > 0 && strcmp(buf, "0\n") == 0);
     }
 
+    /* Under the capability a Terminal's console capture leaves the shell on
+     * the P4X, the desktop's SYS, FS and HW (tests/tikuos/test_console_capture.c),
+     * the window list reads, the control node takes a pointer event and a
+     * window closes. */
+    tiku_vfs_caller_cap_set(TIKU_VFS_CAP_SYS | TIKU_VFS_CAP_FS | TIKU_VFS_CAP_HW);
+    assert(tiku_vfs_read("/surface/windows/list", buf, sizeof buf) > 0 && strstr(buf, "\tClock\n"));
+    assert(tiku_vfs_write("/surface/control", "lift", 4u) == TIKU_VFS_OK);
+    assert(tiku_vfs_write("/surface/windows/4/close", "1", 1u) == TIKU_VFS_OK);
+    tiku_vfs_caller_cap_set(TIKU_VFS_CAP_ALL);
+    tiku_trk_builtin_turn_hook();
+    for (int i = 0; i < mock.win_count; i++) assert(mock.wins[i].id != 4u);
+
     assert(mock.wakes > 0);
     printf("PASS ui_vfs: full /surface UI tree, widgets, tray, font, mouse, prefs, and manifest\n");
     return 0;

@@ -28,6 +28,22 @@ diagnostics-test: $(BUILD)/test-diagnostics
 	$(BUILD)/test-diagnostics
 -include $(BUILD)/vfs.d $(BUILD)/vfs-hooks.d
 
+# The native desktop's /surface tree (desktop/ui_vfs.c and the diagnostics
+# nodes) over the kernel VFS, built with ASan and UBSan.  The host tiku.h
+# comes first so that the kernel's own process header is used.
+UI_VFS_SRC := tests/test_ui_vfs.c desktop/ui_vfs.c platform/tikuos/diagnostics.c desktop/timezone.c \
+    desktop/host.c packages/widgets/dengue/dengue_sg.c
+$(BUILD)/test-ui-vfs: $(UI_VFS_SRC) $(wildcard desktop/*.h platform/tikuos/*.h) packages/widgets/dengue/dengue_sg.h \
+        $(BUILD)/vfs.o $(BUILD)/vfs-hooks.o mk/tikuos-test.mk | $(BUILD)
+	$(CC) -std=gnu11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all \
+	    -fno-omit-frame-pointer -ffunction-sections -fdata-sections -DSURFACE_NATIVE_DESKTOP=1 -DSURFACE_LCD_ENABLE=1 \
+	    -include $(BENCH)/include/tiku.h -Ifoundation/packages/shell/system/desktop \
+	    $(addprefix -Ifoundation/kits/,support interface device storage application) -Idesktop -Iplatform/tikuos \
+	    -I$(TIKUOS_ROOT) $(UI_VFS_SRC) $(BUILD)/vfs.o $(BUILD)/vfs-hooks.o -Wl,--gc-sections -o $@
+.PHONY: ui-vfs-test
+ui-vfs-test: $(BUILD)/test-ui-vfs
+	$<
+
 $(BUILD)/test-net-write-binding: tests/tikuos/test_net_write_binding.c platform/tikuos/desktop_bindings.c desktop/bridge_os.h mk/tikuos-test.mk | $(BUILD)
 	$(CC) -std=gnu11 -Wall -Wextra -Werror -Wno-deprecated-declarations -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
 	    -DTIKU_S31_WIFI_ENABLE=1 -DTIKU_CLOCK_ARCH_SECOND=128 -DTIKU_CLOCK_CONF_TIME_T=uint32_t \
@@ -253,6 +269,25 @@ console-test: $(BUILD)/test-console-shell $(BUILD)/test-terminal-io
 	$(BUILD)/test-console
 	$(BUILD)/test-console-shell
 	$(BUILD)/test-terminal-io
+
+# The kernel shell's line editor and read and write commands, the console
+# service and the kernel scheduler and VFS, under the Terminal's console
+# capture, built with ASan and UBSan.  The VFS is built from source here
+# because the host hooks object brings its own process posts.
+CAPTURE_SRC := tests/tikuos/test_console_capture.c platform/tikuos/console_io.c platform/tikuos/terminal_io.c \
+    $(addprefix $(TIKUOS_ROOT)/,shell/tiku_shell.c shell/tiku_shell_parser.c shell/tiku_shell_io.c \
+    shell/tiku_shell_cwd.c shell/commands/tiku_shell_cmd_read.c shell/commands/tiku_shell_cmd_write.c \
+    services/console/tiku_console.c kernel/process/tiku_process.c kernel/timers/tiku_timer.c kernel/vfs/tiku_vfs.c)
+$(BUILD)/test-console-capture: $(CAPTURE_SRC) tests/tikuos/shell_host_config.h tests/tikuos/console_uart_fixture.h \
+        platform/tikuos/console_io.h desktop/terminal.h mk/tikuos-test.mk | $(BUILD)
+	$(CC) -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all \
+	    -fno-omit-frame-pointer -DTIKU_SHELL_ENABLE=1 -DTIKU_PROCESS_OBSERVERS_ENABLE=1 -DTIKU_CLOCK_ARCH_SECOND=128 \
+	    -Dtiku_wdt_mode_t=int -Dtiku_wdt_clk_t=int -Dtiku_wdt_interval_t=int -include $(BENCH)/include/tiku.h \
+	    -include tests/tikuos/shell_host_config.h -Idesktop -Iplatform/tikuos -I$(TIKUOS_ROOT) \
+	    -ffunction-sections -fdata-sections $(CAPTURE_SRC) -Wl,--gc-sections -o $@
+.PHONY: console-capture-test
+console-capture-test: $(BUILD)/test-console-capture
+	$<
 
 ifeq ($(SURFACE_FILE_INFO),1)
 $(BUILD)/test-file-information: tests/tikuos/test_file_information.c tests/tikuos/test_media.c platform/tikuos/media.c platform/tikuos/media_io.c $(MEDIA_CORE) $(HOST) $(PRODUCT) $(HEADERS) mk/tikuos-test.mk | $(BUILD)
