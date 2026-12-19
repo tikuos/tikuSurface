@@ -2405,21 +2405,22 @@ static void weather_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
 
     for (int i = 0; i < WEATHER_SLOTS; i++) {
         tiku_rect_t fc = { hero.x + i * (fw + gap), fy, fw, fh };
-        int icon_top = fc.y + bold->height + 5;
-        int icon_bot = fc.y + fc.h - sf->height - 6;
-        tiku_rect_t mb = { fc.x + (fc.w - 30) / 2, icon_top,
-                           30, icon_bot - icon_top };
+        int row_h = fc.h - sf->height - 5;
+        int label_w = fc.w - 36;
+        tiku_rect_t label = { fc.x + 3, fc.y + 2, label_w, row_h };
+        tiku_rect_t icon = { fc.x + fc.w - 33, label.y, 28, row_h };
         char range_s[20];
 
         tiku_fill_round(s, fc, 5, TIKU_CORNER_ALL, card_bg);
         tiku_frame_round(s, fc, 5, TIKU_CORNER_ALL, border);
         if (i < weather_day_count) {
-            tiku_text_centered(s, bold,
-                               (tiku_rect_t){ fc.x, fc.y + 4, fc.w, bold->height },
-                               weather_days[i].day, TIKU_C_TEXT);
-            if (mb.h >= 16) {
-                w_draw_icon(s, mb, weather_days[i].cond, 1, card_bg);
-            }
+            const char *day = weather_days[i].day;
+            const tiku_font_t *face = tiku_text_width(bold, day) <= label_w ? bold : sf;
+
+            tiku_clip_set(s, clip_intersect(saved, label));
+            tiku_text_centered(s, face, label, day, TIKU_C_TEXT);
+            tiku_clip_set(s, saved);
+            w_draw_icon(s, icon, weather_days[i].cond, 1, card_bg);
             snprintf(range_s, sizeof range_s, "%d\xC2\xB0/%d\xC2\xB0",
                      weather_disp_temp(weather_days[i].high_c),
                      weather_disp_temp(weather_days[i].low_c));
