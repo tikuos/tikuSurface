@@ -137,8 +137,8 @@ against the complete PSRAM reservation.
 [TikuBench](https://github.com/tikuos/TikuBench). TikuBench loads them when
 `TIKUBENCH_SUITES` names the directory and runs each only when it is named.
 `tikusurface-host` and `tikusurface-size` run on the host and open no board
-port; `tikusurface-run` and `tikusurface-bench` drive the image installed on a
-P4X. Run them from the
+port; `tikusurface-run`, `tikusurface-bench` and `tikusurface-screens` drive
+the image installed on a P4X. Run them from the
 TikuBench checkout of the TikuOS checkout that holds this one:
 
 ```sh
@@ -427,6 +427,75 @@ python3 -m tikubench bench report --suite tikusurface-bench \
     --baseline /path/to/tikuOS/tikuSurface/bench/baselines/surface_benchmarks.json
 ```
 
+`tikusurface-screens` compares what the panel shows with reference pictures.
+It is a run of its own, outside `tikusurface-bench`, and takes what
+`tikusurface-run` takes, with the manifest required:
+
+```sh
+TIKUBENCH_SUITES=/path/to/tikuOS/tikuSurface/bench python3 -m tikubench run tikusurface-screens \
+    --board p4x_function_ev --port "$PORT" --serial "$SERIAL" \
+    --target-manifest /path/to/candidate/candidate.json
+```
+
+After `inventory` it captures eight states in this order, and `--only` names a
+subset:
+
+- `rest`: the desktop on the wallpaper `/system/wallpapers/dune.jpg`.
+- `forecast`: Forecast with Hourly open.
+- `radar`: Radar with the fixture's tile.
+- `window`: Calculator over Weather.
+- `drag`: Weather held in a drag 7 pixels right of the left margin, with snap
+  on release on and the margin's guide showing.
+- `menu`: the Deskbar's menu, opened by a tap on its button.
+- `keyboard`: the editor fitted above the touch keyboard.
+- `news`: the News reader on the fixture's first article with its delayed
+  photo laid out.
+
+Each state starts from one scene, under a guard that puts the desktop back:
+the light theme, text size 16, Hourly open, auto-snap and snap on release off,
+the Deskbar at the right edge with its clock off, reduced motion on, the
+timezone `UTC`, no wallpaper in every state but `rest`, Forecast filled from
+the fixture package, Weather at a fixed place, the other widgets moved under
+the Deskbar and the program windows minimized. The suite waits until
+`/surface/timing` counts no new frame for 0.5 s, or for 4 s, then holds a
+capture and reads it: about 18 s without a wallpaper and about a minute with
+one over the P4X's USB console. A line added to `/surface/touchlog` between the
+scene and the end of the capture, which a finger on the panel adds, fails the
+state.
+
+A reference is two files under `bench/references/<board>/`. `<state>.json`
+names the panel's size, the rectangles left out, the SHA-256 of the other
+pixels, and the foundation revision, the digest of `assets.bin` and the digest
+of the fixture package the capture was made with. `<state>.png` holds the
+pixels, with the left-out rectangles in one colour. Every state leaves out the
+Deskbar below its button, where the tray, the list of the user's windows and
+the moved widgets show, and the Trash icon; the states that show Forecast leave
+out the time of its last fetch, and `keyboard` the editor's caret. Icons the
+user has put on the desktop are not left out: a capture that shows one does
+not match.
+
+A state passes when its capture hashes as its reference says. One that does
+not fails with the count of changed pixels and their bounding box, and names
+the files it wrote under `results/screens/<attempt>/` in the TikuBench
+checkout: `<state>.png`, the capture; `<state>-diff.png`, the capture with the
+changed pixels marked; and `<state>.reference.json` with
+`<state>.reference.png`, a reference made from the capture. A state with no
+reference fails the same way and writes the last two. The capture shows the
+whole desktop of the board's user and stays in the TikuBench checkout. After a
+look at the proposed picture, `tools/promote_screens.py` copies the proposals
+whose picture hashes as its record says to `bench/references/<board>/`:
+
+```sh
+python3 tools/promote_screens.py /path/to/tikuOS/TikuBench/results/screens/<attempt> \
+    p4x_function_ev [state ...]
+```
+
+The touch keyboard shows by itself on a board with no keyboard paired, and
+the state captures it as it is. Where the board's user has hidden it, the
+state shows it by a tap on its button and hides it again by its Hide key.
+With a keyboard paired the touch keyboard stays closed and `keyboard` is
+reported as blocked.
+
 Each entry under `bench/limits/` carries the reason for its figure. Run records
 and logs stay in the TikuBench checkout. `bench/driver.py` drives a board
 through the TikuOS shell's `read` and `write` commands over a byte link,
@@ -440,10 +509,12 @@ SHA-256 of the other pixels as two bytes of RGB565 each in row order, and the
 foundation, assets and fixture the pixels depend on. On a mismatch it writes
 the capture as a PNG and, given the reference's pixels, the count of changed
 pixels, their bounding box and an image that marks them.
+`bench/states.py` holds the scene and the states of `tikusurface-screens`,
+the layout of each board's states and the comparison with the references.
 `make test-tools` runs the unit tests of `bench/host.py`, `bench/size.py`,
-`bench/driver.py`, `bench/run.py`, `bench/programs.py`, `bench/timing.py` and
-`bench/screens.py`, which load each module by path and need no TikuBench
-checkout.
+`bench/driver.py`, `bench/run.py`, `bench/programs.py`, `bench/timing.py`,
+`bench/screens.py` and `bench/states.py`, which load each module by path and
+need no TikuBench checkout.
 
 The suite injects its presses and moves through `/surface/control`, after the
 touch controller: the controller's own delay is in no figure. It times no key

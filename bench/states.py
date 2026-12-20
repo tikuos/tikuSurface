@@ -1,0 +1,580 @@
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
+# Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# states.py - The states tikusurface-screens captures
+#
+# Puts the desktop of a board in each state of the suite, captures the panel
+# and compares it with the state's reference.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""The states of tikusurface-screens and their comparison.
+
+Each state starts from one scene: fixed settings, Forecast filled from the
+fixture, Weather at a fixed place, the other widgets parked under the
+Deskbar and the program windows minimized.  A guard puts the desktop back.
+"""
+import hashlib
+import json
+from pathlib import Path
+
+from . import driver, programs, run, screens, timing
+from .programs import CheckFailed, windows
+
+SUITE = 'tikusurface-screens'
+REFERENCES = Path(__file__).resolve().parent / 'references'
+
+DESKBAR_CLOCK = '/surface/deskbar/clock'
+DESKBAR_EDGE = '/surface/deskbar/edge'
+WALLPAPER = '/surface/wallpaper'
+MOTION = '/surface/prefs/reduce_motion'
+TIMEZONE = '/surface/settings/timezone'
+KEYBOARD = '/surface/keyboard'
+PAIRED = '/sys/keyboard-paired'
+TIMING = '/surface/timing'
+
+# What a guard saves for a state, and the values every state runs under.
+# The wallpaper is restored last: the settings before it repaint the desktop.
+SETTINGS = (run.WEATHER_LOCATION, run.WEATHER_OPEN, run.HOURLY_OPEN, run.FONT_SIZE,
+            run.AUTO_SNAP, run.SNAP_ON_RELEASE, run.THEME, DESKBAR_EDGE, DESKBAR_CLOCK,
+            MOTION, TIMEZONE, WALLPAPER)
+PRIVATE = (*run.PRIVATE, TIMEZONE)
+FIXED = ((run.THEME, 'light'), (run.FONT_SIZE, '16'), (run.HOURLY_OPEN, '1'),
+         (run.AUTO_SNAP, '0'), (run.SNAP_ON_RELEASE, '0'), (DESKBAR_EDGE, 'right'),
+         (DESKBAR_CLOCK, '0'), (MOTION, '1'), (TIMEZONE, 'UTC'))
+# The wallpaper value that leaves the desktop one colour.
+PLAIN = 'none'
+WALLPAPER_DEADLINE = 10.0
+
+# Seconds without a new frame before a capture, and the longest wait for
+# them: a caret that blinks never leaves the desktop that long without one.
+QUIET, SETTLE = 0.5, 4.0
+# Seconds a widget may keep the focus a press gave it.
+FOCUS_DEADLINE = 6.0
+READER_DEADLINE = 15.0
+KEYBOARD_DEADLINE = 2.0
+
+EDITOR, EDITOR_TITLE = 'org.tikuos.edit', 'Edit'
+# The held drag of run.snap_drags(): Weather starts DRAG_START right of the
+# left margin and is held DRAG_TRAVEL from there, within the reach of the
+# margin's guide.
+DRAG_START, DRAG_TRAVEL = 47, (-40, 0)
+
+# The colour of the left-out pixels in a reference picture.
+BLANK = 0xf81f
+
+# Where each state puts things on a board's panel, and what it leaves out.
+#   wallpaper  the picture of the ``rest`` state
+#   deskbar    the corner and the width of the Deskbar at the right edge
+#   strip      left out of every state: the Deskbar's tray and window list,
+#              which show the network and the programs of the board's user,
+#              and the parked widgets
+#   trash      left out of every state: the Trash icon, which shows whether
+#              the Trash holds files
+#   empty      a point of the desktop no window of a state covers; a tap
+#              there clears a selection and closes a menu
+#   weather    the corner of the Weather widget
+#   updated    the time of the last fetch, from the corner of Weather in
+#              Forecast
+#   program, reader   the corners of two of the program windows
+#   editor     the frame the desktop fits the editor to above the touch
+#              keyboard, from a window put at its corner
+#   caret      the caret of the editor, from the corner of its window
+LAYOUTS = {
+    'p4x_function_ev': {
+        'wallpaper': '/system/wallpapers/dune.jpg',
+        'deskbar': (856, 21, 168),
+        'strip': (834, 62, 190, 538),
+        'trash': (147, 21, 49, 54),
+        'empty': (700, 560),
+        'weather': (159, 96),
+        'updated': (147, 84, 120, 14),
+        'program': (290, 140),
+        'reader': (2, 40),
+        'editor': (240, 21, 570, 379),
+        'caret': (36, 56, 12, 30),
+    },
+}
+# The Deskbar's menu button, from the Deskbar's corner.
+MENU_BUTTON = (84, 22)
+
+
+class NotTaken(CheckFailed):
+    """The board cannot show a state, for a reason outside the image."""
+
+
+class Scene:
+    """What a state starts from: the board's layout, its screen size, its
+    profile and the Weather widget's row."""
+
+    def __init__(self, layout, screen, profile, weather):
+        self.layout, self.screen, self.profile, self.weather = layout, screen, profile, weather
+
+    def masks(self, *more):
+        """The rectangles every state leaves out, then ``more``."""
+        return [list(self.layout['strip']), list(self.layout['trash']), *more]
+
+    def updated(self, frame=None):
+        """The time of the last fetch in Weather at ``frame``, or where the
+        scene put it."""
+        x, y = (frame or self.weather['frame'])[:2]
+        dx, dy, w, h = self.layout['updated']
+        return [x + dx, y + dy, w, h]
+
+
+def _frame(drv, wid):
+    rows = [row for row in windows(drv) if row['id'] == wid]
+    return rows[0]['frame'] if rows else None
+
+
+def _place(drv, wid, corner, what):
+    """Move window ``wid`` to ``corner`` at its size and return the frame."""
+    frame = _frame(drv, wid)
+    if frame is None:
+        raise CheckFailed(f'{what} is not in {programs.WINDOWS}')
+    target = (*corner, *frame[2:])
+    drv.write(f'/surface/windows/{wid}/frame', ','.join(str(value) for value in target))
+    run._poll(drv, lambda: _frame(drv, wid), lambda now: now == target, run.LIST_DEADLINE,
+              f'{what} at {target}')
+    return target
+
+
+def _unfocused(drv):
+    """Wait for no window to hold the focus: a focused widget shows its tab."""
+    run._poll(drv, lambda: [row['title'] for row in windows(drv) if row['focused']],
+              lambda focused: not focused, FOCUS_DEADLINE, 'no focused window')
+
+
+def _frames(drv):
+    fields = run._pairs(drv, TIMING)
+    if 'frame_count' not in fields:
+        raise driver.RecordError(f'{TIMING} has no frame_count')
+    return fields['frame_count']
+
+
+def settle(drv):
+    """Return once the desktop has drawn no frame for QUIET seconds, or
+    after SETTLE seconds."""
+    end = drv.clock() + SETTLE
+    last = _frames(drv)
+    while drv.clock() < end:
+        drv.sleep(QUIET)
+        now = _frames(drv)
+        if now == last:
+            return
+        last = now
+
+
+def _open(drv, program, title, deadline=programs.LAUNCH_DEADLINE):
+    """Launch ``program`` and return the row of its one new window, which
+    is focused and titled ``title``.  The guard closes the window."""
+    known = {row['id'] for row in windows(drv)}
+    drv.write(programs.LAUNCH, program)
+
+    def opened():
+        return [row for row in windows(drv) if row['id'] not in known and not row['widget']]
+    return run._poll(drv, opened, lambda rows: len(rows) == 1 and rows[0]['focused']
+                     and rows[0]['title'] == title, deadline,
+                     f'one focused window titled {title!r} for {program}')[0]
+
+
+def _clear(drv, guard, layout, screen):
+    """Park the widgets other than Weather under the Deskbar and minimize
+    the program windows; the guard puts the frames back and a deferred
+    write shows each window again."""
+    strip = layout['strip']
+    shown = {row[0]: row[2] == '0' for row in drv.read_list(programs.WINDOWS, 7)}
+    parked = []
+    for row in windows(drv):
+        wid = row['id']
+        if row['hidden'] or not shown[wid]:
+            continue
+        if row['widget'] and row['title'] != 'Weather':
+            _x, _y, w, h = row['frame']
+            drv.write(f'/surface/windows/{wid}/frame', f'{screen[0]},{layout["weather"][1]},{w},{h}')
+            parked.append(wid)
+        elif not row['widget']:
+            guard.defer(f'show window {wid} again',
+                        lambda wid=wid: drv.write(f'/surface/windows/{wid}/minimized', '0'))
+            drv.write(f'/surface/windows/{wid}/minimized', '1')
+
+    def left():
+        rows = {row[0]: row for row in drv.read_list(programs.WINDOWS, 7)}
+        return [wid for wid, was in shown.items() if wid in rows and (
+            (wid in parked and int(rows[wid][3].split(',')[0]) < strip[0])
+            or (was and rows[wid][5] == '0' and rows[wid][2] == '0'))]
+    run._poll(drv, left, lambda ids: not ids, run.LIST_DEADLINE,
+              'the other widgets parked under the Deskbar and the program windows minimized')
+
+
+def scene(drv, guard, bundle, layout, screen, profile, wallpaper=PLAIN):
+    """Put the desktop in the state every capture starts from and return
+    its Scene.
+
+    ``guard`` saves SETTINGS with PRIVATE private and has the package
+    channel.  Fills Forecast from the fixture, writes FIXED and
+    ``wallpaper``, clears the desktop as _clear() does, puts Weather at the
+    layout's corner in its hourly size, taps the layout's empty point and
+    waits for no focus.  Raises CheckFailed when
+    the Deskbar is not where the layout has it.
+    """
+    run._fixture_weather(drv, guard, bundle)
+    for path, value in FIXED:
+        run._set(drv, path, value, run.THEME_DEADLINE)
+    run._set(drv, WALLPAPER, wallpaper, WALLPAPER_DEADLINE)
+    deskbar = run._deskbar(drv)
+    if deskbar[:3] != layout['deskbar']:
+        raise CheckFailed(f'the Deskbar is at {deskbar}; the states are laid out for one at '
+                          f'{layout["deskbar"][:2]}, {layout["deskbar"][2]} wide')
+    _clear(drv, guard, layout, screen)
+    weather = run._weather(drv)
+    target = (*layout['weather'], *run.FORECAST_SIZES['1'])
+    drv.write(f'/surface/windows/{weather["id"]}/frame', ','.join(str(v) for v in target))
+    weather = run._poll(drv, lambda: run._widget(windows(drv), 'Weather'),
+                        lambda row: bool(row) and row['frame'] == target, run.SNAP_SETTLE,
+                        f'the Weather widget at {target}')
+    guard.pointer('tap', *layout['empty'])
+    _unfocused(drv)
+    return Scene(layout, screen, profile, weather)
+
+
+# The states.  Each takes the driver, the guard and the Scene, leaves the
+# desktop as the state shows it and returns the rectangles to leave out.
+
+def _rest(drv, guard, made):
+    return made.masks(made.updated())
+
+
+def _radar(drv, guard, made):
+    guard.release(run.TILE_TAG)
+    guard.defer('return Weather to Forecast', lambda: run._return_to_forecast(drv, guard))
+    timing._open(drv, guard, made.weather, made.screen)
+    _unfocused(drv)
+    return made.masks()
+
+
+def _window(drv, guard, made):
+    title = {entry[0]: entry[1] for entry in programs.PROGRAMS[made.profile]}[timing.PROGRAM]
+    row = _open(drv, timing.PROGRAM, title)
+    frame = _place(drv, row['id'], made.layout['program'], title)
+    if not run._overlap(frame, made.weather['frame']):
+        raise CheckFailed(f'{title} at {frame} is not over Weather at {made.weather["frame"]}')
+    return made.masks()
+
+
+def _drag(drv, guard, made):
+    wid = made.weather['id']
+    margin = run._left_margin(drv, made.screen)
+    start = _place(drv, wid, (margin + DRAG_START, made.weather['frame'][1]), 'Weather')
+    run._set(drv, run.SNAP_ON_RELEASE, '1')
+    run._drag(drv, guard, wid, DRAG_TRAVEL, made.screen)
+    held = (start[0] + DRAG_TRAVEL[0], start[1] + DRAG_TRAVEL[1], *start[2:])
+    run._poll(drv, lambda: _frame(drv, wid), lambda now: now == held, run.LIST_DEADLINE,
+              f'Weather held at {held}')
+    return made.masks(made.updated(held))
+
+
+def _menu(drv, guard, made):
+    x, y, _w = made.layout['deskbar']
+    guard.defer('close the Deskbar menu', lambda: guard.pointer('tap', *made.layout['empty']))
+    guard.pointer('tap', x + MENU_BUTTON[0], y + MENU_BUTTON[1])
+    return made.masks(made.updated())
+
+
+def keyboard_points(screen):
+    """The centres of the button that opens the touch keyboard and of its
+    Hide key on a ``screen``, as desktop/touch_keyboard.c lays them out:
+    the button is the bottom right 64 x 48, the panel the bottom third, and
+    Hide the last 5 of 58 units of the row below 81 % of the panel.  The
+    button's centre lies on the Hide key of a keyboard that shows."""
+    w, h = screen
+    panel = h // 3
+    left, top = w * 53 // 58, h - panel + panel * 81 // 100
+    return (w - 32, h - 24), ((left + w) // 2, (top + h) // 2)
+
+
+def _hide_keyboard(drv, guard, wid, screen):
+    """Hide the touch keyboard by its Hide key, which saves the choice,
+    with the editor ``wid`` focused so that the keyboard shows."""
+    if drv.read_text(KEYBOARD).strip() != '1':
+        drv.write(f'/surface/windows/{wid}/focused', '1')
+        run._poll(drv, lambda: drv.read_text(KEYBOARD).strip(), lambda text: text == '1',
+                  KEYBOARD_DEADLINE, 'the touch keyboard with the editor focused')
+    guard.pointer('tap', *keyboard_points(screen)[1])
+    run._poll(drv, lambda: drv.read_text(KEYBOARD).strip(), lambda text: text == '0',
+              KEYBOARD_DEADLINE, 'the touch keyboard hidden by its Hide key')
+
+
+def _keyboard(drv, guard, made):
+    """The editor above the touch keyboard, at the layout's frame.
+
+    A keyboard that shows by itself within KEYBOARD_DEADLINE of the editor
+    opening is left as it is, and the editor moved once the desktop has
+    fitted it: the desktop fits a window once.  One that stays closed with
+    no keyboard paired was hidden by the user: the editor is placed, a tap
+    on its button shows it and a deferred tap on Hide hides it again.
+    """
+    wid = _open(drv, EDITOR, EDITOR_TITLE)['id']
+    fitted = made.layout['editor']
+    _text, shown = programs._until(drv, lambda: drv.read_text(KEYBOARD).strip(),
+                                   lambda text: text == '1', KEYBOARD_DEADLINE)
+    if shown:
+        run._poll(drv, lambda: _frame(drv, wid),
+                  lambda now: now is not None and now[1:] == fitted[1:], KEYBOARD_DEADLINE,
+                  f'{EDITOR_TITLE} fitted above the touch keyboard at {fitted[1:]}')
+        _place(drv, wid, fitted[:2], EDITOR_TITLE)
+    else:
+        if drv.read_text(PAIRED).strip() != '0':
+            raise NotTaken('a keyboard is paired with the board: the touch keyboard stays '
+                           'closed while it is, and whether the user also hid it cannot be read')
+        _place(drv, wid, fitted[:2], EDITOR_TITLE)
+        guard.defer('hide the touch keyboard as it was',
+                    lambda: _hide_keyboard(drv, guard, wid, made.screen))
+        guard.pointer('tap', *keyboard_points(made.screen)[0])
+        run._poll(drv, lambda: drv.read_text(KEYBOARD).strip(), lambda text: text == '1',
+                  KEYBOARD_DEADLINE, 'the touch keyboard after a tap on its button')
+    run._poll(drv, lambda: _frame(drv, wid), lambda now: now == fitted, KEYBOARD_DEADLINE,
+              f'{EDITOR_TITLE} at {fitted} above the touch keyboard')
+    dx, dy, w, h = made.layout['caret']
+    return made.masks([fitted[0] + dx, fitted[1] + dy, w, h])
+
+
+def _news(drv, guard, made):
+    status = drv.read_text(run.NEWS_STATUS)
+    guard.defer("fetch the News widget's own feed", lambda: run.own_news(drv, status),
+                restored=True)
+    known = {row['id'] for row in windows(drv)}
+    reader, _point, _record = run._open_reader(drv, known, 'loading', READER_DEADLINE)
+    _place(drv, reader['id'], made.layout['reader'], run.NEWS_TITLE)
+    guard.release(run.PHOTO_TAG)
+    run._poll(drv, lambda: run._reading(drv),
+              lambda record: record['photo_state'] == 'ready' and record['photo_h'] > 0,
+              READER_DEADLINE, 'the photo of the first article after its release',
+              lambda record: 'the photo was not loaded' if record['photo_state'] == 'error'
+              else None)
+    return made.masks()
+
+
+STATES = (
+    ('inventory', 'The board is the candidate', None),
+    ('rest', 'The desktop at rest on its wallpaper', _rest),
+    ('forecast', 'Forecast in Hourly', _rest),
+    ('radar', 'Radar with its tile', _radar),
+    ('window', 'A program window over Weather', _window),
+    ('drag', 'Weather held mid-drag with a snap guide', _drag),
+    ('menu', 'The Deskbar menu', _menu),
+    ('keyboard', 'The touch keyboard', _keyboard),
+    ('news', 'News after the delayed photo', _news),
+)
+CATEGORIES = tuple((key, label) for key, label, _state in STATES)
+# The state captured on the layout's wallpaper; the others are on PLAIN.
+PICTURED = 'rest'
+
+
+# Comparison
+
+def identity(candidate, bundle):
+    """What a reference of this candidate names beside its pixels: the
+    foundation revision, the digest of assets.bin and of the fixture
+    package.  Raises CheckFailed when the manifest names no revision."""
+    entry = (candidate.get('repositories') or {}).get('foundation') or {}
+    if not isinstance(entry.get('revision'), str) or not entry['revision']:
+        raise CheckFailed('the candidate manifest names no foundation revision')
+    return {'foundation': entry['revision'], 'assets': candidate['files']['assets.bin'],
+            'fixture': hashlib.sha256(bundle).hexdigest()}
+
+
+def record_text(record):
+    """The text of a reference file: one field a line."""
+    lines = [f'  {json.dumps(name)}: {json.dumps(value)}' for name, value in record.items()]
+    return '{\n' + ',\n'.join(lines) + '\n}\n'
+
+
+def propose(state, frame, record, out):
+    """Write ``record`` as ``<state>.reference.json`` and ``frame`` with its
+    left-out pixels in BLANK as ``<state>.reference.png`` under ``out``:
+    the two files that become the state's reference.  Returns the record's
+    path."""
+    out.mkdir(parents=True, exist_ok=True)
+    (out / f'{state}.reference.png').write_bytes(
+        screens.png(screens.blank(frame, record['masks'], BLANK)))
+    path = out / f'{state}.reference.json'
+    path.write_text(record_text(record))
+    return str(path)
+
+
+def compare(state, frame, masks, names, directory, out):
+    """Compare a capture of ``state`` with the reference in ``directory``.
+
+    ``masks`` are the rectangles the state leaves out and ``names`` what
+    identity() returns.  Returns what screens.judge() returns.  A capture
+    that does not match also carries ``proposed``, the record propose()
+    wrote under ``out``, and ``reason`` when no pixel was compared: no
+    reference in ``directory``, or one that leaves out other rectangles.
+    One that differs carries ``recorded``, the names of the reference that
+    are not those of ``names``.
+    """
+    record = screens.reference(frame, masks, names)
+    path = directory / f'{state}.json'
+    if not path.is_file():
+        return {'state': state, 'match': False, 'sha256': record['sha256'],
+                'reason': f'no reference at {path}',
+                'proposed': propose(state, frame, record, out)}
+    held = screens.load_reference(path)
+    if held['masks'] != record['masks']:
+        return {'state': state, 'match': False, 'sha256': record['sha256'],
+                'reason': f'the reference at {path} leaves out {held["masks"]} and the state '
+                          f'{record["masks"]}',
+                'proposed': propose(state, frame, record, out)}
+    picture = directory / f'{state}.png'
+    pixels = screens.unpng(picture.read_bytes()) if picture.is_file() else None
+    result = screens.judge(state, frame, held, pixels, out)
+    if not result['match']:
+        result['proposed'] = propose(state, frame, record, out)
+        result['recorded'] = {name: held[name] for name in ('foundation', 'assets', 'fixture')
+                              if held[name] != names[name]}
+    return result
+
+
+def promote(source, directory, selected=None):
+    """Make the records propose() wrote under ``source`` the references in
+    ``directory``: ``<state>.json`` and ``<state>.png`` for each state of
+    ``selected``, or for each proposed there.  A record is copied once its
+    picture hashes as the record says.  Returns the states copied; raises
+    ValueError for a state with no proposal or one that fails the check."""
+    found = sorted(path.name[:-len('.reference.json')]
+                   for path in Path(source).glob('*.reference.json'))
+    missing = sorted(state for state in selected or () if state not in found)
+    if missing or not found:
+        raise ValueError(f'{source}: no proposed reference' +
+                         (' for ' + ', '.join(missing) if missing else ''))
+    chosen = [state for state in found if not selected or state in selected]
+    checked = []
+    for state in chosen:
+        path = Path(source) / f'{state}.reference.json'
+        record = screens.load_reference(path)
+        picture = (Path(source) / f'{state}.reference.png').read_bytes()
+        pixels = screens.unpng(picture)
+        if ((pixels.width, pixels.height) != (record['width'], record['height'])
+                or screens.digest(pixels, record['masks']) != record['sha256']):
+            raise ValueError(f'{path}: the picture beside it does not hash as the record says')
+        checked.append((state, path.read_text(), picture))
+    Path(directory).mkdir(parents=True, exist_ok=True)
+    for state, record, picture in checked:
+        (Path(directory) / f'{state}.json').write_text(record)
+        (Path(directory) / f'{state}.png').write_bytes(picture)
+    return chosen
+
+
+def sentence(result):
+    """Say in one line why the capture of a state did not match."""
+    if 'reason' in result:
+        text = result['reason']
+    elif 'changed' in result:
+        x, y, w, h = result['box']
+        text = (f'{result["changed"]} pixels differ from the reference, inside {w} x {h} at '
+                f'{x},{y}')
+    else:
+        text = (f'the pixels hash {result["sha256"][:16]} and the reference '
+                f'{result["reference"][:16]}; there is no reference picture to show where')
+    if result.get('recorded'):
+        text += '; the reference was recorded with another ' + ', '.join(result['recorded'])
+    for name, label in (('capture', 'capture'), ('difference', 'difference'),
+                        ('proposed', 'record to review')):
+        if name in result:
+            text += f'; {label} {result[name]}'
+    return text
+
+
+def refusal(selected, candidate, bundle):
+    """Return why ``selected`` cannot start with these inputs, or None."""
+    keys = [key for key, _label in CATEGORIES]
+    unknown = sorted(key for key in selected if key not in keys)
+    if unknown:
+        return 'unknown state: ' + ', '.join(unknown)
+    if candidate is None:
+        return 'a screen comparison needs --target-manifest'
+    if candidate['board'] not in LAYOUTS:
+        return f'no states are laid out for board {candidate["board"]}'
+    if bundle is None:
+        return 'a screen comparison needs the fixture package beside the candidate'
+    try:
+        identity(candidate, bundle)
+    except CheckFailed as e:
+        return str(e)
+    return None
+
+
+def run_screens(drv, installer, selected, candidate, bundle, out, references=REFERENCES,
+                finished=None):
+    """Run ``inventory``, then capture and compare the selected states in
+    STATES order.
+
+    As run.run() does: no state changes a board that is not the candidate,
+    one that fails with the desktop restored lets the next run, and after
+    one that leaves a cleanup problem the rest are ``blocked``.  A state is
+    ``passed`` when its capture hashes as its reference under
+    ``references``/<board>, ``failed`` with what compare() returned or with
+    the error's text, and ``blocked`` with the reason when the board cannot
+    show it.  A touch on the panel between the scene and the capture fails
+    the state.  Captures, difference pictures and proposed references go
+    under ``out``.
+    Returns ``(results, cleanup_ok)``: one dict per state with ``key``,
+    ``status`` and ``detail``.
+    """
+    results = []
+
+    def done(key, status, detail):
+        results.append({'key': key, 'status': status, 'detail': detail})
+        if finished:
+            finished(results[-1])
+    states = {key: state for key, _label, state in STATES}
+    order = [key for key, _label in CATEGORIES if key in selected and key != 'inventory']
+    try:
+        drv.resync()
+        done('inventory', 'passed', run.inventory(drv, candidate))
+    except driver.DriverError as e:
+        done('inventory', 'failed', str(e))
+        for key in order:
+            done(key, 'blocked', 'the board did not pass inventory')
+        return results, True
+    board = candidate['board']
+    layout, screen, counters = LAYOUTS[board], run.SCREENS[board], run.SENT_FRAMES[board]
+    names = identity(candidate, bundle)
+    stopped = None
+    for key in order:
+        if stopped:
+            done(key, 'blocked', f'the desktop was not restored after {stopped}')
+            continue
+        guard = driver.DesktopGuard(drv, settings=SETTINGS, installer=installer,
+                                    private=PRIVATE,
+                                    watch=(run.NET_STATE, run.NET_GENERATION, *counters))
+        try:
+            with guard as entered:
+                touches = drv.read_text(programs.TOUCHLOG)
+                made = scene(drv, entered, bundle, layout, screen, candidate['profile'],
+                             layout['wallpaper'] if key == PICTURED else PLAIN)
+                masks = states[key](drv, entered, made)
+                settle(drv)
+                frame = screens.capture(drv, entered)
+                if drv.read_text(programs.TOUCHLOG) != touches:
+                    raise CheckFailed(f'the panel was touched during {key}: its capture is void')
+            detail = compare(key, frame, masks, names, Path(references) / board, Path(out))
+            detail['offline'] = run.offline([guard], counters)
+            status = 'passed' if detail['match'] else 'failed'
+        except NotTaken as e:
+            status, detail = 'blocked', '; '.join([str(e), *getattr(e, '__notes__', [])])
+        except (driver.DriverError, ValueError) as e:
+            status, detail = 'failed', '; '.join([str(e), *getattr(e, '__notes__', [])])
+        if guard.notes and isinstance(detail, dict):
+            detail = {**detail, 'cleanup_notes': list(guard.notes)}
+        elif guard.notes:
+            detail = '; '.join([str(detail), *guard.notes])
+        done(key, status, detail)
+        if guard.cleanup_ok is not True:
+            stopped = key
+    return results, stopped is None

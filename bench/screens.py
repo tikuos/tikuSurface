@@ -62,13 +62,14 @@ class Frame:
     def rgb(self):
         """The pixels as three bytes each, with the high bits of a channel
         repeated in its low bits."""
-        out = bytearray(3 * self.width * self.height)
-        for at in range(self.width * self.height):
-            value = self.pixels[2 * at] << 8 | self.pixels[2 * at + 1]
+        pairs = [self.pixels[at:at + 2] for at in range(0, len(self.pixels), 2)]
+        table = {}
+        for pair in set(pairs):
+            value = pair[0] << 8 | pair[1]
             red, green, blue = value >> 11, value >> 5 & 63, value & 31
-            out[3 * at:3 * at + 3] = (red << 3 | red >> 2, green << 2 | green >> 4,
-                                      blue << 3 | blue >> 2)
-        return bytes(out)
+            table[pair] = bytes((red << 3 | red >> 2, green << 2 | green >> 4,
+                                 blue << 3 | blue >> 2))
+        return b''.join([table[pair] for pair in pairs])
 
 
 def parse_page(text):
@@ -312,16 +313,29 @@ def unpng(data):
     raw, stride = zlib.decompress(body), 3 * width + 1
     if len(raw) != height * stride or any(raw[y * stride] for y in range(height)):
         raise ValueError('the PNG rows are not unfiltered rows of the size named')
-    pixels = bytearray(2 * width * height)
-    for y in range(height):
-        for x in range(width):
-            red, green, blue = raw[y * stride + 1 + 3 * x:y * stride + 4 + 3 * x]
-            value = (red >> 3) << 11 | (green >> 2) << 5 | blue >> 3
-            pixels[2 * (y * width + x):2 * (y * width + x) + 2] = value.to_bytes(2, 'big')
-    frame = Frame(width, height, pixels)
-    if frame.rgb() != b''.join(raw[y * stride + 1:(y + 1) * stride] for y in range(height)):
+    body = b''.join(raw[y * stride + 1:(y + 1) * stride] for y in range(height))
+    triples = [body[at:at + 3] for at in range(0, len(body), 3)]
+    table = {}
+    for triple in set(triples):
+        red, green, blue = triple
+        value = (red >> 3) << 11 | (green >> 2) << 5 | blue >> 3
+        table[triple] = value.to_bytes(2, 'big')
+    frame = Frame(width, height, b''.join([table[triple] for triple in triples]))
+    if frame.rgb() != body:
         raise ValueError('the PNG holds colours RGB565 does not')
     return frame
+
+
+def blank(frame, masks, colour):
+    """Return ``frame`` with the pixels of ``masks`` in ``colour``, an
+    RGB565 value: a picture that shows nothing of what a reference leaves
+    out."""
+    pixels = bytearray(frame.pixels)
+    for x, y, w, h in _masks(masks, frame.width, frame.height):
+        for row in range(y, y + h):
+            at = 2 * (row * frame.width + x)
+            pixels[at:at + 2 * w] = colour.to_bytes(2, 'big') * w
+    return Frame(frame.width, frame.height, pixels)
 
 
 def reference(frame, masks, identity):

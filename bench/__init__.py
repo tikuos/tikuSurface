@@ -23,7 +23,7 @@ from pathlib import Path
 from tikubench.core import board, ledger, markers
 from tikubench.core.registry import suite
 
-from . import driver, host, run, size, timing
+from . import driver, host, run, size, states, timing
 
 SURFACE = Path(__file__).resolve().parents[1]
 GROUP = 'TikuSurface'
@@ -264,4 +264,61 @@ def run_timed(ctx):
     except ValueError as e:
         ctx.report.fail('metrics', str(e))
         return 1
+    return int(bool(meta['failed_categories'] or meta['blocked_categories']))
+
+
+@suite(states.SUITE, 'TikuSurface screen comparisons', GROUP, boards=('p4x_function_ev',),
+       firmware='none', explicit_only=True, allows_flash=False, explicit_port=True,
+       journaled=True, repos=_repos(),
+       description='Captures of the panel of the image installed on a board, each against its '
+                   'reference in bench/references: the desktop at rest, Forecast, Radar, a '
+                   'program over Weather, a held drag, the Deskbar menu, the touch keyboard '
+                   'and News with its photo. Needs --target-manifest, --port and --serial.')
+def run_screens(ctx):
+    keys = [key for key, _label in states.CATEGORIES]
+    labels = dict(states.CATEGORIES)
+    selected = list(ctx.select) if ctx.select else keys
+    candidate = bundle = None
+    meta = ctx.run_metadata
+    # As in run_board(): until the port opens nothing has been sent.
+    meta['cleanup_ok'] = True
+    try:
+        if ctx.target_manifest:
+            candidate, bundle, meta['provenance'] = run.load(ctx.target_manifest)
+    except run.CheckFailed as e:
+        ctx.report.fail('inputs', str(e))
+        return 1
+    refused = states.refusal(selected, candidate, bundle)
+    if refused:
+        ctx.report.fail('inputs', refused)
+        return 1
+    out = os.path.join(os.path.dirname(ledger.ledger_path()), 'screens',
+                       meta.get('attempt_id') or ledger.new_attempt_id())
+    meta.update(bench_profile=candidate['board'], required_categories=keys, screens=out,
+                scheduled_categories=[key for key in keys if key in selected or key == 'inventory'],
+                completed_categories=[], failed_categories=[], blocked_categories=[],
+                category_results=[])
+
+    def finished(result):
+        key, detail = result['key'], result['detail']
+        meta['category_results'].append(result)
+        if result['status'] == 'passed':
+            meta['completed_categories'].append(key)
+            ctx.report.ok(key, labels[key])
+        elif result['status'] == 'blocked':
+            meta['blocked_categories'].append(key)
+            ctx.report.skip(key, 'Blocked: ' + detail)
+        else:
+            meta['failed_categories'].append(key)
+            ctx.report.fail(key, states.sentence(detail) if isinstance(detail, dict)
+                            else detail)
+
+    wire, session = ctx.open_text(reconnect=False, expect_shell=False)
+    meta['cleanup_ok'] = False
+    try:
+        drv = driver.Driver(driver.SessionLink(session))
+        _results, meta['cleanup_ok'] = states.run_screens(
+            drv, run.PackageChannel(wire), selected, candidate, bundle, out, finished=finished)
+    finally:
+        wire.close()
     return int(bool(meta['failed_categories'] or meta['blocked_categories']))
