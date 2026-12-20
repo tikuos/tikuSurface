@@ -90,6 +90,10 @@ hooks with `make test-tikuos TIKUOS_ROOT=/path/to/tikuOS`. The test links the
 production VFS and exercises permissions, malformed/nonterminated inputs,
 context refusal, observation, partial failure, deferred retirement and remount.
 
+The TikuBench suites in `bench/` drive an installed desktop through these
+nodes: `tikusurface-run`, `tikusurface-bench` and `tikusurface-screens` on a
+P4X. `docs/build/README.md` has their commands and what each one reads.
+
 `tools/qualify_runtime.py` exercises an already installed diagnostic image over
 an explicitly selected UART. It does not flash or reset the board. Board access
 requires authorization under this repository's AGENTS.md. Close other console

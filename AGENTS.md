@@ -77,6 +77,13 @@ Reviewed expectations that bench runs are judged against, such as
 `bench/limits/`, are committed under `bench/`; captures, run records and logs
 stay out.
 
+`bench/` holds the suites TikuBench loads through `TIKUBENCH_SUITES`;
+`docs/build/README.md` has their commands. Run `make check` for a change
+there. A change to a file a category is made of, which `bench/proofs.py`
+lists, leaves that category's seen-failing record stale: run its proof again
+before `tikusurface-gate`. A suite that opens a board needs `--board`,
+`--port`, the device's serial and an explicit request for board access.
+
 Present subject, configured author and body for approval before committing.
 Use plain `git commit` without author overrides or assistant trailers. An
 approval commits and pushes together unless asked not to push. Preserve
