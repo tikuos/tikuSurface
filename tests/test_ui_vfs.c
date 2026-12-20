@@ -144,6 +144,28 @@ int surface_runtime_samples(void) { return 1; }
 int surface_runtime_heap_report(void) { return 1; }
 int surface_runtime_inject(char k, unsigned x, unsigned y) { (void)k; (void)x; (void)y; return 1; }
 int surface_runtime_drag(unsigned x0, unsigned y0, unsigned x1, unsigned y1) { (void)x0; (void)y0; (void)x1; (void)y1; return 1; }
+/* The last replay asked for, the answer the next one gets, and the trace
+ * requests taken: 'a' for a start and 'o' for a stop. */
+static unsigned replay_args[6];
+static int replay_answer = 1, trace_answer = 1;
+static char trace_verbs[8];
+int surface_runtime_replay(unsigned x0, unsigned y0, unsigned x1, unsigned y1, unsigned steps,
+                           unsigned period_ms)
+{
+    unsigned args[6] = {x0, y0, x1, y1, steps, period_ms};
+
+    memcpy(replay_args, args, sizeof args);
+    return replay_answer;
+}
+int surface_runtime_trace(int on)
+{
+    size_t n = strlen(trace_verbs);
+
+    if (n + 1u < sizeof trace_verbs) trace_verbs[n] = on ? 'a' : 'o';
+    return trace_answer;
+}
+int surface_runtime_trace_read(char *buffer, size_t capacity)
+{ return snprintf(buffer, capacity, "schema=1 armed=1 replay=0 count=1 overflow=0 dropped_moves=0 waiting=0\nT 1 2 3 4 5 6 7\n"); }
 
 /* The desktop heap's live bytes: a desktop turn samples them. */
 static size_t heap_live;
@@ -1428,6 +1450,52 @@ int main(void)
     tiku_vfs_caller_cap_set(TIKU_VFS_CAP_ALL);
     tiku_trk_builtin_turn_hook();
     for (int i = 0; i < mock.win_count; i++) assert(mock.wins[i].id != 4u);
+
+    /* replay= takes six numbers and nothing else; the runtime's answer is
+     * the write's: started, busy, or refused. */
+    {
+        static const unsigned want[6] = {10, 20, 70, 21, 60, 16};
+        static const char *const bad[] = {
+            "replay=", "replay=10,20,70,21,60", "replay=10,20,70,21,60,", "replay=10,20,70,21,60,16,1",
+            "replay=10,20,70,21,60,16,", "replay=10,,70,21,60,16", "replay=10,20,70,21,60,x",
+            "replay=10,20,70,21,60,65536", "replay=-1,20,70,21,60,16", "replay 10,20,70,21,60,16" };
+        static const char ok[] = "replay=10,20,70,21,60,16";
+
+        assert(tiku_vfs_write("/surface/control", ok, sizeof ok - 1u) == TIKU_VFS_OK);
+        assert(!memcmp(replay_args, want, sizeof want));
+        memset(replay_args, 0, sizeof replay_args);
+        for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+            assert(tiku_vfs_write("/surface/control", bad[i], strlen(bad[i])) == TIKU_VFS_EINVAL);
+            assert(!replay_args[4]);
+        }
+        replay_answer = -1;
+        assert(tiku_vfs_write("/surface/control", ok, sizeof ok - 1u) == TIKU_VFS_EBUSY);
+        replay_answer = 0;
+        assert(tiku_vfs_write("/surface/control", ok, sizeof ok - 1u) == TIKU_VFS_EINVAL);
+        replay_answer = 1;
+    }
+    /* trace= takes arm and off, and /surface/trace reads the runtime's
+     * record.  A start the runtime refuses reads busy. */
+    {
+        static const char *const bad[] = {"trace=", "trace=on", "trace=armed", "trace=ar", "trace",
+                                          "trace=dump", "trace=of", "trace=offs"};
+
+        assert(tiku_vfs_write("/surface/control", "trace=arm", 9u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/control", "trace=off", 9u) == TIKU_VFS_OK);
+        assert(!strcmp(trace_verbs, "ao"));
+        for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++)
+            assert(tiku_vfs_write("/surface/control", bad[i], strlen(bad[i])) == TIKU_VFS_EINVAL);
+        assert(!strcmp(trace_verbs, "ao"));
+        trace_answer = 0;
+        assert(tiku_vfs_write("/surface/control", "trace=arm", 9u) == TIKU_VFS_EBUSY);
+        assert(tiku_vfs_write("/surface/control", "trace=off", 9u) == TIKU_VFS_EIO);
+        assert(!strcmp(trace_verbs, "aoao"));
+        trace_answer = 1;
+        assert(tiku_vfs_read("/surface/trace", buf, sizeof buf) > 0);
+        assert(!strcmp(buf, "schema=1 armed=1 replay=0 count=1 overflow=0 dropped_moves=0 waiting=0\n"
+                            "T 1 2 3 4 5 6 7\n"));
+        assert(tiku_vfs_write("/surface/trace", "1", 1u) != TIKU_VFS_OK);
+    }
 
     assert(mock.wakes > 0);
     printf("PASS ui_vfs: full /surface UI tree, widgets, tray, font, mouse, prefs, and manifest\n");

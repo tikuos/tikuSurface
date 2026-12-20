@@ -231,6 +231,8 @@ calibration record, and revert reads it back.
 | `heap` | print the heap profile of a `SURFACE_HEAP_PROFILE=1` build |
 | `down=X,Y` `move=X,Y` `up=X,Y` `tap=X,Y` `dtap=X,Y` | queue pointer events as touch posts them |
 | `drag=X0,Y0,X1,Y1` | queue a press, eight moves along the line and a release |
+| `replay=X0,Y0,X1,Y1,STEPS,PERIOD_MS` | queue `STEPS` moves along the line, one each `PERIOD_MS` milliseconds on the kernel's turns: up to 120 moves, up to 1000 ms apart; `EBUSY` while a replay is in progress |
+| `trace=arm` `trace=off` | record replayed moves for `/surface/trace`, or stop; `trace=arm` empties the record and reads `EBUSY` while a replay is in progress |
 | `finger=X,Y` `lift` | place a finger at a panel point, or lift it, through the touch path: mark, slop and tap landing |
 | `target=X,Y` | show the touch mark alone at a panel point, as a point to aim a finger at; a finger moves it and its lift removes it |
 
@@ -245,6 +247,19 @@ in microseconds:
 | `submit_us` | from there to the frame's submission: dispatch, drawing and the wait for a presentation in flight |
 | `present_us` | from the submission to the completion |
 | `pixels` | the pixels converted for the frame |
+
+`/surface/trace` reads the record of replayed moves. Its first line is
+`schema=1 armed=A replay=R count=N overflow=O dropped_moves=D waiting=W`:
+whether moves are being recorded, whether a replay is in progress, the records
+in use, the moves posted with all 120 records in use, the recorded moves the
+desktop did not take, and the moves taken that no frame has followed yet. The
+desktop does not take a move when a later one is queued behind it or the event
+queue is full. One line `T NUMBER X Y DUE POSTED COMPLETED PIXELS` follows per
+record: the move's number in its replay from 1, its point, the time it was due,
+the time it was posted, the completion of the first frame the desktop drew
+after taking it, and that frame's converted pixels. The times count
+microseconds from `trace=arm`; `COMPLETED` and `PIXELS` read 0 for a move no
+frame has followed.
 
 ## ESP32-P4X desktop archive
 

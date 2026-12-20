@@ -80,6 +80,8 @@ _Static_assert(TIKU_WORK_WORKERS < 31, "a scan round keeps one bit per job stack
 #define SAMPLE_SLOTS 4096u       /* program counters kept, one per kernel turn */
 #define SAMPLE_LINE 48u          /* samples printed per turn by the dump */
 #define STACK_SAMPLES 1024u      /* stack samples one "stacks" request takes */
+#define TRACE_SLOTS 120u         /* pointer moves one trace keeps */
+#define REPLAY_PERIOD_MS 1000u   /* the longest time between two replayed moves */
 #define STACK_DEPTH 16u          /* words per stack sample: pc, ra, then code addresses */
 #define STACK_SCAN 4096u         /* stack words examined per stack sample */
 #define PRESENT_TURN_US 3000u   /* presentation work per kernel turn: about three
@@ -200,6 +202,46 @@ static struct {
     uint32_t stacks_taken;       /**< stack samples taken by this request */
     uint32_t stacks_dump;   /**< next stack sample the dump prints, or UINT32_MAX */
 } rt;
+
+/** @brief One replayed pointer move in a trace.  The times count
+ *  microseconds from the arming of the trace. */
+typedef struct {
+    uint16_t seq;       /**< the move's number in its replay, from 1 */
+    uint16_t waiting;   /**< nonzero from the desktop's take of the move until
+                         *   a frame drawn after the take completes */
+    int16_t x, y;
+    uint32_t sched;     /**< when the replay was due to post it */
+    uint32_t post;      /**< when it was posted */
+    uint32_t present;   /**< when a frame drawn after the desktop took it
+                         *   completed, 0 when none did; while waiting, the
+                         *   low 32 bits of the first frame token drawn after
+                         *   the take */
+    uint32_t pixels;    /**< pixels converted for that frame */
+} trace_record_t;
+
+static trace_record_t trace_records[TRACE_SLOTS];
+/* The trace record of each queued event, counted from 1; 0 for an event
+ * with none. */
+static uint8_t trace_slot[SURFACE_DESKTOP_EVENTS];
+
+static struct {
+    uint64_t armed_at;       /* the time the records count from */
+    uint32_t count;          /* records in use */
+    uint32_t waiting;        /* the first record that may wait for its frame */
+    uint32_t taken;          /* one past the last record whose move was taken */
+    uint32_t overflow;       /* moves posted with every record in use */
+    uint32_t dropped;        /* traced moves the desktop did not take */
+    uint8_t armed;           /* replayed moves are being recorded */
+    uint8_t next;            /* record, from 1, for the event being posted */
+} trace;
+
+/* The replay in progress: steps is 0 with none. */
+static struct {
+    uint64_t start;          /* when the replay was asked for */
+    uint32_t period;         /* microseconds from one move to the next */
+    uint16_t steps, next;    /* its moves, and the next to post, from 1 */
+    int16_t x0, y0, x1, y1;
+} replay;
 
 /* Each stack sample: the program counter, the return address, then words
  * from the interrupted stack that fall in a code range, nearest first.
@@ -866,6 +908,7 @@ static void post_button(tiku_event_type_t type, int x, int y, unsigned button, i
     unsigned head = devices.head;
 
     if (head - devices.tail >= SURFACE_DESKTOP_EVENTS) return;
+    trace_slot[head % SURFACE_DESKTOP_EVENTS] = trace.next;
     devices.from_mouse[head % SURFACE_DESKTOP_EVENTS] = (uint8_t)mouse;
     devices.events[head % SURFACE_DESKTOP_EVENTS] = (tiku_input_event_t){
         .type = type, .button = button, .x = x, .y = y,
@@ -1003,7 +1046,9 @@ static int take_input(void *arg)
 
     if (tail == devices.head) return 0;
     int mouse = devices.from_mouse[tail % SURFACE_DESKTOP_EVENTS];
+    uint8_t traced = trace_slot[tail % SURFACE_DESKTOP_EVENTS];
     *event = devices.events[tail % SURFACE_DESKTOP_EVENTS];
+    trace_slot[tail % SURFACE_DESKTOP_EVENTS] = 0;
     tail++;
     /* A move with another move queued behind it is dropped for the later
      * one: the desktop sees where the contact is now, not where it was
@@ -1011,10 +1056,18 @@ static int take_input(void *arg)
     while (event->type == TIKU_EVENT_POINTER_MOVE && tail != devices.head &&
            devices.from_mouse[tail % SURFACE_DESKTOP_EVENTS] == mouse &&
            devices.events[tail % SURFACE_DESKTOP_EVENTS].type == TIKU_EVENT_POINTER_MOVE) {
+        if (traced) trace.dropped++;
+        traced = trace_slot[tail % SURFACE_DESKTOP_EVENTS];
         *event = devices.events[tail % SURFACE_DESKTOP_EVENTS];
+        trace_slot[tail % SURFACE_DESKTOP_EVENTS] = 0;
         tail++;
     }
     __atomic_store_n(&devices.tail, tail, __ATOMIC_RELEASE);
+    if (traced) {
+        trace_records[traced - 1u].present = (uint32_t)devices.serial + 1u;
+        trace_records[traced - 1u].waiting = 1;
+        trace.taken = traced;
+    }
     if (event->type == TIKU_EVENT_POINTER_DOWN) {
         rt.input_at = (uint64_t)event->time_us;
         rt.input_taken = surface_os_time();
@@ -1142,6 +1195,103 @@ int surface_runtime_inject(char kind, unsigned x, unsigned y)
     }
     surface_os_desktop_wake();
     return 1;
+}
+
+/** @brief Post one move of the replay, with a trace record while a trace
+ *  is armed.  A move the full event ring refuses counts as dropped. */
+static void replay_move(unsigned step, uint64_t now)
+{
+    int x = replay.x0 + (replay.x1 - replay.x0) * (int)step / (int)replay.steps;
+    int y = replay.y0 + (replay.y1 - replay.y0) * (int)step / (int)replay.steps;
+
+    if (trace.armed && trace.count == TRACE_SLOTS) trace.overflow++;
+    if (trace.armed && trace.count < TRACE_SLOTS) {
+        uint64_t due = replay.start + (uint64_t)step * replay.period;
+
+        trace_records[trace.count] = (trace_record_t){
+            .seq = (uint16_t)step, .x = (int16_t)x, .y = (int16_t)y,
+            .sched = (uint32_t)(due - trace.armed_at), .post = (uint32_t)(now - trace.armed_at) };
+        trace.next = (uint8_t)++trace.count;
+        if (devices.head - devices.tail >= SURFACE_DESKTOP_EVENTS) trace.dropped++;
+    }
+    post(TIKU_EVENT_POINTER_MOVE, x, y, now);
+    trace.next = 0;
+}
+
+/** @brief Post the replay's moves that are due at @p now; nonzero when
+ *  one was posted. */
+static int replay_due(uint64_t now)
+{
+    int posted = 0;
+
+    while (replay.steps && now - replay.start >= (uint64_t)replay.next * replay.period) {
+        replay_move(replay.next, now);
+        if (replay.next++ == replay.steps) replay.steps = 0;
+        posted = 1;
+    }
+    return posted;
+}
+
+int surface_runtime_replay(unsigned x0, unsigned y0, unsigned x1, unsigned y1, unsigned steps,
+                           unsigned period_ms)
+{
+    if (!rt.running || x0 >= SURFACE_DESKTOP_W || x1 >= SURFACE_DESKTOP_W ||
+        y0 >= SURFACE_DESKTOP_H || y1 >= SURFACE_DESKTOP_H || steps == 0u ||
+        steps > TRACE_SLOTS || period_ms == 0u || period_ms > REPLAY_PERIOD_MS) return 0;
+    if (replay.steps) return -1;
+    replay.start = surface_os_time();
+    replay.period = period_ms * 1000u;
+    replay.x0 = (int16_t)x0;
+    replay.y0 = (int16_t)y0;
+    replay.x1 = (int16_t)x1;
+    replay.y1 = (int16_t)y1;
+    replay.next = 1;
+    replay.steps = (uint16_t)steps;
+    return 1;
+}
+
+int surface_runtime_trace(int on)
+{
+    if (!rt.running) return 0;
+    if (!on) {
+        trace.armed = 0;
+        return 1;
+    }
+    if (replay.steps) return 0;
+    memset(trace_slot, 0, sizeof trace_slot);
+    memset(&trace, 0, sizeof trace);
+    trace.armed_at = surface_os_time();
+    trace.armed = 1;
+    return 1;
+}
+
+int surface_runtime_trace_read(char *buffer, size_t capacity)
+{
+    unsigned waiting = 0;
+    size_t used;
+    int n;
+
+    for (uint32_t i = trace.waiting; i < trace.taken; i++) waiting += trace_records[i].waiting;
+    n = snprintf(buffer, capacity,
+                 "schema=1 armed=%u replay=%u count=%lu overflow=%lu dropped_moves=%lu waiting=%u\n",
+                 (unsigned)trace.armed, replay.steps ? 1u : 0u, (unsigned long)trace.count,
+                 (unsigned long)trace.overflow, (unsigned long)trace.dropped, waiting);
+    if (n < 0 || (size_t)n >= capacity) return 0;
+    used = (size_t)n;
+    for (uint32_t i = 0; i < trace.count; i++) {
+        const trace_record_t *r = &trace_records[i];
+
+        n = snprintf(buffer + used, capacity - used, "T %u %d %d %lu %lu %lu %lu\n",
+                     (unsigned)r->seq, r->x, r->y, (unsigned long)r->sched,
+                     (unsigned long)r->post, r->waiting ? 0ul : (unsigned long)r->present,
+                     (unsigned long)r->pixels);
+        if (n < 0 || (size_t)n >= capacity - used) {
+            buffer[used] = 0;
+            break;
+        }
+        used += (size_t)n;
+    }
+    return (int)used;
 }
 
 int surface_runtime_drag(unsigned x0, unsigned y0, unsigned x1, unsigned y1)
@@ -1346,6 +1496,18 @@ int tiku_framebuffer_complete(tiku_framebuffer_t *owner, uint64_t token,
         rt.frame.input_pixels = rt.region_px;
         devices.down_taken = 0;
     }
+    if (result == TIKU_PRESENT_OK) {
+        for (uint32_t i = trace.waiting; i < trace.taken; i++) {
+            trace_record_t *r = &trace_records[i];
+
+            if (!r->waiting || (int32_t)((uint32_t)token - r->present) < 0) continue;
+            r->present = (uint32_t)(now - trace.armed_at);
+            r->pixels = rt.region_px;
+            r->waiting = 0;
+        }
+        while (trace.waiting < trace.taken && !trace_records[trace.waiting].waiting)
+            trace.waiting++;
+    }
     release_frame(result == TIKU_PRESENT_OK ? 0 : -1);
     return 1;
 }
@@ -1538,6 +1700,9 @@ int surface_runtime_start(void)
     memset(&devices, 0, sizeof devices);
     memset(&surface_desktop_bridge, 0, sizeof surface_desktop_bridge);
     memset(&rt, 0, sizeof rt);
+    memset(&trace, 0, sizeof trace);
+    memset(trace_slot, 0, sizeof trace_slot);
+    replay.steps = 0;
     rt.pointer = (surface_mouse_position_t){.x = SURFACE_DESKTOP_W / 2, .y = SURFACE_DESKTOP_H / 2};
     rt.sample_dump = UINT32_MAX;
     rt.stacks_dump = UINT32_MAX;
@@ -1697,6 +1862,7 @@ int surface_runtime_poll(void)
         }
     }
     woke |= mouse_input(begin);
+    woke |= replay_due(begin);
     woke |= poll_paint();
     take_frame();
     while ((rt.presenting || rt.presentation.phase) &&

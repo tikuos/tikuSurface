@@ -174,6 +174,26 @@ int surface_runtime_inject(char kind, unsigned x, unsigned y);
 /** @brief Queue a drag as touch would: down at @p x0, @p y0, eight moves to
  *  @p x1, @p y1, then up; zero when a point is off the panel. */
 int surface_runtime_drag(unsigned x0, unsigned y0, unsigned x1, unsigned y1);
+/** @brief Post @p steps pointer moves along the line from @p x0, @p y0 to
+ *  @p x1, @p y1, one each @p period_ms milliseconds on the kernel's turns,
+ *  the first one period from now and the last at the line's end.  A move
+ *  whose time has passed is posted on the next turn.  Returns 1; 0 when
+ *  the runtime is stopped, a point is off the panel, @p steps is not 1 to
+ *  120 or @p period_ms not 1 to 1000; -1 while a replay is in progress. */
+int surface_runtime_replay(unsigned x0, unsigned y0, unsigned x1, unsigned y1, unsigned steps,
+                           unsigned period_ms);
+/** @brief Start recording replayed moves when @p on is nonzero, else stop.
+ *  Starting empties the 120 records and starts their clock; stopping leaves
+ *  them, and a move the desktop has taken still takes its frame.  Zero when
+ *  the runtime is stopped, and for a start while a replay is in progress. */
+int surface_runtime_trace(int on);
+/** @brief Copy the trace into @p buffer and return its length: the line
+ *  "schema=1 armed= replay= count= overflow= dropped_moves= waiting=", then
+ *  "T <number> <x> <y> <due> <posted> <completed> <pixels>" per record, with
+ *  times in microseconds from the start of the recording and 0 for the time
+ *  and the pixels of a move no frame followed.  docs/build/native-desktop.md
+ *  has the fields.  Records that do not fit @p capacity are left out. */
+int surface_runtime_trace_read(char *buffer, size_t capacity);
 /** @brief Print the last 4096 program counters of the preempted desktop
  *  thread, a line per kernel turn; zero while a dump or capture runs. */
 int surface_runtime_samples(void);

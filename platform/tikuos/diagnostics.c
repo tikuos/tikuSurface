@@ -333,6 +333,28 @@ static int control_write(const char *text, size_t length)
         }
         return surface_runtime_drag(v[0], v[1], v[2], v[3]) ? TIKU_VFS_OK : TIKU_VFS_EINVAL;
     }
+    /* replay=X0,Y0,X1,Y1,STEPS,PERIOD_MS: moves along the line, one a period. */
+    if (length > 7 && !memcmp(text, "replay=", 7)) {
+        unsigned v[6];
+        size_t at = 7;
+        int started;
+
+        for (unsigned k = 0; k < 6; k++) {
+            size_t end = at;
+
+            while (end < length && text[end] != ',') end++;
+            if ((k < 5) != (end < length) || !number(text + at, end - at, 65535u, &v[k]))
+                return TIKU_VFS_EINVAL;
+            at = end + 1;
+        }
+        started = surface_runtime_replay(v[0], v[1], v[2], v[3], v[4], v[5]);
+        return started > 0 ? TIKU_VFS_OK : started < 0 ? TIKU_VFS_EBUSY : TIKU_VFS_EINVAL;
+    }
+    /* trace=arm and trace=off: record replayed moves for /surface/trace, or stop. */
+    if (length == 9 && !memcmp(text, "trace=arm", 9))
+        return surface_runtime_trace(1) ? TIKU_VFS_OK : TIKU_VFS_EBUSY;
+    if (length == 9 && !memcmp(text, "trace=off", 9))
+        return surface_runtime_trace(0) ? TIKU_VFS_OK : TIKU_VFS_EIO;
 #endif
     if (length > 5 && !memcmp(text, "fail=", 5) &&
         number(text + 5, length - 5, 32, &value)) {
@@ -1068,6 +1090,12 @@ static int input_timing_read(char *buffer, size_t capacity)
         (unsigned long)s.input_frame, (unsigned long)s.input_us,
         (unsigned long)s.input_present_us, (unsigned long)s.input_pixels,
         (unsigned long)s.input_queue_us, (unsigned long)s.input_submit_us);
+}
+/** @brief Copy the record of replayed moves. */
+static int trace_read(char *buffer, size_t capacity)
+{
+    if (!surface_os_in_owner()) return TIKU_VFS_EACCES;
+    return surface_runtime_trace_read(buffer, capacity);
 }
 
 static int screen_read(char *b, size_t c) { return ui_read(surface_ui_read_screen, b, c); }
@@ -1889,6 +1917,7 @@ static const tiku_vfs_node_t children[] = {
     {.name = "timing", .type = TIKU_VFS_FILE, .read = timing_read, .desc = &desc_str},
 #if SURFACE_NATIVE_DESKTOP
     {.name = "input_timing", .type = TIKU_VFS_FILE, .read = input_timing_read, .desc = &desc_str},
+    {.name = "trace", .type = TIKU_VFS_FILE, .read = trace_read, .desc = &desc_str},
     {.name = "screen", .type = TIKU_VFS_FILE, .read = screen_read, .desc = &desc_str},
     {.name = "memory", .type = TIKU_VFS_FILE, .read = memory_read, .desc = &desc_str},
     {.name = "touch_magnifier", .type = TIKU_VFS_FILE, .read = touch_mag_read,

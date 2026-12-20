@@ -386,6 +386,248 @@ void surface_desktop_hash_file(const char *path)
 /* TEST CASES                                                                */
 /*---------------------------------------------------------------------------*/
 
+/** @brief Present one frame of @p pixels converted pixels, submitted at
+ *  @p submit and completed at @p done on the host clock. */
+static void show_frame(tiku_host_t *host, uint32_t pixels, uint64_t submit, uint64_t done)
+{
+    tiku_surface_t surface = {.w = 800, .h = 480};
+    tiku_rect_t damage = {-2, 0, 6, 4};
+
+    waits = 0;
+    rt.region_px = pixels;
+    clock_us = submit;
+    complete_us = done;
+    assert(tiku_host_present_in(host, &surface, &damage) == 0);
+    complete_us = 0;
+}
+
+/** @brief Complete a frame with @p token and @p result as the presentation
+ *  would, with no frame drawn by the desktop. */
+static void complete_token(uint64_t token, tiku_present_result_t result, uint64_t at)
+{
+    frame_request_t request = {0};
+
+    devices.frame = &request;
+    rt.presenting = token;
+    clock_us = at;
+    assert(tiku_framebuffer_complete(&rt.owner, token, result) && request.done);
+}
+
+/** @brief Return the trace as its node reads. */
+static const char *read_trace(void)
+{
+    static char text[8192];
+    int n = surface_runtime_trace_read(text, sizeof text);
+
+    assert(n > 0 && (size_t)n < sizeof text && strlen(text) == (size_t)n);
+    return text;
+}
+
+/** @brief Whether record @p i has no frame time: its move was not taken,
+ *  or waits for a frame. */
+static int unshown(unsigned i)
+{
+    return trace_records[i].waiting || !trace_records[i].present;
+}
+
+/** @brief replay= posts its moves when they are due, and a trace keeps for
+ *  each the time it was due, the time it was posted and the time of the
+ *  first frame drawn after the desktop took it. */
+static void replay_trace(tiku_host_t *host)
+{
+    tiku_input_event_t event;
+
+    /* Whatever is queued is taken, and no frame is in flight. */
+    advance = advance_frame;
+    while (tiku_host_poll(host, &event)) {}
+    assert(!rt.presenting && !devices.frame);
+    assert(sizeof(trace_record_t) == 24 && TRACE_SLOTS <= UINT8_MAX);
+    /* The trace's statics, against the 3,056 bytes of zeroed memory the
+     * bench additions have left. */
+    assert(sizeof trace_records + sizeof trace_slot + sizeof trace + sizeof replay <= 3056);
+
+    clock_us = 1000;
+    assert(!surface_runtime_replay(SURFACE_DESKTOP_W, 50, 104, 50, 4, 10));
+    assert(!surface_runtime_replay(100, SURFACE_DESKTOP_H, 104, 50, 4, 10));
+    assert(!surface_runtime_replay(100, 50, SURFACE_DESKTOP_W, 50, 4, 10));
+    assert(!surface_runtime_replay(100, 50, 104, SURFACE_DESKTOP_H, 4, 10));
+    assert(!surface_runtime_replay(100, 50, 104, 50, 0, 10));
+    assert(!surface_runtime_replay(100, 50, 104, 50, TRACE_SLOTS + 1u, 10));
+    assert(!surface_runtime_replay(100, 50, 104, 50, 4, 0));
+    assert(!surface_runtime_replay(100, 50, 104, 50, 4, 1001));
+    assert(!replay_due(UINT64_MAX / 2u) && devices.head == devices.tail);
+    /* Before a recording and with an empty one, the trace is its first line. */
+    assert(!strcmp(read_trace(),
+                   "schema=1 armed=0 replay=0 count=0 overflow=0 dropped_moves=0 waiting=0\n"));
+    assert(surface_runtime_trace(1) == 1);
+    assert(!strcmp(read_trace(),
+                   "schema=1 armed=1 replay=0 count=0 overflow=0 dropped_moves=0 waiting=0\n"));
+
+    /* A recording started at 1,000 us and, 500 us later, four moves 10 ms
+     * apart. */
+    clock_us = 1500;
+    assert(surface_runtime_replay(100, 50, 104, 58, 4, 10) == 1);
+    assert(surface_runtime_replay(100, 50, 104, 58, 4, 10) == -1);
+    assert(!surface_runtime_trace(1) && trace.armed_at == 1000);
+    assert(!replay_due(11499) && devices.head == devices.tail);
+    /* The first is posted 300 us late, taken, and shown by the next frame. */
+    assert(replay_due(11800) && devices.head - devices.tail == 1);
+    assert(!replay_due(11850));
+    assert(!strcmp(read_trace(),
+                   "schema=1 armed=1 replay=1 count=1 overflow=0 dropped_moves=0 waiting=0\n"
+                   "T 1 101 52 10500 10800 0 0\n"));
+    assert(tiku_host_poll(host, &event) && event.type == TIKU_EVENT_POINTER_MOVE);
+    assert(event.x == 101 && event.y == 52 && event.time_us == 11800);
+    /* A frame submitted before the move was taken is not its frame, and
+     * neither is one the panel refused.  A waiting move reads no frame. */
+    complete_token(devices.serial, TIKU_PRESENT_OK, 11900);
+    assert(unshown(0));
+    devices.serial++;
+    complete_token(devices.serial, TIKU_PRESENT_ERROR, 11950);
+    assert(unshown(0) && trace.waiting == 0 && trace.taken == 1);
+    assert(!strcmp(read_trace(),
+                   "schema=1 armed=1 replay=1 count=1 overflow=0 dropped_moves=0 waiting=1\n"
+                   "T 1 101 52 10500 10800 0 0\n"));
+    show_frame(host, 77, 12000, 13000);
+    assert(!unshown(0) && trace_records[0].present == 12000 && trace.waiting == 1);
+    /* The second and third fall due in one turn: the desktop takes the
+     * later one and the second is dropped. */
+    assert(replay_due(32000) && devices.head - devices.tail == 2);
+    assert(tiku_host_poll(host, &event) && event.x == 103 && event.y == 56);
+    assert(!tiku_host_poll(host, &event));
+    /* The fourth is posted when it is due and ends the replay.  One frame
+     * drawn after the third and the fourth were taken is the frame of both. */
+    assert(replay_due(41500) && !replay.steps && !replay_due(90000));
+    assert(tiku_host_poll(host, &event) && event.x == 104 && event.y == 58);
+    assert(strstr(read_trace(), "replay=0 count=4 overflow=0 dropped_moves=1 waiting=2\n"));
+    show_frame(host, 99, 45000, 46000);
+    /* A later frame changes no record that has its frame. */
+    show_frame(host, 11, 50000, 51000);
+    /* A move the replay did not post has no record. */
+    post(TIKU_EVENT_POINTER_MOVE, 9, 9, 52000);
+    assert(tiku_host_poll(host, &event) && event.x == 9);
+    show_frame(host, 12, 53000, 54000);
+    assert(!strcmp(read_trace(),
+                   "schema=1 armed=1 replay=0 count=4 overflow=0 dropped_moves=1 waiting=0\n"
+                   "T 1 101 52 10500 10800 12000 77\n"
+                   "T 2 102 54 20500 31000 0 0\n"
+                   "T 3 103 56 30500 31000 45000 99\n"
+                   "T 4 104 58 40500 40500 45000 99\n"));
+    /* A buffer that cannot hold a record and its end leaves the record out,
+     * and one that cannot hold the first line holds nothing. */
+    {
+        static const char first[] = "T 1 101 52 10500 10800 12000 77\n";
+        size_t head = strlen("schema=1 armed=1 replay=0 count=4 overflow=0 dropped_moves=1 waiting=0\n");
+        size_t one = sizeof first - 1u;
+        char small[128];
+
+        assert(head + one + 20u < sizeof small);
+        assert(surface_runtime_trace_read(small, head + one + 20u) == (int)(head + one));
+        assert(!strcmp(small + head, first));
+        assert(surface_runtime_trace_read(small, head + one + 1u) == (int)(head + one));
+        assert(surface_runtime_trace_read(small, head + one) == (int)head && strlen(small) == head);
+        assert(surface_runtime_trace_read(small, head + 1u) == (int)head);
+        assert(surface_runtime_trace_read(small, head) == 0);
+    }
+    /* With the recording stopped a replay adds no record, and the longest
+     * period is 1,000 ms. */
+    assert(surface_runtime_trace(0) == 1);
+    assert(surface_runtime_replay(10, 10, 12, 10, 2, 1000) == 1);
+    assert(!replay_due(1053999) && replay_due(3000000) && !replay.steps);
+    assert(tiku_host_poll(host, &event) && event.x == 12);
+    show_frame(host, 13, 3000500, 3000600);
+    assert(strstr(read_trace(), "schema=1 armed=0 replay=0 count=4 overflow=0 dropped_moves=1 waiting=0\n"
+                                "T 1 101 52 10500 10800 12000 77\n"));
+
+    /* An event that reuses a traced move's place in the ring is not that
+     * move: a frame after it leaves the record as it was. */
+    clock_us = 200000;
+    assert(surface_runtime_trace(1) == 1);
+    unsigned place = devices.head % SURFACE_DESKTOP_EVENTS;
+    assert(surface_runtime_replay(20, 20, 21, 20, 1, 1) == 1 && replay_due(201000));
+    assert(tiku_host_poll(host, &event) && event.x == 21);
+    show_frame(host, 5, 202000, 203000);
+    assert(trace_records[0].present == 3000 && trace_records[0].pixels == 5);
+    while (devices.head % SURFACE_DESKTOP_EVENTS != place) {
+        assert(surface_runtime_keys("a", 1) && tiku_host_poll(host, &event));
+    }
+    assert(surface_runtime_keys("b", 1) && tiku_host_poll(host, &event));
+    assert(event.type == TIKU_EVENT_KEY_DOWN && event.key == 'b');
+    show_frame(host, 6, 204000, 205000);
+    assert(!unshown(0) && trace_records[0].present == 3000 && trace_records[0].pixels == 5);
+    /* The same for a move that was dropped for a later one. */
+    place = devices.head % SURFACE_DESKTOP_EVENTS;
+    assert(surface_runtime_replay(20, 20, 22, 20, 2, 1) == 1 && replay_due(208000));
+    assert(tiku_host_poll(host, &event) && event.x == 22 && trace.dropped == 1);
+    show_frame(host, 7, 208500, 208600);
+    while (devices.head % SURFACE_DESKTOP_EVENTS != place) {
+        assert(surface_runtime_keys("a", 1) && tiku_host_poll(host, &event));
+    }
+    assert(surface_runtime_keys("c", 1) && tiku_host_poll(host, &event) && event.key == 'c');
+    show_frame(host, 8, 209000, 209100);
+    assert(unshown(1) && !trace_records[1].waiting && trace_records[2].present == 8600);
+    /* And for the later move, in the place after it. */
+    assert(surface_runtime_keys("d", 1) && tiku_host_poll(host, &event) && event.key == 'd');
+    show_frame(host, 8, 209200, 209300);
+    assert(!unshown(2) && trace_records[2].present == 8600 && trace_records[2].pixels == 7);
+    /* A move taken before the recording stops still takes its frame. */
+    assert(surface_runtime_replay(20, 20, 23, 20, 1, 1) == 1 && replay_due(212000));
+    assert(tiku_host_poll(host, &event) && event.x == 23);
+    assert(surface_runtime_trace(0) == 1);
+    show_frame(host, 9, 213000, 214000);
+    assert(!strcmp(read_trace(),
+                   "schema=1 armed=0 replay=0 count=4 overflow=0 dropped_moves=1 waiting=0\n"
+                   "T 1 21 20 1000 1000 3000 5\nT 1 21 20 6000 8000 0 0\n"
+                   "T 2 22 20 7000 8000 8600 7\nT 1 23 20 10300 12000 14000 9\n"));
+
+    /* A new recording forgets the moves of the one before that are still
+     * queued: of the four moves the desktop then finds, the new recording's
+     * first is the one dropped. */
+    clock_us = 350000;
+    assert(surface_runtime_trace(1) == 1);
+    assert(surface_runtime_replay(30, 30, 32, 30, 2, 1) == 1 && replay_due(353000));
+    assert(surface_runtime_trace(1) == 1 && !trace.count);
+    assert(surface_runtime_replay(40, 30, 42, 30, 2, 1) == 1 && replay_due(356000));
+    assert(devices.head - devices.tail == 4);
+    assert(tiku_host_poll(host, &event) && event.x == 42 && !tiku_host_poll(host, &event));
+    assert(trace.count == 2 && trace.dropped == 1 && trace.taken == 2);
+    show_frame(host, 10, 357000, 358000);
+    assert(!strcmp(read_trace(),
+                   "schema=1 armed=1 replay=0 count=2 overflow=0 dropped_moves=1 waiting=0\n"
+                   "T 1 41 30 1000 6000 0 0\nT 2 42 30 2000 6000 8000 10\n"));
+
+    /* As many moves as there are records fill them; the ring takes 64 of
+     * them, and the three of a second replay find no record. */
+    clock_us = 400000;
+    assert(surface_runtime_trace(1) == 1);
+    assert(surface_runtime_replay(0, 40, TRACE_SLOTS, 40, TRACE_SLOTS, 1) == 1);
+    assert(replay_due(600000));
+    assert(devices.head - devices.tail == SURFACE_DESKTOP_EVENTS && trace.count == TRACE_SLOTS);
+    assert(trace.dropped == TRACE_SLOTS - SURFACE_DESKTOP_EVENTS && !trace.overflow);
+    assert(surface_runtime_replay(0, 40, 3, 40, 3, 1) == 1 && replay_due(700000));
+    assert(trace.count == TRACE_SLOTS && trace.overflow == 3);
+    assert(trace.dropped == TRACE_SLOTS - SURFACE_DESKTOP_EVENTS);
+    assert(tiku_host_poll(host, &event) && event.x == 64 && !tiku_host_poll(host, &event));
+    show_frame(host, 8, 710000, 711000);
+    const char *dump = read_trace();
+    assert(!strncmp(dump, "schema=1 armed=1 replay=0 count=120 overflow=3 dropped_moves=119 waiting=0\n"
+                          "T 1 1 40 1000 200000 0 0\n", 100));
+    assert(strstr(dump, "\nT 63 63 40 63000 200000 0 0\nT 64 64 40 64000 200000 311000 8\n"
+                        "T 65 65 40 65000 200000 0 0\n"));
+    assert(strstr(dump, "\nT 120 120 40 120000 200000 0 0\n") + 32 == dump + strlen(dump));
+    /* A replay with the recording stopped counts no overflow. */
+    assert(surface_runtime_trace(0) == 1);
+    assert(surface_runtime_replay(0, 40, 2, 40, 2, 1) == 1 && replay_due(800000));
+    assert(tiku_host_poll(host, &event) && event.x == 2);
+    assert(trace.overflow == 3 && trace.count == TRACE_SLOTS);
+    /* A stopped runtime takes neither a replay nor a recording. */
+    rt.running = 0;
+    assert(!surface_runtime_trace(1) && !surface_runtime_trace(0));
+    assert(!surface_runtime_replay(100, 50, 104, 50, 4, 10));
+    rt.running = 1;
+    clock_us = 8;
+}
+
 int main(void)
 {
     unsigned char pixels[8] = {0};
@@ -546,6 +788,7 @@ int main(void)
     surface_desktop_hash_poll();
     assert(hashed == 2);
     raster_edges();
+    replay_trace(host);
     puts("Native device requests passed");
     return 0;
 }
