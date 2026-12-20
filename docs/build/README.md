@@ -245,7 +245,10 @@ It runs eight categories in this order, and `--only` names a subset:
 A press goes to the topmost window at its point. A check that taps or presses
 the Clock or Weather first puts it above the other widgets with a focus write.
 `radar` and `drag` fail without the tap or the press when a program window or
-the Deskbar covers the point.
+the Deskbar covers the point. Radar takes a frame half again as wide and as
+high as Forecast, moved left and up to stay on the screen; `radar` and
+`restore` fail without a tap when the view button would be covered in that
+frame, since no tap could then return Weather to Forecast.
 
 Each category that changes the desktop saves what it changes and restores it
 when it ends, pass or fail. When a restore step fails, the categories after it

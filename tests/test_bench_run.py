@@ -113,7 +113,7 @@ class Desktop:
         self.break_growth = self.break_retain = self.break_back = False
         self.break_jump = self.break_snap = self.break_program = self.break_order = False
         self.break_launch = self.break_image = self.break_flat = False
-        self.break_feed = self.break_tile = False
+        self.break_feed = self.break_tile = self.break_low = False
         self.late_snap = self.snap_at = None
         nodes = board.nodes
         nodes.update({
@@ -304,7 +304,8 @@ class Desktop:
         if self.view == 'forecast':
             self.view, self.state, self.countdown = 'radar', 'fetching', self.radar_reads
             grow = (w, h) if self.break_growth else (min(w + w // 2, SCREEN[0]), h + h // 2)
-            self.frames['4'] = (min(x, SCREEN[0] - grow[0]), y, *grow)
+            self.frames['4'] = (min(x, SCREEN[0] - grow[0]),
+                                y if self.break_low else min(y, SCREEN[1] - grow[1]), *grow)
         elif not self.break_back:
             self.view, self.state = 'forecast', 'idle'
             self.images = int(self.break_retain)
@@ -541,13 +542,51 @@ class RadarTests(unittest.TestCase):
         self.trip()
         self.assertEqual(['tap=919,95', 'tap=957,95'], self.taps())
 
-    def test_second_tap_under_a_program_fails_and_leaves_radar_open(self):
-        self.d.frames['7'] = (950, 90, 10, 10)
+    def test_radar_is_not_opened_where_its_view_button_would_be_covered(self):
+        self.d.frames['7'] = (957, 95, 1, 1)
+        self.fails('the view button of Weather in Radar would be at 957,95, under Notes')
+        self.d.frames['7'] = (300, 100, 400, 300)
+        self.d.board.nodes[run.programs.DESKBAR_FRAME] = '957,95,1,1\n'
+        self.fails('the view button of Weather in Radar would be at 957,95, under the Deskbar')
+        self.assertEqual([], self.taps())
+        self.assertTrue(self.guard.cleanup_ok)
+
+    def test_radar_button_is_looked_for_where_the_screen_edges_move_the_frame(self):
+        d = self.d
+        # Radar of this frame is 429 x 516 at 595,84: its button is at 957,139.
+        d.forecast = d.frames['4'] = (734, 250, 286, 344)
+        d.board.nodes[run.programs.DESKBAR_FRAME] = '957,139,1,1\n'
+        with self.assertRaisesRegex(run.CheckFailed, 'in Radar would be at 957,139, under the '
+                                    'Deskbar'):
+            self.trip()
+        self.assertEqual([], self.taps())
+        d.board.nodes[run.programs.DESKBAR_FRAME] = '957,305,1,1\n'
+        self.assertEqual((595, 84, 429, 516), self.trip()['radar_frame'])
+
+    def test_window_that_covers_the_view_button_after_radar_opens_leaves_radar_open(self):
+        d = self.d
+        opened = d.toggle
+
+        def cover():
+            opened()
+            d.frames['7'] = (950, 90, 10, 10)
+        d.toggle = cover
         with self.assertRaisesRegex(run.CheckFailed, 'at 957,95 is under Notes') as raised:
             self.trip()
         self.assertEqual(['tap=919,95'], self.taps())
         self.assertRegex(raised.exception.__notes__[0], 'return Weather to Forecast: CheckFailed')
         self.assertFalse(self.guard.cleanup_ok)
+
+    def test_radar_frame_keeps_to_the_screen(self):
+        for frame, radar in (((12, 33, 286, 344), (12, 33, 429, 516)),
+                             ((12, 250, 286, 344), (12, 84, 429, 516)),
+                             ((734, 330, 286, 252), (595, 222, 429, 378)),
+                             ((595, 222, 286, 252), (595, 222, 429, 378)),
+                             ((596, 223, 286, 252), (595, 222, 429, 378)),
+                             ((2, 340, 286, 252), (2, 222, 429, 378)),
+                             ((-40, 100, 286, 252), (0, 100, 429, 378)),
+                             ((0, 0, 800, 500), (0, 0, 1024, 600))):
+            self.assertEqual(radar, run._radar_frame(frame, SCREEN), frame)
 
     def test_closed_widget_is_opened_and_closed_again(self):
         self.d.set(run.WEATHER_OPEN, '0')
@@ -694,7 +733,23 @@ class RadarTests(unittest.TestCase):
 
     def test_frame_that_does_not_grow_fails(self):
         self.d.break_growth = True
-        self.fails('grown by half: not seen in 1 s')
+        self.fails(r'grown by half to \(595, 40, 429, 516\): not seen in 1 s')
+
+    def test_frame_that_keeps_its_size_where_radar_does_not_move_it_fails(self):
+        d = self.d
+        d.forecast = d.frames['4'] = (100, 40, 286, 344)
+        d.break_growth = True
+        with self.assertRaisesRegex(run.CheckFailed, r'grown by half to \(100, 40, 429, 516\): '
+                                    r'not seen in 1 s; last read \(100, 40, 286, 344\)'):
+            self.trip()
+
+    def test_radar_frame_left_over_the_screen_edge_fails(self):
+        d = self.d
+        d.forecast = d.frames['4'] = (700, 250, 286, 344)
+        d.break_low = True
+        with self.assertRaisesRegex(run.CheckFailed, r'grown by half to \(595, 84, 429, 516\): '
+                                    r'not seen in 1 s; last read \(595, 250, 429, 516\)'):
+            self.trip()
 
     def test_image_kept_after_the_return_fails(self):
         self.d.break_retain = True

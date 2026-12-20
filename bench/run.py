@@ -227,18 +227,49 @@ def _covering(drv, wid, x, y):
                  if not row['hidden'] and holds(row['frame'])), None)
 
 
+def _button(frame):
+    """A point on the view button of Weather at ``frame``.  The button is
+    96 x 30, 110 pixels from the content's right edge and 11 below its top;
+    the content starts one border (5) and one tab below the frame, and the
+    tab is 21 to 39 pixels for the point chosen here."""
+    x, y, w, _h = frame
+    return x + w - 67, y + 55
+
+
 def _toggle(drv, guard, window):
     """Tap the view button of the Weather widget, the window row
-    ``window``.  The button is 96 x 30, 110 pixels from the content's right
-    edge and 11 below its top; the content starts one border (5) and one tab
-    below the frame, and the tab is 21 to 39 pixels for the point chosen
-    here.  The tap is not sent when something covers the point."""
-    x, y, w, _h = window['frame']
-    px, py = x + w - 67, y + 55
+    ``window``.  The tap is not sent when something covers the point."""
+    px, py = _button(window['frame'])
     over = _covering(drv, window['id'], px, py)
     if over:
         raise CheckFailed(f'the view button of Weather at {px},{py} is under {over}')
     guard.pointer('tap', px, py)
+
+
+def _radar_frame(frame, screen):
+    """The frame Weather takes in Radar from its Forecast frame ``frame``:
+    half again as wide and as high, no larger than the screen, and moved
+    as far as keeps it on the screen to the left, the right and upward.
+    Requires a Radar frame that ends up below the menu bar, which the
+    desktop keeps clear too."""
+    x, y, w, h = frame
+    wide, high = min(w + w // 2, screen[0]), min(h + h // 2, screen[1])
+    return max(min(x, screen[0] - wide), 0), min(y, screen[1] - high), wide, high
+
+
+def _open_radar(drv, guard, window, screen):
+    """Tap the view button of Weather in Forecast, the window row
+    ``window``, and return the frame Radar takes.  The tap is not sent when
+    something would cover the view button in that frame: Weather could not
+    be returned to Forecast."""
+    grown = _radar_frame(window['frame'], screen)
+    px, py = _button(grown)
+    over = _covering(drv, window['id'], px, py)
+    if over:
+        raise CheckFailed(f'the view button of Weather in Radar would be at {px},{py}, under '
+                          f'{over}')
+    _toggle(drv, guard, window)
+    return grown
 
 
 def _weather(drv):
@@ -322,10 +353,11 @@ def radar_round_trip(drv, guard, bundle, screen, deadline=30.0, stop_in_radar=Fa
     channel.  Requires the Weather source to be internet, installs and arms
     ``bundle``, sets the location, asks the feed to fetch and waits for the fixture's Forecast;
     once the guard has restored the location, own_forecast() fetches that
-    location's forecast again.  Taps the view button and
+    location's forecast again.  Taps the view button, unless something would
+    cover it in Radar, and
     expects ``view=radar state=ready live_images=1`` with two more fixture
-    answers, the index and the tile, and the widget grown by half within the
-    screen; taps again and expects ``view=forecast live_images=0``, the frame
+    answers, the index and the tile, and the widget at _radar_frame() of its
+    Forecast frame; taps again and expects ``view=forecast live_images=0``, the frame
     as before and, within HEAP_SETTLE seconds, ``heap_live`` no more than
     RADAR_RETAINED_MAX over the lowest of HEAP_READINGS readings taken before
     the tap.
@@ -372,7 +404,7 @@ def radar_round_trip(drv, guard, bundle, screen, deadline=30.0, stop_in_radar=Fa
             _toggle(drv, guard, row)
             _poll(drv, radar, lambda r: r['view'] == 'forecast', 2.0, 'Forecast after the tap')
     guard.defer('return Weather to Forecast', back)
-    _toggle(drv, guard, window)
+    radar_frame = _open_radar(drv, guard, window, screen)
     shown = _poll(drv, radar, lambda r: (r['view'], r['state'], r['live_images'])
                   == ('radar', 'ready', 1), deadline, 'Radar ready on the fixture tile',
                   refuse=lambda r: (f'the radar reports an error; {FIXTURE} reads '
@@ -384,10 +416,9 @@ def radar_round_trip(drv, guard, bundle, screen, deadline=30.0, stop_in_radar=Fa
     if (served['state'], served['package'], served['served']) != ('armed', package, answered + 2):
         raise CheckFailed(f'{FIXTURE}: {served}; {answered} answered before the tap, and the '
                           'index and one tile expected since')
-    wide = min(frame[2] + frame[2] // 2, screen[0])
     grown = _poll(drv, lambda: _widget(windows(drv), 'Weather')['frame'],
-                  lambda now: now[2] == wide and now[3] > frame[3], LIST_DEADLINE,
-                  f'the Forecast frame {frame} grown by half')
+                  lambda now: now == radar_frame, LIST_DEADLINE,
+                  f'the Forecast frame {frame} grown by half to {radar_frame}')
     heap_radar = heap()
     if stop_in_radar:
         raise Forced('forced failure with Radar open')
