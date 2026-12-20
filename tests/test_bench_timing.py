@@ -8,8 +8,8 @@
 # test_bench_timing.py - Tests of the timed measurements of a desktop
 #
 # Runs bench/timing.py against a scripted desktop with a press record by
-# stage, a replay with its trace, launches and stack scans, and with the
-# faults each measurement refuses.
+# stage, a replay with its trace, launches, a News reader and stack scans,
+# and with the faults each measurement refuses.
 #
 # SPDX-License-Identifier: Apache-2.0
 
@@ -53,11 +53,21 @@ class TimingDesk(weather.WeatherDesk):
     ``show_every``-th move and the last one are shown ``frame_us`` after
     their posting, which is ``post_us`` late; the others are dropped.  A
     launched program's window opens ``launch_lag`` seconds later.  A round
-    of stack scans takes ``scan_period`` seconds.  The attributes named
-    after a fault switch one behaviour to a faulty one.
+    of stack scans takes ``scan_period`` seconds.
+
+    A press on a program window gives the press record a new frame: on the
+    top TAB rows ``tab_stages`` and a hold of the window, which a replay
+    moves; below them, in Calculator, the next of ``key_plan`` or
+    ``key_stages`` with the window's pixels.  ``news`` opens the reader at
+    ``reader_frame`` on its first article, the photo loading until the
+    photo's tag is released; a press below its tab holds the article, and
+    a replay scrolls it by the pointer's rise, not below 0.  The
+    attributes named after a fault switch one behaviour to a faulty one.
     """
 
-    OPENS = {'calculator': ('9', 'Calculator'), 'task-manager': ('10', 'Task Manager')}
+    OPENS = {'calculator': ('9', 'Calculator'), 'task-manager': ('10', 'Task Manager'),
+             'news': ('20', run.NEWS_TITLE)}
+    TAB = 24
 
     def __init__(self):
         super().__init__()
@@ -78,9 +88,18 @@ class TimingDesk(weather.WeatherDesk):
         self.stack_use, self.job_use = '2000000/2883584', '39144/1572864'
         self.scan_period = 1.0
         self.leak_plan = []
+        self.key_stages, self.key_plan, self.tab_stages = (700, 60000, 9000), [], (900, 17000, 2000)
+        self.program_frame, self.reader_frame = (500, 190, 420, 320), (97, 29, 560, 511)
+        self.grab = None
+        self.scroll_y = 0
+        self.status = '20 stories\n'
+        self.reloads = 0
+        self.launched = []
         for name in ('skew', 'old_image', 'touch_at', 'reset_at', 'sticky_at', 'dark_at',
                      'miscount', 'only_last', 'lost_last', 'endless', 'stay_armed', 'shift',
-                     'wrong_title', 'no_window', 'no_close', 'early', 'job_left', 'twin'):
+                     'wrong_title', 'no_window', 'no_close', 'early', 'job_left', 'twin',
+                     'no_follow', 'no_scroll', 'stuck_scroll', 'no_photo', 'deaf_key', 'wander',
+                     'unfocused', 'pinned_reader', 'shared', 'bad_photo'):
             setattr(self, name, None)
         nodes, on_write = self.board.nodes, self.board.on_write
         nodes[run.THEME] = lambda: self.setting(run.THEME)
@@ -93,6 +112,12 @@ class TimingDesk(weather.WeatherDesk):
         on_write['/surface/windows/10/frame'] = lambda value: None
         on_write['/surface/windows/10/focused'] = lambda value: self.raise_('10')
         on_write['/surface/windows/9/close'] = lambda value: self.close('9')
+        nodes[run.NEWS_STATE] = self.news_state
+        nodes[run.NEWS_STATUS] = lambda: self.status
+        on_write[run.NEWS_RELOAD] = self.on_reload
+        on_write['/surface/windows/20/close'] = lambda value: self.close('20')
+        on_write['/surface/windows/20/focused'] = lambda value: self.raise_('20')
+        on_write['/surface/windows/20/frame'] = self.place_reader
 
     # Records
     def press_record(self):
@@ -113,11 +138,65 @@ class TimingDesk(weather.WeatherDesk):
         for due in [entry for entry in self.opening if entry[0] <= self.clock()]:
             self.opening.remove(due)
             _at, wid, title = due
-            self.frames[wid], self.titles[wid] = (500, 190, 420, 320), title
-            if wid not in self.order:
-                self.order.append(wid)
-            self.focus = wid
+            self.frames[wid] = self.reader_frame if wid == '20' else self.program_frame
+            self.titles[wid] = title
+            if wid in self.order:
+                self.order.remove(wid)
+            self.order.append(wid)
+            self.focus = None if self.unfocused else wid
+            if wid == '20':
+                self.scroll_y = 0
+                if self.shared:
+                    self.status = '3 stories\n'
         return super().windows()
+
+    # The News reader
+    def news_state(self):
+        if '20' not in self.frames:
+            return ('schema=1 article=-1 scroll_y=0 anchor_line=-1 anchor_y=0 photo_state=idle '
+                    'photo_h=0\n')
+        photo = 'loading'
+        if run.PHOTO_TAG in self.released and not self.no_photo:
+            photo = 'error' if self.bad_photo else 'ready'
+        return (f'schema=1 article=0 scroll_y={self.scroll_y} anchor_line={self.scroll_y // 100} '
+                f'anchor_y={51 - self.scroll_y % 100} photo_state={photo} '
+                f'photo_h={225 if photo == "ready" else 0}\n')
+
+    def on_reload(self, value):
+        self.reloads += 1
+        self.status = '20 stories\n'
+
+    def place_reader(self, value):
+        if not self.pinned_reader:
+            self.frames['20'] = tuple(int(part) for part in value.split(','))
+
+    def top_at(self, px, py):
+        """The topmost shown window that holds the point, or None."""
+        for wid in reversed(self.stack()):
+            x, y, w, h = self.frames[wid]
+            if wid not in self.hidden and x <= px < x + w and y <= py < y + h:
+                return wid
+        return None
+
+    def press_program(self, wid, px, py):
+        """A press on the program window ``wid``."""
+        x, y, w, h = self.frames[wid]
+        self.raise_(wid)
+        if py < y + self.TAB:
+            self.grab = ('window', wid)
+            self.stages, self.shown = self.tab_stages, 34048
+        elif wid == '20':
+            self.grab = ('article',)
+            self.stages, self.shown = self.tab_stages, w * h
+        else:
+            self.grab = ('key',)
+            self.stages = self.key_plan.pop(0) if self.key_plan else self.key_stages
+            self.shown = w * h
+            if self.wander:
+                self.frames[wid] = (x + 1, y, w, h)
+            if self.deaf_key:
+                return
+        self.input_frame += 2
 
     def radar(self):
         self.clock.sleep(self.read_cost)
@@ -140,6 +219,7 @@ class TimingDesk(weather.WeatherDesk):
         if value not in self.OPENS:
             return 'EINVAL'
         wid, title = self.OPENS[value]
+        self.launched.append(value)
         if self.no_window != value:
             self.opening.append((self.clock() + self.launch_lag, wid,
                                  'Other' if self.wrong_title == value else title))
@@ -181,9 +261,12 @@ class TimingDesk(weather.WeatherDesk):
                                  y0 + (y1 - y0) * step // steps, due, posted,
                                  posted + self.frame_us if shown else 0,
                                  98384 if shown else 0))
-        if self.drag:
-            x, y, w, h = self.frames['4']
-            self.frames['4'] = (x + x1 - x0 + (self.shift or 0), y + y1 - y0, w, h)
+        held = '4' if self.drag else self.grab[1] if self.grab and self.grab[0] == 'window' else None
+        if held and not self.no_follow:
+            x, y, w, h = self.frames[held]
+            self.frames[held] = (x + x1 - x0 + (self.shift or 0), y + y1 - y0, w, h)
+        if self.grab == ('article',) and not self.no_scroll and not (self.stuck_scroll and y1 > y0):
+            self.scroll_y = max(0, self.scroll_y + y0 - y1)
         return None
 
     def on_control(self, value):
@@ -203,6 +286,16 @@ class TimingDesk(weather.WeatherDesk):
             return self.replay(rest)
         if verb == 'tap':
             self.clock.sleep(self.tap_cost)
+        if verb == 'down':
+            top = self.top_at(*(int(v) for v in rest.split(',')))
+            if top is not None and top not in self.widgets and top != '7':
+                self.control.append(value)
+                self.press_program(top, *(int(v) for v in rest.split(',')))
+                return None
+        if verb == 'up' and self.grab:
+            self.control.append(value)
+            self.grab = None
+            return None
         if verb == 'down' and self.on_button(*(int(v) for v in rest.split(','))):
             self.presses += 1
             self.stages = self.plan.pop(0) if self.plan else (1000, 3000, 2000)
@@ -237,7 +330,7 @@ class Case(unittest.TestCase):
             run.THEME, run.FONT_SIZE, run.HOURLY_OPEN, run.AUTO_SNAP, run.SNAP_ON_RELEASE)))
         self.assertEqual('Home Town, 1.5, 2.5', d.settings[run.WEATHER_LOCATION])
         self.assertNotIn(run.FIXTURE_PACKAGE, d.installed)
-        self.assertFalse(d.pressed or d.drag or d.armed_trace)
+        self.assertFalse(d.pressed or d.drag or d.armed_trace or d.grab)
         self.assertEqual(['4', '7'], sorted(d.frames))
 
     def fails(self, call, text, kind=run.CheckFailed):
@@ -327,12 +420,23 @@ class PolicyTests(unittest.TestCase):
         return path
 
     def test_policy_holds_the_ceilings_and_the_reserves_with_their_reasons(self):
+        motion = {f'motion.{kind}.{field}': limit
+                  for kind in ('drag', 'window', 'scroll', 'soak', 'loaded')
+                  for field, limit in (('latency_us', 250000), ('frame_gap_us', 100000))}
+        motion['motion.loaded.frame_gap_us'] = 250000
         self.assertEqual(
             {'press.view_button.input_us': 100000, 'press.soak.input_us': 100000,
              'press.first_view.radar.input_us': 250000,
              'press.first_view.forecast.input_us': 250000,
-             'memory.radar.retained_bytes': 65536, 'memory.radar.retained_last_bytes': 65536},
+             'press.program_key.input_us': 100000, 'press.switch.input_us': 100000,
+             'press.loaded.input_us': 250000,
+             'memory.radar.retained_bytes': 65536, 'memory.radar.retained_last_bytes': 65536,
+             **motion},
             {name: budget['ceiling'] for name, budget in BUDGETS.items() if 'ceiling' in budget})
+        self.assertEqual(
+            {name: 100000 if name.endswith('latency_us') else 50000 for name in motion},
+            {name: budget['p50_ceiling'] for name, budget in BUDGETS.items()
+             if 'p50_ceiling' in budget})
         self.assertEqual({'stack.desktop.headroom_bytes': 65536, 'stack.jobs.headroom_bytes': 65536},
                          {name: budget['floor'] for name, budget in BUDGETS.items()
                           if 'floor' in budget})
@@ -1249,7 +1353,8 @@ class RunTests(unittest.TestCase):
 
     def setUp(self):
         self.d = TimingDesk()
-        for name, value in (('SOAK', 6), ('MEMORY_TRIPS', (1, 2, 3)), ('TRANSITIONS', 2)):
+        for name, value in (('SOAK', 6), ('MEMORY_TRIPS', (1, 2, 3)), ('TRANSITIONS', 2),
+                            ('SOAK_DRAGS', 2), ('LOAD_PRESSES', 2)):
             patch = mock.patch.object(timing, name, value)
             patch.start()
             self.addCleanup(patch.stop)
@@ -1273,12 +1378,11 @@ class RunTests(unittest.TestCase):
         self.assertEqual([], sorted(set(policy['required_metrics']) - set(names)))
         self.assertEqual([], sorted(set(BUDGETS) - set(names)))
         self.assertEqual(len(policy['required_metrics']), len(set(policy['required_metrics'])))
-        self.assertEqual(['motion.drag.dropped_moves', 'motion.drag.positions',
-                          'memory.radar.growth_per_trip_bytes', 'press.traced.input_us'],
-                         sorted(set(names) - set(policy['required_metrics']),
-                                key=['motion.drag.dropped_moves', 'motion.drag.positions',
-                                     'memory.radar.growth_per_trip_bytes',
-                                     'press.traced.input_us'].index))
+        extra = [f'motion.{kind}.{field}' for kind in ('drag', 'loaded', 'scroll', 'soak', 'window')
+                 for field in ('dropped_moves', 'positions')]
+        self.assertEqual(sorted(extra + ['memory.radar.growth_per_trip_bytes',
+                                         'press.traced.input_us']),
+                         sorted(set(names) - set(policy['required_metrics'])))
         self.assertEqual('candidate', results[0]['detail']['identity'])
         d = self.d
         self.assertEqual(('forecast', None, 0, HOME), (d.view, d.armed, d.images, d.frames['4']))
@@ -1293,7 +1397,8 @@ class RunTests(unittest.TestCase):
             self.assertEqual(record['n'], len(record['samples']))
 
     def test_measurements_run_in_order_with_stacks_last(self):
-        self.assertEqual(['inventory', 'press', 'transitions', 'motion', 'memory', 'soak',
+        self.assertEqual(['inventory', 'press', 'keys', 'switch', 'transitions', 'motion',
+                          'window-drag', 'scroll', 'loaded', 'memory', 'soak', 'drag-soak',
                           'stacks'], self.KEYS)
         statuses, _clean, _results, metrics = self.run_it(['stacks', 'motion'])
         self.assertEqual([('inventory', 'passed'), ('motion', 'passed'), ('stacks', 'passed')],
@@ -1426,9 +1531,11 @@ class RunTests(unittest.TestCase):
                          timing.refusal(['press', 'zz', 'radar'], base.CANDIDATE, base.BUNDLE))
         self.assertEqual('a timed measurement needs --target-manifest',
                          timing.refusal(['inventory'], None, None))
-        self.assertEqual('press, transitions, memory, soak: a measurement on the fixture needs '
-                         'its package beside the candidate',
+        self.assertEqual('press, switch, transitions, scroll, loaded, memory, soak: a measurement '
+                         'on the fixture needs its package beside the candidate',
                          timing.refusal(self.KEYS, base.CANDIDATE, None))
+        self.assertIsNone(timing.refusal(['keys', 'motion', 'window-drag', 'drag-soak'],
+                                         base.CANDIDATE, None))
         self.assertEqual('soak: a measurement on the fixture needs its package beside the '
                          'candidate', timing.refusal(['stacks', 'soak'], base.CANDIDATE, None))
 

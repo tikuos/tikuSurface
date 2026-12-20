@@ -347,11 +347,12 @@ The image must have `queue_us` and `submit_us` in `/surface/input_timing` and
 the `/surface/trace` node. Every measurement but `stacks` runs under the light
 theme and reads the theme, the text size and the display's acceleration before
 and after: a difference fails it, as do a line added to `/surface/touchlog`,
-which a finger on the panel adds, and a reset. `press`, `transitions`,
-`memory` and `soak` fill Forecast from the fixture package at text size 16
-with Hourly open and auto-snap off. The suite runs seven categories in this
-order. `bench run` takes them all; `run tikusurface-bench --only` with the
-same arguments takes a subset, and its record is not a benchmark run:
+which a finger on the panel adds, and a reset. `press`, `switch`,
+`transitions`, `loaded`, `memory` and `soak` fill Forecast from the fixture
+package at text size 16 with Hourly open and auto-snap off. The suite runs
+thirteen categories in this order. `bench run` takes them all;
+`run tikusurface-bench --only` with the same arguments takes a subset, and its
+record is not a benchmark run:
 
 - `inventory`, as in `tikusurface-run`.
 - `press` presses the view button of Weather and releases beside it, so the
@@ -362,6 +363,14 @@ same arguments takes a subset, and its record is not a benchmark run:
   `press.view_button.input_us` and one metric per stage, with the warm-up
   samples kept beside the 32; 8 presses with the trace recording give
   `press.traced.input_us`. The least repaint of the 32 must fit the button.
+- `keys` launches Calculator and presses four of its keys four times each
+  after 2 warm-up presses, releasing each press on the window's tab:
+  `press.program_key.input_us` and one metric per stage, with the least and
+  the most pixels a press repainted.
+- `switch` launches Calculator and, eight times, presses and releases on its
+  tab and then presses the view button of Weather, so each press lands on a
+  surface the press before it left: `press.switch.input_us` and one metric per
+  stage.
 - `transitions` times five Radar round trips and five launches each of
   Calculator and Task Manager on the host's clock, from just before the write
   that starts one to the read that first shows its state:
@@ -375,12 +384,26 @@ same arguments takes a subset, and its record is not a benchmark run:
   of each shown move's frame less the time the move was due,
   `post_delay_us` the posting less the due time, and `frame_gap_us` the time
   between two frames of one replay; the shown positions and the dropped moves
-  are counted. An overflow, a last move without a frame, or no shown position
-  between the ends of the replays fails it.
+  are counted. An overflow, a last move without a frame, no shown position
+  between the ends of the replays, or a widget more than 8 pixels from the
+  pointer at the far end fails it.
+- `window-drag` launches Calculator and makes the same drag by the window's
+  tab, to the left when the window has no room on its right, as
+  `motion.window.*`.
+- `scroll` opens the first article of the fixture package's feed in the News
+  reader with its photo loaded and drags the article 120 pixels up and back,
+  as `motion.scroll.*`. The article must have scrolled at the far end and read
+  as it opened after the release. A News reader open at the start fails it.
+- `loaded` opens that article with its photo held, moves the reader clear of
+  Weather, and drags Weather as `motion` does while the photo is released and
+  decoded: `motion.loaded.*`. It then writes a launch of Calculator and
+  presses the view button of Weather at once, eight times, closing the window
+  after each: `press.loaded.input_us` and one metric per stage.
 - `memory` reads `heap_live` at rest, with Radar ready and after round trips
   1, 10 and 100, each of which must end with no radar image and within
   65,536 bytes of the reading at rest.
 - `soak` takes 300 presses as `press.soak.input_us`.
+- `drag-soak` makes the drag of `motion` ten times as `motion.soak.*`.
 - `stacks` waits for two more rounds of stack scans and reads
   `/surface/memory`: the desktop stack's capacity less its deepest use, and
   one worker's 393,216-byte stack less the deepest uses of all the workers,
@@ -388,9 +411,14 @@ same arguments takes a subset, and its record is not a benchmark run:
 
 `bench/baselines/surface_benchmarks.json` is the suite's policy. A `ceiling`
 is a bound no sample of its metric may exceed, warm-up samples included, and
-a `floor` one no sample may fall under; each stands with its reason. A
-measurement with a sample outside them fails and its metrics are still
-recorded. The file's `profiles` hold the reviewed medians that `p50`, and
+a `floor` one no sample may fall under; a `p50_ceiling` bounds the median of
+the samples after the warm-up, and a `p95_ceiling` their 95th percentile. Each
+stands with its reason. A measurement outside them fails and its metrics are
+still recorded. A press answers within 100 ms, or 250 ms for the first press
+in a view and a press made while a program launches. A drag or a scroll shows
+a frame every 50 ms at the median and follows the pointer within 100 ms at the
+median, with no pause over 100 ms and no move shown later than 250 ms; under a
+photo decode the pause may reach 250 ms. The file's `profiles` hold the reviewed medians that `p50`, and
 `p95` where the budget asks, are compared with; a board with no entry reads
 `unproven`. `bench report` and `bench promote` take the file by name:
 
@@ -407,6 +435,13 @@ and `bench/timing.py` the measurements of `tikusurface-bench`.
 `make test-tools` runs the unit tests of `bench/host.py`, `bench/size.py`,
 `bench/driver.py`, `bench/run.py`, `bench/programs.py` and `bench/timing.py`,
 which load each module by path and need no TikuBench checkout.
+
+The suite injects its presses and moves through `/surface/control`, after the
+touch controller: the controller's own delay is in no figure. It times no key
+typed on a keyboard, since `/surface/input_timing` starts at a pointer press,
+and no menu, since no node says that one is open. The fixture package keeps
+the board's requests off the network, so no figure is taken under Wi-Fi or TLS
+work, and none covers the time from reset to the first frame.
 
 ## Package sources
 

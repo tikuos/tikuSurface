@@ -7,9 +7,9 @@
 #
 # timing.py - Timed measurements of a running desktop
 #
-# The measurements of tikusurface-bench on an installed image: a press by
-# stage, the Radar and launch transitions, a replayed drag with its trace,
-# the memory Radar round trips keep and the stacks' headroom.
+# The measurements of tikusurface-bench on an installed image: presses by
+# stage, transitions, replayed drags and a scroll with their traces, the
+# memory Radar round trips keep and the stacks' headroom.
 #
 # SPDX-License-Identifier: Apache-2.0
 
@@ -61,6 +61,26 @@ REPLAY_STEPS, REPLAY_PERIOD, REPLAY_TRAVEL = 60, 17, 60
 # Seconds the last moves are given to reach the panel after a replay.
 REPLAY_SETTLE = 2.0
 MOTION_FIXED = ((run.THEME, 'light'), (run.AUTO_SNAP, '0'), (run.SNAP_ON_RELEASE, '0'))
+# Pixels what is dragged may lie from where the pointer took it.
+FOLLOW_SLOP = 8
+# Columns of a window moved aside that stay on the screen.
+ASIDE_VISIBLE = 100
+# Round trips of the drag soak.
+SOAK_DRAGS = 10
+
+# The program whose window is dragged, pressed and launched under presses, the
+# point of its tab a drag holds, and seconds its first frames are given.
+PROGRAM = 'calculator'
+TAB_POINT = (30, 12)
+WINDOW_SETTLE = 1.0
+# The points of the program's keys, in thousandths of its frame, and the
+# presses at each after KEY_WARMUP at the first.
+KEY_POINTS = ((150, 500), (400, 650), (650, 800), (880, 920))
+KEY_PRESSES, KEY_WARMUP = 4, 2
+# Presses that go from the program to the widget and back, in pairs.
+SWITCH_PAIRS = 8
+# Presses made while the program launches.
+LOAD_PRESSES = 8
 
 # The round trips after which heap_live is read.
 MEMORY_TRIPS = (1, 10, 100)
@@ -120,7 +140,8 @@ def load_policy(path=POLICY):
 
 def breaches(record, budgets):
     """Return what the policy refuses in ``record``, as sentences: samples,
-    warm-up included, over the metric's ``ceiling`` or under its ``floor``."""
+    warm-up included, over the metric's ``ceiling`` or under its ``floor``,
+    and a ``p50`` or ``p95`` over its ``p50_ceiling`` or ``p95_ceiling``."""
     budget = budgets.get(record['name'], {})
     samples = record['samples'] + record.get('warmup_samples', [])
     found = []
@@ -135,6 +156,11 @@ def breaches(record, budgets):
         if under:
             found.append(f'{record["name"]}: {len(under)} of {len(samples)} samples under the '
                          f'floor, min={min(under)} {record["unit"]}, floor={floor}')
+    for name in ('p50', 'p95'):
+        limit = budget.get(name + '_ceiling')
+        if limit is not None and record[name] > limit:
+            found.append(f'{record["name"]}: {name}={record[name]} {record["unit"]} over its '
+                         f'ceiling of {limit}')
     return found
 
 
@@ -539,15 +565,86 @@ def motion_report(head, records, steps):
             'moves': len(records), 'dropped_moves': head['dropped_moves']}
 
 
-def _replay(drv, start, end):
+def _replay(drv, start, end, load=None):
     """Replay REPLAY_STEPS moves from ``start`` to ``end`` and return once
     the trace reads no replay in progress.  The trace is not read while the
-    moves are posted: the read would take the kernel's turns."""
+    moves are posted: the read would take the kernel's turns.  ``load`` is
+    called once the replay has started."""
     drv.write(programs.CONTROL, f'replay={start[0]},{start[1]},{end[0]},{end[1]},'
                                 f'{REPLAY_STEPS},{REPLAY_PERIOD}')
+    if load:
+        load()
     drv.sleep(REPLAY_STEPS * REPLAY_PERIOD / 1000 + 0.1)
     run._poll(drv, lambda: read_trace(drv)[0], lambda head: not head['replay'], REPLAY_SETTLE,
               'the end of the replay')
+
+
+def traced_drag(drv, guard, start, end, between=None, load=None):
+    """Press at ``start``, replay REPLAY_STEPS moves to ``end`` and as many
+    back with the trace recording, release, and return motion_report() of
+    the trace with its size as ``trace_bytes``.
+
+    ``between`` is called with the pointer held at ``end``, and ``load``
+    once the first replay has started.  The last moves are given
+    REPLAY_SETTLE for their frames.  The caller defers a ``trace=off`` for
+    a failure that leaves the trace recording.
+    """
+    drv.write(programs.CONTROL, 'trace=arm')
+    guard.pointer('down', *start)
+    _replay(drv, start, end, load)
+    if between:
+        between()
+    _replay(drv, end, start)
+    run._poll(drv, lambda: read_trace(drv)[0], lambda head: not head['waiting'], REPLAY_SETTLE,
+              'a frame for the last moves of the replay')
+    guard.pointer('up', *start)
+    drv.write(programs.CONTROL, 'trace=off')
+    head, records, size = read_trace(drv)
+    return {**motion_report(head, records, REPLAY_STEPS), 'trace_bytes': size}
+
+
+def motion_metrics(kind, reports):
+    """The metrics ``motion.<kind>.*`` of the reports of traced drags: the
+    latencies, posting delays and frame gaps of all of them, and the shown
+    positions and dropped moves of each."""
+    def every(key):
+        return [value for report in reports for value in report[key]]
+    return [metric(f'motion.{kind}.latency_us', every('latency')),
+            metric(f'motion.{kind}.post_delay_us', every('post_delay')),
+            metric(f'motion.{kind}.frame_gap_us', every('gaps')),
+            metric(f'motion.{kind}.positions', [report['positions'] for report in reports],
+                   unit='count', direction='higher'),
+            metric(f'motion.{kind}.dropped_moves',
+                   [report['dropped_moves'] for report in reports], unit='count')]
+
+
+def _summary(report):
+    return {key: value for key, value in report.items()
+            if key not in ('latency', 'post_delay', 'gaps', 'trace_bytes')}
+
+
+def _follows(drv, read, start, travel, what):
+    """Return a call that waits up to run.LIST_DEADLINE for the frame
+    ``read`` returns to lie within FOLLOW_SLOP of ``start`` moved by
+    ``travel``."""
+    want = (start[0] + travel[0], start[1] + travel[1])
+
+    def near(now):
+        return (now is not None and abs(now[0] - want[0]) <= FOLLOW_SLOP
+                and abs(now[1] - want[1]) <= FOLLOW_SLOP and now[2:] == start[2:])
+    return lambda: run._poll(drv, read, near, run.LIST_DEADLINE,
+                             f'{what} near {want} with the pointer {travel} from its press')
+
+
+def _widget_drag(drv, guard, screen):
+    """Write MOTION_FIXED and return the Weather widget's ID, its frame at
+    rest and the press and far points of a drag of it."""
+    for path, value in MOTION_FIXED:
+        run._set(drv, path, value, run.THEME_DEADLINE)
+    window = run._weather(drv)
+    frame = run._rested(drv)[window['id']]
+    start = run._press_point(drv, window['id'], (REPLAY_TRAVEL, 0), screen)
+    return window['id'], frame, start, (start[0] + REPLAY_TRAVEL, start[1])
 
 
 def motion(drv, guard, screen):
@@ -555,44 +652,319 @@ def motion(drv, guard, screen):
     with replayed moves and judge their trace.
 
     ``guard`` saves SETTINGS.  Writes MOTION_FIXED, presses a clear point
-    of the widget, replays the moves each way with the trace recording,
-    waits up to REPLAY_SETTLE for the last frames and releases.  Fails as
-    motion_report() does, and when the widget does not stand where it
-    stood.  Returns the metrics, the report and the bytes of the trace.
+    of the widget and makes a traced_drag().  Fails as motion_report() does,
+    when the widget is not within FOLLOW_SLOP of the pointer at the far
+    end, and when it does not stand where it stood after the release.
+    Returns the metrics, the report and the bytes of the trace.
     """
-    for path, value in MOTION_FIXED:
-        run._set(drv, path, value, run.THEME_DEADLINE)
-    window = run._weather(drv)
-    frame = run._rested(drv)[window['id']]
-    start = run._press_point(drv, window['id'], (REPLAY_TRAVEL, 0), screen)
-    end = (start[0] + REPLAY_TRAVEL, start[1])
+    _wid, frame, start, end = _widget_drag(drv, guard, screen)
     sentinel, before = Sentinel(drv), conditions(drv)
     guard.defer('stop the trace', lambda: drv.write(programs.CONTROL, 'trace=off'))
-    drv.write(programs.CONTROL, 'trace=arm')
-    guard.pointer('down', *start)
-    _replay(drv, start, end)
-    _replay(drv, end, start)
-    run._poll(drv, lambda: read_trace(drv)[0], lambda head: not head['waiting'], REPLAY_SETTLE,
-              'a frame for the last moves of the replay')
-    guard.pointer('up', *start)
-    drv.write(programs.CONTROL, 'trace=off')
-    head, records, size = read_trace(drv)
-    report = motion_report(head, records, REPLAY_STEPS)
+    report = traced_drag(drv, guard, start, end, _follows(
+        drv, lambda: _frame(drv), frame, (REPLAY_TRAVEL, 0), 'Weather'))
     run._poll(drv, lambda: _frame(drv), lambda now: now == frame, run.SNAP_SETTLE,
               f'Weather back at {frame} after the drag')
     sentinel.check('the drag')
     after = conditions(drv)
     _held(before, after, 'the drag')
-    records = [metric('motion.drag.latency_us', report['latency']),
-               metric('motion.drag.post_delay_us', report['post_delay']),
-               metric('motion.drag.frame_gap_us', report['gaps']),
-               metric('motion.drag.positions', [report['positions']], unit='count',
-                      direction='higher'),
-               metric('motion.drag.dropped_moves', [report['dropped_moves']], unit='count')]
-    return {'metrics': records, 'conditions': {'before': before, 'after': after},
-            'report': {key: value for key, value in report.items()
-                       if key not in ('latency', 'post_delay', 'gaps')},
-            'trace_bytes': size}
+    return {'metrics': motion_metrics('drag', [report]),
+            'conditions': {'before': before, 'after': after}, 'report': _summary(report),
+            'trace_bytes': report['trace_bytes']}
+
+
+def drag_soak(drv, guard, screen):
+    """Make SOAK_DRAGS drags of the Weather widget as motion() does and
+    return their figures as ``motion.soak.*``: enough frames for a pause
+    one drag misses."""
+    _wid, frame, start, end = _widget_drag(drv, guard, screen)
+    sentinel, before = Sentinel(drv), conditions(drv)
+    guard.defer('stop the trace', lambda: drv.write(programs.CONTROL, 'trace=off'))
+    reports = []
+    for _drag in range(SOAK_DRAGS):
+        reports.append(traced_drag(drv, guard, start, end, _follows(
+            drv, lambda: _frame(drv), frame, (REPLAY_TRAVEL, 0), 'Weather')))
+        run._poll(drv, lambda: _frame(drv), lambda now: now == frame, run.SNAP_SETTLE,
+                  f'Weather back at {frame} after drag {len(reports)}')
+    sentinel.check('the drags')
+    after = conditions(drv)
+    _held(before, after, 'the drags')
+    return {'metrics': motion_metrics('soak', reports),
+            'conditions': {'before': before, 'after': after}, 'drags': len(reports),
+            'frames': sum(report['frames'] for report in reports)}
+
+
+# A program window: its drag, its keys, and presses that leave and enter it
+
+def _launch(drv, profile, deadline=programs.LAUNCH_DEADLINE):
+    """Launch PROGRAM, wait for its one focused window and return its row
+    after WINDOW_SETTLE.  The guard closes the window."""
+    title = {entry[0]: entry[1] for entry in programs.PROGRAMS[profile]}[PROGRAM]
+    known = {row['id'] for row in windows(drv)}
+    drv.write(programs.LAUNCH, PROGRAM)
+
+    def opened():
+        return [row for row in windows(drv) if row['id'] not in known and not row['widget']]
+    row = run._poll(drv, opened, lambda rows: len(rows) == 1 and rows[0]['focused']
+                    and rows[0]['title'] == title, deadline,
+                    f'one focused window titled {title!r} for {PROGRAM}')[0]
+    drv.sleep(WINDOW_SETTLE)
+    return row
+
+
+def _window_frame(drv, wid):
+    rows = [row for row in windows(drv) if row['id'] == wid]
+    return rows[0]['frame'] if rows else None
+
+
+def _tab(drv, row):
+    """The point of the tab of the window ``row`` a press holds."""
+    point = (row['frame'][0] + TAB_POINT[0], row['frame'][1] + TAB_POINT[1])
+    over = run._covering(drv, row['id'], *point)
+    if over:
+        raise CheckFailed(f'the tab of {PROGRAM} at {point[0]},{point[1]} is under {over}')
+    return point
+
+
+def window_drag(drv, guard, screen, profile):
+    """Drag the window of PROGRAM REPLAY_TRAVEL pixels by its tab and back
+    with replayed moves and judge their trace, as ``motion.window.*``.
+
+    ``guard`` saves SETTINGS and closes the program it launches.  The
+    drag goes right, or left when the window has no room on its right.
+    Fails as motion() does of the window.
+    """
+    for path, value in MOTION_FIXED:
+        run._set(drv, path, value, run.THEME_DEADLINE)
+    row = _launch(drv, profile)
+    frame, start = row['frame'], _tab(drv, row)
+    travel = REPLAY_TRAVEL if frame[0] + frame[2] + REPLAY_TRAVEL <= screen[0] else -REPLAY_TRAVEL
+    if start[0] + travel < 0:
+        raise CheckFailed(f'{PROGRAM} at {frame} has no room for a drag of {REPLAY_TRAVEL} px')
+    sentinel, before = Sentinel(drv), conditions(drv)
+    guard.defer('stop the trace', lambda: drv.write(programs.CONTROL, 'trace=off'))
+
+    def read():
+        return _window_frame(drv, row['id'])
+    report = traced_drag(drv, guard, start, (start[0] + travel, start[1]),
+                         _follows(drv, read, frame, (travel, 0), PROGRAM))
+    run._poll(drv, read, lambda now: now == frame, run.SNAP_SETTLE,
+              f'{PROGRAM} back at {frame} after the drag')
+    sentinel.check('the window drag')
+    after = conditions(drv)
+    _held(before, after, 'the window drag')
+    return {'metrics': motion_metrics('window', [report]),
+            'conditions': {'before': before, 'after': after}, 'report': _summary(report),
+            'frame': frame, 'travel': travel}
+
+
+def _stage_metrics(name, samples, warmup=()):
+    """``press.<name>.input_us`` and its three stages from press records."""
+    return [metric(f'press.{name}.{field}', _column(samples, field),
+                   warmup=_column(warmup, field)) for field in ('input_us', *STAGES)]
+
+
+def key_presses(drv, guard, profile):
+    """Time presses on the keys of PROGRAM by stage, as
+    ``press.program_key.*``.
+
+    ``guard`` saves SETTINGS and closes the program it launches.  After
+    KEY_WARMUP presses at the first of KEY_POINTS, presses each point
+    KEY_PRESSES times and releases on the window's tab, outside the key.
+    Returns the metrics and the least and most pixels a press repainted.
+    """
+    row = _launch(drv, profile)
+    x, y, w, h = row['frame']
+    outside = _tab(drv, row)
+    points = [(x + w * fx // 1000, y + h * fy // 1000) for fx, fy in KEY_POINTS]
+    for point in points:
+        over = run._covering(drv, row['id'], *point)
+        if over:
+            raise CheckFailed(f'the key of {PROGRAM} at {point[0]},{point[1]} is under {over}')
+    sentinel, before = Sentinel(drv), conditions(drv)
+    warm = [press(drv, guard, points[0], outside) for _n in range(KEY_WARMUP)]
+    samples = [press(drv, guard, point, outside) for point in points for _n in range(KEY_PRESSES)]
+    if _window_frame(drv, row['id']) != row['frame']:
+        raise CheckFailed(f'{PROGRAM} moved from {row["frame"]} under presses on its keys')
+    sentinel.check('the key presses')
+    after = conditions(drv)
+    _held(before, after, 'the key presses')
+    pixels = _column(samples, 'pixels')
+    return {'metrics': _stage_metrics('program_key', samples, warm),
+            'conditions': {'before': before, 'after': after},
+            'pixels': {'least': min(pixels), 'most': max(pixels)}, 'frame': row['frame']}
+
+
+def _in_forecast(drv, frame):
+    """Raise CheckFailed unless Weather shows Forecast at ``frame``."""
+    view, now = _radar(drv)['view'], _frame(drv)
+    if view != 'forecast' or now != frame:
+        raise CheckFailed(f'Weather reads {view} at {now} after a press released outside its '
+                          f'view button; forecast at {frame} expected')
+
+
+def switch_presses(drv, guard, bundle, profile):
+    """Time presses that go from PROGRAM's window to the Weather widget and
+    back, as ``press.switch.*``.
+
+    ``guard`` is as _prepare() takes it and closes the program launched.
+    SWITCH_PAIRS times: a press and release on the program's tab, then a
+    press on the view button of Weather, released outside it.  Each
+    press lands on a surface the press before it left, and the last is on
+    the widget: a press and release on a tab as the last gesture before
+    its window closes makes the next window ignore its first drag
+    (tikuSurface#44).  Fails when a press on the widget leaves it out of
+    Forecast or off its frame, or the program moved.
+    """
+    window = _prepare(drv, guard, bundle)
+    row = _launch(drv, profile)
+    tab = _tab(drv, row)
+    inside, outside = _points(drv, window, window['frame'])
+    sentinel, before = Sentinel(drv), conditions(drv)
+    widget, program = [], []
+    for _pair in range(SWITCH_PAIRS):
+        program.append(press(drv, guard, tab, tab))
+        widget.append(press(drv, guard, inside, outside))
+        _in_forecast(drv, window['frame'])
+    if _window_frame(drv, row['id']) != row['frame']:
+        raise CheckFailed(f'{PROGRAM} moved from {row["frame"]} under presses on its tab')
+    sentinel.check('the switching presses')
+    after = conditions(drv)
+    _held(before, after, 'the switching presses')
+    return {'metrics': _stage_metrics('switch', program + widget),
+            'conditions': {'before': before, 'after': after},
+            'pixels': {'to_widget': sorted(_column(widget, 'pixels')),
+                       'to_program': sorted(_column(program, 'pixels'))}}
+
+
+# A scroll
+
+def scroll(drv, guard, bundle, deadline=15.0):
+    """Scroll the first article of the fixture's feed by run.SCROLL_STEP
+    pixels and back with replayed moves and judge their trace, as
+    ``motion.scroll.*``.
+
+    ``guard`` has the package channel.  Requires no News reader open, as
+    run.news_reading() does, and leaves the News widget's feed as that
+    does.  Opens the reader with the photo released, presses in the
+    article and makes a traced_drag() upwards.  Fails as motion_report()
+    does, when the article has not scrolled at the far end, and when it
+    does not read as it opened after the release.  The guard closes the
+    reader.
+    """
+    if any(row['title'] == run.NEWS_TITLE and not row['widget'] for row in windows(drv)):
+        raise CheckFailed(f'{run.NEWS_TITLE} is open: the measurement opens and closes its own '
+                          'reader and leaves this one as it finds it')
+    status = drv.read_text(run.NEWS_STATUS)
+    guard.defer('fetch the own feed of the News widget', lambda: run.own_news(drv, status),
+                restored=True)
+    guard.arm(guard.fixtures(bundle))
+    guard.release(run.PHOTO_TAG)
+    known = {row['id'] for row in windows(drv)}
+    window, point, opened = run._open_reader(drv, known, 'ready', deadline)
+    drv.sleep(WINDOW_SETTLE)
+    sentinel, before = Sentinel(drv), conditions(drv)
+    guard.defer('stop the trace', lambda: drv.write(programs.CONTROL, 'trace=off'))
+    far = []
+
+    def between():
+        far.append(run._poll(drv, lambda: run._reading(drv), lambda now: now['scroll_y'] > 0,
+                             run.MOVE_DEADLINE, 'the article scrolled with the pointer '
+                             f'{run.SCROLL_STEP} px above its press'))
+    report = traced_drag(drv, guard, point, (point[0], point[1] - run.SCROLL_STEP), between)
+    run._poll(drv, lambda: run._reading(drv), lambda now: now == opened, run.MOVE_DEADLINE,
+              f'the article as it opened, {run._position(opened)}, after the scroll back')
+    sentinel.check('the scroll')
+    after = conditions(drv)
+    _held(before, after, 'the scroll')
+    return {'metrics': motion_metrics('scroll', [report]),
+            'conditions': {'before': before, 'after': after}, 'report': _summary(report),
+            'frame': window['frame'], 'scrolled': far[0]['scroll_y']}
+
+
+def _aside(drv, reader, frame, screen):
+    """Move the window ``reader`` to the right of the band a widget at
+    ``frame`` is dragged through, when the two overlap, and return the
+    window's frame.  Raises CheckFailed when fewer than ASIDE_VISIBLE of
+    its columns would stay on ``screen``."""
+    band = (frame[0], frame[1], frame[2] + REPLAY_TRAVEL + FOLLOW_SLOP, frame[3])
+    if not run._overlap(band, reader['frame']):
+        return reader['frame']
+    aside = (band[0] + band[2], *reader['frame'][1:])
+    if aside[0] + ASIDE_VISIBLE > screen[0]:
+        raise CheckFailed(f'{run.NEWS_TITLE} at {reader["frame"]} lies over the drag of Weather '
+                          f'at {frame}, and the screen has no room to the right of it')
+    drv.write(f'/surface/windows/{reader["id"]}/frame', ','.join(str(v) for v in aside))
+    run._poll(drv, lambda: _window_frame(drv, reader['id']), lambda now: now == aside,
+              run.LIST_DEADLINE, f'{run.NEWS_TITLE} moved to {aside}')
+    return aside
+
+
+# Under load
+
+def loaded(drv, guard, bundle, screen, profile, deadline=15.0):
+    """Drag the Weather widget while the News reader decodes a photo, and
+    press its view button while PROGRAM launches, as ``motion.loaded.*``
+    and ``press.loaded.*``.
+
+    ``guard`` is as _prepare() takes it.  Requires no News reader open and
+    leaves the News widget's feed, as run.news_reading() does.  The reader
+    is opened on the fixture's feed with its photo held and, where it lies
+    over the widget's drag, moved to the right of it; the drag is
+    motion()'s, with PHOTO_TAG released once its first replay has started,
+    and the photo is ready within ``deadline`` of its end.  Then LOAD_PRESSES times: the
+    launch is written, the button pressed at once and released outside it,
+    and the program's window closed.  Fails as motion() and press() do,
+    and when the photo does not arrive or a launch brings no window.  The
+    guard closes what a failure leaves open.
+    """
+    if any(row['title'] == run.NEWS_TITLE and not row['widget'] for row in windows(drv)):
+        raise CheckFailed(f'{run.NEWS_TITLE} is open: the measurement opens and closes its own '
+                          'reader and leaves this one as it finds it')
+    status = drv.read_text(run.NEWS_STATUS)
+    guard.defer('fetch the own feed of the News widget', lambda: run.own_news(drv, status),
+                restored=True)
+    window = _prepare(drv, guard, bundle)
+    _wid, frame, start, end = _widget_drag(drv, guard, screen)
+    title = {entry[0]: entry[1] for entry in programs.PROGRAMS[profile]}[PROGRAM]
+    known = {row['id'] for row in windows(drv)}
+    reader, _point, _opened = run._open_reader(drv, known, 'loading', deadline)
+    aside = _aside(drv, reader, frame, screen)
+    drv.sleep(WINDOW_SETTLE)
+    sentinel, before = Sentinel(drv), conditions(drv)
+    guard.defer('stop the trace', lambda: drv.write(programs.CONTROL, 'trace=off'))
+    report = traced_drag(drv, guard, start, end, _follows(
+        drv, lambda: _frame(drv), frame, (REPLAY_TRAVEL, 0), 'Weather'),
+        load=lambda: guard.release(run.PHOTO_TAG))
+    run._poll(drv, lambda: run._reading(drv), lambda now: now['photo_state'] == 'ready',
+              deadline, f'the photo of the article after {run.PHOTO_TAG} was released',
+              lambda now: 'the photo was not loaded' if now['photo_state'] == 'error' else None)
+    run._poll(drv, lambda: _frame(drv), lambda now: now == frame, run.SNAP_SETTLE,
+              f'Weather back at {frame} after the drag')
+    run._close_reader(drv, reader)
+
+    def opened():
+        return [row for row in windows(drv) if row['id'] not in known and not row['widget']]
+
+    def shut():
+        for row in opened():
+            drv.write(f'/surface/windows/{row["id"]}/close', '1')
+        run._poll(drv, opened, lambda rows: not rows, programs.CLOSE_DEADLINE,
+                  f'the window of {PROGRAM} closed')
+    inside, outside = _points(drv, window, frame)
+    samples = []
+    for _press in range(LOAD_PRESSES):
+        drv.write(programs.LAUNCH, PROGRAM)
+        samples.append(press(drv, guard, inside, outside))
+        run._poll(drv, opened, lambda rows: len(rows) == 1 and rows[0]['title'] == title,
+                  programs.LAUNCH_DEADLINE, f'one window titled {title!r} for {PROGRAM}')
+        shut()
+        _in_forecast(drv, frame)
+    sentinel.check('the drag and the presses under load')
+    after = conditions(drv)
+    _held(before, after, 'the drag and the presses under load')
+    return {'metrics': motion_metrics('loaded', [report]) + _stage_metrics('loaded', samples),
+            'conditions': {'before': before, 'after': after}, 'report': _summary(report),
+            'launches': len(samples), 'reader': aside}
 
 
 # Memory
@@ -680,14 +1052,20 @@ def stacks(drv, board, deadline=SCAN_DEADLINE):
 CATEGORIES = (
     ('inventory', 'The board is the candidate'),
     ('press', 'A press on the Weather view button, by stage'),
+    ('keys', 'Presses on the keys of a program'),
+    ('switch', 'Presses that go from a program to a widget and back'),
     ('transitions', 'The Radar round trip and program launches'),
-    ('motion', 'A replayed drag and its trace'),
+    ('motion', 'A replayed drag of a widget and its trace'),
+    ('window-drag', 'A replayed drag of a program window'),
+    ('scroll', 'A replayed scroll of an article'),
+    ('loaded', 'A drag and presses while a program launches'),
     ('memory', 'The memory Radar round trips keep'),
     ('soak', 'Presses under the pause ceiling'),
+    ('drag-soak', 'Drags under the stall ceiling'),
     ('stacks', 'The headroom of the desktop and worker stacks'),
 )
 # The measurements that arm the fixture package.
-FIXTURE_CHECKS = ('press', 'transitions', 'memory', 'soak')
+FIXTURE_CHECKS = ('press', 'switch', 'transitions', 'scroll', 'loaded', 'memory', 'soak')
 
 
 def refusal(selected, candidate, bundle):
@@ -745,16 +1123,29 @@ def run_timed(drv, installer, selected, candidate, bundle, budgets, finished=Non
                                     watch=(run.NET_STATE, run.NET_GENERATION, *counters))
         try:
             with guard as entered:
+                profile = candidate['profile']
                 if key == 'press':
                     detail = press_timing(drv, entered, bundle, screen)
+                elif key == 'keys':
+                    detail = key_presses(drv, entered, profile)
+                elif key == 'switch':
+                    detail = switch_presses(drv, entered, bundle, profile)
                 elif key == 'transitions':
-                    detail = transitions(drv, entered, bundle, screen, candidate['profile'])
+                    detail = transitions(drv, entered, bundle, screen, profile)
                 elif key == 'motion':
                     detail = motion(drv, entered, screen)
+                elif key == 'window-drag':
+                    detail = window_drag(drv, entered, screen, profile)
+                elif key == 'scroll':
+                    detail = scroll(drv, entered, bundle)
+                elif key == 'loaded':
+                    detail = loaded(drv, entered, bundle, screen, profile)
                 elif key == 'memory':
                     detail = memory(drv, entered, bundle, screen)
                 elif key == 'soak':
                     detail = soak(drv, entered, bundle)
+                elif key == 'drag-soak':
+                    detail = drag_soak(drv, entered, screen)
                 else:
                     detail = stacks(drv, candidate['board'])
             if guard.refused is not None:

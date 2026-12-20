@@ -3,7 +3,7 @@
   "suite": "tikusurface-bench",
   "policy": {
     "confirmation_runs": 2,
-    "description": "A sample over a ceiling or under a floor fails its run at once. p50 and p95 over budget in one clean run are suspect, and in two consecutive clean runs a regression. A ceiling or a floor is a requirement written with its reason before the first run; a measurement does not change it."
+    "description": "A sample over a ceiling or under a floor fails its run at once, and so does a p50 or a p95 over its p50_ceiling or p95_ceiling. p50 and p95 over budget in one clean run are suspect, and in two consecutive clean runs a regression. A ceiling or a floor is a requirement written with its reason before the first run; a measurement does not change it."
   },
   "budgets": {
     "defaults": {
@@ -29,6 +29,18 @@
         "ceiling": 250000,
         "reason": "As for the first press in Radar."
       },
+      "press.program_key.input_us": {
+        "ceiling": 100000,
+        "reason": "A key of a program shows its pressed state within the same 100 ms."
+      },
+      "press.switch.input_us": {
+        "ceiling": 100000,
+        "reason": "A press on a window or a widget other than the one pressed last answers within the same 100 ms."
+      },
+      "press.loaded.input_us": {
+        "ceiling": 250000,
+        "reason": "A press made while a program launches still answers within 250 ms."
+      },
       "memory.radar.retained_bytes": {
         "ceiling": 65536,
         "reason": "Radar returns its 589,824-byte image and keeps under 64 KiB of the heap."
@@ -37,7 +49,46 @@
         "ceiling": 65536,
         "reason": "The same 64 KiB after 100 round trips: a round trip that keeps 1 KiB breaks it."
       },
-      "motion.drag.latency_us": {"p95": true},
+      "motion.drag.latency_us": {
+        "p95": true, "p50_ceiling": 100000, "ceiling": 250000,
+        "reason": "A dragged widget follows the pointer within 100 ms as a rule and within 250 ms always."
+      },
+      "motion.drag.frame_gap_us": {
+        "p50_ceiling": 50000, "ceiling": 100000,
+        "reason": "A dragged widget shows a frame every 50 ms as a rule, 20 a second, and never pauses for over 100 ms."
+      },
+      "motion.window.latency_us": {
+        "p95": true, "p50_ceiling": 100000, "ceiling": 250000,
+        "reason": "A dragged program window follows the pointer within 100 ms as a rule and within 250 ms always."
+      },
+      "motion.window.frame_gap_us": {
+        "p50_ceiling": 50000, "ceiling": 100000,
+        "reason": "A dragged program window shows a frame every 50 ms as a rule, 20 a second, and never pauses for over 100 ms."
+      },
+      "motion.scroll.latency_us": {
+        "p95": true, "p50_ceiling": 100000, "ceiling": 250000,
+        "reason": "A scrolled article follows the pointer within 100 ms as a rule and within 250 ms always."
+      },
+      "motion.scroll.frame_gap_us": {
+        "p50_ceiling": 50000, "ceiling": 100000,
+        "reason": "A scrolled article shows a frame every 50 ms as a rule, 20 a second, and never pauses for over 100 ms."
+      },
+      "motion.soak.latency_us": {
+        "p95": true, "p50_ceiling": 100000, "ceiling": 250000,
+        "reason": "A widget dragged ten times follows the pointer within 100 ms as a rule and within 250 ms always."
+      },
+      "motion.soak.frame_gap_us": {
+        "p50_ceiling": 50000, "ceiling": 100000,
+        "reason": "A widget dragged ten times shows a frame every 50 ms as a rule, 20 a second, and never pauses for over 100 ms."
+      },
+      "motion.loaded.latency_us": {
+        "p50_ceiling": 100000, "ceiling": 250000,
+        "reason": "A widget dragged while a photo is decoded follows the pointer within 100 ms as a rule and within 250 ms always."
+      },
+      "motion.loaded.frame_gap_us": {
+        "p50_ceiling": 50000, "ceiling": 250000,
+        "reason": "A widget dragged while a photo is decoded shows a frame every 50 ms as a rule and never pauses for over 250 ms."
+      },
       "stack.desktop.headroom_bytes": {
         "floor": 65536,
         "reason": "The desktop stack keeps 64 KiB it has never used."
@@ -56,6 +107,14 @@
     "press.first_view.radar.input_us",
     "press.first_view.forecast.input_us",
     "press.soak.input_us",
+    "press.program_key.input_us",
+    "press.program_key.queue_us",
+    "press.program_key.submit_us",
+    "press.program_key.present_us",
+    "press.switch.input_us",
+    "press.switch.queue_us",
+    "press.switch.submit_us",
+    "press.switch.present_us",
     "weather.radar.resize_us",
     "weather.radar.tile_ready_us",
     "weather.radar.return_us",
@@ -64,6 +123,22 @@
     "motion.drag.latency_us",
     "motion.drag.post_delay_us",
     "motion.drag.frame_gap_us",
+    "motion.window.latency_us",
+    "motion.window.post_delay_us",
+    "motion.window.frame_gap_us",
+    "motion.scroll.latency_us",
+    "motion.scroll.post_delay_us",
+    "motion.scroll.frame_gap_us",
+    "motion.loaded.latency_us",
+    "motion.loaded.post_delay_us",
+    "motion.loaded.frame_gap_us",
+    "motion.soak.latency_us",
+    "motion.soak.post_delay_us",
+    "motion.soak.frame_gap_us",
+    "press.loaded.input_us",
+    "press.loaded.queue_us",
+    "press.loaded.submit_us",
+    "press.loaded.present_us",
     "memory.radar.open_bytes",
     "memory.radar.retained_bytes",
     "memory.radar.retained_last_bytes",
