@@ -50,17 +50,23 @@ CANDIDATE = {
 }
 
 
+# The Weather source setting, which no check writes.
+WEATHER_MODE = '/surface/sync/weather/mode'
+
+
 class Desktop:
     """The nodes bench/run.py reads and writes, behind a scripted shell.
 
     The Weather widget is window 4 at ``forecast``.  A tap on its view button
     switches the view; Radar becomes ready ``radar_reads`` reads of its record
     later when a fixture package is armed, the source is internet and the
-    location is the fixture's.  The source is internet when the mode is,
-    unless ``effective`` names another.  A write of the Weather mode or
-    location makes the feed due; ``feed_reads`` reads of the city later it is
-    answered: from the armed fixture for the fixture's location, refused by
-    it for another, and from the network with nothing armed.  A press on the widget drags it by the
+    location is the fixture's.  The source is internet unless ``effective``
+    names another.  A write of ``weather`` to the
+    refresh node makes the feed due, unless one of ``refresh_busy`` earlier
+    writes is still refused with EBUSY; a write of the mode or the location
+    does not.  ``feed_reads`` reads of the city later the feed is answered:
+    from the armed fixture for the fixture's location, refused by it for
+    another, and from the network with nothing armed.  A press on the widget drags it by the
     pointer's displacement; with a snap setting on, the widget's left edge
     goes to a multiple of 16, while it moves for ``auto_snap`` and at the
     release for ``snap_on_release``.  The attributes named ``break_*`` switch one
@@ -88,11 +94,14 @@ class Desktop:
         self.feed = {'state': 'ok', 'last_error': ''}
         self.feed_due = None
         self.feed_reads = 2
+        self.refresh_busy = 0
+        self.refreshes = []
         self.heap = 400000
+        self.holds = []
         self.drag = None
         self.control = []
         self.installed = {'org.tikuos.edit': '11' * 8, 'org.tikuos.widget.todo': '22' * 8}
-        self.settings = {run.WEATHER_MODE: 'inherit', run.WEATHER_LOCATION: 'Home Town, 1.5, 2.5',
+        self.settings = {WEATHER_MODE: 'inherit', run.WEATHER_LOCATION: 'Home Town, 1.5, 2.5',
                          run.WEATHER_OPEN: '1', run.SNAP_ON_RELEASE: '1', run.AUTO_SNAP: '1'}
         self.effective = None
         self.break_growth = self.break_retain = self.break_back = False
@@ -125,6 +134,7 @@ class Desktop:
             nodes[path] = lambda path=path: self.settings[path] + '\n'
             board.on_write[path] = lambda value, path=path: self.set(path, value)
         board.on_write['/surface/control'] = self.on_control
+        board.on_write[run.SYNC_REFRESH] = self.on_refresh
         board.on_write['/surface/launch'] = self.on_launch
         for wid in ('4', '7', '9'):
             board.on_write[f'/surface/windows/{wid}/frame'] = (
@@ -136,8 +146,7 @@ class Desktop:
 
     # Nodes
     def source(self):
-        return self.effective or ('internet' if self.settings[run.WEATHER_MODE] == 'internet'
-                                  else 'manual')
+        return self.effective or 'internet'
 
     def weather_node(self, name):
         if name == 'city' and self.feed_due is not None:
@@ -165,7 +174,12 @@ class Desktop:
 
     def memory(self):
         return ('psram=1 tier=2 spare=3 span=4 heap=5 frames=6 stack=100/8192 jobs=50/4096 '
-                f'store=7 heap_live={self.heap + 589824 * self.images} scan_gen=9\n')
+                f'store=7 heap_live={self.heap + 589824 * self.images + self.held()} '
+                'scan_gen=9\n')
+
+    def held(self):
+        """Bytes another widget holds at this reading: the next of ``holds``."""
+        return self.holds.pop(0) if self.holds else 0
 
     def windows(self):
         if self.snap_at is not None and self.clock() >= self.snap_at:
@@ -201,15 +215,25 @@ class Desktop:
     # Writes
     def set(self, path, value):
         self.settings[path] = value
-        if path in (run.WEATHER_MODE, run.WEATHER_LOCATION):
-            self.feed_due = self.feed_reads
         if path == run.WEATHER_OPEN and value == '1' and '4' not in self.frames:
             self.frames['4'] = self.forecast
         elif path == run.WEATHER_OPEN and value == '0':
             self.close('4')
 
+    def on_refresh(self, value):
+        self.refreshes.append((value, self.armed, self.settings[run.WEATHER_LOCATION] == run.LOCATION))
+        if value != 'weather' or self.source() != 'internet':
+            return 'EACCES'
+        if self.refresh_busy:
+            self.refresh_busy -= 1
+            return 'EBUSY'
+        self.feed_due = self.feed_reads
+
     def close(self, wid):
         self.frames.pop(wid, None)
+        if wid == self.focus:
+            # The focus falls to the program window below.
+            self.focus = '7' if '7' in self.frames else None
         if wid == '4':
             self.view, self.state, self.images = 'forecast', 'idle', 0
             self.settings[run.WEATHER_OPEN] = '0'
@@ -400,9 +424,9 @@ class RadarTests(unittest.TestCase):
         d = self.d
         self.assertEqual(('forecast', None, 0), (d.view, d.armed, d.images))
         self.assertNotIn(run.FIXTURE_PACKAGE, d.installed)
-        self.assertEqual({run.WEATHER_MODE: 'inherit', run.WEATHER_LOCATION: 'Home Town, 1.5, 2.5',
+        self.assertEqual({WEATHER_MODE: 'inherit', run.WEATHER_LOCATION: 'Home Town, 1.5, 2.5',
                           run.WEATHER_OPEN: '1'},
-                         {path: d.settings[path] for path in run.RADAR_SETTINGS})
+                         {path: d.settings[path] for path in (WEATHER_MODE, *run.RADAR_SETTINGS)})
         self.assertEqual(d.forecast, d.frames['4'])
 
     def test_round_trip_reads_radar_then_forecast_and_restores(self):
@@ -430,11 +454,43 @@ class RadarTests(unittest.TestCase):
     def test_source_that_is_not_internet_is_named(self):
         self.d.effective = 'agent'
         self.fails('the Weather source is agent')
+        self.assertEqual([], self.d.control)
+        self.assertEqual([], self.d.refreshes)
+        self.assertEqual([], [line for line in self.d.board.executed if line.startswith('write')])
 
-    def test_forecast_is_awaited_before_the_tap(self):
+    def test_forecast_is_asked_for_and_awaited_before_the_tap(self):
         self.d.feed_reads = 40
         self.trip()
-        self.assertEqual(run.FORECAST, self.d.weather)
+        # Asked once armed at the fixture's location, and once restored.
+        self.assertEqual([('weather', 'tsb-fixtures', True), ('weather', None, False)],
+                         self.d.refreshes)
+
+    def test_restored_location_gets_its_own_forecast_back(self):
+        self.trip()
+        self.assertEqual('Home Town', self.d.weather['city'])
+        self.assertTrue(self.guard.cleanup_ok)
+
+    def test_fixture_forecast_left_after_the_restore_is_a_cleanup_problem(self):
+        d = self.d
+        refresh = d.on_refresh
+
+        def only_while_armed(value):
+            return refresh(value) if d.armed else None
+        d.board.on_write[run.SYNC_REFRESH] = only_while_armed
+        with self.assertRaisesRegex(driver.CleanupError,
+                                    "still read the fixture's forecast 30 s after"):
+            self.trip()
+        self.assertIs(False, self.guard.cleanup_ok)
+
+    def test_refresh_refused_while_a_fetch_is_in_flight_is_asked_again(self):
+        self.d.refresh_busy = 3
+        self.trip()
+        self.assertEqual(5, len(self.d.refreshes))
+
+    def test_refresh_refused_for_good_fails(self):
+        self.d.refresh_busy = 10 ** 6
+        with self.assertRaisesRegex(driver.ShellError, 'EBUSY'):
+            self.trip()
 
     def test_forecast_that_the_fixture_does_not_fill_fails_before_the_tap(self):
         self.d.break_feed = True
@@ -454,7 +510,7 @@ class RadarTests(unittest.TestCase):
         self.fails('not shown in 15 s; temp read otherwise; /surface/sync/weather: state=ok')
 
     def test_feed_asked_for_another_location_is_refused_and_named(self):
-        self.d.board.on_write[run.WEATHER_LOCATION] = lambda value: self.d.set(run.WEATHER_MODE, 'internet')
+        self.d.board.on_write[run.WEATHER_LOCATION] = lambda value: None
         error = self.fails('last_error=fixture: no answer for this URL')
         self.assertNotIn('Home', str(error))
 
@@ -519,7 +575,8 @@ class RadarTests(unittest.TestCase):
             if d.view == 'forecast':
                 d.heap += run.RADAR_RETAINED_MAX + 1
         d.toggle = leak
-        self.fails('heap_live 400000 before and 465537 after')
+        self.fails('heap_live 400000 before and 465537 after the round trip: more than 65536 '
+                   'kept for 5 s')
         d.heap = 400000
 
         def at_the_bound():
@@ -528,6 +585,20 @@ class RadarTests(unittest.TestCase):
                 d.heap += run.RADAR_RETAINED_MAX
         d.toggle = at_the_bound
         self.assertEqual(400000 + run.RADAR_RETAINED_MAX, self.trip()['heap_after'])
+
+    def test_bytes_another_widget_holds_for_a_moment_are_not_kept_bytes(self):
+        d = self.d
+        # The first reading before the tap, and the first two after the return.
+        d.holds = [24608]
+        toggle = d.toggle
+
+        def busy_return():
+            toggle()
+            if d.view == 'forecast':
+                d.holds = [103128, 103128]
+        d.toggle = busy_return
+        result = self.trip()
+        self.assertEqual((400000, 400000), (result['heap_before'], result['heap_after']))
 
     def test_frame_that_does_not_return_fails(self):
         d = self.d
@@ -756,6 +827,23 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual('candidate', results[0]['detail']['identity'])
         self.assertEqual('9', results[2]['detail']['program'])
         self.assertEqual({'4': self.d.forecast, '7': (300, 100, 400, 300)}, self.d.frames)
+
+    def test_focus_left_where_none_was_is_a_note_in_the_detail(self):
+        self.d.focus = None
+        statuses, clean, results = self.run_it(['drag', 'radar'])
+        self.assertEqual([('inventory', 'passed'), ('radar', 'passed'), ('drag', 'passed')], statuses)
+        self.assertTrue(clean)
+        self.assertNotIn('cleanup_notes', results[1]['detail'])
+        self.assertEqual(['no window was focused on entry and window 7 is now; no write clears '
+                          'the focus'], results[2]['detail']['cleanup_notes'])
+
+    def test_note_of_a_failed_check_is_in_its_text(self):
+        self.d.focus = None
+        self.d.break_jump = True
+        statuses, clean, results = self.run_it(['drag'])
+        self.assertEqual([('inventory', 'passed'), ('drag', 'failed')], statuses)
+        self.assertTrue(clean)
+        self.assertRegex(results[1]['detail'], 'no window was focused on entry and window 7 is now')
 
     def test_inventory_alone_runs_without_a_candidate(self):
         statuses, clean, results = self.run_it(['inventory'], None, None)

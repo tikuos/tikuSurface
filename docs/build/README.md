@@ -192,13 +192,18 @@ It runs four categories in this order, and `--only` names a subset:
   screen size, the display state and each installed package's digest, and
   names the first that differs. It runs before any other category, selected
   or not: a board that is not the candidate is left as it is.
-- `radar` installs the fixture package, arms it, sets the Weather source to
-  `internet` and the location to `Bench,0.5,0.5`, and waits for the Weather
-  nodes to read the fixture's forecast. It then taps the Weather widget into
-  Radar and back, and reads `/surface/widgets/weather/radar`,
-  `/surface/fixture`, the window list and `heap_live` at each step. The
-  Weather feed starts only with the network ready and the time set, armed or
-  not; without them this category fails with the feed's state and last error.
+- `radar` requires the Weather source to read `internet` and leaves it as it
+  is. It installs the fixture package, arms it, sets the location to
+  `Bench,0.5,0.5`, writes `weather` to `/surface/sync/refresh` and waits for
+  the Weather nodes to read the fixture's forecast. It then taps the Weather
+  widget into Radar and back, and reads `/surface/widgets/weather/radar`,
+  `/surface/fixture`, the window list and `heap_live` at each step. Other
+  widgets hold bytes for a moment, so `heap_live` is the lowest of four
+  readings before the tap and may take 5 s to come back within the bound.
+  Once the location is restored the check asks the feed again and waits for
+  the Weather nodes to leave the fixture's forecast. The Weather feed starts
+  only with the network ready and the time set, armed or not; without them
+  this category fails with the feed's state and last error.
 - `drag` launches Calculator, turns both snap settings off, places Weather
   across the program's left edge and drags it through three checkpoints,
   reading the window list at each.
@@ -209,7 +214,11 @@ It runs four categories in this order, and `--only` names a subset:
 Each category that changes the desktop saves what it changes and restores it
 when it ends, pass or fail. When a restore step fails, the categories after it
 are reported blocked, and TikuBench keeps the attempt's file under
-`results/attempts/`. A saved Weather location appears in no report. A fixture
+`results/attempts/`. The restore waits up to 5 s for the windows and the focus
+to read as saved: a tapped widget keeps the focus for a moment. No write
+leaves the desktop without a focused window, so when none was focused before a
+check and one is after it, the result carries that as a note and the check is
+not failed for it. A saved Weather location appears in no report. A fixture
 package that a run left installed fails the next `inventory`;
 `tools/surface_packages.py --port "$PORT" remove tsb-fixtures` removes it.
 

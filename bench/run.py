@@ -34,6 +34,10 @@ SCREENS = {'p4x_function_ev': (1024, 600)}
 # Bytes heap_live may differ by after a Radar round trip.  A decoded tile the
 # widget kept is 384 * 384 * 4 = 589,824 bytes.
 RADAR_RETAINED_MAX = 65536
+# Readings of heap_live taken before the tap, and seconds a reading may stay
+# over the bound after the return: other widgets hold bytes for a moment.
+HEAP_READINGS = 4
+HEAP_SETTLE = 5.0
 # Pixels a held widget may lie from the pointer's displacement.
 DRAG_SLOP = 8
 # Seconds a window-list assertion polls: the list trails the desktop by up to
@@ -47,18 +51,18 @@ WINDOWS = '/surface/windows/list'
 RADAR = '/surface/widgets/weather/radar'
 FIXTURE = '/surface/fixture'
 WEATHER_OPEN = '/surface/widgets/weather/open'
-WEATHER_MODE = '/surface/sync/weather/mode'
 WEATHER_LOCATION = '/surface/sync/weather/location'
 SNAP_ON_RELEASE = '/surface/widgets/snap_on_release'
 AUTO_SNAP = '/surface/widgets/auto_snap'
 
 WEATHER = '/surface/widgets/weather'
 WEATHER_SYNC = '/surface/sync/weather'
+SYNC_REFRESH = '/surface/sync/refresh'
 # What the Weather nodes read once the feed has parsed bench/fixtures/forecast.json.
 FORECAST = {'city': 'Bench', 'temp': '21', 'condition': 'cloudy',
             'forecast': 'Fri:clear:26/16 Sat:light_rain:23/15 Sun:partly_cloudy:27/18'}
 
-RADAR_SETTINGS = (WEATHER_MODE, WEATHER_LOCATION, WEATHER_OPEN)
+RADAR_SETTINGS = (WEATHER_LOCATION, WEATHER_OPEN)
 DRAG_SETTINGS = (SNAP_ON_RELEASE, AUTO_SNAP, WEATHER_OPEN)
 PRIVATE = (WEATHER_LOCATION,)
 
@@ -246,6 +250,33 @@ def _set(drv, path, value):
         drv.write(path, value)
 
 
+def refresh_forecast(drv, deadline=10.0):
+    """Ask the Weather feed to fetch now: a location write alone leaves it to
+    its interval.  A fetch in flight refuses the request with EBUSY, and the
+    request is repeated until ``deadline`` seconds have passed."""
+    end = drv.clock() + deadline
+    while True:
+        try:
+            drv.write(SYNC_REFRESH, 'weather')
+            return
+        except driver.ShellError as refused:
+            if refused.status != 'EBUSY' or drv.clock() >= end:
+                raise
+        drv.sleep(0.25)
+
+
+def own_forecast(drv, deadline=30.0):
+    """Ask the feed for the forecast of the location now set and wait until
+    the Weather nodes no longer read the fixture's city."""
+    refresh_forecast(drv)
+    end = drv.clock() + deadline
+    while drv.read_text(f'{WEATHER}/city').strip() == FORECAST['city']:
+        if drv.clock() >= end:
+            raise CheckFailed(f'the Weather nodes still read the fixture\'s forecast {deadline:g} s '
+                              'after the feed was asked for the restored location')
+        drv.sleep(0.5)
+
+
 def fixture_forecast(drv, deadline=15.0):
     """Wait until the Weather nodes read FORECAST, the fixture's Forecast as
     the feed parses it.  The failure names the nodes that read otherwise and
@@ -272,12 +303,16 @@ def radar_round_trip(drv, guard, bundle, screen, deadline=30.0, stop_in_radar=Fa
     return to Forecast.
 
     ``guard`` saves RADAR_SETTINGS with PRIVATE private and has the package
-    channel.  Installs and arms ``bundle``, sets the Weather source and
-    location and waits for the fixture's Forecast; taps the view button and
+    channel.  Requires the Weather source to be internet, installs and arms
+    ``bundle``, sets the location, asks the feed to fetch and waits for the fixture's Forecast;
+    once the guard has restored the location, own_forecast() fetches that
+    location's forecast again.  Taps the view button and
     expects ``view=radar state=ready live_images=1`` with two more fixture
     answers, the index and the tile, and the widget grown by half within the
     screen; taps again and expects ``view=forecast live_images=0``, the frame
-    as before and ``heap_live`` within RADAR_RETAINED_MAX of its first value.
+    as before and, within HEAP_SETTLE seconds, ``heap_live`` no more than
+    RADAR_RETAINED_MAX over the lowest of HEAP_READINGS readings taken before
+    the tap.
     With ``stop_in_radar``, raises Forced once Radar is ready.  Returns the
     frames, the ``heap_live`` readings and ``refused``, the requests the
     fixture refused meanwhile: those of other widgets and of a Weather feed
@@ -293,19 +328,25 @@ def radar_round_trip(drv, guard, bundle, screen, deadline=30.0, stop_in_radar=Fa
     first = radar()
     if first['view'] != 'forecast' or first['live_images'] != 0:
         raise CheckFailed(f'Weather is not at rest in Forecast before the check: {first}')
+    effective = drv.read_text(f'{WEATHER_SYNC}/effective_mode').strip()
+    if effective != 'internet':
+        raise CheckFailed(f'the Weather source is {effective}: the fixture fills Forecast '
+                          'through the internet source only, and the check leaves the '
+                          'source as it finds it')
     package = guard.fixtures(bundle)
     guard.arm(package)
-    _set(drv, WEATHER_MODE, 'internet')
     _set(drv, WEATHER_LOCATION, LOCATION)
-    effective = drv.read_text(WEATHER_MODE.replace('/mode', '/effective_mode')).strip()
-    if effective != 'internet':
-        raise CheckFailed(f'the Weather source is {effective} with its mode set to internet; '
-                          'the radar runs on internet only')
+    guard.defer('fetch the forecast of the restored location', lambda: own_forecast(drv),
+                restored=True)
+    refresh_forecast(drv)
     fixture_forecast(drv)
     answered = drv.read_record(FIXTURE, FIXTURE_RECORD)['served']
     window = _weather(drv)
     frame = window['frame']
     heap_before = heap()
+    for _ in range(HEAP_READINGS - 1):
+        drv.sleep(0.3)
+        heap_before = min(heap_before, heap())
 
     def back():
         if radar()['view'] != 'radar':
@@ -339,10 +380,15 @@ def radar_round_trip(drv, guard, bundle, screen, deadline=30.0, stop_in_radar=Fa
           5.0, 'Forecast with no radar image after the second tap')
     _poll(drv, lambda: _widget(windows(drv), 'Weather')['frame'], lambda now: now == frame,
           LIST_DEADLINE, f'the Forecast frame {frame} after the round trip')
-    heap_after = heap()
-    if abs(heap_after - heap_before) > RADAR_RETAINED_MAX:
-        raise CheckFailed(f'heap_live {heap_before} before and {heap_after} after the round '
-                          f'trip: more than {RADAR_RETAINED_MAX} apart')
+    end = drv.clock() + HEAP_SETTLE
+    while True:
+        heap_after = heap()
+        if heap_after - heap_before <= RADAR_RETAINED_MAX:
+            break
+        if drv.clock() >= end:
+            raise CheckFailed(f'heap_live {heap_before} before and {heap_after} after the round '
+                              f'trip: more than {RADAR_RETAINED_MAX} kept for {HEAP_SETTLE:g} s')
+        drv.sleep(0.5)
     return {'forecast_frame': frame, 'radar_frame': grown, 'heap_before': heap_before,
             'heap_radar': heap_radar, 'heap_after': heap_after, 'refused': served['refused']}
 
@@ -604,6 +650,11 @@ def run(drv, installer, selected, candidate=None, bundle=None, finished=None):
         except driver.DriverError as e:
             status = 'failed'
             detail = '; '.join([str(e), *getattr(e, '__notes__', [])])
+        notes = [note for made in guards for note in made.notes]
+        if notes and isinstance(detail, dict):
+            detail = {**detail, 'cleanup_notes': notes}
+        elif notes:
+            detail = '; '.join([str(detail), *notes])
         done(key, status, detail)
         if not guards or guards[-1].cleanup_ok is not True:
             stopped = key
