@@ -147,9 +147,13 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(['revisions', 'files', 'candidate', 'candidate', 'candidate'],
                          [found['match'] for found in held['rows']])
         for found in held['rows']:
+            # A host category is proved by its own suite, a board category
+            # by tikusurface-seeded, which names it <suite>/<category>.
+            prefix = (found['suite'] + ':' if found['board'] == 'host'
+                      else f'tikusurface-seeded:{found["suite"]}/')
             for key in found.get('proofs', ()):
-                self.assertTrue(key.startswith(found['suite'] + ':'), key)
-                self.assertIn(key.split(':', 1)[1], found['categories'])
+                self.assertTrue(key.startswith(prefix), key)
+                self.assertIn(key[len(prefix):], found['categories'])
 
     def test_policy_of_another_form_is_refused(self):
         good = json.loads(POLICY.read_text())
@@ -553,8 +557,8 @@ class JudgingTests(unittest.TestCase):
         self.assertEqual('fail', judged([], marks=marks)[0])
 
     def test_category_without_a_current_proof_is_unproven(self):
-        unproven = {'tikusurface-host:tikuos', 'tikusurface-host:check', 'tikusurface-run:drag',
-                    'tikusurface-size:assets.bin'}
+        unproven = {'tikusurface-host:tikuos', 'tikusurface-host:check',
+                    'tikusurface-seeded:tikusurface-run/drag', 'tikusurface-size:assets.bin'}
         verdict, _boards, rows = judged(unproven=unproven)
         self.assertEqual('not run', verdict)
         self.assertEqual(['not run', 'pass', 'not run', 'pass', 'pass'],
@@ -577,7 +581,7 @@ class JudgingTests(unittest.TestCase):
         made = record(SCREENS)
         made['repos'][0]['dirty'] = True
         records = [r for r in records if r['suite'] != SCREENS] + [made]
-        verdict, boards, rows = judged(records, unproven={'tikusurface-bench:press'})
+        verdict, boards, rows = judged(records, unproven={'tikusurface-seeded:tikusurface-bench/press'})
         self.assertEqual(['pass', 'not run', 'fail', 'not run', 'fail'],
                          [found['verdict'] for found in rows])
         self.assertEqual('fail', verdict)

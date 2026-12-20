@@ -338,6 +338,7 @@ class Case(unittest.TestCase):
             self.measure(call)
         self.assertEqual([], getattr(raised.exception, '__notes__', []))
         self.restored()
+        return raised.exception
 
     def control(self, verb):
         return [value for value in self.d.control if value.startswith(verb + '=')]
@@ -686,8 +687,11 @@ class PressTests(Case):
 
     def test_press_with_no_frame_fails_and_is_released(self):
         self.d.no_frame = True
-        self.fails(lambda drv, guard: timing.press_timing(drv, guard, base.BUNDLE, base.SCREEN),
-                   r'a frame after the press at \d+,95: not seen in 2 s')
+        error = self.fails(
+            lambda drv, guard: timing.press_timing(drv, guard, base.BUNDLE, base.SCREEN),
+            r'a frame after the press at \d+,95: not seen in 2 s')
+        self.assertEqual(('a frame is named for a press', timing.PRESS_FRAME),
+                         (error.check, error.check))
         self.assertEqual(1, len(self.control('down')))
         self.assertEqual(1, len(self.control('up')))
 
@@ -1450,6 +1454,15 @@ class RunTests(unittest.TestCase):
         self.assertEqual([('inventory', 'passed'), ('press', 'failed'), ('stacks', 'passed')],
                          statuses)
         self.assertRegex(results[1]['detail'], 'its stages add up to')
+        self.assertNotIn('check', results[1])
+
+    def test_named_check_is_in_the_result_of_the_measurement_it_failed(self):
+        self.d.no_frame = True
+        statuses, clean, results, metrics = self.run_it(['press', 'stacks'])
+        self.assertEqual([('inventory', 'passed'), ('press', 'failed'), ('stacks', 'passed')],
+                         statuses)
+        self.assertEqual([None, timing.PRESS_FRAME, None],
+                         [result.get('check') for result in results])
         self.assertEqual(['stack.desktop.headroom_bytes', 'stack.jobs.headroom_bytes'],
                          [record['name'] for record in metrics])
         self.assertTrue(clean)

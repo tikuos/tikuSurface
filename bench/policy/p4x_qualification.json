@@ -56,9 +56,9 @@
     "restore"
    ],
    "proofs": [
-    "tikusurface-run:drag",
-    "tikusurface-run:radar",
-    "tikusurface-run:workload-news"
+    "tikusurface-seeded:tikusurface-run/drag",
+    "tikusurface-seeded:tikusurface-run/radar",
+    "tikusurface-seeded:tikusurface-run/workload-news"
    ]
   },
   {
@@ -86,7 +86,7 @@
     "stacks"
    ],
    "proofs": [
-    "tikusurface-bench:press"
+    "tikusurface-seeded:tikusurface-bench/press"
    ]
   },
   {
@@ -108,7 +108,7 @@
     "news"
    ],
    "proofs": [
-    "tikusurface-screens:rest"
+    "tikusurface-seeded:tikusurface-screens/rest"
    ]
   }
  ]

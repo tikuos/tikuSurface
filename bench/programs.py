@@ -95,7 +95,12 @@ QUEUE_GAP = 0.3
 
 
 class CheckFailed(driver.DriverError):
-    """A check of the running desktop did not hold."""
+    """A check of the running desktop did not hold.  ``check`` names the
+    check when a seen-failing proof depends on it, and is None otherwise."""
+
+    def __init__(self, message, check=None):
+        super().__init__(message)
+        self.check = check
 
 
 def windows(drv):

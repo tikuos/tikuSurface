@@ -598,6 +598,27 @@ class RunTests(Case):
         self.failed('forecast', 'forecast: the reference pixels are not those the reference '
                     'hashes')
 
+    def test_named_check_of_a_capture_is_in_the_result_of_its_state(self):
+        self.accept('forecast', 'radar')
+        taken = screens.capture
+
+        calls = []
+
+        def capture(drv, guard):
+            calls.append(drv)
+            if len(calls) == 1:
+                raise screens.CaptureError('/surface/capture: row 3 could not be read',
+                                           screens.WHOLE_ROWS)
+            return taken(drv, guard)
+        with mock.patch.object(screens, 'capture', capture):
+            by = self.go('forecast', 'radar')
+        self.assertEqual(('failed', '/surface/capture: row 3 could not be read',
+                          screens.WHOLE_ROWS),
+                         tuple(by['forecast'][name] for name in ('status', 'detail', 'check')))
+        self.assertEqual('passed', by['radar']['status'])
+        self.assertNotIn('check', by['radar'])
+        self.restored()
+
     def test_touch_on_the_panel_voids_the_capture(self):
         self.accept('forecast', 'radar')
         self.d.touch_at = 1

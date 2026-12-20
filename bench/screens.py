@@ -43,7 +43,16 @@ _SHA = re.compile(r'[0-9a-f]{64}')
 
 
 class CaptureError(driver.DriverError):
-    """A page of /surface/capture is not what the board writes."""
+    """A page of /surface/capture is not what the board writes.  ``check``
+    names the check when a seen-failing proof depends on it."""
+
+    def __init__(self, message, check=None):
+        super().__init__(message)
+        self.check = check
+
+
+# The check a seen-failing proof names: bench/proofs.py holds the same text.
+WHOLE_ROWS = 'each page of a capture is whole rows'
 
 
 class Frame:
@@ -181,7 +190,7 @@ def capture(drv, guard):
             tries += 1
             if tries >= PAGE_TRIES:
                 raise CaptureError(f'{CAPTURE}: row {len(rows)} could not be read in '
-                                   f'{PAGE_TRIES} pages: {error}') from error
+                                   f'{PAGE_TRIES} pages: {error}', WHOLE_ROWS) from error
             continue
         now = (head['width'], head['height'], head['front'])
         if shape is not None and now != shape:

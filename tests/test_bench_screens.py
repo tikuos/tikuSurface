@@ -161,8 +161,9 @@ class Case(unittest.TestCase):
         return screens.capture(self.p.drv, self.p)
 
     def refused(self, pattern, kind=None):
-        with self.assertRaisesRegex(kind or screens.CaptureError, pattern):
+        with self.assertRaisesRegex(kind or screens.CaptureError, pattern) as raised:
             self.take()
+        return raised.exception
 
 
 class ParseTests(unittest.TestCase):
@@ -299,8 +300,10 @@ class CaptureTests(Case):
     def test_page_that_keeps_failing_fails_the_capture(self):
         p = self.p
         p.faults = {2: 'garble', 3: 'garble', 4: 'garble'}
-        self.refused(r"/surface/capture: row 3 could not be read in 3 pages: /surface/capture: "
-                     r"'F005 ff00002c00' is not a row of runs")
+        error = self.refused(r"/surface/capture: row 3 could not be read in 3 pages: "
+                             r"/surface/capture: 'F005 ff00002c00' is not a row of runs")
+        self.assertEqual(('each page of a capture is whole rows', screens.WHOLE_ROWS),
+                         (error.check, error.check))
         self.assertEqual(['capture=hold', 'capture=row:3', 'capture=row:3'], p.control)
         self.assertEqual(4, p.reads)
         p.cleanup()

@@ -100,6 +100,12 @@ class Forced(CheckFailed):
     """The failure the forced-failure check asks for."""
 
 
+# The checks a seen-failing proof names: bench/proofs.py holds the same text.
+RADAR_FREED = 'Radar frees its image on the return to Forecast'
+DRAG_FOLLOWS = 'Weather follows the pointer during a held drag'
+NEWS_PLACE = 'News keeps the reading place when the photo arrives'
+
+
 # Reading
 
 def _widget(rows, title):
@@ -107,10 +113,10 @@ def _widget(rows, title):
     return found[0] if len(found) == 1 else None
 
 
-def _poll(drv, read, accept, deadline, what, refuse=None, interval=0.1):
+def _poll(drv, read, accept, deadline, what, refuse=None, interval=0.1, check=None):
     """Read until ``accept(value)`` holds and return the value.  Raise
     CheckFailed with the last value at ``deadline`` seconds, or at once when
-    ``refuse(value)`` returns a reason."""
+    ``refuse(value)`` returns a reason; ``check`` names the check in it."""
     end = drv.clock() + deadline
     while True:
         value = read()
@@ -118,9 +124,9 @@ def _poll(drv, read, accept, deadline, what, refuse=None, interval=0.1):
             return value
         reason = refuse(value) if refuse else None
         if reason:
-            raise CheckFailed(f'{what}: {reason}; last read {value}')
+            raise CheckFailed(f'{what}: {reason}; last read {value}', check)
         if drv.clock() >= end:
-            raise CheckFailed(f'{what}: not seen in {deadline:g} s; last read {value}')
+            raise CheckFailed(f'{what}: not seen in {deadline:g} s; last read {value}', check)
         drv.sleep(interval)
 
 
@@ -475,7 +481,7 @@ def radar_round_trip(drv, guard, bundle, screen, deadline=30.0, stop_in_radar=Fa
         raise Forced('forced failure with Radar open')
     _toggle(drv, guard, {**window, 'frame': grown})
     _poll(drv, radar, lambda r: (r['view'], r['live_images'], r['jobs']) == ('forecast', 0, 0),
-          5.0, 'Forecast with no radar image after the second tap')
+          5.0, 'Forecast with no radar image after the second tap', check=RADAR_FREED)
     _poll(drv, lambda: _widget(windows(drv), 'Weather')['frame'], lambda now: now == frame,
           LIST_DEADLINE, f'the Forecast frame {frame} after the round trip')
     heap_after = _settled_heap(drv, heap_before, 'the round trip')
@@ -932,7 +938,8 @@ def news_reading(drv, guard, bundle, deadline=15.0):
     if (arrived['article'], arrived['anchor_line'], arrived['anchor_y']) != (
             0, before['anchor_line'], before['anchor_y']):
         raise CheckFailed(f'the reading position moved when the photo arrived: {_position(before)} '
-                          f'before, {_position(arrived)} after; the reader reads {arrived}')
+                          f'before, {_position(arrived)} after; the reader reads {arrived}',
+                          NEWS_PLACE)
     shift = arrived['scroll_y'] - before['scroll_y']
     later, at, short = [], arrived, False
     while True:
@@ -1045,7 +1052,8 @@ def held_drag(drv, guard, program, launch_deadline=5.0):
             return (p[0] and abs(p[0]['frame'][0] - want[0]) <= DRAG_SLOP
                     and abs(p[0]['frame'][1] - want[1]) <= DRAG_SLOP)
         moved, under = _poll(drv, pair, held, LIST_DEADLINE,
-                             f'Weather held near {want} at checkpoint {dx},{dy}')
+                             f'Weather held near {want} at checkpoint {dx},{dy}',
+                             check=DRAG_FOLLOWS)
         if under is None or under['frame'] != opened['frame']:
             raise CheckFailed(f'{program} moved during the drag: {under}')
         if (moved['index'] < under['index']) != below or moved['frame'][2:] != (w, h):
@@ -1575,15 +1583,17 @@ def run(drv, installer, selected, candidate=None, bundle=None, finished=None):
     the next one run; after one that leaves a cleanup problem the rest are
     ``blocked``.  Returns ``(results, cleanup_ok)``: one dict per category
     with ``key``, ``status`` (``passed``, ``failed`` or ``blocked``) and
-    ``detail``, what the check returned or why it did not pass.  The record
+    ``detail``, what the check returned or why it did not pass, and with
+    ``check`` when the check that failed has a name.  The record
     a passed check returns after arming the fixture gains ``offline``, what
     offline() says of it.
     ``finished`` receives each dict once decided.
     """
     results = []
 
-    def done(key, status, detail):
-        results.append({'key': key, 'status': status, 'detail': detail})
+    def done(key, status, detail, check=None):
+        results.append({'key': key, 'status': status, 'detail': detail,
+                        **({'check': check} if check else {})})
         if finished:
             finished(results[-1])
     order = [key for key, _label in CATEGORIES if key in selected and key != 'inventory']
@@ -1609,6 +1619,7 @@ def run(drv, installer, selected, candidate=None, bundle=None, finished=None):
         screen = SCREENS[candidate['board']]
         counters = SENT_FRAMES[candidate['board']]
         watch = (NET_STATE, NET_GENERATION, *counters)
+        named = None
         try:
             if key == 'input':
                 with guard(programs.INPUT_SETTINGS) as entered:
@@ -1642,12 +1653,13 @@ def run(drv, installer, selected, candidate=None, bundle=None, finished=None):
         except driver.DriverError as e:
             status = 'failed'
             detail = '; '.join([str(e), *getattr(e, '__notes__', [])])
+            named = getattr(e, 'check', None)
         notes = [note for made in guards for note in made.notes]
         if notes and isinstance(detail, dict):
             detail = {**detail, 'cleanup_notes': notes}
         elif notes:
             detail = '; '.join([str(detail), *notes])
-        done(key, status, detail)
+        done(key, status, detail, named)
         if not guards or guards[-1].cleanup_ok is not True:
             stopped = key
     return results, stopped is None

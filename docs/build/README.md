@@ -138,7 +138,9 @@ against the complete PSRAM reservation.
 `TIKUBENCH_SUITES` names the directory and runs each only when it is named.
 `tikusurface-host`, `tikusurface-size` and `tikusurface-gate` run on the host
 and open no board port; `tikusurface-run`, `tikusurface-bench` and
-`tikusurface-screens` drive the image installed on a P4X. Run them from the
+`tikusurface-screens` drive the image installed on a P4X, and
+`tikusurface-seeded` installs one built with a defect and puts the first
+back. Run them from the
 TikuBench checkout of the TikuOS checkout that holds this one:
 
 ```sh
@@ -538,11 +540,13 @@ the capture as a PNG and, given the reference's pixels, the count of changed
 pixels, their bounding box and an image that marks them.
 `bench/states.py` holds the scene and the states of `tikusurface-screens`,
 the layout of each board's states and the comparison with the references.
-`bench/gate.py` holds the judging of `tikusurface-gate`.
+`bench/gate.py` holds the judging of `tikusurface-gate` and
+`bench/seeded.py` the order of the steps of `tikusurface-seeded`.
 `make test-tools` runs the unit tests of `bench/host.py`, `bench/size.py`,
 `bench/driver.py`, `bench/run.py`, `bench/programs.py`, `bench/timing.py`,
-`bench/screens.py`, `bench/states.py`, `bench/proofs.py` and `bench/gate.py`,
-which load each module by path and need no TikuBench checkout.
+`bench/screens.py`, `bench/states.py`, `bench/proofs.py`, `bench/gate.py` and
+`bench/seeded.py`, which load each module by path and need no TikuBench
+checkout.
 
 The suite injects its presses and moves through `/surface/control`, after the
 touch controller: the controller's own delay is in no figure. It times no key
@@ -550,6 +554,68 @@ typed on a keyboard, since `/surface/input_timing` starts at a pointer press,
 and no menu, since no node says that one is open. The fixture package keeps
 the board's requests off the network, so no figure is taken under Wi-Fi or TLS
 work, and none covers the time from reset to the first frame.
+
+### Proofs on the board
+
+`tikusurface-seeded` proves that a board check fails on firmware with a
+defect. `BOARD_DEFECTS` in `bench/proofs.py` lists each defect: a change to
+one source file, the category of `tikusurface-run`, `tikusurface-bench` or
+`tikusurface-screens` that must fail under it, and the check that must fail,
+by the name the suite gives it. TikuBench copies the tree and makes the
+change in the copy. The suite, run from the copy, builds the P4X image there,
+installs it, runs the category and installs the recovery image again.
+
+```sh
+TIKUBENCH_SUITES=/path/to/tikuOS/tikuSurface/bench python3 -m tikubench run tikusurface-seeded \
+    --expect-fail surface-radar-image-kept --flash \
+    --board p4x_function_ev --port /dev/ttyACM0 --serial <USB serial> \
+    --recovery-manifest /path/to/candidate/candidate.json \
+    --make-var SURFACE_PACKAGES=1 --make-var SURFACE_P4X_NET=1 \
+    --make-var TOOLCHAIN_PREFIX=riscv32-esp-elf- --make-var DESKTOP_ASSETS=/path/to/TikuDesktop \
+    --make-var PYTHON=/path/to/python --make-var APP_SDK_PYTHON=/path/to/python
+```
+
+The recovery manifest is the `candidate.json` of the image the board holds,
+with its `worker.bin` and `assets.bin` beside it. The `--make-var` settings
+are the ones that image was built with; the toolchain is found on `PATH`, and
+`PYTHON` names an interpreter with `esptool`, which also runs the installer.
+The suite takes these steps:
+
+1. It reads the board against the recovery manifest, as `inventory` reads it
+   against a candidate. A board that is not that image with its packages is
+   not written, and each category is reported as blocked.
+2. It builds `surface-p4x-candidate` and `surface-p4x-fixtures` in
+   `build/esp32p4/p4x/seeded` of the copy. When the build fails, or the
+   image's board, profile, SDK fingerprint or package digests differ from the
+   recovery image's, nothing is installed and each category is reported as
+   `build/flash failed`.
+3. `tools/install_p4x.py` writes the image, without `--erase-all`, and the
+   categories run against the image's own manifest and fixture package.
+   `--only` names other categories as `<suite>/<category>`; without it
+   TikuBench names the defect's.
+4. `tools/install_p4x.py` writes the recovery image, after checking both
+   files against the digests in the manifest, and the suite reads the board
+   against the manifest again. The result is reported as `restore`. This step
+   runs whatever the third one did.
+
+The output of the build and of each install is kept under
+`results/tikusurface-seeded/` of the copy, which TikuBench removes when the
+run gives a verdict and keeps when the run is invalid.
+
+A category is seen failing when the check the defect names failed in it. A
+check has a name where `bench/run.py`, `bench/timing.py` or `bench/screens.py`
+gives it one (`RADAR_FREED`, `DRAG_FOLLOWS`, `NEWS_PLACE`, `PRESS_FRAME`,
+`WHOLE_ROWS`); samples over a limit and a screen that differs from its
+reference have the names `LIMIT` and `REFERENCE` of `bench/seeded.py`. A
+failure without a name makes the run invalid.
+
+TikuBench marks the board before the run starts
+(`results/board_state.json`), with the USB serial and the recovery manifest.
+While the mark stands `tikusurface-gate` fails the board. The next run of
+`tikusurface-run`, `tikusurface-bench` or `tikusurface-screens` on that
+device reads it against the manifest the mark names, removes the mark when
+the image and the packages are the manifest's, and exits 2 with the first
+difference when they are not.
 
 ### The release verdict
 
@@ -589,10 +655,11 @@ exits 0 for `pass`, 1 for `fail` and `not run`, and 2 when the policy, the
 manifest or a ledger cannot be read.
 
 `p4x_qualification` asks for seen-failing records of five categories on the
-board (`tikusurface-run:drag`, `tikusurface-run:radar`,
-`tikusurface-run:workload-news`, `tikusurface-bench:press` and
-`tikusurface-screens:rest`). No defect for them is in `bench/proofs.py`, and
-their rows read `not run` when everything else passes.
+board, each from a run of `tikusurface-seeded`:
+`tikusurface-seeded:tikusurface-run/drag`, `.../radar` and
+`.../workload-news` for the row of `tikusurface-run`,
+`tikusurface-seeded:tikusurface-bench/press` for `tikusurface-bench` and
+`tikusurface-seeded:tikusurface-screens/rest` for `tikusurface-screens`.
 
 ## Package sources
 

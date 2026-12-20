@@ -546,8 +546,9 @@ class WidgetTests(unittest.TestCase):
     def test_widget_is_asked_after_a_failed_check_too(self):
         d = NewsDesk()
         d.shared = d.no_anchor = True
-        with self.assertRaisesRegex(run.CheckFailed, 'the reading position moved'):
+        with self.assertRaisesRegex(run.CheckFailed, 'the reading position moved') as moved:
             self.go(d)
+        self.assertEqual(run.NEWS_PLACE, moved.exception.check)
         self.assertEqual([('1', None)], d.reloads)
 
     def test_status_text_stays_out_of_a_failure(self):
@@ -641,6 +642,8 @@ class SuiteTests(unittest.TestCase):
         results, clean = run.run(d.drv, d, ['workload-news'], base.CANDIDATE, base.BUNDLE)
         self.assertEqual('failed', results[1]['status'])
         self.assertIn('the reading position moved', results[1]['detail'])
+        self.assertEqual('News keeps the reading place when the photo arrives', run.NEWS_PLACE)
+        self.assertEqual(run.NEWS_PLACE, results[1]['check'])
         self.assertTrue(clean)
         self.assertIsNone(d.reader)
 

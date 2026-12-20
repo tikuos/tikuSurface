@@ -20,12 +20,14 @@ nothing from it, and TikuSurface's tests load them by path.
 from datetime import datetime, timezone
 import os
 from pathlib import Path
+import subprocess
+import sys
 
 from tikubench.core import board, ledger, markers, seen
 from tikubench.core.defects import Defect
 from tikubench.core.registry import suite
 
-from . import driver, gate, host, proofs, run, size, states, timing
+from . import driver, gate, host, proofs, run, seeded, size, states, timing
 
 SURFACE = Path(__file__).resolve().parents[1]
 GROUP = 'TikuSurface'
@@ -146,9 +148,31 @@ def run_size(ctx):
     return int(bool(meta['failed_categories']))
 
 
+def _restored(ctx, mark):
+    """Return whether the board holds the image a seeded run was to put back,
+    and what was found: the board is read against the manifest the mark
+    names, as ``inventory`` reads it against a candidate."""
+    named = mark.get('cleared_by')
+    path = named.get('recovery_manifest') if isinstance(named, dict) else None
+    if not path:
+        return False, 'the mark names no recovery manifest'
+    try:
+        candidate, _bundle, _provenance = run.load(path)
+    except run.CheckFailed as e:
+        return False, str(e)
+    wire, session = ctx.open_text(reconnect=False, expect_shell=False)
+    try:
+        run.inventory(driver.Driver(driver.SessionLink(session)), candidate)
+    except driver.DriverError as e:
+        return False, str(e)
+    finally:
+        wire.close()
+    return True, f'the board holds the image of {path}'
+
+
 @suite('tikusurface-run', 'TikuSurface desktop checks', GROUP, boards=('p4x_function_ev',),
        firmware='none', explicit_only=True, allows_flash=False, explicit_port=True,
-       journaled=True, repos=_repos(),
+       journaled=True, repos=_repos(), clears_mark=_restored,
        description='Checks of the image installed on a board, through its shell: identity '
                    'against --target-manifest, the Weather Radar round trip on a fixture '
                    'tile, a held drag and a forced failure with the desktop restored. '
@@ -217,7 +241,7 @@ def _checked(record):
 
 @suite(timing.SUITE, 'TikuSurface timed measurements', GROUP, boards=('p4x_function_ev',),
        firmware='none', explicit_only=True, allows_flash=False, explicit_port=True,
-       journaled=True, repos=_repos(),
+       journaled=True, repos=_repos(), clears_mark=_restored,
        description='Timing of the image installed on a board, through its shell: a press by '
                    'stage, the Radar and launch transitions, a replayed drag with its trace, '
                    'the memory Radar round trips keep, 300 presses under the pause ceiling and '
@@ -281,7 +305,7 @@ def run_timed(ctx):
 
 @suite(states.SUITE, 'TikuSurface screen comparisons', GROUP, boards=('p4x_function_ev',),
        firmware='none', explicit_only=True, allows_flash=False, explicit_port=True,
-       journaled=True, repos=_repos(),
+       journaled=True, repos=_repos(), clears_mark=_restored,
        description='Captures of the panel of the image installed on a board, each against its '
                    'reference in bench/references: the desktop at rest, Forecast, Radar, a '
                    'program over Weather, a held drag, the Deskbar menu, the touch keyboard '
@@ -333,6 +357,147 @@ def run_screens(ctx):
             drv, run.PackageChannel(wire), selected, candidate, bundle, out, finished=finished)
     finally:
         wire.close()
+    return int(bool(meta['failed_categories'] or meta['blocked_categories']))
+
+
+class _Steps:
+    """The steps seeded.run() takes on the board of one run: each command's
+    output goes to a file in ``logs``, and the port is open only inside a
+    step."""
+
+    def __init__(self, ctx, logs, out):
+        self.ctx, self.logs, self.out, self.installs = ctx, logs, out, 0
+
+    def _open(self):
+        try:
+            wire, session = self.ctx.open_text(reconnect=False, expect_shell=False)
+        except (OSError, RuntimeError, ValueError) as e:
+            raise seeded.SeededError(f'{self.ctx.port}: {e}') from e
+        return wire, driver.Driver(driver.SessionLink(session))
+
+    def _command(self, name, command, timeout):
+        log = os.path.join(self.logs, name + '.log')
+        os.makedirs(self.logs, exist_ok=True)
+        try:
+            with open(log, 'w', encoding='utf-8') as out:
+                status = subprocess.run(command, cwd=board.PROJ_DIR, stdout=out,
+                                        stderr=subprocess.STDOUT, timeout=timeout).returncode
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise seeded.SeededError(f'{command[0]}: {e}; log {log}') from e
+        if status:
+            _print_tail(log)
+            raise seeded.SeededError(f'{command[0]} exit {status}; log {log}')
+
+    def holds(self, candidate):
+        wire, drv = self._open()
+        try:
+            run.inventory(drv, candidate)
+        except driver.DriverError as e:
+            raise seeded.SeededError(str(e)) from e
+        finally:
+            wire.close()
+
+    def build(self):
+        self._command('build', seeded.build_command(_HERE, self.ctx.make_vars), 1800)
+        directory = os.path.join(board.PROJ_DIR, seeded.BUILD)
+        try:
+            candidate, bundle, _provenance = run.load(os.path.join(directory, 'candidate.json'))
+        except run.CheckFailed as e:
+            raise seeded.SeededError(str(e)) from e
+        return candidate, bundle, directory
+
+    def install(self, directory, candidate):
+        seeded.image(directory, candidate)
+        python = next((var.partition('=')[2] for var in self.ctx.make_vars
+                       if var.startswith('PYTHON=')), sys.executable)
+        self.installs += 1
+        self._command(f'install-{self.installs}', seeded.install_command(
+            python, _HERE, directory, self.ctx.port, self.ctx.serial), 600)
+
+    def checks(self, origin, categories, candidate, bundle, finished):
+        try:
+            budgets = timing.load_policy() if origin == timing.SUITE else None
+        except run.CheckFailed as e:
+            raise seeded.SeededError(str(e)) from e
+        refusal = {timing.SUITE: timing.refusal, states.SUITE: states.refusal}.get(
+            origin, run.refusal)
+        refused = refusal(categories, candidate, bundle)
+        if refused:
+            raise seeded.SeededError(refused)
+        wire, drv = self._open()
+        try:
+            channel = run.PackageChannel(wire)
+            if origin == timing.SUITE:
+                return timing.run_timed(drv, channel, categories, candidate, bundle, budgets,
+                                        finished=finished)[1]
+            if origin == states.SUITE:
+                return states.run_screens(drv, channel, categories, candidate, bundle,
+                                          self.out, finished=finished)[1]
+            return run.run(drv, channel, categories, candidate, bundle, finished=finished)[1]
+        finally:
+            wire.close()
+
+
+def _said(detail):
+    """Return a result's detail as one line."""
+    if isinstance(detail, dict) and detail.get('breaches'):
+        return '; '.join(detail['breaches'])
+    if isinstance(detail, dict) and 'match' in detail:
+        return states.sentence(detail)
+    return str(detail)
+
+
+@suite(seeded.SUITE, 'TikuSurface checks on an image built with a defect', GROUP,
+       boards=('p4x_function_ev',), firmware='none', explicit_only=True, allows_flash=True,
+       explicit_port=True, journaled=True, repos=_repos(),
+       description='Under --expect-fail: builds the P4X image from the copy that holds the '
+                   'defect, installs it, runs the categories --only names as '
+                   '<suite>/<category>, and installs the image of --recovery-manifest again. '
+                   'Needs --flash, --port, --serial and the build\'s settings as --make-var.')
+def run_seeded(ctx):
+    meta = ctx.run_metadata
+    # As in run_board(): until the port opens nothing has been sent.
+    meta['cleanup_ok'] = True
+    recovery_manifest = getattr(ctx, 'recovery_manifest', None)
+    try:
+        if not os.environ.get(seen.ENV_DEFECT):
+            raise seeded.SeededError(f'{seeded.SUITE} runs under --expect-fail <defect>')
+        if not ctx.do_flash or not recovery_manifest:
+            raise seeded.SeededError(f'{seeded.SUITE} needs --flash and --recovery-manifest')
+        selected = seeded.split(ctx.select)
+        recovery, _bundle, meta['provenance'] = run.load(recovery_manifest)
+        directory = os.path.dirname(recovery_manifest)
+        seeded.image(directory, recovery)
+    except (seeded.SeededError, run.CheckFailed) as e:
+        ctx.report.fail('inputs', str(e))
+        return 1
+    results = os.path.dirname(ledger.ledger_path())
+    attempt = meta.get('attempt_id') or ledger.new_attempt_id()
+    meta.update(scheduled_categories=[*(f'{origin}/{category}' for origin, categories in selected
+                                        for category in categories), seeded.RESTORE],
+                completed_categories=[], failed_categories=[], blocked_categories=[],
+                category_results=[])
+
+    def finished(result):
+        key, said = result['key'], _said(result['detail'])
+        meta['category_results'].append(result)
+        if result['status'] == 'passed':
+            meta['completed_categories'].append(key)
+            ctx.report.ok(key, said if key == seeded.RESTORE else 'passed with the defect')
+        elif result['status'] == 'blocked':
+            meta['blocked_categories'].append(key)
+            ctx.report.skip(key, 'Blocked: ' + said)
+        else:
+            meta['failed_categories'].append(key)
+            if result['check']:
+                ctx.report.fail(key, result['check'], kind='behavior')
+            ctx.report.fail(key, said)
+
+    meta['cleanup_ok'] = False
+    steps = _Steps(ctx, os.path.join(results, seeded.SUITE, attempt),
+                   os.path.join(results, 'screens', attempt))
+    _results, meta['cleanup_ok'] = seeded.run(selected, recovery, directory, steps,
+                                              finished=finished)
     return int(bool(meta['failed_categories'] or meta['blocked_categories']))
 
 

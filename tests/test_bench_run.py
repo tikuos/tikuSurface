@@ -788,13 +788,16 @@ class RadarTests(unittest.TestCase):
         d.forecast = d.frames['4'] = (700, 250, 286, 344)
         d.break_low = True
         with self.assertRaisesRegex(run.CheckFailed, r'grown by half to \(595, 84, 429, 516\): '
-                                    r'not seen in 1 s; last read \(595, 250, 429, 516\)'):
+                                    r'not seen in 1 s; last read \(595, 250, 429, 516\)') as raised:
             self.trip()
+        self.assertIsNone(raised.exception.check)
 
     def test_image_kept_after_the_return_fails(self):
         self.d.break_retain = True
-        with self.assertRaisesRegex(run.CheckFailed, 'Forecast with no radar image'):
+        with self.assertRaisesRegex(run.CheckFailed, 'Forecast with no radar image') as raised:
             self.trip()
+        self.assertEqual(('Radar frees its image on the return to Forecast', run.RADAR_FREED),
+                         (raised.exception.check, raised.exception.check))
 
     def test_bytes_kept_after_the_return_fail(self):
         d = self.d
@@ -870,11 +873,12 @@ class DragTests(unittest.TestCase):
             return run.held_drag(self.d.drv, guard, 'calculator')
 
     def fails(self, text):
-        with self.assertRaisesRegex(run.CheckFailed, text):
+        with self.assertRaisesRegex(run.CheckFailed, text) as raised:
             self.drag()
         self.assertEqual({'4': self.d.forecast, '7': (300, 100, 400, 300)}, self.d.frames)
         self.assertEqual(('1', '1'), (self.d.settings[run.SNAP_ON_RELEASE],
                                       self.d.settings[run.AUTO_SNAP]))
+        return raised.exception
 
     def test_widget_is_held_at_each_checkpoint_and_the_desktop_restored(self):
         result = self.drag()
@@ -909,7 +913,9 @@ class DragTests(unittest.TestCase):
 
     def test_jump_to_the_end_point_fails_at_the_first_checkpoint(self):
         self.d.break_jump = True
-        self.fails(r'Weather held near \(397, 230\) at checkpoint 40,0: not seen in 1 s')
+        error = self.fails(r'Weather held near \(397, 230\) at checkpoint 40,0: not seen in 1 s')
+        self.assertEqual('Weather follows the pointer during a held drag', error.check)
+        self.assertEqual(run.DRAG_FOLLOWS, error.check)
 
     def test_widget_that_keeps_its_height_on_screen_fails(self):
         self.d.break_flat = True
@@ -1121,6 +1127,8 @@ class SuiteTests(unittest.TestCase):
         self.d.break_jump = True
         statuses, clean, results = self.run_it(['drag'])
         self.assertEqual([('inventory', 'passed'), ('drag', 'failed')], statuses)
+        self.assertEqual(run.DRAG_FOLLOWS, results[1]['check'])
+        self.assertNotIn('check', results[0])
         self.assertTrue(clean)
         self.assertRegex(results[1]['detail'], 'no window was focused on entry and window 7 is now')
 
@@ -1149,6 +1157,14 @@ class SuiteTests(unittest.TestCase):
         statuses, clean, results = self.run_it(['radar', 'drag'])
         self.assertEqual([('inventory', 'passed'), ('radar', 'failed'), ('drag', 'passed')], statuses)
         self.assertRegex(results[1]['detail'], 'grown by half')
+        self.assertEqual([{'key', 'status', 'detail'}] * 3, [set(result) for result in results])
+        self.assertTrue(clean)
+
+    def test_name_of_a_failed_check_stays_with_its_category(self):
+        self.d.break_retain = True
+        statuses, clean, results = self.run_it(['radar', 'drag'])
+        self.assertEqual([('inventory', 'passed'), ('radar', 'failed'), ('drag', 'passed')], statuses)
+        self.assertEqual([None, run.RADAR_FREED, None], [result.get('check') for result in results])
         self.assertTrue(clean)
 
     def test_cleanup_problem_blocks_the_checks_after_it(self):
@@ -1157,6 +1173,8 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual([('inventory', 'passed'), ('radar', 'failed'), ('drag', 'blocked'),
                           ('restore', 'blocked')], statuses)
         self.assertRegex(results[1]['detail'], 'Forecast with no radar image.*; cleanup: return Weather')
+        self.assertEqual([None, run.RADAR_FREED, None, None],
+                         [result.get('check') for result in results])
         self.assertEqual('the desktop was not restored after radar', results[2]['detail'])
         self.assertFalse(clean)
 

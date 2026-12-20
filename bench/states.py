@@ -528,8 +528,9 @@ def run_screens(drv, installer, selected, candidate, bundle, out, references=REF
     """
     results = []
 
-    def done(key, status, detail):
-        results.append({'key': key, 'status': status, 'detail': detail})
+    def done(key, status, detail, check=None):
+        results.append({'key': key, 'status': status, 'detail': detail,
+                        **({'check': check} if check else {})})
         if finished:
             finished(results[-1])
     states = {key: state for key, _label, state in STATES}
@@ -553,6 +554,7 @@ def run_screens(drv, installer, selected, candidate, bundle, out, references=REF
         guard = driver.DesktopGuard(drv, settings=SETTINGS, installer=installer,
                                     private=PRIVATE,
                                     watch=(run.NET_STATE, run.NET_GENERATION, *counters))
+        named = None
         try:
             with guard as entered:
                 touches = drv.read_text(programs.TOUCHLOG)
@@ -570,11 +572,12 @@ def run_screens(drv, installer, selected, candidate, bundle, out, references=REF
             status, detail = 'blocked', '; '.join([str(e), *getattr(e, '__notes__', [])])
         except (driver.DriverError, ValueError) as e:
             status, detail = 'failed', '; '.join([str(e), *getattr(e, '__notes__', [])])
+            named = getattr(e, 'check', None)
         if guard.notes and isinstance(detail, dict):
             detail = {**detail, 'cleanup_notes': list(guard.notes)}
         elif guard.notes:
             detail = '; '.join([str(detail), *guard.notes])
-        done(key, status, detail)
+        done(key, status, detail, named)
         if guard.cleanup_ok is not True:
             stopped = key
     return results, stopped is None

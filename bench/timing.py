@@ -47,6 +47,8 @@ WARMUP, STEADY, SOAK, TRACED = 5, 32, 300, 8
 # Seconds a press waits for its frame, and the rest after its release.
 PRESS_DEADLINE = 2.0
 PRESS_REST = 0.25
+# The check a seen-failing proof names: bench/proofs.py holds the same text.
+PRESS_FRAME = 'a frame is named for a press'
 PRESS_FIELDS = ('input_frame', 'input_us', 'present_us', 'pixels', 'queue_us', 'submit_us')
 STAGES = ('queue_us', 'submit_us', 'present_us')
 
@@ -255,7 +257,8 @@ def press(drv, guard, inside, outside):
     guard.pointer('down', *inside)
     sample = run._poll(drv, lambda: _press_record(drv),
                        lambda now: now['input_frame'] != before, PRESS_DEADLINE,
-                       f'a frame after the press at {inside[0]},{inside[1]}', interval=0.05)
+                       f'a frame after the press at {inside[0]},{inside[1]}', interval=0.05,
+                       check=PRESS_FRAME)
     guard.pointer('up', *outside)
     stages = sum(sample[name] for name in STAGES)
     if stages != sample['input_us']:
@@ -1098,8 +1101,9 @@ def run_timed(drv, installer, selected, candidate, bundle, budgets, finished=Non
     """
     results, metrics = [], []
 
-    def done(key, status, detail):
-        results.append({'key': key, 'status': status, 'detail': detail})
+    def done(key, status, detail, check=None):
+        results.append({'key': key, 'status': status, 'detail': detail,
+                        **({'check': check} if check else {})})
         if finished:
             finished(results[-1])
     order = [key for key, _label in CATEGORIES if key in selected and key != 'inventory']
@@ -1121,6 +1125,7 @@ def run_timed(drv, installer, selected, candidate, bundle, budgets, finished=Non
         guard = driver.DesktopGuard(drv, settings=SETTINGS, installer=installer,
                                     private=run.PRIVATE,
                                     watch=(run.NET_STATE, run.NET_GENERATION, *counters))
+        named = None
         try:
             with guard as entered:
                 profile = candidate['profile']
@@ -1158,11 +1163,12 @@ def run_timed(drv, installer, selected, candidate, bundle, budgets, finished=Non
         except driver.DriverError as e:
             status = 'failed'
             detail = '; '.join([str(e), *getattr(e, '__notes__', [])])
+            named = getattr(e, 'check', None)
         if guard.notes and isinstance(detail, dict):
             detail = {**detail, 'cleanup_notes': list(guard.notes)}
         elif guard.notes:
             detail = '; '.join([str(detail), *guard.notes])
-        done(key, status, detail)
+        done(key, status, detail, named)
         if guard.cleanup_ok is not True:
             stopped = key
     return results, stopped is None, metrics
