@@ -30,6 +30,24 @@
 /* TYPES                                                                     */
 /*---------------------------------------------------------------------------*/
 
+/** @brief A story photo's progress in the News reader. */
+typedef enum {
+    SURFACE_NEWS_PHOTO_IDLE = 0,   /**< the story has no photo, or no story is selected */
+    SURFACE_NEWS_PHOTO_LOADING,    /**< queued, in transfer or decoding */
+    SURFACE_NEWS_PHOTO_READY,
+    SURFACE_NEWS_PHOTO_ERROR
+} surface_news_photo_t;
+
+/** @brief The News reader's position in its selected story. */
+typedef struct {
+    int32_t article;       /**< selected story, -1 without a session or a story */
+    int32_t scroll_y;      /**< pixels of the story scrolled above the view */
+    int32_t anchor_line;   /**< first laid-out line not wholly above the view, or -1 */
+    int32_t anchor_y;      /**< that line's top less the view's top, in pixels */
+    int32_t photo_h;       /**< height of the photo laid out in the story, 0 without one */
+    uint8_t photo_state;   /**< a surface_news_photo_t for the selected story */
+} surface_news_reading_t;
+
 /** @brief Status codes returned by desktop UI VFS handlers. */
 typedef enum {
     SURFACE_UI_OK = 0,
@@ -47,6 +65,12 @@ typedef void (*surface_ui_list_cb)(const char *name, void *ctx);
 /* FUNCTIONS                                                                 */
 /*---------------------------------------------------------------------------*/
 
+/** @brief Fill @p out with the active News session's position on the desktop
+ *  thread; news.c provides it in a build with SURFACE_NET_PREFS=1. */
+void surface_news_reading(surface_news_reading_t *out);
+/** @brief Read the News record: schema=1 and the fields of
+ *  surface_news_reading_t, the photo's state by name. */
+int surface_ui_read_news_state(char *buf, size_t cap);
 /** @brief Nonzero when queued UI VFS commands await desktop-thread execution. */
 int surface_ui_vfs_pending(void);
 
@@ -266,6 +290,10 @@ int surface_ui_read_weather_wind(char *buf, size_t cap);
 int surface_ui_write_weather_wind(const char *buf, size_t len);
 /** @brief Read Weather display temperature unit ("C" or "F"). */
 int surface_ui_read_weather_unit(char *buf, size_t cap);
+/** @brief Read the Radar record: schema=1, the view, Radar's state, the
+ *  decoded tiles held, the decode jobs not yet freed and the armed fixture
+ *  package, or "none". */
+int surface_ui_read_weather_radar(char *buf, size_t cap);
 /** @brief Set Weather display unit ("C", "F" or "t" to toggle). */
 int surface_ui_write_weather_unit(const char *buf, size_t len);
 /** @brief Read Weather updated timestamp or data-source caption. */

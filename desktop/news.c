@@ -18,6 +18,7 @@
 /*---------------------------------------------------------------------------*/
 
 #include "news.h"
+#include "ui_vfs.h"
 #if defined(TIKU_SURFACE_TIKUOS) && TIKU_SURFACE_TIKUOS
 #include "bridge.h"
 #endif
@@ -3306,6 +3307,37 @@ int surface_news_is_loading(void)
             (active_news->xfer_kind != XFER_NONE ||
              active_news->parse_pending ||
              active_news->decode_pending)) ? 1 : 0;
+}
+
+void surface_news_reading(surface_news_reading_t *out)
+{
+    static const uint8_t photo[] = {
+        [IMG_NONE] = SURFACE_NEWS_PHOTO_IDLE, [IMG_PENDING] = SURFACE_NEWS_PHOTO_LOADING,
+        [IMG_LOADING] = SURFACE_NEWS_PHOTO_LOADING, [IMG_DECODING] = SURFACE_NEWS_PHOTO_LOADING,
+        [IMG_READY] = SURFACE_NEWS_PHOTO_READY, [IMG_FAILED] = SURFACE_NEWS_PHOTO_ERROR
+    };
+    const news_state_t *st = active_news;
+    const news_art_cache_t *c;
+
+    *out = (surface_news_reading_t){ .article = -1, .anchor_line = -1 };
+    if (!st || st->selected < 0 || st->selected >= story_count(st)) return;
+    c = &st->art;
+    out->article = st->selected;
+    out->scroll_y = st->doc_scroll;
+    out->photo_state = photo[st->img_state[st->selected]];
+    /* The layout is the cached one, which a paint or doc_clamp_scroll() builds;
+     * a story not yet laid out has none. */
+    if (!c->valid || c->feed_gen != st->feed_gen || c->item_idx != st->selected) return;
+    out->photo_h = c->hero_kind == 1 ? c->hero_h : 0;
+    for (int i = 0; i < c->line_count; i++) {
+        int top = NEWS_ART_TOP + c->lines[i].y - st->doc_scroll;
+
+        if (top + c->lines[i].line_h > 0) {
+            out->anchor_line = i;
+            out->anchor_y = top;
+            break;
+        }
+    }
 }
 
 const tiku_app_descriptor_t surface_news_app = {

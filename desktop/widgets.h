@@ -21,6 +21,7 @@
 /*---------------------------------------------------------------------------*/
 
 #include "tiku_window.h"
+#include "weather_radar.h"
 #include <stdint.h>
 
 /*---------------------------------------------------------------------------*/
@@ -113,6 +114,8 @@ typedef struct {
     char updated[24];
     char forecast[96];
     char hourly[128];
+    uint8_t radar_view;              /**< 1 while the open window shows Radar */
+    weather_radar_status_t radar;    /**< zero in a build with SURFACE_NET_PREFS off */
 } surface_weather_status_t;
 
 /** @brief Open or raise the floating Weather desktop widget. */

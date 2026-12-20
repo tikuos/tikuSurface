@@ -26,6 +26,7 @@
 #include "tiku_remote.h"
 #include "tiku_ui.h"
 #include "tiku_work.h"
+#include "ui_vfs.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -729,6 +730,7 @@ static void test_news_app_flow(const char *render_dir)
     int64_t now = 100000;
     uint32_t thumb_before, hero_before, thumb_after, hero_after;
     const tiku_menu_entry_t *ent;
+    surface_news_reading_t reading;
     int redraws_before_stall, partial_before_stall;
 
     memset(&mh, 0, sizeof mh);
@@ -757,6 +759,8 @@ static void test_news_app_flow(const char *render_dir)
 
     /* Stall TLS for 12 polls to verify redraw-storm suppression during XFER_FEED. */
     mhttp.stall_tls_polls = 12;
+    surface_news_reading(&reading);
+    CHECK(reading.article == -1 && reading.anchor_line == -1 && !reading.photo_h);
     CHECK(surface_news_app.start(&app, &svc) == 0);
     CHECK(surface_news_is_loading() == 1);
     CHECK(mh.menu_updates >= 1);
@@ -813,11 +817,26 @@ static void test_news_app_flow(const char *render_dir)
         (void)surface_news_app.event(app, &drag);
         CHECK(surface_news_in_motion(now));
         uint32_t body = region_hash(&mh.surf, 350, 20, 400, 350);
+        surface_news_reading(&reading);
+        CHECK(reading.article == 0 && reading.photo_state == SURFACE_NEWS_PHOTO_LOADING);
+        CHECK(!reading.photo_h && reading.scroll_y == 240 && reading.anchor_line > 0);
+        surface_news_reading_t placeholder = reading;
         CHECK(test_work_drain() == 1);
         CHECK(region_hash(&mh.surf, 350, 20, 400, 350) == body);
+        /* The photo replaces a 132-pixel placeholder and its 16-pixel gap with
+         * itself and a 20-pixel gap; the reading position holds. */
+        surface_news_reading(&reading);
+        CHECK(reading.photo_state == SURFACE_NEWS_PHOTO_READY && reading.photo_h > 0);
+        CHECK(reading.anchor_line == placeholder.anchor_line);
+        CHECK(reading.anchor_y == placeholder.anchor_y);
+        CHECK(reading.scroll_y - placeholder.scroll_y == reading.photo_h - 128);
         drag.y -= 5;
         (void)surface_news_app.event(app, &drag);
         CHECK(region_hash(&mh.surf, 350, 15, 400, 350) == body);
+        /* The anchor line now crosses the top of the view. */
+        surface_news_reading(&reading);
+        CHECK(reading.anchor_line == placeholder.anchor_line);
+        CHECK(reading.anchor_y == placeholder.anchor_y - 5 && reading.anchor_y < 0);
         drag.type = TIKU_EVENT_POINTER_UP;
         (void)surface_news_app.event(app, &drag);
         CHECK(!surface_news_in_motion(now));
@@ -884,6 +903,21 @@ static void test_news_app_flow(const char *render_dir)
         send_key(app, TIKU_KEY_UP);
         CHECK(mh.redraw_count == full + 1);
         CHECK(region_hash(&mh.surf, 0, 0, mh.w, mh.h) == first);
+    }
+
+    /* A story selected and not yet painted has no layout to read. */
+    {
+        void (*paint)(void *, uint32_t, tiku_surface_t *) = mh.paint;
+
+        mh.paint = NULL;
+        send_key(app, TIKU_KEY_DOWN);
+        surface_news_reading(&reading);
+        CHECK(reading.article == 1 && reading.anchor_line == -1 && !reading.photo_h);
+        mh.paint = paint;
+        mh_redraw(&mh, 1u);
+        surface_news_reading(&reading);
+        CHECK(reading.article == 1 && reading.anchor_line == 0 && reading.anchor_y > 0);
+        send_key(app, TIKU_KEY_UP);
     }
 
     if (render_dir) {

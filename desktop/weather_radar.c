@@ -80,7 +80,21 @@ static struct radar_state {
     surface_radar_frame_t shown;
     tiku_image_t image;
     int echoes;
+    int failed;                 /**< the last update, or the settings, failed */
 } radar;
+
+/* Tiles decoded and not yet freed, shown or held by a job; a worker adds
+ * to it. */
+static uint32_t radar_images;
+/* Decode jobs posted and not yet freed, counted on the desktop thread. */
+static unsigned radar_jobs;
+
+/** @brief Free a decoded tile and take it from the count. */
+static void release_image(tiku_image_t *image)
+{
+    if (image->px) __atomic_fetch_sub(&radar_images, 1u, __ATOMIC_RELAXED);
+    tiku_image_free(image);
+}
 
 /*---------------------------------------------------------------------------*/
 /* LOCATION AND LIFETIME                                                     */
@@ -182,7 +196,7 @@ void weather_radar_stop(void)
     ++radar.generation;
     end_request();
     if (radar.decoding) (void)tiku_work_cancel(RADAR_WORK);
-    tiku_image_free(&radar.image);
+    release_image(&radar.image);
     radar = (struct radar_state){ .generation = radar.generation };
 }
 
@@ -190,6 +204,7 @@ void weather_radar_stop(void)
 static void retry(void)
 {
     end_request();
+    radar.failed = 1;
     radar.pending = (surface_radar_frame_t){0};
     radar.next = radar.now + RADAR_RETRY;
     show_status(radar.image.px ? "Cached" : "Radar unavailable");
@@ -210,7 +225,9 @@ static void decode_tile(void *context)
 
     if (job->len < sizeof header || memcmp(job->data, header, sizeof header) ||
         tiku_image_decode(job->data, job->len, &job->image) != TIKU_IMG_OK) return;
-    /* Scale once on the worker and draw the range grid at display resolution. */
+    __atomic_fetch_add(&radar_images, 1u, __ATOMIC_RELAXED);
+    /* Scale once on the worker and draw the range grid at display resolution;
+     * the enlarged tile takes the decoded one's place in the count. */
     tiku_image_t enlarged = {0};
     if (tiku_image_thumb(&job->image, RADAR_VIEW, &enlarged) == 0) {
         tiku_image_free(&job->image);
@@ -246,9 +263,10 @@ static void tile_done(void *context)
         retry();
         return;
     }
-    tiku_image_free(&radar.image);
+    release_image(&radar.image);
     radar.image = job->image;
     job->image.px = NULL;
+    radar.failed = 0;
     radar.shown = radar.pending;
     radar.pending = (surface_radar_frame_t){0};
     radar.echoes = job->echoes;
@@ -262,8 +280,9 @@ static void tile_free(void *context)
 {
     radar_job_t *job = context;
     free(job->data);
-    tiku_image_free(&job->image);
+    release_image(&job->image);
     free(job);
+    --radar_jobs;
 }
 
 /** @brief Transfer the PNG to a worker with the current location generation. */
@@ -275,6 +294,7 @@ static void submit_tile(void)
         retry();
         return;
     }
+    ++radar_jobs;
     job->generation = radar.generation;
     job->data = radar.data;
     job->len = radar.len;
@@ -329,6 +349,7 @@ static void poll_request(void)
     if (radar.image.px && radar.pending.epoch <= radar.shown.epoch) {
         radar.pending = (surface_radar_frame_t){0};
         radar.next = radar.now + RADAR_REFRESH;
+        radar.failed = 0;
         show_status(NULL);
     }
 }
@@ -371,6 +392,7 @@ void weather_radar_tick(tiku_window_t *window, int64_t now)
             weather_radar_stop();
             radar.window = window;
             radar.status = "Set Weather to Internet";
+            radar.failed = 1;
             tiku_trk_builtin_damage(window, window->frame);
         }
         return;
@@ -380,8 +402,8 @@ void weather_radar_tick(tiku_window_t *window, int64_t now)
         weather_radar_stop();
         radar.window = window;
         memcpy(radar.location, cfg.weather_location, sizeof radar.location);
-        radar.status = locate(radar.location) ? "Waiting for network..." :
-                                               "Set city, latitude, longitude";
+        radar.failed = !locate(radar.location);
+        radar.status = radar.failed ? "Set city, latitude, longitude" : "Waiting for network...";
         tiku_trk_builtin_damage(window, window->frame);
     }
     radar.now = now;
@@ -391,6 +413,20 @@ void weather_radar_tick(tiku_window_t *window, int64_t now)
     } else if (now >= radar.next) {
         start_request();
     }
+}
+
+void weather_radar_status(weather_radar_status_t *out)
+{
+    uint32_t images = __atomic_load_n(&radar_images, __ATOMIC_RELAXED);
+
+    /* weather_radar_stop() clears every field but generation, so a view not
+     * shown is idle. */
+    out->state = radar.request ? WEATHER_RADAR_FETCHING :
+                 radar.decoding ? WEATHER_RADAR_DECODING :
+                 radar.image.px ? (radar.failed ? WEATHER_RADAR_CACHED : WEATHER_RADAR_READY) :
+                 radar.failed ? WEATHER_RADAR_ERROR : WEATHER_RADAR_IDLE;
+    out->live_images = (uint8_t)(images > 255u ? 255u : images);
+    out->jobs = (uint8_t)(radar_jobs > 255u ? 255u : radar_jobs);
 }
 
 /*---------------------------------------------------------------------------*/

@@ -48,6 +48,10 @@ extern int surface_keyboard_height(void) __attribute__((weak));
 extern void surface_builtins_tray_sync(
     const tiku_trk_builtin_shell_snapshot_t *shell) __attribute__((weak));
 extern void surface_widget_session_reset(void) __attribute__((weak));
+/* Provided when News is linked into the desktop. */
+extern void surface_news_reading(surface_news_reading_t *out) __attribute__((weak));
+/* The armed fixture package; provided when the image serves bench fixtures. */
+extern int surface_fixture_package(char *out, size_t capacity) __attribute__((weak));
 extern void surface_widget_session_request_snap(void) __attribute__((weak));
 extern int tiku_trk_builtin_widget_snap_on_release(void) __attribute__((weak));
 extern void surface_widget_session_set_snap_on_release(int enabled) __attribute__((weak));
@@ -246,6 +250,7 @@ typedef struct {
     int      notes_count;
     surface_weather_status_t    weather;
     surface_stocks_status_t     stocks;
+    surface_news_reading_t      news_reading;
 #if SURFACE_NET_PREFS
     surface_web_widget_status_t web;
     surface_news_widget_status_t news;
@@ -979,6 +984,7 @@ void surface_ui_vfs_poll(void)
     surface_notes_status(&snap[next].notes_open, &snap[next].notes_count);
     surface_weather_widget_status(&snap[next].weather);
     surface_stocks_widget_status(&snap[next].stocks);
+    if (surface_news_reading) surface_news_reading(&snap[next].news_reading);
 #if SURFACE_NET_PREFS
     surface_web_widget_status(&snap[next].web);
     surface_news_widget_status(&snap[next].news);
@@ -2537,6 +2543,45 @@ int surface_ui_read_weather_unit(char *buf, size_t cap)
     f = s->weather.fahrenheit;
     snap_release(slot);
     return snprintf(buf, cap, "%s\n", f ? "F" : "C");
+}
+
+int surface_ui_read_weather_radar(char *buf, size_t cap)
+{
+    static const char *const states[] = { "idle", "fetching", "decoding", "ready", "cached", "error" };
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s);
+    weather_radar_status_t r;
+    unsigned view;
+    char fixture[64];
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    r = s->weather.radar;
+    view = s->weather.radar_view;
+    snap_release(slot);
+    if (!surface_fixture_package || !surface_fixture_package(fixture, sizeof fixture))
+        strcpy(fixture, "none");
+    return snprintf(buf, cap, "schema=1 view=%s state=%s live_images=%u jobs=%u fixture=%s\n",
+                    view ? "radar" : "forecast",
+                    r.state < sizeof states / sizeof states[0] ? states[r.state] : "error",
+                    (unsigned)r.live_images, (unsigned)r.jobs, fixture);
+}
+
+int surface_ui_read_news_state(char *buf, size_t cap)
+{
+    static const char *const photo[] = { "idle", "loading", "ready", "error" };
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s);
+    surface_news_reading_t r;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    r = s->news_reading;
+    snap_release(slot);
+    return snprintf(buf, cap,
+                    "schema=1 article=%ld scroll_y=%ld anchor_line=%ld anchor_y=%ld "
+                    "photo_state=%s photo_h=%ld\n",
+                    (long)r.article, (long)r.scroll_y, (long)r.anchor_line, (long)r.anchor_y,
+                    r.photo_state < sizeof photo / sizeof photo[0] ? photo[r.photo_state] : "error",
+                    (long)r.photo_h);
 }
 
 int surface_ui_write_weather_unit(const char *buf, size_t len)

@@ -1273,6 +1273,8 @@ static int news_large_write(const char *b, size_t l) { return ui_write(surface_u
 static int news_reload_write(const char *b, size_t l) { return ui_write(surface_ui_write_news_reload, b, l); }
 static int news_launch_write(const char *b, size_t l) { return ui_write(surface_ui_write_news_launch, b, l); }
 static int news_status_read(char *b, size_t c) { return ui_read(surface_ui_read_news_status, b, c); }
+static int news_state_read(char *b, size_t c) { return ui_read(surface_ui_read_news_state, b, c); }
+static int weather_radar_read(char *b, size_t c) { return ui_read(surface_ui_read_weather_radar, b, c); }
 #endif
 
 static void win_dyn_list_dir(const char *prefix, tiku_vfs_dyn_list_cb cb, void *ctx)
@@ -1418,6 +1420,9 @@ static const tiku_vfs_node_t weather_children[] = {
      .write = weather_hr_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
     {.name = "summary", .type = TIKU_VFS_FILE, .read = weather_sum_read,
      .desc = &desc_str}
+#if SURFACE_NET_PREFS
+    , {.name = "radar", .type = TIKU_VFS_FILE, .read = weather_radar_read, .desc = &desc_str}
+#endif
 };
 
 static const tiku_vfs_node_t stocks_children[] = {
@@ -1658,6 +1663,11 @@ static const tiku_vfs_node_t news_children[] = {
     {.name = "status", .type = TIKU_VFS_FILE, .read = news_status_read,
      .desc = &desc_str}
 };
+
+/* The News reader, apart from the News widget. */
+static const tiku_vfs_node_t reader_children[] = {
+    {.name = "state", .type = TIKU_VFS_FILE, .read = news_state_read, .desc = &desc_str}
+};
 #endif
 
 static const tiku_vfs_node_t widgets_children[] = {
@@ -1884,6 +1894,9 @@ static const tiku_vfs_node_t children[] = {
     {.name = "sync", .type = TIKU_VFS_DIR,
      .children = sync_children,
      .child_count = sizeof sync_children / sizeof sync_children[0]},
+    {.name = "news", .type = TIKU_VFS_DIR,
+     .children = reader_children,
+     .child_count = sizeof reader_children / sizeof reader_children[0]},
 #endif
 #if !defined(TIKU_BOARD_EK_RA8P1) && !defined(TIKU_P4X_PSRAM_BOOT)
     {.name = "queues", .type = TIKU_VFS_FILE, .read = surface_program_queue_status, .desc = &desc_str},

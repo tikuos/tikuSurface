@@ -346,6 +346,16 @@ static void button_damage(tiku_window_t *w, tiku_surface_t *s)
     }
 }
 
+/** @brief Check the Radar fields the desktop thread copies for the VFS. */
+static void radar_is(int view, weather_radar_state_t state, unsigned images, unsigned jobs)
+{
+    surface_weather_status_t status;
+
+    surface_weather_widget_status(&status);
+    assert(status.radar_view == view && status.radar.state == state);
+    assert(status.radar.live_images == images && status.radar.jobs == jobs);
+}
+
 /** @brief Verify gating, location changes, caching and cancellation. */
 static void radar_view(tiku_window_t *w, tiku_surface_t *s)
 {
@@ -368,10 +378,12 @@ static void radar_view(tiku_window_t *w, tiku_surface_t *s)
     r = tiku_window_content(w);
     advance(1000);
     assert(!requests);
+    radar_is(1, WEATHER_RADAR_ERROR, 0, 0);
     assert(!surface_sync_set_global_mode(SURFACE_SYNC_SRC_INTERNET));
     busy = 1;
     advance(3000000);
     assert(!requests);
+    radar_is(1, WEATHER_RADAR_IDLE, 0, 0);
     w->draw(w, s, r, NULL);
     busy = 0;
     damages = 0;
@@ -381,7 +393,9 @@ static void radar_view(tiku_window_t *w, tiku_surface_t *s)
     assert(requests == 2 && !decoded);
     assert(!strcmp(url, "https://tilecache.rainviewer.com/v2/radar/f734badc/"
                         "256/7/1.3521/103.8198/2/1_0.png"));
+    radar_is(1, WEATHER_RADAR_DECODING, 0, 1);
     decode();
+    radar_is(1, WEATHER_RADAR_READY, 1, 0);
     w->draw(w, s, r, NULL);
     assert((tiku_peek(s, r.x + 75, r.y + 80) & 0xffffff) == 0x39bb73);
     /* Both edges of the larger map carry radar data. */
@@ -396,15 +410,18 @@ static void radar_view(tiku_window_t *w, tiku_surface_t *s)
     assert(!damages);
     advance(620000000);
     assert(requests == 3 && !queued.ctx);
+    radar_is(1, WEATHER_RADAR_READY, 1, 0);
     assert(damages == 2 && damage.y >= r.y + r.h - 32 && damage.h <= 32);
     http_code = 503;
     advance(1250000000);
     assert(requests == 4 && !queued.ctx);
+    radar_is(1, WEATHER_RADAR_CACHED, 1, 0);
     check_repaint(w, s);
     assert((tiku_peek(s, r.x + 75, r.y + 80) & 0xffffff) == 0x39bb73);
     assert(!releases);
     switch_view(w);
     assert(releases == 1);
+    radar_is(0, WEATHER_RADAR_IDLE, 0, 0);
     surface_weather_widget_status(&state);
     assert(state.hourly_open && w->frame.h == 344);
     advance(1255000000);
@@ -413,24 +430,30 @@ static void radar_view(tiku_window_t *w, tiku_surface_t *s)
     switch_view(w);
     advance(1257500000);
     assert(requests == 6 && queued.ctx);
+    radar_is(1, WEATHER_RADAR_DECODING, 0, 1);
     decode();
     assert(decoded == 2);
     assert(!surface_sync_set_weather_location(bad, strlen(bad)));
     advance(1260000000);
     assert(requests == 6 && releases == 2);
+    radar_is(1, WEATHER_RADAR_ERROR, 0, 0);
     w->draw(w, s, r, NULL);
     assert((tiku_peek(s, r.x + 75, r.y + 80) & 0xffffff) != 0x39bb73);
     assert(!surface_sync_set_weather_location(other, strlen(other)));
     advance(1270000000);
     assert(requests == 8 && strstr(url, "/35.68/139.0/"));
     assert(queued.ctx);
+    radar_is(1, WEATHER_RADAR_DECODING, 0, 1);
     switch_view(w);
     assert(!queued.ctx);
+    radar_is(0, WEATHER_RADAR_IDLE, 0, 0);
     switch_view(w);
     surface_weather_widget_tick(1300000000);
     assert(left);
+    radar_is(1, WEATHER_RADAR_FETCHING, 0, 0);
     switch_view(w);
     assert(!left);
+    radar_is(0, WEATHER_RADAR_IDLE, 0, 0);
     advance(2200000000LL);
     assert(requests == 9);
 
@@ -443,6 +466,39 @@ static void radar_view(tiku_window_t *w, tiku_surface_t *s)
     w->hidden = 0;
     switch_view(w);
     assert(releases == 3);
+
+    /* A tile a job has decoded counts until the job is freed, and leaving
+     * Radar frees both. */
+    radar_is(0, WEATHER_RADAR_IDLE, 0, 0);
+    switch_view(w);
+    advance(2230000000LL);
+    assert(queued.ctx);
+    radar_is(1, WEATHER_RADAR_DECODING, 0, 1);
+    queued.run(queued.ctx);
+    radar_is(1, WEATHER_RADAR_DECODING, 1, 1);
+    switch_view(w);
+    assert(!queued.ctx && releases == 4);
+    radar_is(0, WEATHER_RADAR_IDLE, 0, 0);
+
+    /* A failure with no frame is an error and with one is cached; the next
+     * tile, or the next index that names the frame shown, clears it. */
+    http_code = 503;
+    switch_view(w);
+    advance(2240000000LL);
+    radar_is(1, WEATHER_RADAR_ERROR, 0, 0);
+    http_code = 200;
+    advance(2310000000LL);
+    radar_is(1, WEATHER_RADAR_DECODING, 0, 1);
+    decode();
+    radar_is(1, WEATHER_RADAR_READY, 1, 0);
+    http_code = 503;
+    advance(2920000000LL);
+    radar_is(1, WEATHER_RADAR_CACHED, 1, 0);
+    http_code = 200;
+    advance(2990000000LL);
+    radar_is(1, WEATHER_RADAR_READY, 1, 0);
+    switch_view(w);
+    radar_is(0, WEATHER_RADAR_IDLE, 0, 0);
 }
 
 int main(void)

@@ -2568,6 +2568,10 @@ void surface_weather_widget_status(surface_weather_status_t *out)
     snprintf(out->updated, sizeof out->updated, "%s", weather_updated);
     snprintf(out->forecast, sizeof out->forecast, "%s", weather_forecast);
     snprintf(out->hourly, sizeof out->hourly, "%s", weather_hourly);
+#if SURFACE_NET_PREFS
+    out->radar_view = (uint8_t)(weather_show_radar && out->open);
+    weather_radar_status(&out->radar);
+#endif
 }
 
 /** @brief Keep forecast updates off the screen while Radar is visible. */

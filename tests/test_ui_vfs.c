@@ -147,6 +147,21 @@ int surface_runtime_drag(unsigned x0, unsigned y0, unsigned x1, unsigned y1) { (
 /* The desktop heap's live bytes: a desktop turn samples them. */
 static size_t heap_live;
 
+/* The News reader's position as news.c gives it. */
+static surface_news_reading_t news_reading = { .article = -1, .anchor_line = -1 };
+
+void surface_news_reading(surface_news_reading_t *out) { *out = news_reading; }
+
+/* The armed fixture package as fixture_source.c gives it, NULL for none. */
+static const char *fixture_armed;
+
+int surface_fixture_package(char *out, size_t capacity)
+{
+    if (!fixture_armed || capacity <= strlen(fixture_armed)) return 0;
+    strcpy(out, fixture_armed);
+    return 1;
+}
+
 size_t surface_os_desktop_heap_live(void) { return heap_live; }
 
 void surface_desktop_memory(surface_desktop_memory_t *m)
@@ -1093,6 +1108,42 @@ int main(void)
     heap_live = 0u;
     tiku_trk_builtin_turn_hook();
     assert(tiku_vfs_read("/surface/memory", buf, sizeof buf) > 0 && strstr(buf, " heap_live=0 scan_gen=3\n"));
+
+    /* The Radar and News records read the copy a desktop turn takes. */
+    {
+        static const char *const radar[] = { "idle", "fetching", "decoding", "ready", "cached", "error", "error" };
+        static const char *const photo[] = { "idle", "loading", "ready", "error", "error" };
+        char want[128];
+
+        assert(surface_ui_read_weather_radar(buf, sizeof buf) > 0 &&
+               !strcmp(buf, "schema=1 view=forecast state=idle live_images=0 jobs=0 fixture=none\n"));
+        assert(surface_ui_read_news_state(buf, sizeof buf) > 0 &&
+               !strcmp(buf, "schema=1 article=-1 scroll_y=0 anchor_line=-1 anchor_y=0 photo_state=idle photo_h=0\n"));
+        mock.weather.radar_view = 1;
+        mock.weather.radar = (weather_radar_status_t){ .live_images = 1, .jobs = 2 };
+        news_reading = (surface_news_reading_t){ .article = 2, .scroll_y = 388, .anchor_line = 7,
+                                                 .anchor_y = -9, .photo_h = 180 };
+        fixture_armed = "tsb-fixtures";
+        for (unsigned i = 0; i < sizeof radar / sizeof radar[0]; ++i) {
+            mock.weather.radar.state = (uint8_t)i;
+            tiku_trk_builtin_turn_hook();
+            snprintf(want, sizeof want, "schema=1 view=radar state=%s live_images=1 jobs=2 fixture=tsb-fixtures\n",
+                     radar[i]);
+            assert(surface_ui_read_weather_radar(buf, sizeof buf) > 0 && !strcmp(buf, want));
+        }
+        for (unsigned i = 0; i < sizeof photo / sizeof photo[0]; ++i) {
+            news_reading.photo_state = (uint8_t)i;
+            tiku_trk_builtin_turn_hook();
+            snprintf(want, sizeof want, "schema=1 article=2 scroll_y=388 anchor_line=7 anchor_y=-9 "
+                     "photo_state=%s photo_h=180\n", photo[i]);
+            assert(surface_ui_read_news_state(buf, sizeof buf) > 0 && !strcmp(buf, want));
+        }
+        fixture_armed = NULL;
+        mock.weather.radar_view = 0;
+        mock.weather.radar = (weather_radar_status_t){0};
+        news_reading = (surface_news_reading_t){ .article = -1, .anchor_line = -1 };
+        tiku_trk_builtin_turn_hook();
+    }
 
     /* The package list and the store record read without a capability. */
     tiku_vfs_caller_cap_set(TIKU_VFS_CAP_NONE);
