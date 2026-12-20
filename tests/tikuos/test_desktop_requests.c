@@ -71,7 +71,9 @@ void surface_os_desktop_wake(void) {}
 int surface_ui_vfs_pending(void) { return 0; }
 int surface_os_in_owner(void) { return 0; }
 int surface_os_in_desktop(void) { return 1; }
-uint64_t surface_os_time(void) { return 8; }
+/* The host clock, and the time it reads from the conversion of a frame on. */
+static uint64_t clock_us = 8, complete_us;
+uint64_t surface_os_time(void) { return clock_us; }
 
 void surface_os_desktop_heap_use(size_t *used, size_t *total, uint32_t *refused, size_t *largest)
 {
@@ -107,6 +109,7 @@ tiku_present_result_t surface_presentation_poll(surface_presentation_t *p)
     assert(!dispatching && p == &rt.presentation && p->early);
     if (!p->phase) return p->failed ? TIKU_PRESENT_ERROR : TIKU_PRESENT_OK;
     if (p->phase == 1) {
+        if (complete_us) clock_us = complete_us;
         assert(!tiku_framebuffer_complete(p->source.owner, p->source.token + 1, TIKU_PRESENT_OK));
         assert(tiku_framebuffer_complete(p->source.owner, p->source.token, TIKU_PRESENT_OK));
         p->source = (tiku_present_view_t){0};
@@ -428,22 +431,33 @@ int main(void)
     assert(!tiku_host_poll(host, &event) && dispatches == before + 3);
     assert(!mouse_source);
 
-    /* The host clock reads 8 us and the press was posted at 1 us. */
+    /* The press was posted at 1 us and taken at 8 us.  Its frame is
+     * submitted at 20 us and converted at 25 us: 7 us queued, 12 us to the
+     * submission and 5 us of presentation. */
     surface_frame_stats_t sample;
     assert(surface_runtime_frame_stats(&sample) && !sample.input_frame);
     refuse_frame = 0;
     waits = 0;
     rt.region_px = 16;
+    clock_us = 20;
+    complete_us = 25;
     assert(tiku_host_present_in(host, &surface, &damage) == 0);
     assert(surface_runtime_frame_stats(&sample));
-    assert(sample.input_frame == sample.completed && sample.input_us == 7);
-    assert(sample.input_pixels == 16 && sample.input_present_us == sample.frame_us);
+    assert(sample.input_frame == sample.completed && sample.input_us == 24);
+    assert(sample.input_queue_us == 7 && sample.input_submit_us == 12);
+    assert(sample.input_pixels == 16 && sample.input_present_us == 5 && sample.frame_us == 5);
     unsigned first = sample.input_frame;
     waits = 0;
     rt.region_px = 32;
+    clock_us = 40;
+    complete_us = 70;
     assert(tiku_host_present_in(host, &surface, &damage) == 0);
     assert(surface_runtime_frame_stats(&sample) && sample.completed == first + 1);
-    assert(sample.input_frame == first && sample.input_pixels == 16);
+    assert(sample.frame_us == 30 && sample.input_frame == first && sample.input_pixels == 16);
+    assert(sample.input_us == 24 && sample.input_queue_us == 7 && sample.input_submit_us == 12);
+    assert(sample.input_present_us == 5);
+    complete_us = 0;
+    clock_us = 8;
 
     /* A frame the panel refuses or fails to show has had its lease ended
      * without error: the desktop is told it was drawn, and the display

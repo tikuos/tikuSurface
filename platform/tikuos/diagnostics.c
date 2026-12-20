@@ -1064,9 +1064,10 @@ static int input_timing_read(char *buffer, size_t capacity)
     if (!surface_os_in_owner()) return TIKU_VFS_EACCES;
     if (!surface_runtime_frame_stats(&s)) return TIKU_VFS_EIO;
     return snprintf(buffer, capacity,
-        "input_frame=%lu input_us=%lu present_us=%lu pixels=%lu\n",
+        "input_frame=%lu input_us=%lu present_us=%lu pixels=%lu queue_us=%lu submit_us=%lu\n",
         (unsigned long)s.input_frame, (unsigned long)s.input_us,
-        (unsigned long)s.input_present_us, (unsigned long)s.input_pixels);
+        (unsigned long)s.input_present_us, (unsigned long)s.input_pixels,
+        (unsigned long)s.input_queue_us, (unsigned long)s.input_submit_us);
 }
 
 static int screen_read(char *b, size_t c) { return ui_read(surface_ui_read_screen, b, c); }

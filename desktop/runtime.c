@@ -195,6 +195,7 @@ static struct {
     uint32_t convert_cpu_last;   /**< the same for the last frame */
     uint64_t input_at;        /* when a down event was posted, until a frame
                                * the desktop drew after taking it is shown */
+    uint64_t input_taken;     /**< when the desktop took that down event */
     int stacks_on;   /**< stack samples are being taken */
     uint32_t stacks_taken;       /**< stack samples taken by this request */
     uint32_t stacks_dump;   /**< next stack sample the dump prints, or UINT32_MAX */
@@ -1016,6 +1017,7 @@ static int take_input(void *arg)
     __atomic_store_n(&devices.tail, tail, __ATOMIC_RELEASE);
     if (event->type == TIKU_EVENT_POINTER_DOWN) {
         rt.input_at = (uint64_t)event->time_us;
+        rt.input_taken = surface_os_time();
         devices.down_serial = devices.serial;
         devices.down_taken = 1;
     }
@@ -1334,8 +1336,12 @@ int tiku_framebuffer_complete(tiku_framebuffer_t *owner, uint64_t token,
     if (rt.frame.frame_us > rt.frame.max_frame_us) rt.frame.max_frame_us = rt.frame.frame_us;
     if (result == TIKU_PRESENT_OK && devices.down_taken && token > devices.down_serial) {
         uint64_t elapsed = now - rt.input_at;
+        uint64_t queued = rt.input_taken - rt.input_at;
+        uint64_t drawn = rt.frame_started - rt.input_taken;
         rt.frame.input_frame = rt.frame.completed;
         rt.frame.input_us = elapsed > UINT32_MAX ? UINT32_MAX : (uint32_t)elapsed;
+        rt.frame.input_queue_us = queued > UINT32_MAX ? UINT32_MAX : (uint32_t)queued;
+        rt.frame.input_submit_us = drawn > UINT32_MAX ? UINT32_MAX : (uint32_t)drawn;
         rt.frame.input_present_us = rt.frame.frame_us;
         rt.frame.input_pixels = rt.region_px;
         devices.down_taken = 0;

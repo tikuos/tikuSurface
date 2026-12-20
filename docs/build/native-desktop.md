@@ -234,6 +234,18 @@ calibration record, and revert reads it back.
 | `finger=X,Y` `lift` | place a finger at a panel point, or lift it, through the touch path: mark, slop and tap landing |
 | `target=X,Y` | show the touch mark alone at a panel point, as a point to aim a finger at; a finger moves it and its lift removes it |
 
+`/surface/input_timing` reads the last press that a frame followed, with times
+in microseconds:
+
+| field | value |
+|---|---|
+| `input_frame` | the count of completed frames at the frame that followed the press |
+| `input_us` | from the post of the press to that frame's completion: the sum of the three stages below |
+| `queue_us` | from the post until the desktop took the press |
+| `submit_us` | from there to the frame's submission: dispatch, drawing and the wait for a presentation in flight |
+| `present_us` | from the submission to the completion |
+| `pixels` | the pixels converted for the frame |
+
 ## ESP32-P4X desktop archive
 
 The P4X board selection builds the shared desktop, Deskbar, Tracker,

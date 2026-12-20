@@ -120,7 +120,8 @@ void surface_runtime_stats(surface_runtime_stats_t *s) { memset(s, 0, sizeof *s)
 int surface_runtime_frame_stats(surface_frame_stats_t *s)
 {
     *s = (surface_frame_stats_t){ .input_frame = 17, .input_us = 13000,
-        .input_present_us = 5100, .input_pixels = 2880 };
+        .input_present_us = 5100, .input_pixels = 2880, .input_queue_us = 900,
+        .input_submit_us = 7000 };
     return 1;
 }
 int surface_runtime_input_stats(surface_input_stats_t *s) { memset(s, 0, sizeof *s); return 1; }
@@ -994,7 +995,8 @@ int main(void)
     owner = 1;
 
     assert(tiku_vfs_read("/surface/input_timing", buf, sizeof buf) > 0);
-    assert(strcmp(buf, "input_frame=17 input_us=13000 present_us=5100 pixels=2880\n") == 0);
+    assert(strcmp(buf, "input_frame=17 input_us=13000 present_us=5100 pixels=2880 queue_us=900 "
+                       "submit_us=7000\n") == 0);
 
     /* Screen, memory, touch_magnifier, keyboard, wallpapers, open, screenshot. */
     assert(tiku_vfs_read("/surface/screen", buf, sizeof buf) > 0 && strstr(buf, "width=1024 height=600"));

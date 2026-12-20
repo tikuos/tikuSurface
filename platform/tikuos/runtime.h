@@ -136,6 +136,8 @@ typedef struct {
     uint32_t input_us;           /**< Time from posting the press to display handoff. */
     uint32_t input_present_us;   /**< Presentation time within that interval. */
     uint32_t input_pixels;       /**< Pixels converted for the sampled frame. */
+    uint32_t input_queue_us;     /**< Time from posting the press until the desktop took it. */
+    uint32_t input_submit_us;    /**< Time from taking the press to submitting that frame. */
 } surface_frame_stats_t;
 /** @brief Copy live LCD frame counters; zero means no running LCD runtime. */
 int surface_runtime_frame_stats(surface_frame_stats_t *out);
