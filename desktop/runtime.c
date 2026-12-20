@@ -70,6 +70,7 @@ _Static_assert(sizeof(tiku_trk_nav_t) <= 24576, "packed navigation required for 
 #ifndef TIKU_WORK_WORKERS
 #define TIKU_WORK_WORKERS 1
 #endif
+_Static_assert(TIKU_WORK_WORKERS < 31, "a scan round keeps one bit per job stack");
 #define JOB_STACK_BYTES (384u * 1024u)
 #define JOBS_BYTES ((size_t)TIKU_WORK_WORKERS * JOB_STACK_BYTES)
 /* Stages for the settings files the store group writes: three, so a save's
@@ -167,6 +168,10 @@ static struct {
     uint32_t *stack;   /**< lowest word of the desktop thread's stack */
     uint32_t stack_scan;   /**< next word the high-water scan examines */
     uint32_t stack_used;   /**< deepest use found, in bytes */
+    uint32_t scan_gen;     /**< rounds of high-water scans finished */
+    uint32_t scan_done;    /**< stacks scanned in this round: bit 0 the desktop's, 1 + i slice i */
+    uint32_t display_completed;   /**< frames whose presentation ended without error */
+    uint32_t display_errors;   /**< refused submissions and failed presentations */
     uint32_t *jobs;   /**< lowest word of the job threads' stacks */
     uint32_t jobs_scan[TIKU_WORK_WORKERS];   /**< next word examined in each slice */
     uint32_t jobs_used[TIKU_WORK_WORKERS];   /**< deepest use found in each slice */
@@ -1451,8 +1456,25 @@ static void take_frame(void)
     rt.presenting = token;
     if (surface_presentation_submit(&rt.presentation, &view) != TIKU_PRESENT_OK) {
         rt.presenting = 0;
+        rt.display_errors++;
         release_frame(-1);
     }
+}
+
+/** @brief Step the presentation and count the frame whose submission the
+ *  step ends: under display_completed when it ends with the frame on the
+ *  panel, under display_errors when it ends with an error.  With the early
+ *  lease surface_runtime_start() selects, that frame's lease has ended
+ *  without error by then, so tiku_framebuffer_complete() is not told of it.
+ *  @return surface_presentation_poll()'s result. */
+static tiku_present_result_t present_step(void)
+{
+    unsigned before = rt.presentation.phase;
+    tiku_present_result_t polled = surface_presentation_poll(&rt.presentation);
+
+    if (before != 0u && polled == TIKU_PRESENT_OK) rt.display_completed++;
+    else if (before != 0u && polled == TIKU_PRESENT_ERROR) rt.display_errors++;
+    return polled;
 }
 
 static void desktop_thread(void *arg)
@@ -1482,6 +1504,8 @@ static uint32_t jobs_used_total(void)
 
 void surface_desktop_memory(surface_desktop_memory_t *m)
 {
+    /* Read first: the figures below are then no older than the round. */
+    m->scan_gen = __atomic_load_n(&rt.scan_gen, __ATOMIC_ACQUIRE);
     m->psram = rt.psram;
     m->top_store = rt.psram_top_store;
     m->below = rt.psram_below;
@@ -1581,9 +1605,10 @@ void surface_runtime_stop(void)
 
 /** @brief One step of a stack's high-water scan.  The stack grows down:
  *  the first word above the bottom that no longer holds the paint marks the
- *  deepest use.  A pass covers the whole stack over several turns and then
- *  starts again; word 0 holds the thread's canary, not paint. */
-static void paint_scan(const uint32_t *words, uint32_t bytes, uint32_t *scan, uint32_t *used)
+ *  deepest use.  A pass reads up from the bottom over several turns, to that
+ *  word or the top, and then starts again; word 0 holds the thread's canary,
+ *  not paint.  Return 1 when this step ends a pass. */
+static int paint_scan(const uint32_t *words, uint32_t bytes, uint32_t *scan, uint32_t *used)
 {
     uint32_t end = *scan + STACK_SCAN_WORDS;
 
@@ -1595,7 +1620,36 @@ static void paint_scan(const uint32_t *words, uint32_t bytes, uint32_t *scan, ui
 
         if (deepest > *used) *used = deepest;
         *scan = 0;
+        return 1;
     }
+    return 0;
+}
+
+/** @brief Advance the high-water scans by one turn: the desktop stack's and
+ *  one job slice's, the slices in turn.  A round ends when each of these
+ *  stacks has finished a scan; scan_gen counts the rounds, and every scan
+ *  then starts again from its stack's far end, so each scan a round counts
+ *  began in that round. */
+static void scan_stacks(void)
+{
+    uint32_t all = (rt.stack != NULL ? 1u : 0u) |
+                   (rt.jobs != NULL ? ((1u << TIKU_WORK_WORKERS) - 1u) << 1 : 0u);
+
+    if (rt.stack != NULL && paint_scan(rt.stack, STACK_BYTES, &rt.stack_scan, &rt.stack_used))
+        rt.scan_done |= 1u;
+    if (rt.jobs != NULL) {
+        unsigned slot = rt.jobs_slot;
+
+        if (paint_scan(rt.jobs + (size_t)slot * (JOB_STACK_BYTES / 4u), JOB_STACK_BYTES,
+                       &rt.jobs_scan[slot], &rt.jobs_used[slot]))
+            rt.scan_done |= 2u << slot;
+        rt.jobs_slot = (slot + 1u) % (unsigned)TIKU_WORK_WORKERS;
+    }
+    if (all == 0u || rt.scan_done != all) return;
+    rt.scan_done = 0u;
+    rt.stack_scan = 0u;
+    memset(rt.jobs_scan, 0, sizeof rt.jobs_scan);
+    __atomic_store_n(&rt.scan_gen, rt.scan_gen + 1u, __ATOMIC_RELEASE);
 }
 
 int surface_runtime_poll(void)
@@ -1657,7 +1711,7 @@ int surface_runtime_poll(void)
             rt.phase_at = t;
         }
         uint64_t call = surface_os_time();
-        tiku_present_result_t polled = surface_presentation_poll(&rt.presentation);
+        tiku_present_result_t polled = present_step();
 
         uint32_t took = (uint32_t)(surface_os_time() - call);
 
@@ -1705,13 +1759,7 @@ int surface_runtime_poll(void)
     } else {
         drain_log();
     }
-    if (rt.stack != NULL) paint_scan(rt.stack, STACK_BYTES, &rt.stack_scan, &rt.stack_used);
-    if (rt.jobs != NULL) {
-        unsigned slot = rt.jobs_slot;
-        paint_scan(rt.jobs + (size_t)slot * (JOB_STACK_BYTES / 4u), JOB_STACK_BYTES,
-                   &rt.jobs_scan[slot], &rt.jobs_used[slot]);
-        rt.jobs_slot = (slot + 1u) % (unsigned)TIKU_WORK_WORKERS;
-    }
+    scan_stacks();
     if (!rt.capturing && rt.sample_dump == UINT32_MAX && rt.stacks_dump == UINT32_MAX &&
         begin - rt.last_status >= STATUS_US) {
         char line[560];
@@ -1846,7 +1894,8 @@ void surface_runtime_stats(surface_runtime_stats_t *out)
     out->max_dispatch_us = rt.max_turn_us;
     out->overruns = rt.overruns;
     out->lcd = 1;
-    out->completed = rt.frame.completed;
+    out->completed = rt.display_completed;
+    out->display_errors = rt.display_errors;
 }
 
 int surface_runtime_frame_stats(surface_frame_stats_t *out)

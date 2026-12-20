@@ -130,6 +130,10 @@ typedef struct {
     size_t psram, below, tier, spare;
     size_t span, frames, stack, stack_used, jobs, jobs_used, stages, heap;
     size_t top_store;   /**< file store reserved at the upper end of PSRAM */
+    /** Rounds of high-water scans finished, each over the desktop stack and
+     *  every job stack.  Once it has grown by two past a value read, the
+     *  stack figures include all use made before that read. */
+    uint32_t scan_gen;
 } surface_desktop_memory_t;
 /** @brief Fill @p m; any thread. */
 void surface_desktop_memory(surface_desktop_memory_t *m);

@@ -38,6 +38,9 @@ static void (*advance)(void);
 static surface_media_io_t *media_io;
 static unsigned media_attempts, media_polls;
 static int refuse_frame;
+/* What the panel answers to the converted frame's submission, then to the
+ * poll for it. */
+static tiku_present_result_t panel_submit = TIKU_PRESENT_OK, panel_poll = TIKU_PRESENT_OK;
 static unsigned char settings_record[SURFACE_SETTINGS_BYTES];
 
 /*---------------------------------------------------------------------------*/
@@ -70,11 +73,55 @@ int surface_os_in_owner(void) { return 0; }
 int surface_os_in_desktop(void) { return 1; }
 uint64_t surface_os_time(void) { return 8; }
 
+void surface_os_desktop_heap_use(size_t *used, size_t *total, uint32_t *refused, size_t *largest)
+{
+    if (used) *used = 0;
+    if (total) *total = 0;
+    if (refused) *refused = 0;
+    if (largest) *largest = 0;
+}
+
+/** @brief Take the frame as presentation.c does: refused after a failed
+ *  presentation, else held until surface_presentation_poll() converts it. */
 tiku_present_result_t surface_presentation_submit(void *ctx, const tiku_present_view_t *view)
 {
+    surface_presentation_t *p = ctx;
+
     assert(!dispatching && ctx == &rt.presentation);
     assert(view->damage.x == 0 && view->damage.w == 4);
-    return refuse_frame ? TIKU_PRESENT_BUSY : TIKU_PRESENT_OK;
+    if (p->failed) return TIKU_PRESENT_ERROR;
+    if (refuse_frame) return TIKU_PRESENT_BUSY;
+    p->source = *view;
+    p->phase = 1;
+    return TIKU_PRESENT_OK;
+}
+
+/** @brief Step the frame as presentation.c does with an early lease.  The
+ *  first step converts it and ends its lease without error; the second
+ *  submits it and the third polls the panel.  The step that ends the
+ *  submission returns the panel's result, and an error stays in p->failed. */
+tiku_present_result_t surface_presentation_poll(surface_presentation_t *p)
+{
+    tiku_present_result_t result;
+
+    assert(!dispatching && p == &rt.presentation && p->early);
+    if (!p->phase) return p->failed ? TIKU_PRESENT_ERROR : TIKU_PRESENT_OK;
+    if (p->phase == 1) {
+        assert(!tiku_framebuffer_complete(p->source.owner, p->source.token + 1, TIKU_PRESENT_OK));
+        assert(tiku_framebuffer_complete(p->source.owner, p->source.token, TIKU_PRESENT_OK));
+        p->source = (tiku_present_view_t){0};
+        p->phase = 2;
+        return TIKU_PRESENT_BUSY;
+    }
+    result = p->phase == 2 ? panel_submit : panel_poll;
+    if (result == TIKU_PRESENT_BUSY) return result;
+    if (p->phase == 2 && result == TIKU_PRESENT_OK) {
+        p->phase = 3;
+        return TIKU_PRESENT_BUSY;
+    }
+    if (result == TIKU_PRESENT_ERROR) p->failed = 1;
+    p->phase = 0;
+    return result;
 }
 
 /* Presentation is simulated above. A direct register operation would bypass it. */
@@ -159,13 +206,11 @@ static void raster_edges(void)
     assert(dispatches == calls);
 }
 
+/** @brief Take the waiting frame and step it until its presentation ends. */
 static void advance_frame(void)
 {
     take_frame();
-    if (!refuse_frame) {
-        assert(!tiku_framebuffer_complete(&rt.owner, rt.presenting + 1, TIKU_PRESENT_OK));
-        assert(tiku_framebuffer_complete(&rt.owner, rt.presenting, TIKU_PRESENT_OK));
-    }
+    while (rt.presentation.phase) (void)present_step();
 }
 
 int surface_os_media_submit(void *bridge, surface_media_io_t *io)
@@ -188,6 +233,82 @@ int surface_os_media_poll(void *bridge)
 
 int surface_os_media_cancel(void *bridge) { (void)bridge; return 1; }
 static void advance_media(void) { (void)card_step(); }
+
+/* The desktop stack and the job stacks for the high-water scans. */
+static uint32_t scan_stack[STACK_BYTES / 4u], scan_jobs[JOBS_BYTES / 4u];
+
+/** @brief Scanned stack @p n, 0 the desktop's and 1 + i job stack i, and its words. */
+static uint32_t *scan_words(unsigned n, uint32_t *count)
+{
+    *count = n ? JOB_STACK_BYTES / 4u : STACK_BYTES / 4u;
+    return n ? scan_jobs + (n - 1u) * (JOB_STACK_BYTES / 4u) : scan_stack;
+}
+
+/* A run of the scans: each turn reads 4096 words of the desktop stack and
+ * of one job stack, the job stacks in turn. */
+typedef struct {
+    uint32_t first[1 + TIKU_WORK_WORKERS];   /**< lowest word used in each stack */
+    unsigned turn[2], stack[2];   /**< stack[k] uses word 1024 as turn[k] begins */
+    unsigned ends[4];             /**< the turns rounds end on, to the last checked */
+} scan_case_t;
+
+/** @brief Rounds end on the turns ends[] gives, and two rounds after a read
+ *  taken as the turn after the last use begins, the figures include every
+ *  use made before it. */
+static void scan_case(const scan_case_t *c)
+{
+    surface_desktop_memory_t m;
+    uint32_t count, read = UINT32_MAX, rounds = 0, low[1 + TIKU_WORK_WORKERS];
+
+    for (unsigned n = 0; n <= TIKU_WORK_WORKERS; ++n) {
+        uint32_t *words = scan_words(n, &count);
+
+        for (uint32_t i = 0; i < count; ++i) words[i] = i < c->first[n] ? STACK_PAINT : 0u;
+        low[n] = c->first[n];
+    }
+    rt.stack_scan = rt.stack_used = rt.scan_done = rt.scan_gen = 0u;
+    memset(rt.jobs_scan, 0, sizeof rt.jobs_scan);
+    memset(rt.jobs_used, 0, sizeof rt.jobs_used);
+    rt.jobs_slot = 0u;
+    rt.stack = scan_stack;
+    rt.jobs = scan_jobs;
+    for (unsigned turn = 1; read == UINT32_MAX || rounds < read + 2u; ++turn) {
+        assert(turn < 1000u);
+        for (unsigned k = 0; k < 2; ++k) {
+            if (c->turn[k] != turn) continue;
+            scan_words(c->stack[k], &count)[1024] = 0u;
+            if (low[c->stack[k]] > 1024u) low[c->stack[k]] = 1024u;
+        }
+        if (turn == c->turn[1] + 1u) read = rounds;
+        scan_stacks();
+        surface_desktop_memory(&m);
+        if (m.scan_gen != rounds) {
+            assert(m.scan_gen == rounds + 1u && rounds < 4u && c->ends[rounds] == turn);
+            rounds = m.scan_gen;
+        }
+    }
+    assert(m.stack_used == STACK_BYTES - 4u * low[0]);
+    for (unsigned i = 0; i < TIKU_WORK_WORKERS; ++i)
+        assert(rt.jobs_used[i] == JOB_STACK_BYTES - 4u * low[1 + i]);
+    rt.stack = NULL;
+    rt.jobs = NULL;
+}
+
+/** @brief A round waits for every stack, and its scans restart with it. */
+static void stack_scan_rounds(void)
+{
+    static const scan_case_t cases[] = {
+        /* The last job stack's scan takes three of its turns. */
+        { {1024, 1024, 1024, 1024, 9216}, {0, 0}, {0, 0}, {12, 24} },
+        /* The desktop stack is used below the word its scan has passed. */
+        { {25600, 13312, 1024, 1024, 1024}, {2, 16}, {1, 0}, {13, 20, 24} },
+        /* The first job stack is used below the word its scan has passed. */
+        { {33792, 5120, 1024, 1024, 1024}, {20, 26}, {0, 1}, {9, 18, 27, 31} },
+    };
+
+    _Static_assert(TIKU_WORK_WORKERS == 4, "the cases give four job stacks");
+    for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; ++i) scan_case(&cases[i]);
+}
 static void advance_map(void) { assert(map_step()); }
 
 int surface_os_settings_write(const unsigned char *data, size_t n)
@@ -266,6 +387,7 @@ int main(void)
 {
     unsigned char pixels[8] = {0};
     uint32_t len = 0;
+    stack_scan_rounds();
     rt.running = 1;
     assert(surface_desktop_camera(SURFACE_CAM_OPEN, pixels, NULL, 0, 0) == 0);
     assert(dispatches == 1);
@@ -280,10 +402,17 @@ int main(void)
     tiku_surface_t surface = {.w = 800, .h = 480};
     tiku_rect_t damage = {-2, 0, 6, 4};
     advance = advance_frame;
+    /* surface_runtime_start() sets this on the image. */
+    rt.presentation.early = 1;
+    surface_runtime_stats_t stats;
     assert(tiku_host_present_in(host, &surface, &damage) == 0 && waits == 2);
+    surface_runtime_stats(&stats);
+    assert(stats.completed == 1 && stats.display_errors == 0);
     waits = 0;
     refuse_frame = 1;
     assert(tiku_host_present_in(host, &surface, &damage) == -1 && waits == 2);
+    surface_runtime_stats(&stats);
+    assert(stats.completed == 1 && stats.display_errors == 1);
 
     tiku_input_event_t event;
     post(TIKU_EVENT_POINTER_DOWN, 1, 2, 1);
@@ -315,6 +444,39 @@ int main(void)
     assert(tiku_host_present_in(host, &surface, &damage) == 0);
     assert(surface_runtime_frame_stats(&sample) && sample.completed == first + 1);
     assert(sample.input_frame == first && sample.input_pixels == 16);
+
+    /* A frame the panel refuses or fails to show has had its lease ended
+     * without error: the desktop is told it was drawn, and the display
+     * counts an error for it and none for a step taken with no frame. */
+    surface_runtime_stats(&stats);
+    unsigned shown = stats.completed, errors = stats.display_errors;
+    assert(shown == 3 && errors == 1);
+    for (unsigned mode = 0; mode < 2; ++mode) {
+        waits = 0;
+        if (mode) panel_poll = TIKU_PRESENT_ERROR;
+        else panel_submit = TIKU_PRESENT_ERROR;
+        assert(tiku_host_present_in(host, &surface, &damage) == 0);
+        panel_submit = panel_poll = TIKU_PRESENT_OK;
+        surface_runtime_stats(&stats);
+        errors++;
+        assert(stats.completed == shown && stats.display_errors == errors);
+        assert(present_step() == TIKU_PRESENT_ERROR);
+        surface_runtime_stats(&stats);
+        assert(stats.completed == shown && stats.display_errors == errors);
+        /* The failed presentation refuses the next frame. */
+        waits = 0;
+        assert(tiku_host_present_in(host, &surface, &damage) == -1);
+        surface_runtime_stats(&stats);
+        errors++;
+        assert(stats.completed == shown && stats.display_errors == errors);
+        /* The next case starts from a presentation that has not failed. */
+        rt.presentation.failed = 0;
+    }
+    waits = 0;
+    assert(tiku_host_present_in(host, &surface, &damage) == 0);
+    assert(present_step() == TIKU_PRESENT_OK);
+    surface_runtime_stats(&stats);
+    assert(stats.completed == shown + 1 && stats.display_errors == errors);
 
     assert(surface_host_motion_recent(120002) && !surface_host_motion_recent(120003));
     post_button(TIKU_EVENT_POINTER_MOVE, 7, 8, 0, 1, 150000);

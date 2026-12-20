@@ -280,6 +280,10 @@ static ui_snapshot_t snap[2];
 static unsigned snap_active;
 static unsigned snap_readers[2];
 static unsigned snap_ready;
+/* The desktop heap's live bytes, sampled with each snapshot on the desktop
+ * thread: the allocator answers on the desktop's threads only, and the VFS
+ * reader runs on the kernel thread. */
+static size_t heap_live_sample;
 
 static ui_cmd_t cmd_ring[UI_CMD_SLOTS];
 static unsigned cmd_head;
@@ -948,6 +952,7 @@ void surface_ui_vfs_poll(void)
     if (!tiku_trk_builtin_shell_snapshot(&snap[next].shell)) {
         return;
     }
+    __atomic_store_n(&heap_live_sample, surface_os_desktop_heap_live(), __ATOMIC_RELAXED);
     if ((uintptr_t)surface_builtins_tray_sync != 0u) {
         surface_builtins_tray_sync(&snap[next].shell);
     }
@@ -1259,12 +1264,14 @@ int surface_ui_read_memory(char *buf, size_t cap)
     surface_desktop_memory(&m);
     return snprintf(buf, cap,
         "psram=%lu tier=%lu spare=%lu span=%lu heap=%lu frames=%lu "
-        "stack=%lu/%lu jobs=%lu/%lu store=%lu\n",
+        "stack=%lu/%lu jobs=%lu/%lu store=%lu heap_live=%lu scan_gen=%lu\n",
         (unsigned long)m.psram, (unsigned long)m.tier, (unsigned long)m.spare,
         (unsigned long)m.span, (unsigned long)m.heap, (unsigned long)m.frames,
         (unsigned long)m.stack_used, (unsigned long)m.stack,
         (unsigned long)m.jobs_used, (unsigned long)m.jobs,
-        (unsigned long)m.top_store);
+        (unsigned long)m.top_store,
+        (unsigned long)__atomic_load_n(&heap_live_sample, __ATOMIC_RELAXED),
+        (unsigned long)m.scan_gen);
 }
 
 int surface_ui_read_touch_magnifier(char *buf, size_t cap)

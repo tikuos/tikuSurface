@@ -144,9 +144,15 @@ int surface_runtime_heap_report(void) { return 1; }
 int surface_runtime_inject(char k, unsigned x, unsigned y) { (void)k; (void)x; (void)y; return 1; }
 int surface_runtime_drag(unsigned x0, unsigned y0, unsigned x1, unsigned y1) { (void)x0; (void)y0; (void)x1; (void)y1; return 1; }
 
+/* The desktop heap's live bytes: a desktop turn samples them. */
+static size_t heap_live;
+
+size_t surface_os_desktop_heap_live(void) { return heap_live; }
+
 void surface_desktop_memory(surface_desktop_memory_t *m)
 {
     memset(m, 0, sizeof *m);
+    m->scan_gen = 3u;
     m->psram = 67108864u;
     m->tier = 16777216u;
     m->heap = 13451264u;
@@ -1077,6 +1083,16 @@ int main(void)
                        "7\t1\t0\t100,80,400,280\t1\t0\tSlideshow\n") == 0);
     mock.wins[1].hidden = 0u;
     tiku_trk_builtin_turn_hook();
+
+    /* The memory record reports the desktop heap's live bytes as a desktop
+     * turn last sampled them, and the rounds of stack scans finished. */
+    heap_live = 40000u;
+    assert(tiku_vfs_read("/surface/memory", buf, sizeof buf) > 0 && strstr(buf, " heap_live=0 scan_gen=3\n"));
+    tiku_trk_builtin_turn_hook();
+    assert(tiku_vfs_read("/surface/memory", buf, sizeof buf) > 0 && strstr(buf, " heap_live=40000 scan_gen=3\n"));
+    heap_live = 0u;
+    tiku_trk_builtin_turn_hook();
+    assert(tiku_vfs_read("/surface/memory", buf, sizeof buf) > 0 && strstr(buf, " heap_live=0 scan_gen=3\n"));
 
     /* The package list and the store record read without a capability. */
     tiku_vfs_caller_cap_set(TIKU_VFS_CAP_NONE);
