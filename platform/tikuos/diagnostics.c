@@ -355,6 +355,18 @@ static int control_write(const char *text, size_t length)
         return surface_runtime_trace(1) ? TIKU_VFS_OK : TIKU_VFS_EBUSY;
     if (length == 9 && !memcmp(text, "trace=off", 9))
         return surface_runtime_trace(0) ? TIKU_VFS_OK : TIKU_VFS_EIO;
+    /* capture=hold, capture=row:N and capture=off: hold the front buffer for
+     * /surface/capture, choose the row its next page starts at, or release. */
+    if (length == 12 && !memcmp(text, "capture=hold", 12))
+        return surface_runtime_capture_hold(1) ? TIKU_VFS_OK : TIKU_VFS_EBUSY;
+    if (length == 11 && !memcmp(text, "capture=off", 11))
+        return surface_runtime_capture_hold(0) ? TIKU_VFS_OK : TIKU_VFS_EIO;
+    if (length > 12 && !memcmp(text, "capture=row:", 12)) {
+        unsigned row;
+
+        if (!number(text + 12, length - 12, 65535u, &row)) return TIKU_VFS_EINVAL;
+        return surface_runtime_capture_seek(row) ? TIKU_VFS_OK : TIKU_VFS_EINVAL;
+    }
 #endif
     if (length > 5 && !memcmp(text, "fail=", 5) &&
         number(text + 5, length - 5, 32, &value)) {
@@ -1096,6 +1108,12 @@ static int trace_read(char *buffer, size_t capacity)
 {
     if (!surface_os_in_owner()) return TIKU_VFS_EACCES;
     return surface_runtime_trace_read(buffer, capacity);
+}
+/** @brief Copy the next page of rows of a held capture. */
+static int capture_read(char *buffer, size_t capacity)
+{
+    if (!surface_os_in_owner()) return TIKU_VFS_EACCES;
+    return surface_runtime_capture_read(buffer, capacity);
 }
 
 static int screen_read(char *b, size_t c) { return ui_read(surface_ui_read_screen, b, c); }
@@ -1918,6 +1936,7 @@ static const tiku_vfs_node_t children[] = {
 #if SURFACE_NATIVE_DESKTOP
     {.name = "input_timing", .type = TIKU_VFS_FILE, .read = input_timing_read, .desc = &desc_str},
     {.name = "trace", .type = TIKU_VFS_FILE, .read = trace_read, .desc = &desc_str},
+    {.name = "capture", .type = TIKU_VFS_FILE, .read = capture_read, .desc = &desc_str},
     {.name = "screen", .type = TIKU_VFS_FILE, .read = screen_read, .desc = &desc_str},
     {.name = "memory", .type = TIKU_VFS_FILE, .read = memory_read, .desc = &desc_str},
     {.name = "touch_magnifier", .type = TIKU_VFS_FILE, .read = touch_mag_read,

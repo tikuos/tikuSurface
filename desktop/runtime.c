@@ -96,6 +96,8 @@ _Static_assert(TIKU_WORK_WORKERS < 31, "a scan round keeps one bit per job stack
 #define BURST_TURNS 32u         /* queued turns before the timer drives again */
 #define BURST_US 20000u
 #define STATUS_US 2000000u      /* console status line period */
+#define CAPTURE_HELD 2          /* rt.capturing while a capture is held for /surface/capture */
+#define CAPTURE_HOLD_MS 5000u   /* a held capture with no page read is released after this */
 
 /*---------------------------------------------------------------------------*/
 /* EXTERNAL DECLARATIONS                                                     */
@@ -182,8 +184,9 @@ static struct {
     size_t psram_top_store;   /**< mounted file store at the end of PSRAM */
     size_t psram_spare;   /**< the tier's bytes not reserved */
     uint64_t burst_start, last_status;
-    int capturing;
+    int capturing;   /**< 1 while a capture prints, CAPTURE_HELD while one is held */
     unsigned capture_row, capture_x;
+    uint32_t capture_read;   /**< millisecond of the hold or of its last page read, modulo 2^32 */
     uint32_t sample_head;   /**< samples taken, the ring's next slot modulo SAMPLE_SLOTS */
     uint32_t sample_idle;   /**< turns that found the desktop thread blocked */
     uint32_t wait_spent;   /**< microseconds of polls since the frame was handed to the display */
@@ -1512,23 +1515,32 @@ int tiku_framebuffer_complete(tiku_framebuffer_t *owner, uint64_t token,
     return 1;
 }
 
+/** @brief Write the run of equal pixels at @p x of @p row as two hex digits
+ *  of length, at most 255, and four of RGB565; return the run's length. */
+static unsigned capture_run(const uint16_t *row, unsigned x, char out[6])
+{
+    static const char hex[] = "0123456789abcdef";
+    unsigned run = 1, color = row[x];
+
+    while (run < 255 && x + run < SURFACE_DESKTOP_W && row[x + run] == color) run++;
+    out[0] = hex[run >> 4];
+    out[1] = hex[run & 15];
+    for (int shift = 12; shift >= 0; shift -= 4) out[5 - shift / 4] = hex[(color >> shift) & 15];
+    return run;
+}
+
 /** @brief Send up to 32 RGB565 runs from the frozen front buffer per kernel turn. */
 static void capture_chunk(void)
 {
     const uint16_t *row = rt.rgb[rt.presentation.front] + rt.capture_row * SURFACE_DESKTOP_W;
-    static const char hex[] = "0123456789abcdef";
     char chunk[8 + 32 * 6];
     size_t n = 0;
     unsigned x = rt.capture_x;
 
     if (x == 0) n = (size_t)snprintf(chunk, sizeof chunk, "F%03u ", rt.capture_row);
     for (unsigned i = 0; i < 32 && x < SURFACE_DESKTOP_W; i++) {
-        unsigned run = 1, color = row[x];
-        while (run < 255 && x + run < SURFACE_DESKTOP_W && row[x + run] == color) run++;
-        chunk[n++] = hex[run >> 4];
-        chunk[n++] = hex[run & 15];
-        for (int shift = 12; shift >= 0; shift -= 4) chunk[n++] = hex[(color >> shift) & 15];
-        x += run;
+        x += capture_run(row, x, chunk + n);
+        n += 6;
     }
     if (x == SURFACE_DESKTOP_W) {
         chunk[n++] = '\n';
@@ -1601,6 +1613,72 @@ int surface_runtime_capture(void)
         surface_os_desktop_print(head, (size_t)n);
     }
     return 1;
+}
+
+int surface_runtime_capture_hold(int on)
+{
+    if (!rt.running) return 0;
+    if (!on) {
+        if (rt.capturing != CAPTURE_HELD) return 0;
+        rt.capturing = 0;
+        surface_os_desktop_kick();
+        return 1;
+    }
+    if (rt.capturing || rt.presenting || rt.presentation.phase ||
+        rt.sample_dump != UINT32_MAX) return 0;
+    rt.capturing = CAPTURE_HELD;
+    rt.capture_row = 0;
+    rt.capture_read = (uint32_t)(surface_os_time() / 1000u);
+    return 1;
+}
+
+int surface_runtime_capture_seek(unsigned row)
+{
+    if (!rt.running || rt.capturing != CAPTURE_HELD || row >= SURFACE_DESKTOP_H) return 0;
+    rt.capture_row = row;
+    return 1;
+}
+
+int surface_runtime_capture_read(char *buffer, size_t capacity)
+{
+    int held = rt.running && rt.capturing == CAPTURE_HELD;
+    unsigned row = held ? rt.capture_row : 0u;
+    size_t used;
+    int n = snprintf(buffer, capacity, "schema=1 held=%d width=%d height=%d front=%u row=%u\n",
+                     held, SURFACE_DESKTOP_W, SURFACE_DESKTOP_H, rt.presentation.front, row);
+
+    if (n < 0 || (size_t)n >= capacity) return 0;
+    used = (size_t)n;
+    if (!held) return (int)used;
+    for (; row < SURFACE_DESKTOP_H; row++) {
+        const uint16_t *pixels = rt.rgb[rt.presentation.front] + row * SURFACE_DESKTOP_W;
+        size_t at = used;
+        unsigned x = 0;
+
+        n = snprintf(buffer + at, capacity - at, "F%03u ", row);
+        if (n < 0 || (size_t)n >= capacity - at) break;
+        at += (size_t)n;
+        /* A run, the row's newline and the terminator are 8 bytes. */
+        while (x < SURFACE_DESKTOP_W && capacity - at >= 8u) {
+            x += capture_run(pixels, x, buffer + at);
+            at += 6;
+        }
+        if (x < SURFACE_DESKTOP_W) break;
+        buffer[at++] = '\n';
+        used = at;
+    }
+    buffer[used] = 0;
+    rt.capture_row = row;
+    rt.capture_read = (uint32_t)(surface_os_time() / 1000u);
+    return (int)used;
+}
+
+/** @brief Release a held capture that no page was read from for
+ *  CAPTURE_HOLD_MS, at time @p now in microseconds, so that a host that
+ *  stopped reading leaves the panel with its frames. */
+static void capture_expire(uint64_t now)
+{
+    if ((uint32_t)(now / 1000u) - rt.capture_read >= CAPTURE_HOLD_MS) rt.capturing = 0;
 }
 
 /** @brief Hand the desktop's waiting frame to the presentation. */
@@ -1922,7 +2000,9 @@ int surface_runtime_poll(void)
      * has lingered past the build's limit. */
     if (!card_pending() && surface_desktop_bridge.card_mounted) (void)surface_os_media_idle(card_bridge);
     if (woke) surface_os_desktop_wake();
-    if (rt.capturing) {
+    if (rt.capturing == CAPTURE_HELD) {
+        capture_expire(begin);
+    } else if (rt.capturing) {
         capture_chunk();
     } else if (rt.sample_dump != UINT32_MAX) {
         sample_line();
@@ -2006,11 +2086,11 @@ int surface_runtime_continue(void)
      * panel's DMA, or a burst past its bound, waits for the timer turn, and
      * one waiting on a drawing interrupt or the timer turn; the desktop
      * has the processor meanwhile. */
-    int work = rt.running && (rt.capturing || rt.sample_dump != UINT32_MAX ||
+    int work = rt.running && (rt.capturing == 1 || rt.sample_dump != UINT32_MAX ||
         rt.stacks_dump != UINT32_MAX || (card_pending() && card_urgent()) ||
         (rt.presentation.phase == 1u && !rt.presentation.hw) ||
         rt.presentation.phase == 2u ||
-         (rt.presenting == 0 && devices.frame != NULL));
+         (rt.presenting == 0 && devices.frame != NULL && rt.capturing != CAPTURE_HELD));
 
     if (!work) {
         rt.burst = 0;

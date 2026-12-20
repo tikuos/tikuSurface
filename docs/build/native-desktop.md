@@ -224,6 +224,7 @@ calibration record, and revert reads it back.
 | command | effect |
 |---|---|
 | `capture` | print the panel's front buffer on the console as run-length rows |
+| `capture=hold` `capture=row:N` `capture=off` | hold the panel's front buffer for `/surface/capture` with new frames waiting, make row `N` the first of its next page, or release it; `capture=hold` reads `EBUSY` while a frame, a capture or a sample dump is in progress |
 | `report` | the desktop prints frame statistics, mounts and its trail |
 | `hash=PATH` | the desktop prints the size and SHA-256 of a file in its tree |
 | `samples` | print the last 4096 program counters of the desktop thread |
@@ -260,6 +261,19 @@ the time it was posted, the completion of the first frame the desktop drew
 after taking it, and that frame's converted pixels. The times count
 microseconds from `trace=arm`; `COMPLETED` and `PIXELS` read 0 for a move no
 frame has followed.
+
+`/surface/capture` reads a held front buffer in pages. Its first line is
+`schema=1 held=H width=W height=N front=F row=R`: whether a capture is held,
+the panel's size, the buffer on the panel and the first row of this page. One
+line `F<row> ` and its runs follows for each whole row that fits the read; a
+run is two hexadecimal digits of length, 1 to 255 pixels, and four of RGB565.
+The next read continues after the last row of this one, and a page that
+starts at row `N`, the height, has no rows. The desktop draws no new frame on
+the panel while a capture is held. A hold ends at `capture=off`, and by itself
+5 s after its last page was read. On the image the installer writes, which
+keeps the console for the shell, this node is the way to read the panel:
+`capture`, `report`, `hash=PATH`, `samples`, `stacks` and `heap` print nothing
+there.
 
 ## ESP32-P4X desktop archive
 

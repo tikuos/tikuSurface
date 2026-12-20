@@ -194,6 +194,21 @@ int surface_runtime_trace(int on);
  *  and the pixels of a move no frame followed.  docs/build/native-desktop.md
  *  has the fields.  Records that do not fit @p capacity are left out. */
 int surface_runtime_trace_read(char *buffer, size_t capacity);
+/** @brief Hold the panel's front buffer for surface_runtime_capture_read()
+ *  with new frames waiting (@p on nonzero), or release it.  A hold starts at
+ *  row 0 and ends by itself 5 s after its last page was read.  Zero when the
+ *  runtime is stopped, for a hold while a capture, a sample dump or a frame
+ *  is in progress, and for a release with no capture held. */
+int surface_runtime_capture_hold(int on);
+/** @brief Make @p row the first row of the next page of a held capture; zero
+ *  with no capture held or a row past the last. */
+int surface_runtime_capture_seek(unsigned row);
+/** @brief Copy a page of a held capture into @p buffer and return its
+ *  length: the line "schema=1 held= width= height= front= row=", then each
+ *  whole row that fits @p capacity as "F<row> " and its runs, a run being
+ *  two hex digits of length and four of RGB565.  The next page starts after
+ *  the last row copied.  With no capture held the page is its first line. */
+int surface_runtime_capture_read(char *buffer, size_t capacity);
 /** @brief Print the last 4096 program counters of the preempted desktop
  *  thread, a line per kernel turn; zero while a dump or capture runs. */
 int surface_runtime_samples(void);

@@ -66,8 +66,12 @@ void surface_os_desktop_wait(int (*ready)(void *), void *arg, uint64_t timeout)
     assert(waits < 10);
 }
 
-void surface_os_desktop_kick(void) {}
+static unsigned kicks;
+void surface_os_desktop_kick(void) { kicks++; }
 void surface_os_desktop_wake(void) {}
+static size_t printed;
+void surface_os_desktop_print(const void *bytes, size_t length) { (void)bytes; printed += length; }
+int surface_os_desktop_blocked(void) { return 0; }
 int surface_ui_vfs_pending(void) { return 0; }
 int surface_os_in_owner(void) { return 0; }
 int surface_os_in_desktop(void) { return 1; }
@@ -628,6 +632,211 @@ static void replay_trace(tiku_host_t *host)
     clock_us = 8;
 }
 
+/** @brief Decode the rows of a capture page after its first line into
+ *  @p out, a row of SURFACE_DESKTOP_W pixels each, and return their count;
+ *  the rows must start at @p first and follow one another. */
+static unsigned decode_page(const char *page, unsigned first, uint16_t *out)
+{
+    const char *at = strchr(page, '\n') + 1;
+    unsigned rows = 0;
+
+    while (*at) {
+        unsigned row, x = 0;
+        int used = 0;
+
+        assert(sscanf(at, "F%3u %n", &row, &used) == 1 && used == 5 && row == first + rows);
+        at += used;
+        while (*at != '\n') {
+            unsigned run, color;
+
+            assert(sscanf(at, "%2x%4x", &run, &color) == 2 && run >= 1 && run <= 255);
+            assert(x + run <= SURFACE_DESKTOP_W);
+            for (unsigned i = 0; i < run; i++) out[rows * SURFACE_DESKTOP_W + x + i] = (uint16_t)color;
+            x += run;
+            at += 6;
+        }
+        assert(x == SURFACE_DESKTOP_W);
+        at++;
+        rows++;
+    }
+    return rows;
+}
+
+/** @brief capture=hold keeps the front buffer with new frames waiting, and
+ *  the capture reads it in pages of whole rows from a row the host can set. */
+static void held_capture(void)
+{
+    enum { W = SURFACE_DESKTOP_W, H = SURFACE_DESKTOP_H };
+    static uint16_t front[W * H], back[W * H], seen[W * H];
+    static char page[8192], small[8192], head[96], row0[64];
+    uint16_t *saved[2] = {rt.rgb[0], rt.rgb[1]};
+    unsigned was_front = rt.presentation.front, rows, pages = 0, next = 0;
+    uint32_t was_samples = rt.sample_dump, was_stacks = rt.stacks_dump;
+    frame_request_t request = {0};
+    size_t head_len, row0_len;
+    int n;
+
+    assert(!rt.capturing && !rt.presenting && !rt.presentation.phase && !devices.frame);
+    assert(W > 255 && H <= 999);
+    /* No dump of samples or stacks is in progress, as after a start. */
+    rt.sample_dump = rt.stacks_dump = UINT32_MAX;
+    /* Row 0 is one colour, row 1 changes at every pixel, row 2 starts with
+     * one pixel of its own, and each later row has its number at its end. */
+    for (unsigned x = 0; x < W; x++) {
+        front[x] = 0x1234;
+        front[W + x] = x & 1 ? 0xffff : 0x0001;
+    }
+    front[2 * W] = 0xabcd;
+    for (unsigned y = 3; y < H; y++) front[y * W + W - 1] = (uint16_t)(0x8000u + y);
+    back[0] = 0x00f0;
+    rt.rgb[0] = back;
+    rt.rgb[1] = front;
+    rt.presentation.front = 1;
+
+    /* With nothing held the page is its first line, and there is neither a
+     * row to choose nor a hold to release. */
+    clock_us = 7999;
+    rt.capture_row = 7;
+    head_len = (size_t)snprintf(head, sizeof head, "schema=1 held=0 width=%d height=%d front=1 row=0\n", W, H);
+    assert(surface_runtime_capture_read(page, sizeof page) == (int)head_len && !strcmp(page, head));
+    assert(rt.capture_row == 7 && !surface_runtime_capture_seek(0) && !surface_runtime_capture_hold(0));
+
+    /* A hold waits for a frame in flight, a dump and a printing capture. */
+    rt.presenting = 5;
+    assert(!surface_runtime_capture_hold(1));
+    rt.presenting = 0;
+    rt.presentation.phase = 1;
+    assert(!surface_runtime_capture_hold(1));
+    rt.presentation.phase = 0;
+    rt.sample_dump = 0;
+    assert(!surface_runtime_capture_hold(1));
+    rt.sample_dump = UINT32_MAX;
+    rt.capturing = 1;
+    assert(!surface_runtime_capture_hold(1) && !surface_runtime_capture_hold(0) && rt.capturing == 1);
+    assert(!surface_runtime_capture_seek(0));
+    /* A capture that prints is not one to read in pages. */
+    assert(surface_runtime_capture_read(page, sizeof page) == (int)head_len && !strcmp(page, head));
+    rt.capturing = 0;
+    rt.running = 0;
+    assert(!surface_runtime_capture_hold(1) && !rt.capturing);
+    rt.running = 1;
+    kicks = 0;
+    assert(surface_runtime_capture_hold(1) == 1 && rt.capturing == CAPTURE_HELD);
+    assert(rt.capture_row == 0 && rt.capture_read == 7 && !kicks);
+    assert(!surface_runtime_capture_hold(1) && !surface_runtime_capture());
+    assert(!surface_runtime_samples());
+    /* A stopped runtime has no rows to read and no row to choose. */
+    rt.running = 0;
+    assert(surface_runtime_capture_read(page, sizeof page) == (int)head_len && !strcmp(page, head));
+    assert(!surface_runtime_capture_seek(1) && rt.capture_row == 0 && rt.capture_read == 7);
+    rt.running = 1;
+
+    /* The held frame is not replaced: a waiting frame is not taken, and it
+     * asks for no further kernel turn. */
+    devices.frame = &request;
+    rt.burst = 0;
+    {
+        uint32_t requested = rt.frame.requested;
+
+        take_frame();
+        assert(rt.frame.requested == requested && !rt.presenting && !rt.presentation.phase);
+    }
+    assert(!surface_runtime_continue());
+    devices.frame = NULL;
+
+    /* A page is the first line and whole rows; a row that does not fit with
+     * its terminator is left for the next page. */
+    head_len = (size_t)snprintf(head, sizeof head, "schema=1 held=1 width=%d height=%d front=1 row=0\n", W, H);
+    n = snprintf(row0, sizeof row0, "F000 ");
+    for (unsigned x = 0; x < W; x += 255)
+        n += snprintf(row0 + n, sizeof row0 - (size_t)n, "%02x1234", W - x < 255 ? W - x : 255u);
+    row0[n++] = '\n';
+    row0[n] = 0;
+    row0_len = (size_t)n;
+    assert(surface_runtime_capture_read(small, head_len) == 0 && rt.capture_row == 0);
+    assert(surface_runtime_capture_read(small, head_len + 1u) == (int)head_len && !strcmp(small, head));
+    assert(surface_runtime_capture_read(small, head_len + row0_len) == (int)head_len);
+    assert(!strcmp(small, head) && rt.capture_row == 0);
+    clock_us = 20000;
+    assert(surface_runtime_capture_read(small, head_len + row0_len + 1u) == (int)(head_len + row0_len));
+    assert(!strncmp(small, head, head_len) && !strcmp(small + head_len, row0));
+    assert(rt.capture_row == 1 && rt.capture_read == 20);
+    /* Row 1 has a run for each pixel: 6 bytes each after "F001 ". */
+    assert(surface_runtime_capture_read(small, sizeof small) > (int)(6u * W));
+    assert(!strncmp(small, "schema=1 held=1 ", 16) && strstr(small, " row=1\nF001 010001"));
+    assert(strstr(small, "01000101ffff010001") && rt.capture_row >= 2);
+
+    /* Pages from row 0 to the end give every pixel of the front buffer. */
+    assert(surface_runtime_capture_seek(0) && rt.capture_row == 0);
+    while (next < H) {
+        unsigned first = 99999u;
+
+        n = surface_runtime_capture_read(page, sizeof page);
+        assert(n > 0 && (size_t)n < sizeof page && strlen(page) == (size_t)n);
+        assert(sscanf(strstr(page, " row="), " row=%u\n", &first) == 1 && first == next);
+        rows = decode_page(page, first, seen + next * W);
+        assert(rows >= 1 && rt.capture_row == next + rows);
+        next += rows;
+        pages++;
+    }
+    assert(next == H && pages >= 2 && !memcmp(seen, front, sizeof front));
+    /* Past the last row a page is its first line. */
+    head_len = (size_t)snprintf(head, sizeof head, "schema=1 held=1 width=%d height=%d front=1 row=%d\n", W, H, H);
+    assert(surface_runtime_capture_read(page, sizeof page) == (int)head_len && !strcmp(page, head));
+    assert(rt.capture_row == H);
+
+    /* The host chooses the row a page starts at, up to the last. */
+    assert(!surface_runtime_capture_seek(H) && rt.capture_row == H);
+    assert(surface_runtime_capture_seek(H - 1));
+    n = surface_runtime_capture_read(page, sizeof page);
+    memset(seen, 0, W * sizeof seen[0]);
+    assert(decode_page(page, H - 1, seen) == 1 && seen[W - 1] == (uint16_t)(0x8000u + H - 1));
+    assert(surface_runtime_capture_seek(2));
+    assert(surface_runtime_capture_read(page, sizeof page) > 0 && strstr(page, " row=2\nF002 01abcdff0000"));
+    /* The rows are those of the front buffer at the time of the read. */
+    rt.presentation.front = 0;
+    assert(surface_runtime_capture_seek(0));
+    assert(surface_runtime_capture_read(page, sizeof page) > 0);
+    assert(strstr(page, " front=0 row=0\nF000 0100f0ff0000"));
+    rt.presentation.front = 1;
+
+    /* A hold ends when the host releases it, and by itself once no page was
+     * read for CAPTURE_HOLD_MS, also across the millisecond count's wrap. */
+    clock_us = 90000;
+    assert(surface_runtime_capture_seek(0) && rt.capture_read == 20);
+    capture_expire((20u + CAPTURE_HOLD_MS) * 1000u - 1u);
+    assert(rt.capturing == CAPTURE_HELD);
+    rt.capture_read = UINT32_MAX - 10u;
+    capture_expire(((uint64_t)UINT32_MAX + 1u + CAPTURE_HOLD_MS - 12u) * 1000u);
+    assert(rt.capturing == CAPTURE_HELD);
+    capture_expire(((uint64_t)UINT32_MAX + 1u + CAPTURE_HOLD_MS - 11u) * 1000u);
+    assert(!rt.capturing);
+    rt.capturing = CAPTURE_HELD;
+    rt.capture_read = 5;
+    capture_expire(((uint64_t)UINT32_MAX + 1u + 10u) * 1000u);
+    assert(rt.capturing == CAPTURE_HELD);
+    rt.capture_read = 20;
+    capture_expire((20u + CAPTURE_HOLD_MS) * 1000u);
+    assert(!rt.capturing && !surface_runtime_capture_hold(0) && !kicks);
+    assert(surface_runtime_capture_read(page, sizeof page) > 0 && strstr(page, "held=0 ") && strstr(page, " row=0\n"));
+    assert(surface_runtime_capture_hold(1) && rt.capture_read == 90 && rt.capture_row == 0);
+    assert(surface_runtime_capture_hold(0) == 1 && !rt.capturing && kicks == 1);
+    /* Released, a waiting frame asks for its turn. */
+    devices.frame = &request;
+    rt.burst = 0;
+    assert(surface_runtime_continue() == 1);
+    devices.frame = NULL;
+    rt.burst = 0;
+    assert(CAPTURE_HOLD_MS == 5000u);
+
+    rt.rgb[0] = saved[0];
+    rt.rgb[1] = saved[1];
+    rt.presentation.front = was_front;
+    rt.sample_dump = was_samples;
+    rt.stacks_dump = was_stacks;
+    clock_us = 8;
+}
+
 int main(void)
 {
     unsigned char pixels[8] = {0};
@@ -789,6 +998,7 @@ int main(void)
     assert(hashed == 2);
     raster_edges();
     replay_trace(host);
+    held_capture();
     puts("Native device requests passed");
     return 0;
 }

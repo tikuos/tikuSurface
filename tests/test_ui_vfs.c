@@ -166,6 +166,25 @@ int surface_runtime_trace(int on)
 }
 int surface_runtime_trace_read(char *buffer, size_t capacity)
 { return snprintf(buffer, capacity, "schema=1 armed=1 replay=0 count=1 overflow=0 dropped_moves=0 waiting=0\nT 1 2 3 4 5 6 7\n"); }
+/* The capture requests made, the answer the next one gets and the last row
+ * asked for. */
+static int capture_answer = 1;
+static char capture_verbs[8];
+static unsigned capture_row_asked = 99999u;
+int surface_runtime_capture_hold(int on)
+{
+    size_t n = strlen(capture_verbs);
+
+    if (n + 1u < sizeof capture_verbs) capture_verbs[n] = on ? 'h' : 'o';
+    return capture_answer;
+}
+int surface_runtime_capture_seek(unsigned row)
+{
+    capture_row_asked = row;
+    return capture_answer;
+}
+int surface_runtime_capture_read(char *buffer, size_t capacity)
+{ return snprintf(buffer, capacity, "schema=1 held=1 width=2 height=1 front=0 row=0\nF000 02ffff\n"); }
 
 /* The desktop heap's live bytes: a desktop turn samples them. */
 static size_t heap_live;
@@ -1013,6 +1032,7 @@ int main(void)
     owner = 0;
     assert(tiku_vfs_read("/surface/screen", buf, sizeof buf) == TIKU_VFS_EACCES);
     assert(tiku_vfs_read("/surface/input_timing", buf, sizeof buf) == TIKU_VFS_EACCES);
+    assert(tiku_vfs_read("/surface/capture", buf, sizeof buf) == TIKU_VFS_EACCES);
     assert(tiku_vfs_write("/surface/open", "/home", 5u) == TIKU_VFS_EACCES);
     owner = 1;
 
@@ -1495,6 +1515,35 @@ int main(void)
         assert(!strcmp(buf, "schema=1 armed=1 replay=0 count=1 overflow=0 dropped_moves=0 waiting=0\n"
                             "T 1 2 3 4 5 6 7\n"));
         assert(tiku_vfs_write("/surface/trace", "1", 1u) != TIKU_VFS_OK);
+    }
+    /* capture= takes hold, off and row:N, and /surface/capture reads the
+     * runtime's page.  A hold the runtime refuses reads busy. */
+    {
+        static const char *const bad[] = {"capture=", "capture=held", "capture=hol", "capture=of",
+                                          "capture=holx", "capture=holds", "capture=ofx",
+                                          "capture=offs", "capture=row:", "capture=row:x",
+                                          "capture=row:1,2", "capture=row:65536", "capture=row=3",
+                                          "capture=dump"};
+
+        assert(tiku_vfs_write("/surface/control", "capture=hold", 12u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/control", "capture=off", 11u) == TIKU_VFS_OK);
+        assert(!strcmp(capture_verbs, "ho") && capture_row_asked == 99999u);
+        for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++)
+            assert(tiku_vfs_write("/surface/control", bad[i], strlen(bad[i])) == TIKU_VFS_EINVAL);
+        assert(!strcmp(capture_verbs, "ho") && capture_row_asked == 99999u);
+        assert(tiku_vfs_write("/surface/control", "capture=row:0", 13u) == TIKU_VFS_OK);
+        assert(capture_row_asked == 0u);
+        assert(tiku_vfs_write("/surface/control", "capture=row:65535", 17u) == TIKU_VFS_OK);
+        assert(capture_row_asked == 65535u);
+        capture_answer = 0;
+        assert(tiku_vfs_write("/surface/control", "capture=hold", 12u) == TIKU_VFS_EBUSY);
+        assert(tiku_vfs_write("/surface/control", "capture=off", 11u) == TIKU_VFS_EIO);
+        assert(tiku_vfs_write("/surface/control", "capture=row:7", 13u) == TIKU_VFS_EINVAL);
+        assert(!strcmp(capture_verbs, "hoho") && capture_row_asked == 7u);
+        capture_answer = 1;
+        assert(tiku_vfs_read("/surface/capture", buf, sizeof buf) > 0);
+        assert(!strcmp(buf, "schema=1 held=1 width=2 height=1 front=0 row=0\nF000 02ffff\n"));
+        assert(tiku_vfs_write("/surface/capture", "1", 1u) != TIKU_VFS_OK);
     }
 
     assert(mock.wakes > 0);
