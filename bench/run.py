@@ -479,6 +479,205 @@ def held_drag(drv, guard, program, launch_deadline=5.0):
     return {'program': opened['id'], 'start': start, 'held': seen}
 
 
+# Drags under the snap settings
+
+SNAP_SETTINGS = (SNAP_ON_RELEASE, AUTO_SNAP, WEATHER_OPEN, programs.CLOCK_OPEN)
+SNAP_PAIRS = (('0', '0'), ('0', '1'), ('1', '0'), ('1', '1'))
+# A release moves a widget at most this far along each axis to align it.
+SNAP_REACH = 11
+# How long the widgets may take to rest after a setting or a release.
+SNAP_SETTLE = 3.0
+# Offsets inside the widget's frame at which a press is tried: each column
+# of PRESS_COLUMNS, in order, with each row of PRESS_ROWS.
+PRESS_COLUMNS = (20, 8, 60, 143, 226, 266, 278)
+PRESS_ROWS = (172, 60, 300, 120, 240, 330)
+# The gap the desktop keeps between a widget and the edge of its work area.
+SNAP_MARGIN = 12
+
+
+def _overlap(a, b):
+    return a[0] < b[0] + b[2] and b[0] < a[0] + a[2] and a[1] < b[1] + b[3] and b[1] < a[1] + a[3]
+
+
+def _widgets(drv):
+    """The frames of the visible widgets by window ID."""
+    return {row['id']: row['frame'] for row in windows(drv) if row['widget'] and not row['hidden']}
+
+
+def _rested(drv, deadline=SNAP_SETTLE):
+    """Return the widgets' frames once two readings 0.4 s apart agree."""
+    end = drv.clock() + deadline
+    last = _widgets(drv)
+    while True:
+        drv.sleep(0.4)
+        now = _widgets(drv)
+        if now == last:
+            return now
+        if drv.clock() >= end:
+            raise CheckFailed(f'the widgets still move {deadline:g} s on: {last} then {now}')
+        last = now
+
+
+def _overlapping(frames):
+    """The first two widgets of ``frames`` that overlap, or None."""
+    ids = sorted(frames)
+    for n, a in enumerate(ids):
+        for b in ids[n + 1:]:
+            if _overlap(frames[a], frames[b]):
+                return a, b
+    return None
+
+
+def _apart(drv, what):
+    """Wait up to SNAP_SETTLE for no two widgets to overlap, then for the
+    widgets to rest, and return their frames."""
+    _poll(drv, lambda: _widgets(drv), lambda frames: not _overlapping(frames), SNAP_SETTLE,
+          f'{what}: no two widgets overlapping with auto-snap on')
+    return _rested(drv)
+
+
+def _place_over(size, other, screen):
+    """Return a corner at which a widget of ``size`` covers 40 columns and
+    30 rows, or more, of the frame ``other`` and lies on ``screen`` below
+    its top 32 rows."""
+    w, h = size
+    for y in (other[1] + 30, other[1] + 30 - h):
+        for x in (other[0] + 40, other[0] + 40 - w):
+            if 0 <= x and x + w <= screen[0] and 32 <= y and y + h <= screen[1]:
+                return x, y
+    raise CheckFailed(f'no place on the screen where a widget of {w} x {h} covers a corner of '
+                      f'the widget at {other}')
+
+
+def _deskbar(drv):
+    return tuple(int(part) for part in drv.read_text(programs.DESKBAR_FRAME).strip().split(','))
+
+
+def _left_margin(drv, screen):
+    """The x a widget released near the left edge of the work area aligns
+    to: SNAP_MARGIN right of the screen's edge, or of an upright Deskbar in
+    the left half of the screen."""
+    x, _, w, h = _deskbar(drv)
+    if w > 0 and h > w and x <= screen[0] // 2:
+        return max(SNAP_MARGIN, x + w + SNAP_MARGIN)
+    return SNAP_MARGIN
+
+
+def _press_point(drv, wid, travel, screen):
+    """Return a point of widget ``wid`` that nothing covers, by
+    _covering(), and from which a pointer moved by ``travel`` stays on
+    ``screen``."""
+    frame = _widgets(drv)[wid]
+    for ox in PRESS_COLUMNS:
+        for oy in PRESS_ROWS:
+            px, py = frame[0] + ox, frame[1] + oy
+            ex, ey = px + travel[0], py + travel[1]
+            if (ox < frame[2] and oy < frame[3] and 0 <= ex < screen[0] and 0 <= ey < screen[1]
+                    and not _covering(drv, wid, px, py)):
+                return px, py
+    raise CheckFailed(f'no point of widget {wid} at {frame} is clear of the windows above it and '
+                      f'the Deskbar for a drag by {travel}')
+
+
+def _drag(drv, guard, wid, travel, screen):
+    """Press widget ``wid``, move the pointer by ``travel`` in three steps
+    and return the point of the last move."""
+    px, py = _press_point(drv, wid, travel, screen)
+    guard.pointer('down', px, py)
+    for step in (1, 2, 3):
+        at = px + travel[0] * step // 3, py + travel[1] * step // 3
+        guard.pointer('move', *at)
+    return at
+
+
+def snap_drags(drv, guard, screen):
+    """Drag the Weather widget under each pair of the two snap settings.
+
+    ``guard`` saves SNAP_SETTINGS.  Weather is put above the other widgets,
+    and with no other widget shown the check opens the Clock widget.  Auto-snap is turned off before the guard
+    restores the frames, since with it on the desktop moves the widgets
+    when two of them overlap.  For each pair of SNAP_PAIRS, auto-snap then
+    snap on release:
+
+    - with auto-snap on, no two widgets overlap within SNAP_SETTLE of the
+      two writes;
+    - a short drag ends 7 pixels right of and below the place Weather
+      rested in, with auto-snap on, or with its left edge 7 pixels right of
+      the place _left_margin() names, with it off.  Released with snap on
+      release off, Weather rests where it was held; with it on, it rests
+      elsewhere, no more than SNAP_REACH from there on each axis;
+    - a long drag ends with Weather at the place _place_over() names on
+      another widget.  With auto-snap off it is held there and rests
+      there, with snap on release off, or within SNAP_REACH of there on
+      each axis.  With auto-snap on, no two widgets overlap within
+      SNAP_SETTLE of the release.
+
+    A resting place is read LIST_DEADLINE after the release, once two
+    readings agree.  Returns the frames read for each pair.
+    """
+    guard.defer('turn auto-snap off before the frames are restored',
+                lambda: _set(drv, AUTO_SNAP, '0'))
+    weather = _weather(drv)['id']
+    if len(_widgets(drv)) < 2:
+        _set(drv, programs.CLOCK_OPEN, '1')
+        _poll(drv, lambda: _widgets(drv), lambda frames: len(frames) >= 2, 2.0,
+              'a second widget after the Clock was opened')
+    seen = {}
+    for auto, release in SNAP_PAIRS:
+        name = f'auto_snap={auto} snap_on_release={release}'
+        _set(drv, AUTO_SNAP, auto)
+        _set(drv, SNAP_ON_RELEASE, release)
+        frames = _apart(drv, name) if auto == '1' else _rested(drv)
+        # The short drag.
+        if auto == '1':
+            travel = (7, 7)
+        else:
+            x, y, w, h = frames[weather]
+            start = (_left_margin(drv, screen) + 47, y, w, h)
+            drv.write(f'/surface/windows/{weather}/frame', ','.join(str(v) for v in start))
+            _poll(drv, lambda: _widgets(drv).get(weather), lambda frame: frame == start,
+                  LIST_DEADLINE, f'{name}: Weather placed at {start}')
+            travel = (-40, 0)
+        before = _widgets(drv)[weather]
+        want = (before[0] + travel[0], before[1] + travel[1], *before[2:])
+        at = _drag(drv, guard, weather, travel, screen)
+        held = _poll(drv, lambda: _widgets(drv).get(weather), lambda frame: frame == want,
+                     LIST_DEADLINE, f'{name}: Weather held at {want}')
+        guard.pointer('up', *at)
+        drv.sleep(LIST_DEADLINE)
+        short = _rested(drv)[weather]
+        moved = max(abs(short[0] - held[0]), abs(short[1] - held[1]))
+        if release == '0' and short != held:
+            raise CheckFailed(f'{name}: Weather held at {held} rests at {short} with snap on '
+                              'release off')
+        if release == '1' and (short[2:] != held[2:] or not 1 <= moved <= SNAP_REACH):
+            raise CheckFailed(f'{name}: Weather held at {held} rests at {short} with snap on '
+                              f'release on; a move of 1 to {SNAP_REACH} on an axis expected')
+        # The long drag, onto another widget.
+        frames = _widgets(drv)
+        other = next(wid for wid in sorted(frames) if wid != weather)
+        target = _place_over(frames[weather][2:], frames[other], screen)
+        travel = (target[0] - frames[weather][0], target[1] - frames[weather][1])
+        at = _drag(drv, guard, weather, travel, screen)
+        if auto == '0':
+            _poll(drv, lambda: _widgets(drv).get(weather), lambda frame: frame[:2] == target,
+                  LIST_DEADLINE, f'{name}: Weather held at {target} over widget {other}')
+        guard.pointer('up', *at)
+        if auto == '1':
+            frames = _apart(drv, f'{name}: after Weather was released over widget {other}')
+        else:
+            drv.sleep(LIST_DEADLINE)
+            frames = _rested(drv)
+        rest = frames[weather]
+        if auto == '0':
+            reach = SNAP_REACH if release == '1' else 0
+            if abs(rest[0] - target[0]) > reach or abs(rest[1] - target[1]) > reach:
+                raise CheckFailed(f'{name}: Weather released at {target} over widget {other} '
+                                  f'rests at {rest} with auto-snap off')
+        seen[name] = {'short': [held, short], 'long': [target, rest]}
+    return seen
+
+
 # Forced failure
 
 def state(drv, settings):
@@ -531,6 +730,7 @@ CATEGORIES = (
     ('apps', 'Programs open, answer a second launch and close'),
     ('radar', 'Weather Radar round trip on the fixture tile'),
     ('drag', 'Weather held across a program window'),
+    ('workload-drag', 'Weather dragged under each pair of snap settings'),
     ('restore', 'Desktop restored after a failure forced in Radar'),
 )
 # The /surface/launch ID of the program the drag crosses.
@@ -671,6 +871,9 @@ def run(drv, installer, selected, candidate=None, bundle=None, finished=None):
             elif key == 'drag':
                 with guard(DRAG_SETTINGS) as entered:
                     detail = held_drag(drv, entered, DRAG_PROGRAM)
+            elif key == 'workload-drag':
+                with guard(SNAP_SETTINGS) as entered:
+                    detail = snap_drags(drv, entered, screen)
             else:
                 detail = forced_failure(drv, lambda: guard(RADAR_SETTINGS), bundle, screen)
             status = 'passed'
