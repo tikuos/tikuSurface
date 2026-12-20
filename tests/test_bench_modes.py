@@ -288,7 +288,7 @@ class SuiteTests(unittest.TestCase):
         d = ModeDesk()
         d.settings[run.THEME] = 'dark'
         keys = [key for key, _label in run.CATEGORIES]
-        self.assertEqual(['workload-drag', 'workload-modes', 'restore'], keys[-3:])
+        self.assertEqual(['workload-drag', 'workload-modes'], keys[5:7])
         results, clean = run.run(d.drv, d, ['workload-modes'], base.CANDIDATE, base.BUNDLE)
         self.assertEqual([('inventory', 'passed'), ('workload-modes', 'passed')],
                          [(r['key'], r['status']) for r in results])

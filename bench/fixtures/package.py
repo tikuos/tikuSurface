@@ -10,7 +10,8 @@
 #
 # Builds tsb-fixtures.tsp for a board SDK: the module, fixture-map.tsv as the
 # package's fixture.map, the forecast, the radar index and a radar tile drawn
-# here.
+# here.  The map tags the tile: the fixture source holds it until the tag is
+# released.
 #
 # SPDX-License-Identifier: Apache-2.0
 

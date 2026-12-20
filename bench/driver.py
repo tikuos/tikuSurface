@@ -607,6 +607,11 @@ class DesktopGuard:
         self.driver.write(self.CONTROL, f'fixture=arm:{package}')
         self._armed = True
 
+    def release(self, tag):
+        """Let the armed package answer the requests its map tags ``tag``:
+        the one it holds and those made later."""
+        self.driver.write(self.CONTROL, f'fixture=release:{tag}')
+
     def fixtures(self, bundle):
         """Install the fixture package ``bundle`` and confirm its digest in the package list.
 

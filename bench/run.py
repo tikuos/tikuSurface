@@ -64,6 +64,9 @@ SYNC_REFRESH = '/surface/sync/refresh'
 FORECAST = {'city': 'Bench', 'temp': '21', 'condition': 'cloudy',
             'forecast': 'Fri:clear:26/16 Sat:light_rain:23/15 Sun:partly_cloudy:27/18'}
 
+# The tag of the radar tile in bench/fixtures/fixture-map.tsv.
+TILE_TAG = 'tile'
+
 RADAR_SETTINGS = (WEATHER_LOCATION, WEATHER_OPEN)
 DRAG_SETTINGS = (SNAP_ON_RELEASE, AUTO_SNAP, WEATHER_OPEN)
 PRIVATE = (WEATHER_LOCATION, programs.CLIPBOARD)
@@ -227,19 +230,26 @@ def _covering(drv, wid, x, y):
                  if not row['hidden'] and holds(row['frame'])), None)
 
 
-def _button(frame):
-    """A point on the view button of Weather at ``frame``.  The button is
+# The columns of the view button, counted from the right edge of the frame:
+# its first, its middle and its last.
+BUTTON_FIRST, BUTTON_MIDDLE, BUTTON_LAST = 115, 67, 20
+
+
+def _button(frame, inset=BUTTON_MIDDLE):
+    """The point ``inset`` columns from the right edge of the Weather frame
+    ``frame``, in the row the view button's taps use.  The button is
     96 x 30, 110 pixels from the content's right edge and 11 below its top;
     the content starts one border (5) and one tab below the frame, and the
-    tab is 21 to 39 pixels for the point chosen here."""
+    tab is 21 to 39 pixels for the row chosen here."""
     x, y, w, _h = frame
-    return x + w - 67, y + 55
+    return x + w - inset, y + 55
 
 
-def _toggle(drv, guard, window):
+def _toggle(drv, guard, window, inset=BUTTON_MIDDLE):
     """Tap the view button of the Weather widget, the window row
-    ``window``.  The tap is not sent when something covers the point."""
-    px, py = _button(window['frame'])
+    ``window``, ``inset`` columns from the frame's right edge.  The tap is
+    not sent when something covers the point."""
+    px, py = _button(window['frame'], inset)
     over = _covering(drv, window['id'], px, py)
     if over:
         raise CheckFailed(f'the view button of Weather at {px},{py} is under {over}')
@@ -257,19 +267,84 @@ def _radar_frame(frame, screen):
     return max(min(x, screen[0] - wide), 0), min(y, screen[1] - high), wide, high
 
 
-def _open_radar(drv, guard, window, screen):
+def _open_radar(drv, guard, window, screen, inset=BUTTON_MIDDLE, back=BUTTON_MIDDLE):
     """Tap the view button of Weather in Forecast, the window row
-    ``window``, and return the frame Radar takes.  The tap is not sent when
-    something would cover the view button in that frame: Weather could not
-    be returned to Forecast."""
+    ``window``, ``inset`` columns from the frame's right edge, and return
+    the frame Radar takes.  The tap is not sent when something would cover
+    the view button ``back`` columns from the right edge of that frame:
+    Weather could not be returned to Forecast."""
     grown = _radar_frame(window['frame'], screen)
-    px, py = _button(grown)
+    px, py = _button(grown, back)
     over = _covering(drv, window['id'], px, py)
     if over:
         raise CheckFailed(f'the view button of Weather in Radar would be at {px},{py}, under '
                           f'{over}')
-    _toggle(drv, guard, window)
+    _toggle(drv, guard, window, inset)
     return grown
+
+
+def _return_to_forecast(drv, guard):
+    """Tap Weather back to Forecast when it shows Radar: what a check
+    defers once it has armed the fixture."""
+    if drv.read_record(RADAR, RADAR_RECORD)['view'] != 'radar':
+        return
+    row = _widget(windows(drv), 'Weather')
+    if row:
+        _toggle(drv, guard, row)
+        _poll(drv, lambda: drv.read_record(RADAR, RADAR_RECORD),
+              lambda r: r['view'] == 'forecast', 2.0, 'Forecast after the tap')
+
+
+def _fixture_weather(drv, guard, bundle):
+    """Fill Forecast from the fixture and return the armed package's ID.
+
+    ``guard`` saves WEATHER_LOCATION, with PRIVATE private, and has the
+    package channel.  Requires Weather at rest in Forecast and the Weather
+    source to be internet.  Installs and arms ``bundle``, sets the
+    location, asks the feed to fetch and waits for the fixture's Forecast;
+    once the guard has restored the location, own_forecast() fetches that
+    location's forecast again.  The armed package holds the radar tile until
+    TILE_TAG is released.
+    """
+    first = drv.read_record(RADAR, RADAR_RECORD)
+    if first['view'] != 'forecast' or first['live_images'] != 0:
+        raise CheckFailed(f'Weather is not at rest in Forecast before the check: {first}')
+    effective = drv.read_text(f'{WEATHER_SYNC}/effective_mode').strip()
+    if effective != 'internet':
+        raise CheckFailed(f'the Weather source is {effective}: the fixture fills Forecast '
+                          'through the internet source only, and the check leaves the '
+                          'source as it finds it')
+    package = guard.fixtures(bundle)
+    guard.arm(package)
+    _set(drv, WEATHER_LOCATION, LOCATION)
+    guard.defer('fetch the forecast of the restored location', lambda: own_forecast(drv),
+                restored=True)
+    refresh_forecast(drv)
+    fixture_forecast(drv)
+    return package
+
+
+def _lowest_heap(drv):
+    """The lowest ``heap_live`` of HEAP_READINGS readings 0.3 s apart."""
+    lowest = drv.read_record(MEMORY, MEMORY_RECORD)['heap_live']
+    for _ in range(HEAP_READINGS - 1):
+        drv.sleep(0.3)
+        lowest = min(lowest, drv.read_record(MEMORY, MEMORY_RECORD)['heap_live'])
+    return lowest
+
+
+def _settled_heap(drv, before, what):
+    """Return ``heap_live`` once it reads no more than RADAR_RETAINED_MAX
+    over ``before``; fail when it does not within HEAP_SETTLE seconds."""
+    end = drv.clock() + HEAP_SETTLE
+    while True:
+        after = drv.read_record(MEMORY, MEMORY_RECORD)['heap_live']
+        if after - before <= RADAR_RETAINED_MAX:
+            return after
+        if drv.clock() >= end:
+            raise CheckFailed(f'heap_live {before} before and {after} after {what}: more than '
+                              f'{RADAR_RETAINED_MAX} kept for {HEAP_SETTLE:g} s')
+        drv.sleep(0.5)
 
 
 def _weather(drv):
@@ -350,10 +425,8 @@ def radar_round_trip(drv, guard, bundle, screen, deadline=30.0, stop_in_radar=Fa
     return to Forecast.
 
     ``guard`` saves RADAR_SETTINGS with PRIVATE private and has the package
-    channel.  Requires the Weather source to be internet, installs and arms
-    ``bundle``, sets the location, asks the feed to fetch and waits for the fixture's Forecast;
-    once the guard has restored the location, own_forecast() fetches that
-    location's forecast again.  Taps the view button, unless something would
+    channel.  Fills Forecast as _fixture_weather() does and releases
+    TILE_TAG.  Taps the view button, unless something would
     cover it in Radar, and
     expects ``view=radar state=ready live_images=1`` with two more fixture
     answers, the index and the tile, and the widget at _radar_frame() of its
@@ -373,37 +446,13 @@ def radar_round_trip(drv, guard, bundle, screen, deadline=30.0, stop_in_radar=Fa
     def heap():
         return drv.read_record(MEMORY, MEMORY_RECORD)['heap_live']
 
-    first = radar()
-    if first['view'] != 'forecast' or first['live_images'] != 0:
-        raise CheckFailed(f'Weather is not at rest in Forecast before the check: {first}')
-    effective = drv.read_text(f'{WEATHER_SYNC}/effective_mode').strip()
-    if effective != 'internet':
-        raise CheckFailed(f'the Weather source is {effective}: the fixture fills Forecast '
-                          'through the internet source only, and the check leaves the '
-                          'source as it finds it')
-    package = guard.fixtures(bundle)
-    guard.arm(package)
-    _set(drv, WEATHER_LOCATION, LOCATION)
-    guard.defer('fetch the forecast of the restored location', lambda: own_forecast(drv),
-                restored=True)
-    refresh_forecast(drv)
-    fixture_forecast(drv)
+    package = _fixture_weather(drv, guard, bundle)
+    guard.release(TILE_TAG)
     answered = drv.read_record(FIXTURE, FIXTURE_RECORD)['served']
     window = _weather(drv)
     frame = window['frame']
-    heap_before = heap()
-    for _ in range(HEAP_READINGS - 1):
-        drv.sleep(0.3)
-        heap_before = min(heap_before, heap())
-
-    def back():
-        if radar()['view'] != 'radar':
-            return
-        row = _widget(windows(drv), 'Weather')
-        if row:
-            _toggle(drv, guard, row)
-            _poll(drv, radar, lambda r: r['view'] == 'forecast', 2.0, 'Forecast after the tap')
-    guard.defer('return Weather to Forecast', back)
+    heap_before = _lowest_heap(drv)
+    guard.defer('return Weather to Forecast', lambda: _return_to_forecast(drv, guard))
     radar_frame = _open_radar(drv, guard, window, screen)
     shown = _poll(drv, radar, lambda r: (r['view'], r['state'], r['live_images'])
                   == ('radar', 'ready', 1), deadline, 'Radar ready on the fixture tile',
@@ -427,17 +476,276 @@ def radar_round_trip(drv, guard, bundle, screen, deadline=30.0, stop_in_radar=Fa
           5.0, 'Forecast with no radar image after the second tap')
     _poll(drv, lambda: _widget(windows(drv), 'Weather')['frame'], lambda now: now == frame,
           LIST_DEADLINE, f'the Forecast frame {frame} after the round trip')
-    end = drv.clock() + HEAP_SETTLE
-    while True:
-        heap_after = heap()
-        if heap_after - heap_before <= RADAR_RETAINED_MAX:
-            break
-        if drv.clock() >= end:
-            raise CheckFailed(f'heap_live {heap_before} before and {heap_after} after the round '
-                              f'trip: more than {RADAR_RETAINED_MAX} kept for {HEAP_SETTLE:g} s')
-        drv.sleep(0.5)
+    heap_after = _settled_heap(drv, heap_before, 'the round trip')
     return {'forecast_frame': frame, 'radar_frame': grown, 'heap_before': heap_before,
             'heap_radar': heap_radar, 'heap_after': heap_after, 'refused': served['refused']}
+
+
+# Weather views
+
+HOURLY_OPEN = WEATHER + '/hourly_open'
+WEATHER_UNIT = WEATHER + '/unit'
+FONT_SIZE = '/surface/font/size'
+INPUT_TIMING = '/surface/input_timing'
+WEATHER_SETTINGS = (WEATHER_LOCATION, WEATHER_OPEN, HOURLY_OPEN, FONT_SIZE, AUTO_SNAP)
+TEXT_SIZES = ('12', '14', '16')
+# The size of the Forecast frame by hourly_open: Compact and Hourly.
+FORECAST_SIZES = {'0': (286, 252), '1': (286, 344)}
+ROUND_TRIPS = 100
+# The pixels of the view button, 96 x 30.
+PRESS_PIXELS_MAX = 96 * 30
+PRESS_SAMPLES = 3
+# How long a held tile is watched, and how long Weather is watched after a
+# leave, in seconds.
+FETCH_HOLD = 1.0
+LEAVE_SETTLE = 2.0
+DECODE_OPENINGS = 5
+OUTSIDE_WAIT = 0.5
+
+
+def _at_rest(record):
+    """Whether a Radar record reads Forecast with no request, image or job."""
+    return ((record['view'], record['state'], record['live_images'], record['jobs'])
+            == ('forecast', 'idle', 0, 0))
+
+
+def _radar_error(record):
+    return 'the radar reports an error' if record['state'] == 'error' else None
+
+
+def _edge_places(screen):
+    """Where weather_views() places Weather besides where it finds it, as
+    (hourly_open, the edges Radar meets, x, y)."""
+    wide, high = screen
+    return (('1', 'the bottom edge', SNAP_MARGIN, high - FORECAST_SIZES['1'][1] - 6),
+            ('0', 'the right and the bottom edge', wide - FORECAST_SIZES['0'][0] - 4,
+             high - FORECAST_SIZES['0'][1] - 18),
+            ('0', 'the bottom edge at the left', 2, high - FORECAST_SIZES['0'][1] - 8))
+
+
+def weather_views(drv, guard, bundle, screen, deadline=30.0):
+    """Leave Radar during the fetch and the decode, take it through the
+    text sizes and the screen edges, and make ROUND_TRIPS round trips.
+
+    ``guard`` saves WEATHER_SETTINGS with PRIVATE private and has the
+    package channel.  Fills Forecast as _fixture_weather() does and turns
+    auto-snap off.  Every tap is on the view button, and none is sent to a
+    covered button or into a Radar frame whose button would be covered.
+    Then, with ``rest`` for a Radar record that reads ``view=forecast
+    state=idle live_images=0 jobs=0``:
+
+    - Radar is opened with the tile held: the record reads ``fetching``
+      for FETCH_HOLD seconds with the index and the tile asked for.  A tap
+      returns to Forecast, the tile is released, and the record reads rest
+      at each reading for LEAVE_SETTLE seconds, with the Forecast frame
+      after them.
+    - Radar is opened again and tapped back as soon as its record reads
+      ``decoding``; the record then reads rest within 5 s and for
+      LEAVE_SETTLE seconds, with the Forecast frame after them.  An opening
+      that reads ``ready`` first is repeated, DECODE_OPENINGS times at most.
+    - At each text size of TEXT_SIZES the Forecast frame is as before, a
+      tap one column outside each side of the view button leaves Forecast,
+      and a round trip with the taps on the button's first and last column
+      reads Radar ready at _radar_frame() and rest at the Forecast frame;
+      the daily forecast reads the fixture's.
+    - With hourly_open 1 and then 0 the Forecast frame has the size of
+      FORECAST_SIZES and makes a round trip where it stands and at each of
+      _edge_places().
+    - ROUND_TRIPS round trips are made in the Hourly frame.  After them
+      the record reads rest, the fixture has answered two requests for
+      each, the frame, the unit and the fixture's Forecast are as before,
+      and ``heap_live`` is within RADAR_RETAINED_MAX of the lowest of
+      HEAP_READINGS readings before them, HEAP_SETTLE seconds at most later.
+    - The view button is pressed and released one column outside itself,
+      which leaves the view, 1 + PRESS_SAMPLES times.  The smallest
+      ``pixels`` of /surface/input_timing after the first press is no more
+      than PRESS_PIXELS_MAX.
+
+    Returns the frames, the opening that met the decode, the ``heap_live``
+    readings with their growth for each round trip, and the press samples.
+    """
+    def radar():
+        return drv.read_record(RADAR, RADAR_RECORD)
+
+    def at():
+        return _widget(windows(drv), 'Weather')['frame']
+
+    def served():
+        return drv.read_record(FIXTURE, FIXTURE_RECORD)['served']
+
+    def quiet(frame, what):
+        end = drv.clock() + LEAVE_SETTLE
+        while True:
+            now = radar()
+            if not _at_rest(now):
+                raise CheckFailed(f'{what}: the Radar record reads {now}')
+            if drv.clock() >= end:
+                break
+            drv.sleep(0.1)
+        if at() != frame:
+            raise CheckFailed(f'{what}: Weather is at {at()}, {frame} in Forecast before')
+
+    def round_trip(frame, what, first=BUTTON_MIDDLE, last=BUTTON_MIDDLE):
+        grown = _open_radar(drv, guard, {'id': wid, 'frame': frame}, screen, first, last)
+        _poll(drv, radar, lambda r: (r['view'], r['state'], r['live_images']) == ('radar', 'ready', 1),
+              deadline, f'{what}: Radar ready', refuse=_radar_error)
+        _poll(drv, at, lambda now: now == grown, LIST_DEADLINE,
+              f'{what}: the Forecast frame {frame} grown by half to {grown}')
+        _toggle(drv, guard, {'id': wid, 'frame': grown}, last)
+        _poll(drv, radar, _at_rest, 5.0, f'{what}: Forecast with no radar image after the return')
+        _poll(drv, at, lambda now: now == frame, LIST_DEADLINE,
+              f'{what}: the Forecast frame {frame} after the return')
+        return grown
+
+    _fixture_weather(drv, guard, bundle)
+    unit = drv.read_text(WEATHER_UNIT).strip()
+    window = _weather(drv)
+    wid, frame = window['id'], window['frame']
+    guard.defer('return Weather to Forecast', lambda: _return_to_forecast(drv, guard))
+    guard.defer('turn auto-snap off before the frames are restored',
+                lambda: _set(drv, AUTO_SNAP, '0'))
+    _set(drv, AUTO_SNAP, '0')
+
+    # Leave during the fetch.
+    answered = served()
+    grown = _open_radar(drv, guard, window, screen)
+
+    def answered_early(now):
+        if now['state'] in ('decoding', 'ready'):
+            return (f'the tile was answered with {TILE_TAG} not released: the fixture package '
+                    'beside the candidate does not hold it')
+        return _radar_error(now)
+    _poll(drv, radar, lambda r: (r['view'], r['state']) == ('radar', 'fetching')
+          and served() >= answered + 2, deadline, 'Radar fetching the held tile',
+          refuse=answered_early)
+    drv.sleep(FETCH_HOLD)
+    held = radar()
+    if (held['view'], held['state'], held['live_images']) != ('radar', 'fetching', 0):
+        raise CheckFailed(f'the tile was not held for {FETCH_HOLD:g} s: the Radar record reads '
+                          f'{held}')
+    _poll(drv, at, lambda now: now == grown, LIST_DEADLINE,
+          f'the Forecast frame {frame} grown by half to {grown}')
+    _toggle(drv, guard, {'id': wid, 'frame': grown})
+    _poll(drv, radar, _at_rest, 5.0, 'Forecast after leaving Radar during the fetch')
+    guard.release(TILE_TAG)
+    quiet(frame, 'after leaving Radar during the fetch')
+
+    # Leave during the decode.
+    met = None
+    for opening in range(1, DECODE_OPENINGS + 1):
+        grown = _open_radar(drv, guard, {'id': wid, 'frame': frame}, screen)
+        seen = _poll(drv, radar, lambda r: r['state'] in ('decoding', 'ready'), deadline,
+                     'the radar tile in decoding', refuse=_radar_error, interval=0.01)
+        if seen['state'] == 'decoding':
+            guard.pointer('tap', *_button(grown))
+            met = opening
+        else:
+            _toggle(drv, guard, {'id': wid, 'frame': grown})
+        _poll(drv, radar, _at_rest, 5.0, 'Forecast after leaving Radar during the decode'
+              if met else 'Forecast after leaving Radar ready')
+        if met:
+            break
+    if not met:
+        raise CheckFailed(f'the Radar record did not read decoding in {DECODE_OPENINGS} '
+                          'openings: no tap was sent during a decode')
+    quiet(frame, 'after leaving Radar during the decode')
+
+    # The text sizes.
+    for size in TEXT_SIZES:
+        what = f'at text size {size}'
+        _set(drv, FONT_SIZE, size, 5.0)
+        _poll(drv, at, lambda now: now == frame, LIST_DEADLINE, f'{what}: Weather at {frame}')
+        for inset in (BUTTON_FIRST + 1, BUTTON_LAST - 1):
+            px, py = _button(frame, inset)
+            over = _covering(drv, wid, px, py)
+            if over:
+                raise CheckFailed(f'{what}: the point {px},{py} beside the view button is under '
+                                  f'{over}')
+            guard.pointer('tap', px, py)
+            drv.sleep(OUTSIDE_WAIT)
+            now = radar()
+            if not _at_rest(now):
+                raise CheckFailed(f'{what}: a tap at {px},{py}, one column outside the view '
+                                  f'button, left Forecast: {now}')
+        round_trip(frame, what, BUTTON_FIRST, BUTTON_LAST)
+        if drv.read_text(f'{WEATHER}/forecast').strip() != FORECAST['forecast']:
+            raise CheckFailed(f'{what}: the daily forecast does not read the fixture\'s')
+
+    # Hourly and Compact, where they stand and at the screen edges.
+    frames = []
+    hourly_frame = None
+    for hourly in ('1', '0'):
+        form = 'Hourly' if hourly == '1' else 'Compact'
+        _set(drv, HOURLY_OPEN, hourly)
+        stands = _poll(drv, at, lambda now: now[2:] == FORECAST_SIZES[hourly], LIST_DEADLINE,
+                       f'{form}: a Forecast frame of {FORECAST_SIZES[hourly]}')
+        if hourly == '1':
+            hourly_frame = stands
+        frames.append((form, stands, round_trip(stands, f'{form} at {stands[:2]}')))
+        for _hourly, edge, x, y in (place for place in _edge_places(screen)
+                                    if place[0] == hourly):
+            placed = (x, y, *FORECAST_SIZES[hourly])
+            drv.write(f'/surface/windows/{wid}/frame', ','.join(str(part) for part in placed))
+            _poll(drv, at, lambda now: now == placed, LIST_DEADLINE,
+                  f'{form}: Weather placed at {placed}')
+            frames.append((form, placed, round_trip(placed, f'{form} near {edge}')))
+
+    # The round trips.
+    _set(drv, HOURLY_OPEN, '1')
+    drv.write(f'/surface/windows/{wid}/frame', ','.join(str(part) for part in hourly_frame))
+    _poll(drv, at, lambda now: now == hourly_frame, LIST_DEADLINE,
+          f'Weather placed at {hourly_frame}')
+    grown = _radar_frame(hourly_frame, screen)
+    taps = _button(hourly_frame), _button(grown)
+    for px, py in taps:
+        over = _covering(drv, wid, px, py)
+        if over:
+            raise CheckFailed(f'the view button of Weather at {px},{py} is under {over}')
+    heap_before = _lowest_heap(drv)
+    answered = served()
+    for trip in range(1, ROUND_TRIPS + 1):
+        guard.pointer('tap', *taps[0])
+        _poll(drv, radar, lambda r: (r['view'], r['state'], r['live_images']) == ('radar', 'ready', 1),
+              deadline, f'Radar ready in round trip {trip} of {ROUND_TRIPS}',
+              refuse=_radar_error, interval=0.02)
+        guard.pointer('tap', *taps[1])
+        _poll(drv, radar, _at_rest, 5.0,
+              f'Forecast with no radar image after round trip {trip} of {ROUND_TRIPS}',
+              interval=0.02)
+    _poll(drv, at, lambda now: now == hourly_frame, LIST_DEADLINE,
+          f'the Forecast frame {hourly_frame} after {ROUND_TRIPS} round trips')
+    asked = served() - answered
+    if asked < 2 * ROUND_TRIPS:
+        raise CheckFailed(f'the fixture answered {asked} requests in {ROUND_TRIPS} round trips: '
+                          'an index and a tile are asked for in each')
+    heap_after = _settled_heap(drv, heap_before, f'{ROUND_TRIPS} round trips')
+    now = drv.read_text(WEATHER_UNIT).strip()
+    if now != unit:
+        raise CheckFailed(f'{WEATHER_UNIT} reads {now} after the round trips, {unit} before')
+    fixture_forecast(drv, 1.0)
+
+    # A press on the view button.
+    inside, outside = _button(hourly_frame, BUTTON_LAST + 2), _button(hourly_frame, BUTTON_LAST - 4)
+    samples = []
+    for _press in range(1 + PRESS_SAMPLES):
+        before = _pairs(drv, INPUT_TIMING)['input_frame']
+        guard.pointer('down', *inside)
+        sample = _poll(drv, lambda: _pairs(drv, INPUT_TIMING),
+                       lambda now: now['input_frame'] != before, 2.0,
+                       f'a frame after the press on the view button at {inside}')
+        guard.pointer('up', *outside)
+        drv.sleep(0.25)
+        samples.append(int(sample['pixels']))
+        now = radar()
+        if not _at_rest(now):
+            raise CheckFailed(f'a press at {inside} released at {outside}, outside the view '
+                              f'button, left Forecast: {now}')
+    if min(samples[1:]) > PRESS_PIXELS_MAX:
+        raise CheckFailed(f'a press on the view button repainted {min(samples[1:])} pixels at '
+                          f'the least, more than the {PRESS_PIXELS_MAX} of the button')
+    return {'frames': frames, 'decode_met_at_opening': met, 'round_trips': ROUND_TRIPS,
+            'heap_before': heap_before, 'heap_after': heap_after,
+            'heap_per_trip': (heap_after - heap_before) / ROUND_TRIPS, 'press_pixels': samples}
 
 
 # Drag
@@ -878,10 +1186,13 @@ CATEGORIES = (
     ('drag', 'Weather held across a program window'),
     ('workload-drag', 'Weather dragged under each pair of snap settings'),
     ('workload-modes', 'Widgets mode under each theme and snap setting'),
+    ('workload-weather', 'Weather left in the fetch and the decode, its frames and round trips'),
     ('restore', 'Desktop restored after a failure forced in Radar'),
 )
 # The /surface/launch ID of the program the drag crosses.
 DRAG_PROGRAM = 'calculator'
+# The checks that arm the fixture package.
+FIXTURE_CHECKS = ('radar', 'workload-weather', 'restore')
 
 
 def load(manifest):
@@ -954,7 +1265,7 @@ def refusal(selected, candidate, bundle):
     """Return why ``selected`` cannot start with these inputs, or None.
 
     Every check but ``inventory`` changes the desktop and needs the candidate
-    the board must match; ``radar`` and ``restore`` need the fixture package.
+    the board must match; those of FIXTURE_CHECKS need the fixture package.
     """
     keys = [key for key, _label in CATEGORIES]
     unknown = sorted(set(selected) - set(keys))
@@ -963,8 +1274,9 @@ def refusal(selected, candidate, bundle):
     changing = [key for key in keys if key in selected and key != 'inventory']
     if changing and candidate is None:
         return ', '.join(changing) + ': a check that changes the desktop needs --target-manifest'
-    if bundle is None and any(key in selected for key in ('radar', 'restore')):
-        return 'radar and restore need the fixture package beside the candidate'
+    armed = [key for key in keys if key in selected and key in FIXTURE_CHECKS]
+    if armed and bundle is None:
+        return ', '.join(armed) + ': a check on the fixture needs its package beside the candidate'
     return None
 
 
@@ -1024,6 +1336,9 @@ def run(drv, installer, selected, candidate=None, bundle=None, finished=None):
             elif key == 'workload-modes':
                 with guard(MODE_SETTINGS) as entered:
                     detail = mode_round_trips(drv, entered, DRAG_PROGRAM)
+            elif key == 'workload-weather':
+                with guard(WEATHER_SETTINGS) as entered:
+                    detail = weather_views(drv, entered, bundle, screen)
             else:
                 detail = forced_failure(drv, lambda: guard(RADAR_SETTINGS), bundle, screen)
             status = 'passed'

@@ -184,7 +184,7 @@ TIKUBENCH_SUITES=/path/to/tikuOS/tikuSurface/bench python3 -m tikubench run tiku
     --target-manifest /path/to/candidate/candidate.json
 ```
 
-It runs eight categories in this order, and `--only` names a subset:
+It runs nine categories in this order, and `--only` names a subset:
 
 - `inventory` waits for `/sys/desktop` to read `ready=1` and reads the records
   under `/surface` that identify the image. With a manifest it compares the
@@ -238,6 +238,23 @@ It runs eight categories in this order, and `--only` names a subset:
   written holds through both. Inside Widgets mode it writes the two snap
   settings one at a time and reads both after each write, and reads them
   again 1 s after leaving. A theme may take 5 s to read as written.
+- `workload-weather` fills Forecast as `radar` does and keeps the radar tile
+  held. It opens Radar, reads `fetching` for 1 s, taps back, releases the
+  tile and reads Forecast with no request, image or job for 2 s. It opens
+  Radar again and taps back on the read that shows `decoding`, with the same
+  2 s after it. At the text sizes 12, 14 and 16 it taps one column outside
+  each side of the view button, which leaves Forecast, and makes a round trip
+  with the taps on the button's first and last column. With
+  `/surface/widgets/weather/hourly_open` 1 and then 0 it makes a round trip
+  where Weather stands and near the bottom and the right edge of the screen,
+  and reads the Radar frame moved to stay on the screen and the Forecast
+  frame back in its place. It then makes 100 round trips: the fixture answers
+  two requests for each, and the frame, the unit, the Forecast and `heap_live`
+  within 65,536 bytes read as before them. Last it presses the view button
+  four times with the release one column outside it, which leaves the view:
+  the smallest `pixels` of `/surface/input_timing` after the first press is no
+  more than the button's 2,880. The check reads the daily forecast's text at
+  each size and not the icons, which need a capture.
 - `restore` fails the `radar` check while Radar is open and compares the
   windows, the settings, the packages, the fixture state and the Radar record
   with what they read before.
@@ -268,12 +285,16 @@ report. A fixture
 package that a run left installed fails the next `inventory`;
 `tools/surface_packages.py --port "$PORT" remove tsb-fixtures` removes it.
 
-`radar` and `restore` read the fixture package from
+`radar`, `workload-weather` and `restore` read the fixture package from
 `bench/tsb-fixtures.tsp` beside the manifest. `make -f
 tikuSurface/desktop/p4x-flash.mk ... surface-p4x-fixtures` builds it there for
 the image in `BUILD_DIR`, from `bench/fixtures/`: a module that does not start,
 the map of the URL the Weather feed requests for that location and the two the
-radar requests, the forecast, the index and a 256 x 256 tile.
+radar requests, the forecast, the index and a 256 x 256 tile. The map tags
+the tile `tile`: the image holds its answer until `fixture=release:tile` is
+written to `/surface/control`, which `radar` and `restore` write before they
+open Radar. A package built before the tag answers the tile at once, and
+`workload-weather` fails on it by name.
 
 While a fixture package is armed, the image answers the Weather feed and each
 application HTTP request from the package when its map names the URL, refuses

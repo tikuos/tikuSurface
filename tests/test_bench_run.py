@@ -59,8 +59,10 @@ class Desktop:
 
     The Weather widget is window 4 at ``forecast``.  A tap on its view button
     switches the view; Radar becomes ready ``radar_reads`` reads of its record
-    later when a fixture package is armed, the source is internet and the
-    location is the fixture's.  The source is internet unless ``effective``
+    later when a fixture package is armed, the source is internet, the
+    location is the fixture's and the tile's tag is released: until then the
+    index and the tile are asked for and Radar stays fetching.  A return to
+    Forecast gives the widget the frame it had before Radar.  The source is internet unless ``effective``
     names another.  A write of ``weather`` to the
     refresh node makes the feed due, unless one of ``refresh_busy`` earlier
     writes is still refused with EBUSY; a write of the mode or the location
@@ -92,6 +94,10 @@ class Desktop:
         self.countdown = 0
         self.radar_reads = 3
         self.armed = None
+        self.released = set()
+        self.asked = False
+        self.jobs = 0
+        self.before = None
         self.served = self.refused = 0
         self.weather = {'city': 'Home Town', 'temp': '30', 'condition': 'clear',
                         'forecast': 'Mon:clear:31/25'}
@@ -227,23 +233,38 @@ class Desktop:
         return ''.join(f'{name}\t9000\t{digest}\t{SDK[:16]}\n'
                        for name, digest in self.installed.items()) or '\n'
 
+    def advance(self):
+        """One read of the Radar record further in a fetch."""
+        if self.state != 'fetching':
+            return
+        self.countdown -= 1
+        if self.countdown > 0:
+            return
+        if not (self.armed and self.source() == 'internet' and not self.break_tile
+                and self.settings[run.WEATHER_LOCATION] == run.LOCATION):
+            self.state = 'error'
+            self.refused += 1
+            return
+        if not self.asked:
+            self.asked = True
+            self.served += 2
+        if run.TILE_TAG in self.released:
+            self.fetched()
+
+    def fetched(self):
+        """The tile has arrived."""
+        self.state = 'ready'
+        self.images = int(not self.break_image)
+
     def radar(self):
-        if self.state in ('fetching', 'decoding'):
-            self.countdown -= 1
-            if self.countdown <= 0:
-                ready = (self.armed and self.source() == 'internet' and not self.break_tile
-                         and self.settings[run.WEATHER_LOCATION] == run.LOCATION)
-                self.state = 'ready' if ready else 'error'
-                self.images = int(bool(ready) and not self.break_image)
-                self.served += 2 if ready else 0
-                self.refused += 0 if ready else 1
+        self.advance()
         view = self.view if '4' in self.frames else 'forecast'
-        return (f'schema=1 view={view} state={self.state} live_images={self.images} jobs=0 '
-                f'fixture={self.armed or "none"}\n')
+        return (f'schema=1 view={view} state={self.state} live_images={self.images} '
+                f'jobs={self.jobs} fixture={self.armed or "none"}\n')
 
     def fixture(self):
         return (f'schema=1 state={"armed" if self.armed else "off"} package={self.armed or "none"} '
-                f'served={self.served} refused={self.refused} released=0\n')
+                f'served={self.served} refused={self.refused} released={len(self.released)}\n')
 
     # Writes
     def setting(self, path):
@@ -303,13 +324,14 @@ class Desktop:
         x, y, w, h = self.frames['4']
         if self.view == 'forecast':
             self.view, self.state, self.countdown = 'radar', 'fetching', self.radar_reads
+            self.asked, self.before = False, self.frames['4']
             grow = (w, h) if self.break_growth else (min(w + w // 2, SCREEN[0]), h + h // 2)
             self.frames['4'] = (min(x, SCREEN[0] - grow[0]),
                                 y if self.break_low else min(y, SCREEN[1] - grow[1]), *grow)
         elif not self.break_back:
             self.view, self.state = 'forecast', 'idle'
             self.images = int(self.break_retain)
-            self.frames['4'] = self.forecast
+            self.frames['4'] = self.before
 
     def on_control(self, value):
         self.control.append(value)
@@ -317,6 +339,9 @@ class Desktop:
         if verb == 'fixture':
             if rest == 'off':
                 self.armed = None
+                self.released = set()
+            elif rest.startswith('release:') and self.armed:
+                self.released.add(rest[8:])
             elif rest.startswith('arm:') and rest[4:] in self.installed:
                 self.armed, self.served, self.refused = rest[4:], 0, 0
             else:
@@ -481,10 +506,16 @@ class RadarTests(unittest.TestCase):
         self.assertEqual({'forecast_frame': (700, 40, 286, 344), 'radar_frame': (595, 40, 429, 516),
                           'heap_before': 400000, 'heap_radar': 989824, 'heap_after': 400000,
                           'refused': 0}, result)
-        self.assertEqual(['fixture=arm:tsb-fixtures', 'tap=919,95', 'tap=957,95', 'fixture=off'],
-                         self.d.control)
+        self.assertEqual(['fixture=arm:tsb-fixtures', 'fixture=release:tile', 'tap=919,95',
+                          'tap=957,95', 'fixture=off'], self.d.control)
         self.assertTrue(self.guard.cleanup_ok)
         self.at_rest()
+
+    def test_tile_left_held_keeps_radar_fetching_to_the_deadline(self):
+        self.d.on_control = lambda value, took=self.d.on_control: (
+            None if value == 'fixture=release:tile' else took(value))
+        self.d.board.on_write['/surface/control'] = self.d.on_control
+        self.fails("Radar ready on the fixture tile: not seen in 30 s; last read .*'fetching'")
 
     def taps(self):
         return [value for value in self.d.control if value.startswith('tap=')]
@@ -806,8 +837,8 @@ class RadarTests(unittest.TestCase):
         with self.assertRaisesRegex(run.Forced, 'forced failure with Radar open') as raised:
             self.trip(stop_in_radar=True)
         self.assertEqual([], getattr(raised.exception, '__notes__', []))
-        self.assertEqual(['fixture=arm:tsb-fixtures', 'tap=919,95', 'tap=957,95', 'fixture=off'],
-                         self.d.control)
+        self.assertEqual(['fixture=arm:tsb-fixtures', 'fixture=release:tile', 'tap=919,95',
+                          'tap=957,95', 'fixture=off'], self.d.control)
         self.at_rest()
 
     def test_location_on_the_board_stays_out_of_a_failure(self):
@@ -915,8 +946,8 @@ class ForcedFailureTests(unittest.TestCase):
 
     def test_failure_is_reported_and_the_desktop_reads_as_before(self):
         self.assertEqual(['fixture', 'packages', 'radar', 'settings', 'windows'], self.run_it())
-        self.assertEqual(['fixture=arm:tsb-fixtures', 'tap=919,95', 'tap=957,95', 'fixture=off'],
-                         self.d.control)
+        self.assertEqual(['fixture=arm:tsb-fixtures', 'fixture=release:tile', 'tap=919,95',
+                          'tap=957,95', 'fixture=off'], self.d.control)
 
     def test_radar_left_open_is_a_cleanup_problem(self):
         self.d.break_back = True
@@ -974,7 +1005,7 @@ class FixtureFileTests(unittest.TestCase):
             ['https://api.rainviewer.com/public/weather-maps.json', 'radar-index.json',
              'application/json'],
             [f'https://tilecache.rainviewer.com{frame["path"]}/256/7/{latitude}/{longitude}'
-             '/2/1_0.png', 'radar-tile.png', 'image/png'],
+             '/2/1_0.png', 'radar-tile.png', 'image/png', run.TILE_TAG],
             [self.feed_url(latitude, longitude), 'forecast.json', 'application/json']], rows)
         tile = packager.radar_tile()
         # The radar accepts a PNG whose header names 256 x 256.
@@ -1028,8 +1059,12 @@ class SuiteTests(unittest.TestCase):
         self.assertIsNone(run.refusal(['apps', 'input'], CANDIDATE, None))
         self.assertRegex(run.refusal(['inventory', 'drag', 'radar'], None, BUNDLE),
                          '^radar, drag: a check that changes the desktop needs --target-manifest')
-        for key in ('radar', 'restore'):
-            self.assertRegex(run.refusal([key], CANDIDATE, None), 'need the fixture package')
+        for key in ('radar', 'restore', 'workload-weather'):
+            self.assertEqual(f'{key}: a check on the fixture needs its package beside the candidate',
+                             run.refusal([key], CANDIDATE, None))
+            self.assertIsNone(run.refusal([key], CANDIDATE, BUNDLE))
+        self.assertRegex(run.refusal(['restore', 'drag', 'radar'], CANDIDATE, None),
+                         '^radar, restore: a check on the fixture')
 
     def test_checks_run_in_order_after_inventory(self):
         statuses, clean, results = self.run_it(['restore', 'drag', 'radar'])
