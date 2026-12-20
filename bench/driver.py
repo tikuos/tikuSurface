@@ -505,23 +505,30 @@ class DesktopGuard:
 
     On entry it reads each path in ``settings``, the window list and, when
     ``packages`` names a node, the package list.  On exit, by any path, it
-    releases a held pointer, lifts a placed finger, runs the deferred actions, last first, disarms fixtures, removes the fixture package,
+    releases a held pointer, lifts a placed finger, runs the deferred
+    actions, last first, disarms fixtures, removes the fixture package,
     closes windows that were not open on entry and waits up to
-    ``close_deadline`` seconds for them to leave the list, restores settings,
-    frames and focus, reads each back, waiting up to ``settle`` seconds in all
-    for the settings, the frames and the focus to read as saved, and runs the actions deferred
-    until then.  The wait covers a write the desktop has queued and a focus it
-    drops by itself: a tapped widget keeps it for a moment.  The tree has no write that leaves no window
-    focused: when none was focused on entry and one still is after the wait,
-    ``notes`` says so and it is not a problem.  A window still listed
-    ``close_deadline`` seconds after its close request is closed by a tap on
-    its close box, with the touch lens off for the tap, and ``notes`` names
-    it.  ``cleanup_ok`` is False when any step failed
-    or read back differently, and ``problems`` says which.  An exception from
-    the test carries the problems as a note; when the test passed, they raise
-    CleanupError.  ``installer`` has ``install(data)``, returning the package
-    ID, and ``remove(package)``.  The value of a path in ``private`` appears in
-    no problem text.
+    ``close_deadline`` seconds for them to leave the list, restores
+    settings, frames, the order of the windows and the focus, reads each
+    back, waiting up to ``settle`` seconds in all for them to read as
+    saved, and runs the actions deferred until then.  The wait covers a
+    write the desktop has queued and a focus it drops by itself: a widget
+    keeps a focus for 3 s.
+
+    The tree has no write that leaves no window focused.  When none was
+    focused on entry and a program is on exit, the guard focuses the top
+    widget, whose focus the desktop then drops.  With no widget shown the
+    focus stays, ``notes`` says so and it is not a problem.  A window still
+    listed ``close_deadline`` seconds after its close request is closed by
+    a tap on its close box, with the touch lens off for the tap, and
+    ``notes`` names it.
+
+    ``cleanup_ok`` is False when any step failed or read back differently,
+    and ``problems`` says which.  An exception from the test carries the
+    problems as a note; when the test passed, they raise CleanupError.
+    ``installer`` has ``install(data)``, returning the package ID, and
+    ``remove(package)``.  The value of a path in ``private`` appears in no
+    problem text.
     """
 
     WINDOWS = '/surface/windows/list'
@@ -555,8 +562,12 @@ class DesktopGuard:
         and read back."""
         (self._restored if restored else self._deferred).append((what, action))
 
-    def _windows(self):
-        rows = self.driver.read_list(self.WINDOWS, self.WINDOW_COLUMNS)
+    def _rows(self):
+        return self.driver.read_list(self.WINDOWS, self.WINDOW_COLUMNS)
+
+    def _windows(self, rows=None):
+        """The frames by window ID, in the list's order, and the focused ID."""
+        rows = self._rows() if rows is None else rows
         frames = {row[0]: row[3] for row in rows}
         focus = next((row[0] for row in rows if row[1] == '1'), None)
         return frames, focus
@@ -566,7 +577,9 @@ class DesktopGuard:
 
     def __enter__(self):
         self.saved = {path: self.driver.read_text(path).rstrip('\n') for path in self.settings}
-        self.frames, self.focus = self._windows()
+        rows = self._rows()
+        self.frames, self.focus = self._windows(rows)
+        self.widgets = frozenset(row[0] for row in rows if row[5] == '1')
         self.package_ids = self._package_ids() if self.packages else None
         return self
 
@@ -665,6 +678,49 @@ class DesktopGuard:
             if lens != '0':
                 drv.write(self.LENS, lens)
 
+    @staticmethod
+    def _to_raise(now, saved):
+        """The windows of ``saved`` to focus, in that order, for windows
+        listed as ``now`` to read as ``saved``: a focus write puts a window
+        above the others of its kind."""
+        keep = len(saved)
+        while [wid for wid in now if wid in saved[:keep]] != saved[:keep]:
+            keep -= 1
+        return saved[keep:]
+
+    def _reorder(self, frames, focus):
+        """Put the windows saved on entry back in their order and focus.
+
+        ``frames`` and ``focus`` are the list as last read, with the windows
+        the test opened gone from it.  The desktop
+        stacks widgets below programs and each kind in the order of its
+        focus writes, so the windows out of place are focused in the saved
+        order, the kind of the window focused on entry last.  With none
+        focused on entry the widgets come last, and a program left focused
+        gives way to a focus write on the top widget: the desktop drops a
+        widget's focus by itself."""
+        drv = self.driver
+        saved = [wid for wid in self.frames if wid in frames]
+        now = list(frames)
+        programs, widgets = (
+            self._to_raise([wid for wid in now if (wid in self.widgets) == kind],
+                           [wid for wid in saved if (wid in self.widgets) == kind])
+            for kind in (False, True))
+        if self.focus and self.focus not in self.widgets:
+            raised = widgets + programs
+        else:
+            raised = programs + widgets
+        for wid in raised:
+            drv.write(f'/surface/windows/{wid}/focused', '1')
+        holder = raised[-1] if raised else focus
+        if self.focus:
+            if holder != self.focus:
+                drv.write(f'/surface/windows/{self.focus}/focused', '1')
+        elif holder and holder not in self.widgets:
+            shown = [wid for wid in saved if wid in self.widgets]
+            if shown:
+                drv.write(f'/surface/windows/{shown[-1]}/focused', '1')
+
     def _restore(self):
         drv = self.driver
         if self._held:
@@ -700,8 +756,7 @@ class DesktopGuard:
             for wid, frame in self.frames.items():
                 if wid in frames and frames[wid] != frame:
                     drv.write(f'/surface/windows/{wid}/frame', frame)
-            if self.focus and focus != self.focus:
-                drv.write(f'/surface/windows/{self.focus}/focused', '1')
+            self._reorder(frames, focus)
         self._step('restore windows', windows)
         for path, value in self.saved.items():
             def setting(path=path, value=value):
@@ -724,7 +779,8 @@ class DesktopGuard:
                     self.problems.append(f'{path} reads {now!r} after restoring {value!r}')
             while True:
                 frames, focus = self._windows()
-                if (frames, focus) == (self.frames, self.focus) or drv.clock() >= end:
+                if ((frames, focus) == (self.frames, self.focus)
+                        and list(frames) == list(self.frames)) or drv.clock() >= end:
                     break
                 drv.sleep(0.25)
             if frames == self.frames and self.focus is None:
@@ -734,6 +790,9 @@ class DesktopGuard:
             elif frames != self.frames or focus != self.focus:
                 self.problems.append(f'windows read {frames} focus {focus} after restoring '
                                      f'{self.frames} focus {self.focus}')
+            if frames == self.frames and list(frames) != list(self.frames):
+                self.problems.append(f'windows listed in the order {", ".join(frames)} after '
+                                     f'restoring the order {", ".join(self.frames)}')
             if self.packages and self._package_ids() != self.package_ids:
                 self.problems.append(f'{self.packages} differs from the list saved on entry')
         self._step('read back', read_back)

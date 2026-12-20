@@ -621,6 +621,60 @@ def desktop(windows=WINDOWS):
     return board, drv, log, frames
 
 
+class Stacked:
+    """A desktop that stacks its windows as the P4X does.
+
+    ``order`` names the windows lowest first; those in ``widgets`` are
+    widgets.  The list reads the widgets and then the programs, each in
+    that order.  A focus write puts a window above the others of its kind
+    and focuses it, ``lag`` seconds later when that is set; a widget loses
+    the focus 3 s after it got it.  With ``deaf`` set a focus write changes
+    nothing.  ``focused`` lists the windows of the focus writes.
+    """
+
+    def __init__(self, order=('3', '2', '1'), widgets=('3', '2'), focus=None):
+        self.board, self.drv = make({'/surface/packages': '\n', '/surface/touch_magnifier': '1\n',
+                                     '/surface/control': None})
+        self.order, self.widgets, self.focus = list(order), set(widgets), focus
+        self.until = 3.0
+        self.frames = {wid: f'{10 * int(wid)},20,100,100' for wid in '123456789'}
+        self.focused, self.due = [], []
+        self.deaf, self.lag = False, 0.0
+        self.board.nodes['/surface/windows/list'] = self.rows
+        for wid in self.frames:
+            self.board.on_write[f'/surface/windows/{wid}/focused'] = (
+                lambda value, wid=wid: self.raise_(wid))
+            self.board.on_write[f'/surface/windows/{wid}/frame'] = (
+                lambda value, wid=wid: self.frames.__setitem__(wid, value))
+            self.board.on_write[f'/surface/windows/{wid}/close'] = (
+                lambda value, wid=wid: self.order.remove(wid))
+
+    def raise_(self, wid):
+        self.focused.append(wid)
+        if not self.deaf:
+            self.due.append((self.drv.clock() + self.lag, wid))
+        self.step()
+
+    def step(self):
+        clock = self.drv.clock()
+        while self.due and self.due[0][0] <= clock:
+            _when, wid = self.due.pop(0)
+            self.order.remove(wid)
+            self.order.append(wid)
+            self.focus, self.until = wid, clock + 3.0
+        if self.focus in self.widgets and clock >= self.until:
+            self.focus = None
+
+    def listed(self):
+        return ([wid for wid in self.order if wid in self.widgets]
+                + [wid for wid in self.order if wid not in self.widgets])
+
+    def rows(self):
+        self.step()
+        return ''.join(f'{wid}\t{int(wid == self.focus)}\t0\t{self.frames[wid]}\t0\t'
+                       f'{int(wid in self.widgets)}\tT{wid}\n' for wid in self.listed())
+
+
 BUNDLE = b'TSAPP001' + b'fixture bytes' * 10
 
 
@@ -964,6 +1018,109 @@ class GuardTests(unittest.TestCase):
             with driver.DesktopGuard(drv, settle=1.0) as guard:
                 board.focus = '4'
         self.assertEqual([], guard.notes)
+
+    def test_widget_raised_by_the_test_goes_back_below(self):
+        desk = Stacked()
+        with driver.DesktopGuard(desk.drv) as guard:
+            desk.drv.write('/surface/windows/3/focused', '1')
+            self.assertEqual(['2', '3', '1'], desk.listed())
+        self.assertTrue(guard.cleanup_ok, guard.problems)
+        self.assertEqual(['3', '2', '1'], desk.listed())
+        self.assertEqual(['3', '2'], desk.focused)
+        # The focus the write gave the widget has ended by the last read.
+        self.assertIsNone(desk.focus)
+        self.assertEqual([], guard.notes)
+
+    def test_programs_go_back_in_order_and_the_saved_focus_is_written_last(self):
+        desk = Stacked(('3', '2', '1', '5', '6'), focus='6')
+        with driver.DesktopGuard(desk.drv) as guard:
+            desk.drv.write('/surface/windows/1/focused', '1')
+            desk.drv.write('/surface/windows/3/focused', '1')
+            self.assertEqual(['2', '3', '5', '6', '1'], desk.listed())
+        self.assertTrue(guard.cleanup_ok, guard.problems)
+        self.assertEqual(['3', '2', '1', '5', '6'], desk.listed())
+        self.assertEqual(['1', '3', '2', '5', '6'], desk.focused)
+        self.assertEqual('6', desk.focus)
+
+    def test_widget_focused_on_entry_gets_the_last_focus_write(self):
+        desk = Stacked(('3', '2', '1', '5'), focus='2')
+        with driver.DesktopGuard(desk.drv) as guard:
+            desk.drv.write('/surface/windows/1/focused', '1')
+            desk.drv.write('/surface/windows/3/focused', '1')
+        self.assertTrue(guard.cleanup_ok, guard.problems)
+        self.assertEqual(['3', '2', '1', '5'], desk.listed())
+        self.assertEqual(['1', '3', '5', '2'], desk.focused)
+
+    def test_only_the_windows_out_of_place_are_focused(self):
+        desk = Stacked(('3', '2', '1', '5', '6', '8'), focus='8')
+        with driver.DesktopGuard(desk.drv) as guard:
+            desk.drv.write('/surface/windows/5/focused', '1')
+            self.assertEqual(['3', '2', '1', '6', '8', '5'], desk.listed())
+        self.assertTrue(guard.cleanup_ok, guard.problems)
+        self.assertEqual(['3', '2', '1', '5', '6', '8'], desk.listed())
+        self.assertEqual(['5', '6', '8'], desk.focused)
+
+    def test_windows_in_place_get_no_focus_write(self):
+        desk = Stacked(('3', '2', '1', '5'), focus='5')
+        with driver.DesktopGuard(desk.drv) as guard:
+            desk.drv.write('/surface/windows/5/frame', '1,2,3,4')
+        self.assertTrue(guard.cleanup_ok, guard.problems)
+        self.assertEqual([], desk.focused)
+
+    def test_window_opened_by_the_test_has_no_part_in_the_order(self):
+        desk = Stacked(('3', '2', '1', '5'), focus='5')
+        with driver.DesktopGuard(desk.drv) as guard:
+            desk.order.insert(0, '9')
+            desk.drv.write('/surface/windows/1/focused', '1')
+        self.assertTrue(guard.cleanup_ok, guard.problems)
+        self.assertEqual(['3', '2', '1', '5'], desk.listed())
+        self.assertEqual(['1', '5'], desk.focused)
+
+    def test_window_closed_by_the_test_gets_no_focus_write(self):
+        desk = Stacked(('3', '2', '1', '5'), focus='5')
+        with self.assertRaises(driver.CleanupError) as raised:
+            with driver.DesktopGuard(desk.drv, settle=1.0):
+                desk.drv.write('/surface/windows/1/close', '1')
+                desk.drv.write('/surface/windows/3/focused', '1')
+        self.assertRegex(str(raised.exception), '^cleanup: windows read ')
+        self.assertEqual(['3', '2', '5'], desk.focused)
+        self.assertEqual(['3', '2', '5'], desk.listed())
+
+    def test_program_left_focused_where_none_was_gives_way_to_the_top_widget(self):
+        desk = Stacked()
+        start = desk.drv.clock()
+        with driver.DesktopGuard(desk.drv) as guard:
+            desk.drv.write('/surface/windows/1/focused', '1')
+        self.assertTrue(guard.cleanup_ok, guard.problems)
+        self.assertEqual(['1', '2'], desk.focused)
+        self.assertEqual(['3', '2', '1'], desk.listed())
+        self.assertIsNone(desk.focus)
+        self.assertEqual([], guard.notes)
+        self.assertGreaterEqual(desk.drv.clock() - start, 3.0)
+
+    def test_widget_left_focused_where_none_was_is_waited_for_without_a_write(self):
+        desk = Stacked()
+        with driver.DesktopGuard(desk.drv) as guard:
+            desk.drv.write('/surface/windows/2/focused', '1')
+        self.assertTrue(guard.cleanup_ok, guard.problems)
+        self.assertEqual(['2'], desk.focused)
+        self.assertIsNone(desk.focus)
+
+    def test_order_that_does_not_come_back_is_a_problem(self):
+        desk = Stacked()
+        with self.assertRaisesRegex(driver.CleanupError, 'windows listed in the order 2, 3, 1 '
+                                    'after restoring the order 3, 2, 1'):
+            with driver.DesktopGuard(desk.drv, settle=1.0):
+                desk.drv.write('/surface/windows/3/focused', '1')
+                desk.deaf = True
+
+    def test_order_is_waited_for_within_the_settle_time(self):
+        desk = Stacked()
+        desk.lag = 2.0
+        with driver.DesktopGuard(desk.drv) as guard:
+            desk.order[:] = ['2', '3', '1']
+        self.assertTrue(guard.cleanup_ok, guard.problems)
+        self.assertEqual(['3', '2', '1'], desk.listed())
 
     def test_private_setting_stays_out_of_the_cleanup_text(self):
         board, drv, log, frames = desktop()

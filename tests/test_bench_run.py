@@ -874,6 +874,7 @@ class SuiteTests(unittest.TestCase):
 
     def test_focus_left_where_none_was_is_a_note_in_the_detail(self):
         self.d.focus = None
+        self.d.board.on_write['/surface/windows/4/focused'] = lambda value: None
         statuses, clean, results = self.run_it(['drag', 'radar'])
         self.assertEqual([('inventory', 'passed'), ('radar', 'passed'), ('drag', 'passed')], statuses)
         self.assertTrue(clean)
@@ -883,6 +884,7 @@ class SuiteTests(unittest.TestCase):
 
     def test_note_of_a_failed_check_is_in_its_text(self):
         self.d.focus = None
+        self.d.board.on_write['/surface/windows/4/focused'] = lambda value: None
         self.d.break_jump = True
         statuses, clean, results = self.run_it(['drag'])
         self.assertEqual([('inventory', 'passed'), ('drag', 'failed')], statuses)

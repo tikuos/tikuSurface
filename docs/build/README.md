@@ -231,11 +231,14 @@ It runs six categories in this order, and `--only` names a subset:
 Each category that changes the desktop saves what it changes and restores it
 when it ends, pass or fail. When a restore step fails, the categories after it
 are reported blocked, and TikuBench keeps the attempt's file under
-`results/attempts/`. The restore waits up to 5 s for the windows and the focus
-to read as saved: a tapped widget keeps the focus for a moment. No write
-leaves the desktop without a focused window, so when none was focused before a
-check and one is after it, the result carries that as a note and the check is
-not failed for it. A window still open 2 s after its close request is closed
+`results/attempts/`. The restore waits up to 5 s for the windows, their order
+and the focus to read as saved. The desktop stacks widgets below programs and
+each kind in the order of its focus writes, so the restore focuses the windows
+that are out of place, in the saved order. A widget keeps a focus for 3 s and
+no write leaves the desktop without a focused window: when none was focused
+before a check and a program is after it, the restore focuses the top widget.
+With no widget shown the focus stays, the result carries that as a note and
+the check is not failed for it. A window still open 2 s after its close request is closed
 by a tap on its close box, with `/surface/touch_magnifier` off for the tap
 and set back after it: while the touch lens is on it takes a press beside a
 tab box. A saved Weather location and the clipboard's text appear in no
