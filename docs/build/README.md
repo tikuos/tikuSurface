@@ -138,7 +138,8 @@ against the complete PSRAM reservation.
 `TIKUBENCH_SUITES` names the directory and runs each only when it is named.
 `tikusurface-host`, `tikusurface-size` and `tikusurface-gate` run on the host
 and open no board port; `tikusurface-run`, `tikusurface-bench` and
-`tikusurface-screens` drive the image installed on a P4X, and
+`tikusurface-screens` drive the image installed on a P4X,
+`tikusurface-install` writes a candidate's image to it, and
 `tikusurface-seeded` installs one built with a defect and puts the first
 back. Run them from the
 TikuBench checkout of the TikuOS checkout that holds this one:
@@ -540,13 +541,14 @@ the capture as a PNG and, given the reference's pixels, the count of changed
 pixels, their bounding box and an image that marks them.
 `bench/states.py` holds the scene and the states of `tikusurface-screens`,
 the layout of each board's states and the comparison with the references.
-`bench/gate.py` holds the judging of `tikusurface-gate` and
-`bench/seeded.py` the order of the steps of `tikusurface-seeded`.
+`bench/gate.py` holds the judging of `tikusurface-gate`,
+`bench/seeded.py` the order of the steps of `tikusurface-seeded` and
+`bench/install.py` that of `tikusurface-install`.
 `make test-tools` runs the unit tests of `bench/host.py`, `bench/size.py`,
 `bench/driver.py`, `bench/run.py`, `bench/programs.py`, `bench/timing.py`,
-`bench/screens.py`, `bench/states.py`, `bench/proofs.py`, `bench/gate.py` and
-`bench/seeded.py`, which load each module by path and need no TikuBench
-checkout.
+`bench/screens.py`, `bench/states.py`, `bench/proofs.py`, `bench/gate.py`,
+`bench/seeded.py` and `bench/install.py`, which load each module by path and
+need no TikuBench checkout.
 
 The suite injects its presses and moves through `/surface/control`, after the
 touch controller: the controller's own delay is in no figure. It times no key
@@ -554,6 +556,40 @@ typed on a keyboard, since `/surface/input_timing` starts at a pointer press,
 and no menu, since no node says that one is open. The fixture package keeps
 the board's requests off the network, so no figure is taken under Wi-Fi or TLS
 work, and none covers the time from reset to the first frame.
+
+### Installing a candidate
+
+`tikusurface-install` writes the image of a candidate manifest to a P4X whose
+installed image answers the shell:
+
+```sh
+TIKUBENCH_SUITES=/path/to/tikuOS/tikuSurface/bench python3 -m tikubench run tikusurface-install \
+    --flash --board p4x_function_ev --port /dev/ttyACM0 --serial <USB serial> \
+    --target-manifest /path/to/candidate/candidate.json \
+    --make-var PYTHON=/path/to/python
+```
+
+`PYTHON` names an interpreter with `esptool`, which runs
+`tools/install_p4x.py`; without it the installer runs under TikuBench's own.
+The suite reports four steps in order, and a step that fails blocks the ones
+after it:
+
+1. `files`: `worker.bin` and `assets.bin` beside the manifest have the
+   digests the manifest names.
+2. `packages`: each package the board lists is built for the candidate's
+   SDK. The suite installs no package: when one is built for another SDK, or
+   the board does not print its list, nothing is written.
+3. `write`: `tools/install_p4x.py` checks the chip revision, the USB serial
+   and the 16 MiB flash, writes and verifies both files and waits for the
+   desktop. It runs without `--erase-all`, so `/data`, the packages and the
+   Bluetooth bonds stay.
+4. `inventory`: the booted image is read against the manifest, as
+   `tikusurface-run` reads it.
+
+The installer's output is kept under `results/tikusurface-install/`. A run
+that passes removes the mark an expect-fail run left on the board. A board
+that does not answer its shell takes its image from `tools/install_p4x.py`
+run by hand.
 
 ### Proofs on the board
 

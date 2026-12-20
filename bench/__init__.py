@@ -27,7 +27,7 @@ from tikubench.core import board, ledger, markers, seen
 from tikubench.core.defects import Defect
 from tikubench.core.registry import suite
 
-from . import driver, gate, host, proofs, run, seeded, size, states, timing
+from . import driver, gate, host, install, proofs, run, seeded, size, states, timing
 
 SURFACE = Path(__file__).resolve().parents[1]
 GROUP = 'TikuSurface'
@@ -397,6 +397,15 @@ class _Steps:
         finally:
             wire.close()
 
+    def packages(self):
+        wire, drv = self._open()
+        try:
+            return drv.read_list('/surface/packages', 4)
+        except driver.DriverError as e:
+            raise seeded.SeededError(f'the board\'s package list could not be read: {e}') from e
+        finally:
+            wire.close()
+
     def build(self):
         self._command('build', seeded.build_command(_HERE, self.ctx.make_vars), 1800)
         directory = os.path.join(board.PROJ_DIR, seeded.BUILD)
@@ -498,6 +507,56 @@ def run_seeded(ctx):
                    os.path.join(results, 'screens', attempt))
     _results, meta['cleanup_ok'] = seeded.run(selected, recovery, directory, steps,
                                               finished=finished)
+    return int(bool(meta['failed_categories'] or meta['blocked_categories']))
+
+
+@suite(install.SUITE, 'TikuSurface image installation', GROUP, boards=('p4x_function_ev',),
+       firmware='none', explicit_only=True, allows_flash=True, explicit_port=True,
+       journaled=True, repos=_repos(),
+       description='Writes the image of --target-manifest to a board that answers its '
+                   'shell: the files are checked against the manifest and the board\'s '
+                   'packages against the candidate\'s SDK before the write, and the booted '
+                   'image is read against the manifest after it. Needs --flash, --port and '
+                   '--serial; PYTHON as --make-var names the installer\'s interpreter.')
+def run_install(ctx):
+    meta = ctx.run_metadata
+    # As in run_board(): until the port opens nothing has been sent.
+    meta['cleanup_ok'] = True
+    try:
+        if not ctx.do_flash or not ctx.target_manifest:
+            raise seeded.SeededError(f'{install.SUITE} needs --flash and --target-manifest')
+        if ctx.select:
+            raise seeded.SeededError(f'{install.SUITE} takes no --only: its steps run in order')
+        candidate, _bundle, meta['provenance'] = run.load(ctx.target_manifest)
+        if candidate['board'] != ctx.board.key:
+            raise seeded.SeededError(f'the manifest is for {candidate["board"]}, and --board '
+                                     f'names {ctx.board.key}')
+    except (seeded.SeededError, run.CheckFailed) as e:
+        ctx.report.fail('inputs', str(e))
+        return 1
+    labels = dict(install.CATEGORIES)
+    results = os.path.dirname(ledger.ledger_path())
+    attempt = meta.get('attempt_id') or ledger.new_attempt_id()
+    meta.update(scheduled_categories=list(labels), completed_categories=[],
+                failed_categories=[], blocked_categories=[], category_results=[])
+
+    def finished(result):
+        key = result['key']
+        meta['category_results'].append(result)
+        if result['status'] == 'passed':
+            meta['completed_categories'].append(key)
+            ctx.report.ok(key, f'{labels[key]}: {result["detail"]}')
+        elif result['status'] == 'blocked':
+            meta['blocked_categories'].append(key)
+            ctx.report.skip(key, 'Blocked: ' + result['detail'])
+        else:
+            meta['failed_categories'].append(key)
+            ctx.report.fail(key, result['detail'])
+
+    steps = _Steps(ctx, os.path.join(results, install.SUITE, attempt), None)
+    _results, meta['cleanup_ok'] = install.run(
+        candidate, os.path.dirname(os.path.abspath(ctx.target_manifest)), steps,
+        finished=finished)
     return int(bool(meta['failed_categories'] or meta['blocked_categories']))
 
 
