@@ -432,9 +432,18 @@ and logs stay in the TikuBench checkout. `bench/driver.py` drives a board
 through the TikuOS shell's `read` and `write` commands over a byte link,
 `bench/run.py` and `bench/programs.py` hold the checks of `tikusurface-run`
 and `bench/timing.py` the measurements of `tikusurface-bench`.
+`bench/screens.py` reads the panel: it holds a capture with `capture=hold`,
+reads `/surface/capture` page by page, asks again from a row whose page did
+not arrive whole, and releases the capture. It compares a capture with a
+reference record, which names the panel's size, the rectangles left out, the
+SHA-256 of the other pixels as two bytes of RGB565 each in row order, and the
+foundation, assets and fixture the pixels depend on. On a mismatch it writes
+the capture as a PNG and, given the reference's pixels, the count of changed
+pixels, their bounding box and an image that marks them.
 `make test-tools` runs the unit tests of `bench/host.py`, `bench/size.py`,
-`bench/driver.py`, `bench/run.py`, `bench/programs.py` and `bench/timing.py`,
-which load each module by path and need no TikuBench checkout.
+`bench/driver.py`, `bench/run.py`, `bench/programs.py`, `bench/timing.py` and
+`bench/screens.py`, which load each module by path and need no TikuBench
+checkout.
 
 The suite injects its presses and moves through `/surface/control`, after the
 touch controller: the controller's own delay is in no figure. It times no key
