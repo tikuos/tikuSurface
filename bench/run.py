@@ -218,8 +218,9 @@ def inventory(drv, candidate=None, extra=()):
 
 def _covering(drv, wid, x, y):
     """What takes a press at ``x``, ``y`` in place of window ``wid``: the
-    Deskbar, or the title of a visible window listed after ``wid``, which
-    the desktop draws above it.  None when the point is clear."""
+    Deskbar, or the title of a window listed after ``wid`` that is neither
+    hidden nor minimized, which the desktop draws above it.  None when the
+    point is clear."""
     def holds(rect):
         return rect[0] <= x < rect[0] + rect[2] and rect[1] <= y < rect[1] + rect[3]
     if holds(tuple(int(part) for part in drv.read_text(programs.DESKBAR_FRAME).strip().split(','))):
@@ -227,7 +228,8 @@ def _covering(drv, wid, x, y):
     rows = windows(drv)
     at = next(row['index'] for row in rows if row['id'] == wid)
     return next((row['title'] for row in rows[at + 1:]
-                 if not row['hidden'] and holds(row['frame'])), None)
+                 if not row['hidden'] and not row['minimized'] and holds(row['frame'])),
+                None)
 
 
 # The columns of the view button, counted from the right edge of the frame:

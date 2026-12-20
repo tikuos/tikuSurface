@@ -90,6 +90,7 @@ class Desktop:
         self.focus_until = 0.0
         self.flipped = False
         self.hidden = set()
+        self.minimized = set()
         self.view = 'forecast'
         self.state = 'idle'
         self.images = 0
@@ -207,7 +208,8 @@ class Desktop:
             self.snap_at = None
         if self.focus in self.widgets and self.clock() >= self.focus_until:
             self.focus = None
-        return ''.join(f'{wid}\t{int(wid == self.focus)}\t0\t{",".join(map(str, self.frames[wid]))}'
+        return ''.join(f'{wid}\t{int(wid == self.focus)}\t{int(wid in self.minimized)}'
+                       f'\t{",".join(map(str, self.frames[wid]))}'
                        f'\t{int(wid in self.hidden)}\t{int(wid in self.widgets)}'
                        f'\t{self.titles[wid]}\n' for wid in self.stack()) or '\n'
 
@@ -233,7 +235,7 @@ class Desktop:
         stack = self.stack()
         return any(x <= px < x + w and y <= py < y + h
                    for x, y, w, h in (self.frames[o] for o in stack[stack.index(wid) + 1:]
-                                      if o not in self.hidden))
+                                      if o not in self.hidden and o not in self.minimized))
 
     def packages(self):
         return ''.join(f'{name}\t9000\t{digest}\t{SDK[:16]}\n'
@@ -575,10 +577,10 @@ class RadarTests(unittest.TestCase):
             self.trip()
             self.assertEqual(['tap=919,95', 'tap=957,95'], self.taps(), frame)
         d.frames['7'] = (900, 80, 100, 100)
-        d.hidden = {'7'}
-        d.control.clear()
-        self.trip()
-        self.assertEqual(['tap=919,95', 'tap=957,95'], self.taps())
+        for d.hidden, d.minimized in (({'7'}, set()), (set(), {'7'})):
+            d.control.clear()
+            self.trip()
+            self.assertEqual(['tap=919,95', 'tap=957,95'], self.taps())
 
     def test_radar_is_not_opened_where_its_view_button_would_be_covered(self):
         self.d.frames['7'] = (957, 95, 1, 1)

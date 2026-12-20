@@ -99,10 +99,11 @@ class CheckFailed(driver.DriverError):
 
 
 def windows(drv):
-    """Return the window list as dicts with ``id``, ``focused``, ``frame``
-    (x, y, w, h), ``hidden``, ``widget``, ``title`` and ``index``, in list order."""
+    """Return the window list as dicts with ``id``, ``focused``,
+    ``minimized``, ``frame`` (x, y, w, h), ``hidden``, ``widget``, ``title``
+    and ``index``, in list order."""
     rows = drv.read_list(WINDOWS, 7)
-    return [{'id': r[0], 'focused': r[1] == '1',
+    return [{'id': r[0], 'focused': r[1] == '1', 'minimized': r[2] == '1',
              'frame': tuple(int(part) for part in r[3].split(',')), 'hidden': r[4] == '1',
              'widget': r[5] == '1', 'title': r[6], 'index': i} for i, r in enumerate(rows)]
 
@@ -336,7 +337,8 @@ def input_paths(drv, guard, screen):
     if not seen:
         raise CheckFailed(f'no Clock widget in {WINDOWS} {INPUT_DEADLINE:g} s after it was opened')
     raise_widget(drv, widget['id'], 'the Clock widget')
-    taken = [row['frame'] for row in windows(drv) if not row['widget'] and not row['hidden']]
+    taken = [row['frame'] for row in windows(drv)
+             if not row['widget'] and not row['hidden'] and not row['minimized']]
     taken.append(tuple(int(part) for part in drv.read_text(DESKBAR_FRAME).strip().split(',')))
     place = free_place(CLOCK_SIZE, screen, taken)
     if place is None:

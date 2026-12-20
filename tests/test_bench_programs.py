@@ -184,7 +184,8 @@ class Desk(base.Desktop):
         widgets = [wid for wid in self.order if wid in self.frames and wid in self.widgets]
         others = [wid for wid in self.order if wid in self.frames and wid not in self.widgets]
         for wid in reversed(widgets + others):
-            if wid not in self.hidden and self.inside(self.frames[wid], px, py):
+            if (wid not in self.hidden and wid not in self.minimized
+                    and self.inside(self.frames[wid], px, py)):
                 return wid
         return None
 
@@ -575,6 +576,13 @@ class InputTests(unittest.TestCase):
         d = self.d
         d.frames['7'] = (0, 0, 1024, 600)
         d.hidden = {'7'}
+        self.rest = (dict(d.frames), dict(d.settings))
+        self.assertEqual((8, 32, 228, 146), self.go()['clock'])
+
+    def test_minimized_program_window_takes_no_place(self):
+        d = self.d
+        d.frames['7'] = (0, 0, 1024, 600)
+        d.minimized = {'7'}
         self.rest = (dict(d.frames), dict(d.settings))
         self.assertEqual((8, 32, 228, 146), self.go()['clock'])
 
