@@ -358,7 +358,7 @@ $(S31_DIR)/.surface-flags: FORCE
 	@rm -f $@.new
 $(SURFACE_UI_OBJS): private S31_FLAGS += $(SURFACE_COMPILE)
 $(S31_DIR)/surface-identity.h: FORCE
-	python3 $(SURFACE_ROOT)/tools/build_identity.py --product $(SURFACE_ROOT) --firmware $(CURDIR) --output $@
+	python3 $(SURFACE_ROOT)/tools/build_identity.py label --product $(SURFACE_ROOT) --firmware $(CURDIR) --output $@
 $(SURFACE_UI_OBJS): $(S31_DIR)/.surface-flags $(S31_DIR)/surface-identity.h
 $(APPL_EXTRA_OBJS): $(SURFACE_UI_OBJS) $(SURFACE_ARCHIVES) $(S31_DIR)/.surface-flags $(SURFACE_ROOT)/product/tikuos.mk
 	$(S31_CC) $(S31_ARCH) -nostdlib -r -fstack-usage $(if $(filter 1,$(S31_UI_LTO)),-Os -ffunction-sections -fdata-sections -flto -flinker-output=nolto-rel,) -Wl,--build-id=none $(SURFACE_UI_OBJS) -Wl,--whole-archive $(SURFACE_ARCHIVES) -Wl,--no-whole-archive -o $@

@@ -48,14 +48,56 @@ extern struct tiku_process terminal_process;
 extern struct tiku_process draw_program_process;
 extern struct tiku_process gui_demo_process;
 #endif
+#if defined(SURFACE_BUILD_RECORD) && SURFACE_BUILD_SDK
+#include "app_exports.h"
+#endif
 #include <kernel/vfs/tiku_vfs.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(SURFACE_BUILD_RECORD) && SURFACE_BUILD_ASSETS
+/* The SHA-256 of assets.bin, written into the boot image after linking. */
+extern const uint8_t __payload_digest[32];
+#endif
+
 /*---------------------------------------------------------------------------*/
 /* FUNCTIONS                                                                 */
 /*---------------------------------------------------------------------------*/
+
+#ifdef SURFACE_BUILD_RECORD
+/** @brief Write the 32 bytes at @p bytes to @p out as 64 lowercase hex digits
+ *         and a terminating NUL. */
+static void build_hex(char out[65], const uint8_t *bytes)
+{
+    static const char digits[] = "0123456789abcdef";
+
+    for (unsigned i = 0; i < 32u; ++i) {
+        out[2 * i] = digits[bytes[i] >> 4];
+        out[2 * i + 1] = digits[bytes[i] & 15u];
+    }
+    out[64] = 0;
+}
+
+/** @brief /surface/build: the record tools/build_identity.py made from the
+ *         build's inputs, then the SDK fingerprint the module loader accepts
+ *         and the SHA-256 of assets.bin; each of the two reads "none" in an
+ *         image that holds none. */
+static int build_read(char *buffer, size_t capacity)
+{
+    char sdk[65] = "none";
+    char assets[65] = "none";
+
+#if SURFACE_BUILD_SDK
+    build_hex(sdk, tiku_surface_app_exports.fingerprint);
+#endif
+#if SURFACE_BUILD_ASSETS
+    build_hex(assets, __payload_digest);
+#endif
+    return snprintf(buffer, capacity, SURFACE_BUILD_RECORD " sdk_abi=%s assets=%s\n",
+                    sdk, assets);
+}
+#endif
 
 /** @brief Copy current counters without dispatching or completing runtime work. */
 static int status_read(char *buffer, size_t capacity)
@@ -1834,6 +1876,9 @@ static const tiku_vfs_node_t sync_children[] = {
 
 static const tiku_vfs_node_t children[] = {
     {.name = "status", .type = TIKU_VFS_FILE, .read = status_read, .desc = &desc_str},
+#ifdef SURFACE_BUILD_RECORD
+    {.name = "build", .type = TIKU_VFS_FILE, .read = build_read, .desc = &desc_str},
+#endif
     {.name = "psram_free", .type = TIKU_VFS_FILE, .read = free_read, .desc = &desc_bytes},
     {.name = "touch", .type = TIKU_VFS_FILE, .read = input_read, .desc = &desc_str},
     {.name = "touchlog", .type = TIKU_VFS_FILE, .read = touchlog_read, .desc = &desc_str},

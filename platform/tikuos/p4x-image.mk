@@ -269,6 +269,27 @@ $(p4x_linked): private P4_ARCH += -Wl,-u,surface_app_module_load,-u,surface_app_
     -Wl,-u,surface_app_module_acquire,-u,surface_app_module_release,-u,surface_app_module_load_file
 endif
 
+# /surface/build starts with the record tools/build_identity.py makes from the
+# build's inputs before diagnostics.o compiles, and ends with the SDK
+# fingerprint and the assets digest the image holds.  SURFACE_PROFILE names
+# what the image offers: its kind and the switches that change its programs.
+SURFACE_BENCH_BOARD := p4x_function_ev
+SURFACE_PROFILE ?= $(if $(P4X_FLASH_BOOT),desktop,ram)$(if $(filter 1,$(SURFACE_P4X_NET)),-net)$(if $(filter 1,$(SURFACE_PACKAGES)),-packages)$(if $(filter 1,$(SURFACE_EXTERNAL_TERMINAL)),-terminal)$(if $(filter 1,$(SURFACE_APP_PROCESSES)),-processes)
+build_record := $(BUILD_DIR)/surface_build.h
+build_inputs := $(BUILD_DIR)/build-inputs.json
+build_record_obj := $(BUILD_DIR)/$(surface)/platform/tikuos/diagnostics.o
+$(build_record_obj): private P4_FLAGS += -include $(build_record) -DSURFACE_BUILD_ASSETS=1 \
+    $(if $(filter 1,$(SURFACE_APP_EXPORTS)),-DSURFACE_BUILD_SDK=1 -I$(surface)/product/sdk)
+$(build_record_obj): $(build_record)
+$(build_record): FORCE $(BUILD_DIR)/.flags $(desktop_archive) $(surface)/tools/build_identity.py \
+        $(if $(filter 1,$(SURFACE_APP_EXPORTS)),$(app_sdk_archive))
+	$(PYTHON) $(surface)/tools/build_identity.py record --board $(SURFACE_BENCH_BOARD) --profile $(SURFACE_PROFILE) \
+	    $(addprefix --repository ,tikuos=. tikukits=tikukits drivers=drivers applications=applications \
+	    tikusurface=$(surface) foundation=$(DESKTOP_FOUNDATION) widgets=$(surface)/packages/widgets \
+	    apps=$(surface)/packages/apps assets=$(DESKTOP_ASSETS) $(if $(app_tlsf),tlsf=$(TIKU_APP_TLSF_DIR))) --compiler "$(P4_CC)" \
+	    --flags $(BUILD_DIR)/.flags --named '$(desktop_build)/flags-*' --feature $(notdir $(image_stamp)) \
+	    $(if $(filter 1,$(SURFACE_APP_EXPORTS)),--sdk $(app_sdk_archive)) --output $@ --inputs $(build_inputs)
+
 $(p4x_linked): $(P4_OBJS) $(surface_objs) $(desktop_archive) $(surface)/platform/tikuos/p4x.ld $(surface)/platform/tikuos/p4x-image.mk
 	$(P4_CC) $(P4_ARCH) -nostdlib -Wl,--gc-sections,-Map=$(BUILD_DIR)/native.map \
 	    -T$(surface)/platform/tikuos/p4x.ld -Wl,-u,tiku_trk_builtins,-u,_open $(session_wrap) \
@@ -288,6 +309,15 @@ endif
 	$(P4_OBJCOPY) --update-section .p4x_hash=$(BUILD_DIR)/digest.bin $(BUILD_DIR)/sram.elf $(BUILD_DIR)/worker.elf
 	$(PYTHON) -m esptool --chip esp32p4 elf2image --flash-mode dio --flash-freq 40m --flash-size 16MB \
 	    --min-rev-full 302 --max-rev-full 302 -o $(BUILD_DIR)/worker.bin $(BUILD_DIR)/worker.elf
+
+# A candidate: the image, the packages its profile installs and
+# candidate.json.  CANDIDATE_PARENT names the parent candidate's manifest.
+candidate_packages := $(if $(filter 1,$(SURFACE_PACKAGES)),surface-p4x-editor-package surface-p4x-widget-packages \
+    $(if $(filter 1,$(SURFACE_EXTERNAL_TERMINAL)),surface-p4x-terminal-package))
+.PHONY: surface-p4x-candidate
+surface-p4x-candidate: surface-p4x-ram $(candidate_packages)
+	$(PYTHON) $(surface)/tools/build_identity.py candidate --build $(BUILD_DIR) --inputs $(build_inputs) \
+	    $(if $(CANDIDATE_PARENT),--parent "$(CANDIDATE_PARENT)") --output $(BUILD_DIR)/candidate.json
 .DEFAULT_GOAL := surface-p4x-ram
 
 $(BUILD_DIR)/tikukits/net/bluetooth/tiku_bt.o: P4_FLAGS += -include $(surface)/platform/tikuos/p4x_bt_log.h

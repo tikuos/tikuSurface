@@ -271,7 +271,7 @@ HEADERS := $(BUILD)/identity.h $(wildcard shell/*.h platform/tikuos/*.h) platfor
 LIBS := $(wildcard $(SDK_ROOT)/lib/*.a)
 .PHONY: test preview capture identity-force
 $(BUILD)/identity.h: identity-force
-	python3 tools/build_identity.py --product $(CURDIR) --output $@
+	python3 tools/build_identity.py label --product $(CURDIR) --output $@
 $(BUILD):
 	mkdir -p $@
 $(BUILD)/test-surface: tests/test_surface.c tests/heap_trap.c $(PRODUCT) $(HOST) $(HEADERS) $(LIBS) mk/host.mk | $(BUILD)

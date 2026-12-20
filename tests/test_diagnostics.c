@@ -19,6 +19,7 @@
 
 #include "runtime.h"
 #include "boot.h"
+#include "app_exports.h"
 #include "fixture_source.h"
 #include <kernel/vfs/tiku_vfs.h>
 #include <assert.h>
@@ -34,6 +35,15 @@ static _Alignas(64) unsigned char region[SURFACE_RUNTIME_BYTES];
 static int reserved, owner = 1, available = 1;
 static uint64_t now;
 int surface_host_allocating;
+
+/* The image's SDK fingerprint and the SHA-256 of its assets, as the build
+ * would leave them. */
+const surface_app_exports_t tiku_surface_app_exports = {.fingerprint = {
+    0x01, 0x23, 0x45, 0x67, 0x89, 0xab, 0xcd, 0xef, 0x10, 0x32, 0x54, 0x76, 0x98, 0xba, 0xdc, 0xfe,
+    0x0f, 0x1e, 0x2d, 0x3c, 0x4b, 0x5a, 0x69, 0x78, 0x87, 0x96, 0xa5, 0xb4, 0xc3, 0xd2, 0xe1, 0xf0}};
+const uint8_t __payload_digest[32] = {
+    0xf0, 0xe1, 0xd2, 0xc3, 0xb4, 0xa5, 0x96, 0x87, 0x78, 0x69, 0x5a, 0x4b, 0x3c, 0x2d, 0x1e, 0x0f,
+    0xfe, 0xdc, 0xba, 0x98, 0x76, 0x54, 0x32, 0x10, 0xef, 0xcd, 0xab, 0x89, 0x67, 0x45, 0x23, 0x01};
 
 /*---------------------------------------------------------------------------*/
 /* TEST SUPPORT                                                              */
@@ -89,6 +99,25 @@ static int command(const char *text)
 /** @brief Read status without modifying runtime progress. */
 static void snapshot(char *text, size_t capacity)
 { assert(tiku_vfs_read("/surface/status", text, capacity) > 0); }
+/** @brief /surface/build reads without a capability: the record the build
+ *         made, then the fingerprint and the digest in hex. */
+static void build_record(void)
+{
+    char text[256], want[256];
+    int at = snprintf(want, sizeof want, "%s sdk_abi=", SURFACE_BUILD_RECORD);
+
+    for (unsigned i = 0; i < 32u; ++i)
+        at += snprintf(want + at, sizeof want - (size_t)at, "%02x", tiku_surface_app_exports.fingerprint[i]);
+    at += snprintf(want + at, sizeof want - (size_t)at, " assets=");
+    for (unsigned i = 0; i < 32u; ++i)
+        at += snprintf(want + at, sizeof want - (size_t)at, "%02x", __payload_digest[i]);
+    snprintf(want + at, sizeof want - (size_t)at, "\n");
+    tiku_vfs_caller_cap_set(TIKU_VFS_CAP_NONE);
+    assert(tiku_vfs_read("/surface/build", text, sizeof text) == (int)strlen(want));
+    assert(!strcmp(text, want));
+    tiku_vfs_caller_cap_set(TIKU_VFS_CAP_SYS);
+}
+
 /** @brief fixture= reaches the fixture source under the control's checks, with
  *         a package ID of 63 bytes, and /surface/fixture reads its record
  *         without a capability. */
@@ -208,6 +237,7 @@ int main(void)
     for (unsigned i = 0; i < 2; ++i) {
         tiku_vfs_init(&root);
         assert(!tiku_vfs_mount("/", tiku_application_vfs_get()));
+        build_record();
         fixture_control();
         refusals();
         lifecycle();

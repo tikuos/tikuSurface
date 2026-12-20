@@ -21,10 +21,14 @@ $(BUILD)/vfs.o: $(TIKUOS_ROOT)/kernel/vfs/tiku_vfs.c mk/tikuos-test.mk | $(BUILD
 	$(CC) $(KERNEL_FLAGS) -MMD -MP -c $< -o $@
 $(BUILD)/vfs-hooks.o: $(BENCH)/vfs_host_hooks.c mk/tikuos-test.mk | $(BUILD)
 	$(CC) $(KERNEL_FLAGS) -MMD -MP -c $< -o $@
+# The record a build of the P4X image writes for /surface/build, with an SDK
+# table and an assets digest.
+BUILD_RECORD_FLAGS := '-DSURFACE_BUILD_RECORD="schema=1 board=host profile=test input_id=0123456789abcdef foundation=0123456789ab"' \
+    -DSURFACE_BUILD_SDK=1 -DSURFACE_BUILD_ASSETS=1 -Iproduct/sdk
 # The fixture source, as a P4X image with packages and the network links it.
 FIXTURE_FLAGS := -DSURFACE_FIXTURE_SOURCE=1 -Iproduct/include
 $(BUILD)/test-diagnostics: tests/test_diagnostics.c tests/heap_trap.c platform/tikuos/diagnostics.c platform/tikuos/fixture_source.c platform/tikuos/fixture_source.h platform/tikuos/runtime.c platform/tikuos/runtime.h platform/tikuos/boot.h $(PRODUCT) $(HEADERS) $(LIBS) $(BUILD)/vfs.o $(BUILD)/vfs-hooks.o mk/tikuos-test.mk
-	$(CC) $(FLAGS) $(FIXTURE_FLAGS) -Iplatform/tikuos -I$(TIKUOS_ROOT) tests/test_diagnostics.c tests/heap_trap.c platform/tikuos/diagnostics.c platform/tikuos/fixture_source.c platform/tikuos/runtime.c $(PRODUCT) $(BUILD)/vfs.o $(BUILD)/vfs-hooks.o $(SDK_LIBRARIES) -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free,--wrap=strdup -o $@
+	$(CC) $(FLAGS) $(BUILD_RECORD_FLAGS) $(FIXTURE_FLAGS) -Iplatform/tikuos -I$(TIKUOS_ROOT) tests/test_diagnostics.c tests/heap_trap.c platform/tikuos/diagnostics.c platform/tikuos/fixture_source.c platform/tikuos/runtime.c $(PRODUCT) $(BUILD)/vfs.o $(BUILD)/vfs-hooks.o $(SDK_LIBRARIES) -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free,--wrap=strdup -o $@
 .PHONY: diagnostics-test
 diagnostics-test: $(BUILD)/test-diagnostics
 	$(BUILD)/test-diagnostics
