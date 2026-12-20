@@ -1,0 +1,842 @@
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
+# Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# test_bench_run.py - Tests for the checks of a running desktop
+#
+# Runs bench/run.py against a scripted desktop behind the scripted shell of
+# test_bench_driver.py: its identity nodes, the Weather widget with its Radar
+# view, the fixture source, a program window and a pointer.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""Tests of bench/run.py against a scripted desktop."""
+import hashlib
+import importlib
+import importlib.util
+import json
+from pathlib import Path
+import struct
+import sys
+import tempfile
+import types
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+package = types.ModuleType('surface_bench_run_tests')
+package.__path__ = [str(ROOT / 'bench')]
+sys.modules[package.__name__] = package
+run = importlib.import_module(package.__name__ + '.run')
+driver = run.driver
+spec = importlib.util.spec_from_file_location('surface_bench_driver_tests',
+                                              ROOT / 'tests/test_bench_driver.py')
+shell = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(shell)
+
+SDK = 'ab' * 32
+ASSETS = 'cd' * 32
+SCREEN = (1024, 600)
+BUNDLE = b'TSAPP001' + b'fixture bytes' * 10
+BUNDLE_DIGEST = hashlib.sha256(BUNDLE).hexdigest()[:16]
+CANDIDATE = {
+    'board': 'p4x_function_ev', 'profile': 'desktop-net-packages', 'input_id': '0123456789abcdef',
+    'sdk_abi': SDK, 'files': {'assets.bin': ASSETS},
+    'packages': {'org.tikuos.edit': {'file': 'editor.tsp', 'sha256': '11' * 32},
+                 'org.tikuos.widget.todo': {'file': 'todo.tsp', 'sha256': '22' * 32}},
+}
+
+
+class Desktop:
+    """The nodes bench/run.py reads and writes, behind a scripted shell.
+
+    The Weather widget is window 4 at ``forecast``.  A tap on its view button
+    switches the view; Radar becomes ready ``radar_reads`` reads of its record
+    later when a fixture package is armed, the source is internet and the
+    location is the fixture's.  The source is internet when the mode is,
+    unless ``effective`` names another.  A press on the widget drags it by the
+    pointer's displacement; with a snap setting on, the widget's left edge
+    goes to a multiple of 16, while it moves for ``auto_snap`` and at the
+    release for ``snap_on_release``.  The attributes named ``break_*`` switch one
+    behaviour to a faulty one.
+    """
+
+    def __init__(self):
+        self.clock = shell.Clock()
+        self.board = board = shell.Board(self.clock)
+        self.drv = driver.Driver(board, clock=self.clock, sleep=self.clock.sleep, timeout=2.0)
+        self.forecast = (700, 40, 286, 344)
+        self.frames = {'4': self.forecast, '7': (300, 100, 400, 300)}
+        self.titles = {'4': 'Weather', '7': 'Notes'}
+        self.order = ['4', '7']
+        self.focus = '7'
+        self.view = 'forecast'
+        self.state = 'idle'
+        self.images = 0
+        self.countdown = 0
+        self.radar_reads = 3
+        self.armed = None
+        self.served = self.refused = 0
+        self.heap = 400000
+        self.drag = None
+        self.control = []
+        self.installed = {'org.tikuos.edit': '11' * 8, 'org.tikuos.widget.todo': '22' * 8}
+        self.settings = {run.WEATHER_MODE: 'inherit', run.WEATHER_LOCATION: 'Home Town, 1.5, 2.5',
+                         run.WEATHER_OPEN: '1', run.SNAP_ON_RELEASE: '1', run.AUTO_SNAP: '1'}
+        self.effective = None
+        self.break_growth = self.break_retain = self.break_back = False
+        self.break_jump = self.break_snap = self.break_program = self.break_order = False
+        self.break_launch = self.break_image = self.break_flat = False
+        self.late_snap = self.snap_at = None
+        nodes = board.nodes
+        nodes.update({
+            '/sys/desktop': 'TikuOS 0.06 TikuSurface flash frames=900 ready=1\n',
+            '/sys/uptime': '120\n',
+            '/surface/build': ('schema=1 board=p4x_function_ev profile=desktop-net-packages '
+                               f'input_id=0123456789abcdef foundation=07b87b41e0f5 sdk_abi={SDK} '
+                               f'assets={ASSETS}\n'),
+            '/surface/screen': 'width=1024 height=600 bpp=16 accel=1\n',
+            '/surface/display': 'enabled=1 completed=900 errors=0\n',
+            '/surface/status': 'running=1 stopping=0 turns=5000\n',
+            '/surface/timing': 'frame_us=16000 max_frame_us=21000 frame_count=900\n',
+            '/surface/input_timing': 'input_frame=3 input_us=900 present_us=14000 pixels=2880\n',
+            '/surface/launch': 'notes\twidgets\tSticky Notes\ncalculator\tutilities\tCalculator\n',
+            '/surface/memory': self.memory, '/surface/windows/list': self.windows,
+            '/surface/packages': self.packages, run.RADAR: self.radar, run.FIXTURE: self.fixture,
+            '/surface/sync/weather/effective_mode': lambda: self.source() + '\n',
+        })
+        for path in self.settings:
+            nodes[path] = lambda path=path: self.settings[path] + '\n'
+            board.on_write[path] = lambda value, path=path: self.set(path, value)
+        board.on_write['/surface/control'] = self.on_control
+        board.on_write['/surface/launch'] = self.on_launch
+        for wid in ('4', '7', '9'):
+            board.on_write[f'/surface/windows/{wid}/frame'] = (
+                lambda value, wid=wid: self.frames.__setitem__(
+                    wid, tuple(int(v) for v in value.split(','))))
+            board.on_write[f'/surface/windows/{wid}/focused'] = (
+                lambda value, wid=wid: setattr(self, 'focus', wid))
+            board.on_write[f'/surface/windows/{wid}/close'] = lambda value, wid=wid: self.close(wid)
+
+    # Nodes
+    def source(self):
+        return self.effective or ('internet' if self.settings[run.WEATHER_MODE] == 'internet'
+                                  else 'manual')
+
+    def memory(self):
+        return ('psram=1 tier=2 spare=3 span=4 heap=5 frames=6 stack=100/8192 jobs=50/4096 '
+                f'store=7 heap_live={self.heap + 589824 * self.images} scan_gen=9\n')
+
+    def windows(self):
+        if self.snap_at is not None and self.clock() >= self.snap_at:
+            x, y, w, h = self.frames['4']
+            self.frames['4'] = (x - x % 16, y, w, h)
+            self.snap_at = None
+        return ''.join(f'{wid}\t{int(wid == self.focus)}\t0\t{",".join(map(str, self.frames[wid]))}'
+                       f'\t0\t{int(wid == "4")}\t{self.titles[wid]}\n'
+                       for wid in self.order if wid in self.frames) or '\n'
+
+    def packages(self):
+        return ''.join(f'{name}\t9000\t{digest}\t{SDK[:16]}\n'
+                       for name, digest in self.installed.items()) or '\n'
+
+    def radar(self):
+        if self.state in ('fetching', 'decoding'):
+            self.countdown -= 1
+            if self.countdown <= 0:
+                ready = (self.armed and self.source() == 'internet'
+                         and self.settings[run.WEATHER_LOCATION] == run.LOCATION)
+                self.state = 'ready' if ready else 'error'
+                self.images = int(bool(ready) and not self.break_image)
+                self.served += 2 if ready else 0
+                self.refused += 0 if ready else 1
+        view = self.view if '4' in self.frames else 'forecast'
+        return (f'schema=1 view={view} state={self.state} live_images={self.images} jobs=0 '
+                f'fixture={self.armed or "none"}\n')
+
+    def fixture(self):
+        return (f'schema=1 state={"armed" if self.armed else "off"} package={self.armed or "none"} '
+                f'served={self.served} refused={self.refused} released=0\n')
+
+    # Writes
+    def set(self, path, value):
+        self.settings[path] = value
+        if path == run.WEATHER_OPEN and value == '1' and '4' not in self.frames:
+            self.frames['4'] = self.forecast
+        elif path == run.WEATHER_OPEN and value == '0':
+            self.close('4')
+
+    def close(self, wid):
+        self.frames.pop(wid, None)
+        if wid == '4':
+            self.view, self.state, self.images = 'forecast', 'idle', 0
+            self.settings[run.WEATHER_OPEN] = '0'
+
+    def on_launch(self, value):
+        if value != 'calculator':
+            return 'EINVAL'
+        if not self.break_launch:
+            self.frames['9'] = (500, 120, 420, 320)
+            self.titles['9'] = 'Calculator'
+            self.order.append('9')
+            self.focus = '9'
+
+    def button(self):
+        x, y, w, _h = self.frames['4']
+        tab = 27
+        return x + 5 + (w - 10) - 110, y + tab + 5 + 11, 96, 30
+
+    def toggle(self):
+        x, y, w, h = self.frames['4']
+        if self.view == 'forecast':
+            self.view, self.state, self.countdown = 'radar', 'fetching', self.radar_reads
+            grow = (w, h) if self.break_growth else (min(w + w // 2, SCREEN[0]), h + h // 2)
+            self.frames['4'] = (min(x, SCREEN[0] - grow[0]), y, *grow)
+        elif not self.break_back:
+            self.view, self.state = 'forecast', 'idle'
+            self.images = int(self.break_retain)
+            self.frames['4'] = self.forecast
+
+    def on_control(self, value):
+        self.control.append(value)
+        verb, _, rest = value.partition('=')
+        if verb == 'fixture':
+            if rest == 'off':
+                self.armed = None
+            elif rest.startswith('arm:') and rest[4:] in self.installed:
+                self.armed, self.served, self.refused = rest[4:], 0, 0
+            else:
+                return 'EINVAL'
+            return None
+        px, py = (int(v) for v in rest.split(','))
+        if verb == 'tap' and '4' in self.frames:
+            bx, by, bw, bh = self.button()
+            if bx <= px < bx + bw and by <= py < by + bh:
+                self.toggle()
+        elif verb == 'down' and '4' in self.frames:
+            x, y, w, h = self.frames['4']
+            # The program covers the widget where the two overlap.
+            covered = '9' in self.frames and px >= self.frames['9'][0]
+            if x <= px < x + w and y <= py < y + h and not covered:
+                self.drag = (px, py, x, y)
+        elif verb == 'move' and self.drag:
+            sx, sy, x, y = self.drag
+            dx, dy = px - sx, py - sy
+            if self.break_jump:
+                dx, dy = run.CHECKPOINTS[-1]
+            if self.break_flat:
+                dy = 0
+            left = x + dx
+            if self.settings[run.AUTO_SNAP] == '1':
+                left -= left % 16
+            self.frames['4'] = (left, y + dy, *self.frames['4'][2:])
+            if self.break_program:
+                self.frames['9'] = (501, 120, 420, 320)
+            if self.break_order:
+                self.order = ['7', '9', '4']
+        elif verb == 'up' and self.drag:
+            self.drag = None
+            if self.late_snap is not None:
+                self.snap_at = self.clock() + self.late_snap
+            if self.break_snap or self.settings[run.SNAP_ON_RELEASE] == '1':
+                x, y, w, h = self.frames['4']
+                self.frames['4'] = (x - x % 16, y, w, h)
+        return None
+
+    # Package channel
+    def install(self, data):
+        self.installed[run.FIXTURE_PACKAGE] = hashlib.sha256(data).hexdigest()[:16]
+        return run.FIXTURE_PACKAGE
+
+    def remove(self, name):
+        if self.armed == name:
+            raise RuntimeError('package in use')
+        del self.installed[name]
+
+    def guard(self, settings=run.RADAR_SETTINGS):
+        return driver.DesktopGuard(self.drv, settings=settings, installer=self,
+                                   private=run.PRIVATE)
+
+
+class InventoryTests(unittest.TestCase):
+    def setUp(self):
+        self.d = Desktop()
+
+    def mismatch(self, text, candidate=CANDIDATE, extra=()):
+        with self.assertRaisesRegex(run.Mismatch, text):
+            run.inventory(self.d.drv, candidate, extra)
+
+    def test_matching_board_is_the_candidate(self):
+        facts = run.inventory(self.d.drv, CANDIDATE)
+        self.assertEqual('candidate', facts['identity'])
+        self.assertEqual(120, facts['uptime'])
+        self.assertEqual(['notes', 'calculator'], facts['launch'])
+        self.assertEqual('07b87b41e0f5', facts['build']['foundation'])
+        self.assertEqual({'input_frame': '3', 'input_us': '900', 'present_us': '14000',
+                          'pixels': '2880'}, facts['input_timing'])
+
+    def test_each_identity_field_is_compared(self):
+        for key, value in (('board', 'ek_ra8p1'), ('profile', 'desktop'),
+                           ('input_id', 'f' * 16), ('sdk_abi', 'ef' * 32)):
+            with self.subTest(key=key):
+                self.mismatch(f'^{key}: the board reads .* the candidate has {value}$',
+                              {**CANDIDATE, key: value})
+        self.mismatch('^assets.bin: the board holds', {**CANDIDATE, 'files': {'assets.bin': '0' * 64}})
+
+    def test_screen_display_and_heap_are_checked(self):
+        nodes = self.d.board.nodes
+        for path, text, pattern in (
+                ('/surface/screen', 'width=800 height=600 bpp=16 accel=1\n', 'screen: 800 x 600'),
+                ('/surface/screen', 'width=1024 height=768 bpp=16 accel=1\n', 'screen: 1024 x 768'),
+                ('/surface/display', 'enabled=0 completed=9 errors=0\n', 'display: enabled=0'),
+                ('/surface/display', 'enabled=1 completed=9 errors=2\n', 'display: .*errors=2'),
+                ('/surface/launch', '\n', 'launch: the list is empty'),
+                ('/surface/memory', nodes['/surface/memory']().replace('heap_live=400000',
+                                                                      'heap_live=0'),
+                 'memory: heap_live=0')):
+            with self.subTest(text=text):
+                saved, nodes[path] = nodes[path], text
+                self.mismatch(pattern)
+                nodes[path] = saved
+
+    def test_packages_are_the_candidates_with_their_digests(self):
+        d = self.d
+        d.installed['org.tikuos.widget.todo'] = '33' * 8
+        self.mismatch('package org.tikuos.widget.todo: digest 3333333333333333 on the board, '
+                      '2222222222222222 in the candidate')
+        del d.installed['org.tikuos.widget.todo']
+        self.mismatch('package org.tikuos.widget.todo: not installed')
+        d.installed.update({'org.tikuos.widget.todo': '22' * 8, 'tsb-fixtures': '44' * 8})
+        self.mismatch('package tsb-fixtures: installed and not in the candidate')
+        self.assertEqual('candidate', run.inventory(d.drv, CANDIDATE, ('tsb-fixtures',))['identity'])
+
+    def test_package_built_for_another_sdk_is_named(self):
+        self.d.board.nodes['/surface/packages'] = (
+            f'org.tikuos.edit\t9000\t{"11" * 8}\t{SDK[:16]}\n'
+            f'org.tikuos.widget.todo\t9000\t{"22" * 8}\t{"9" * 16}\n')
+        self.mismatch('package org.tikuos.widget.todo: built for SDK 9999999999999999')
+
+    def test_older_image_without_a_candidate_is_unknown(self):
+        nodes = self.d.board.nodes
+        del nodes['/surface/build'], nodes['/surface/packages']
+        nodes['/surface/display'] = 'enabled=1 completed=9\n'
+        facts = run.inventory(self.d.drv)
+        self.assertEqual('unknown', facts['identity'])
+        self.assertEqual((None, None, None), (facts['build'], facts['packages'], facts['display']))
+        self.assertEqual(1024, facts['screen']['width'])
+        with self.assertRaises(driver.ShellError):
+            run.inventory(self.d.drv, CANDIDATE)
+
+    def test_matching_board_without_a_candidate_is_still_unknown(self):
+        self.assertEqual('unknown', run.inventory(self.d.drv)['identity'])
+
+    def test_desktop_that_is_not_ready_fails(self):
+        for line in ('TikuOS 0.06 TikuSurface flash frames=0 ready=0\n',
+                     'TikuOS 0.06 TikuSurface ram frames=9 ready=1\n'):
+            self.d.board.nodes['/sys/desktop'] = line
+            with self.assertRaisesRegex(run.CheckFailed, '/sys/desktop: not seen in 10 s'):
+                run.inventory(self.d.drv)
+
+
+class RadarTests(unittest.TestCase):
+    def setUp(self):
+        self.d = Desktop()
+
+    def trip(self, **kw):
+        with self.d.guard() as guard:
+            self.guard = guard
+            return run.radar_round_trip(self.d.drv, guard, BUNDLE, SCREEN, **kw)
+
+    def fails(self, text, **kw):
+        with self.assertRaisesRegex(run.CheckFailed, text) as raised:
+            self.trip(**kw)
+        self.assertEqual([], getattr(raised.exception, '__notes__', []))
+        self.at_rest()
+        return raised.exception
+
+    def at_rest(self):
+        d = self.d
+        self.assertEqual(('forecast', None, 0), (d.view, d.armed, d.images))
+        self.assertNotIn(run.FIXTURE_PACKAGE, d.installed)
+        self.assertEqual({run.WEATHER_MODE: 'inherit', run.WEATHER_LOCATION: 'Home Town, 1.5, 2.5',
+                          run.WEATHER_OPEN: '1'},
+                         {path: d.settings[path] for path in run.RADAR_SETTINGS})
+        self.assertEqual(d.forecast, d.frames['4'])
+
+    def test_round_trip_reads_radar_then_forecast_and_restores(self):
+        result = self.trip()
+        self.assertEqual({'forecast_frame': (700, 40, 286, 344), 'radar_frame': (595, 40, 429, 516),
+                          'heap_before': 400000, 'heap_radar': 989824, 'heap_after': 400000,
+                          'refused': 0}, result)
+        self.assertEqual(['fixture=arm:tsb-fixtures', 'tap=919,95', 'tap=957,95', 'fixture=off'],
+                         self.d.control)
+        self.assertTrue(self.guard.cleanup_ok)
+        self.at_rest()
+
+    def test_closed_widget_is_opened_and_closed_again(self):
+        self.d.set(run.WEATHER_OPEN, '0')
+        self.trip()
+        self.assertNotIn('4', self.d.frames)
+        self.assertEqual('0', self.d.settings[run.WEATHER_OPEN])
+
+    def test_widget_not_at_rest_stops_the_check_before_any_write(self):
+        self.d.view = 'radar'
+        with self.assertRaisesRegex(run.CheckFailed, 'not at rest in Forecast'):
+            self.trip()
+        self.assertEqual([], self.d.control)
+
+    def test_source_that_is_not_internet_is_named(self):
+        self.d.effective = 'agent'
+        self.fails('the Weather source is agent')
+
+    def test_radar_error_fails_at_once_with_the_fixture_record(self):
+        self.d.board.on_write[run.WEATHER_LOCATION] = lambda value: None
+        error = self.fails('the radar reports an error; /surface/fixture reads schema=1 '
+                           'state=armed package=tsb-fixtures served=0 refused=1')
+        self.assertNotIn('not seen', str(error))
+
+    def test_ready_without_an_image_fails_at_the_deadline(self):
+        self.d.break_image = True
+        self.fails('Radar ready on the fixture tile: not seen in 3 s', deadline=3.0)
+
+    def test_radar_that_never_gets_ready_fails_at_the_deadline(self):
+        self.d.radar_reads = 10 ** 6
+        self.fails('Radar ready on the fixture tile: not seen in 3 s', deadline=3.0)
+
+    def test_answers_other_than_the_index_and_the_tile_fail(self):
+        d = self.d
+        radar = d.radar
+
+        def once_more():
+            text = radar()
+            if d.state == 'ready' and d.served == 2:
+                d.served = 3
+            return text
+        d.board.nodes[run.RADAR] = once_more
+        self.fails("'served': 3")
+
+    def test_another_package_named_in_the_radar_record_fails(self):
+        radar = self.d.radar
+        self.d.board.nodes[run.RADAR] = lambda: radar().replace('fixture=tsb-fixtures', 'fixture=other')
+        self.fails('fixture=other, tsb-fixtures armed')
+
+    def test_frame_that_does_not_grow_fails(self):
+        self.d.break_growth = True
+        self.fails('grown by half: not seen in 1 s')
+
+    def test_image_kept_after_the_return_fails(self):
+        self.d.break_retain = True
+        with self.assertRaisesRegex(run.CheckFailed, 'Forecast with no radar image'):
+            self.trip()
+
+    def test_bytes_kept_after_the_return_fail(self):
+        d = self.d
+        toggle = d.toggle
+
+        def leak():
+            toggle()
+            if d.view == 'forecast':
+                d.heap += run.RADAR_RETAINED_MAX + 1
+        d.toggle = leak
+        self.fails('heap_live 400000 before and 465537 after')
+        d.heap = 400000
+
+        def at_the_bound():
+            toggle()
+            if d.view == 'forecast':
+                d.heap += run.RADAR_RETAINED_MAX
+        d.toggle = at_the_bound
+        self.assertEqual(400000 + run.RADAR_RETAINED_MAX, self.trip()['heap_after'])
+
+    def test_frame_that_does_not_return_fails(self):
+        d = self.d
+        toggle = d.toggle
+
+        def shifted():
+            toggle()
+            if d.view == 'forecast':
+                d.frames['4'] = (701, 40, 286, 344)
+        d.toggle = shifted
+        with self.assertRaisesRegex(run.CheckFailed, 'Forecast frame .* after the round trip'):
+            self.trip()
+
+    def test_forced_stop_leaves_radar_through_the_guard(self):
+        with self.assertRaisesRegex(run.Forced, 'forced failure with Radar open') as raised:
+            self.trip(stop_in_radar=True)
+        self.assertEqual([], getattr(raised.exception, '__notes__', []))
+        self.assertEqual(['fixture=arm:tsb-fixtures', 'tap=919,95', 'tap=957,95', 'fixture=off'],
+                         self.d.control)
+        self.at_rest()
+
+    def test_location_on_the_board_stays_out_of_a_failure(self):
+        self.d.board.on_write[run.WEATHER_LOCATION] = lambda value: None
+        d = self.d
+        d.break_back = True
+        with self.assertRaises(run.CheckFailed) as raised:
+            self.trip()
+        text = str(raised.exception) + ' '.join(getattr(raised.exception, '__notes__', []))
+        self.assertNotIn('Home', text)
+
+
+class DragTests(unittest.TestCase):
+    def setUp(self):
+        self.d = Desktop()
+
+    def drag(self):
+        with self.d.guard(run.DRAG_SETTINGS) as guard:
+            self.guard = guard
+            return run.held_drag(self.d.drv, guard, 'calculator')
+
+    def fails(self, text):
+        with self.assertRaisesRegex(run.CheckFailed, text):
+            self.drag()
+        self.assertEqual({'4': self.d.forecast, '7': (300, 100, 400, 300)}, self.d.frames)
+        self.assertEqual(('1', '1'), (self.d.settings[run.SNAP_ON_RELEASE],
+                                      self.d.settings[run.AUTO_SNAP]))
+
+    def test_widget_is_held_at_each_checkpoint_and_the_desktop_restored(self):
+        result = self.drag()
+        self.assertEqual({'program': '9', 'start': (357, 160, 286, 344),
+                          'held': [(397, 160, 286, 344), (437, 190, 286, 344),
+                                   (477, 220, 286, 344)]}, result)
+        self.assertEqual(['down=377,332', 'move=417,332', 'move=457,362', 'move=497,392',
+                          'up=497,392'], self.d.control)
+        self.assertEqual({'4': self.d.forecast, '7': (300, 100, 400, 300)}, self.d.frames)
+        self.assertEqual(('1', '1', '7'), (self.d.settings[run.SNAP_ON_RELEASE],
+                                           self.d.settings[run.AUTO_SNAP], self.d.focus))
+
+    def test_jump_to_the_end_point_fails_at_the_first_checkpoint(self):
+        self.d.break_jump = True
+        self.fails(r'Weather held near \(397, 160\) at checkpoint 40,0: not seen in 1 s')
+
+    def test_widget_that_keeps_its_height_on_screen_fails(self):
+        self.d.break_flat = True
+        self.fails(r'Weather held near \(437, 190\) at checkpoint 80,30: not seen in 1 s')
+
+    def test_program_that_moves_fails(self):
+        self.d.break_program = True
+        self.fails('calculator moved during the drag')
+
+    def test_widget_that_changes_order_fails(self):
+        self.d.break_order = True
+        self.fails('Weather changed its order or size at checkpoint 40,0')
+
+    def test_widget_that_moves_after_the_release_fails(self):
+        self.d.break_snap = True
+        self.fails(r'Weather at \(464, 220, 286, 344\) after the release')
+
+    def test_widget_that_moves_in_the_list_after_the_release_fails(self):
+        self.d.late_snap = 0.8
+        self.fails(r'Weather at \(464, 220, 286, 344\) after the release')
+
+    def test_launch_without_a_window_fails(self):
+        self.d.break_launch = True
+        self.fails('one new window for calculator: not seen in 5 s')
+
+    def test_program_that_covers_the_widget_fails_before_the_press(self):
+        launch = self.d.on_launch
+
+        def at_the_left_edge(value):
+            launch(value)
+            self.d.frames['9'] = (10, 120, 420, 320)
+        self.d.board.on_write['/surface/launch'] = at_the_left_edge
+        self.fails('leaves no free part of Weather')
+        self.assertEqual([], self.d.control)
+
+
+class ForcedFailureTests(unittest.TestCase):
+    def setUp(self):
+        self.d = Desktop()
+
+    def run_it(self):
+        return run.forced_failure(self.d.drv, self.d.guard, BUNDLE, SCREEN)
+
+    def test_failure_is_reported_and_the_desktop_reads_as_before(self):
+        self.assertEqual(['fixture', 'packages', 'radar', 'settings', 'windows'], self.run_it())
+        self.assertEqual(['fixture=arm:tsb-fixtures', 'tap=919,95', 'tap=957,95', 'fixture=off'],
+                         self.d.control)
+
+    def test_radar_left_open_is_a_cleanup_problem(self):
+        self.d.break_back = True
+        with self.assertRaisesRegex(run.CheckFailed, 'the forced failure left the desktop changed: '
+                                    'cleanup: return Weather to Forecast'):
+            self.run_it()
+
+    def test_state_that_differs_without_a_cleanup_problem_is_named(self):
+        d = self.d
+        toggle = d.toggle
+
+        def stale():
+            toggle()
+            if d.view == 'forecast':
+                d.state = 'error'
+        d.toggle = stale
+        with self.assertRaisesRegex(run.CheckFailed, "these differ: radar; radar: .*'state': 'idle'"
+                                    ".* before, .*'state': 'error'.* after"):
+            self.run_it()
+
+    def test_round_trip_that_does_not_fail_is_not_a_pass(self):
+        d = self.d
+        d.radar_reads = 10 ** 6
+        with self.assertRaisesRegex(run.CheckFailed, 'Radar ready'):
+            self.run_it()
+        saved = run.radar_round_trip
+        run.radar_round_trip = lambda *a, **kw: None
+        try:
+            with self.assertRaisesRegex(run.CheckFailed, 'the forced failure was not reported'):
+                self.run_it()
+        finally:
+            run.radar_round_trip = saved
+
+
+class FixtureFileTests(unittest.TestCase):
+    """The committed fixture files against what the radar requests."""
+
+    FIXTURES = ROOT / 'bench/fixtures'
+
+    def test_map_names_the_index_and_the_tile_of_the_bench_location(self):
+        spec = importlib.util.spec_from_file_location('surface_fixture_package',
+                                                      self.FIXTURES / 'package.py')
+        packager = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(packager)
+        self.assertEqual(run.LOCATION, packager.LOCATION)
+        _city, latitude, longitude = run.LOCATION.split(',')
+        index = json.loads((self.FIXTURES / 'radar-index.json').read_text())
+        self.assertEqual('https://tilecache.rainviewer.com', index['host'])
+        frame = index['radar']['past'][0]
+        self.assertGreater(frame['time'], 0)
+        rows = [line.split('\t') for line in
+                (self.FIXTURES / 'fixture-map.tsv').read_text().splitlines()]
+        self.assertEqual([
+            ['https://api.rainviewer.com/public/weather-maps.json', 'radar-index.json',
+             'application/json'],
+            [f'https://tilecache.rainviewer.com{frame["path"]}/256/7/{latitude}/{longitude}'
+             '/2/1_0.png', 'radar-tile.png', 'image/png']], rows)
+        tile = packager.radar_tile()
+        # The radar accepts a PNG whose header names 256 x 256.
+        self.assertEqual(bytes([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13]) + b'IHDR'
+                         + bytes([0, 0, 1, 0, 0, 0, 1, 0]), tile[:24])
+        self.assertLess(len(tile), 256 * 256 * 4 + 4096)
+        manifest = (self.FIXTURES / 'tsb-fixtures.manifest').read_text().splitlines()
+        self.assertIn('id=' + run.FIXTURE_PACKAGE, manifest)
+
+
+class SuiteTests(unittest.TestCase):
+    def setUp(self):
+        self.d = Desktop()
+        self.seen = []
+
+    def run_it(self, selected, candidate=CANDIDATE, bundle=BUNDLE):
+        results, clean = run.run(self.d.drv, self.d, selected, candidate, bundle,
+                                 finished=lambda result: self.seen.append(result['key']))
+        return [(r['key'], r['status']) for r in results], clean, results
+
+    def test_inputs_are_refused_before_a_board_is_read(self):
+        self.assertIsNone(run.refusal(['inventory'], None, None))
+        self.assertIsNone(run.refusal(['inventory', 'drag'], CANDIDATE, None))
+        self.assertIsNone(run.refusal(['radar', 'restore'], CANDIDATE, BUNDLE))
+        self.assertEqual('unknown category: apps, zoom', run.refusal(['zoom', 'apps', 'drag'], CANDIDATE, None))
+        self.assertRegex(run.refusal(['inventory', 'drag', 'radar'], None, BUNDLE),
+                         '^radar, drag: a check that changes the desktop needs --target-manifest')
+        for key in ('radar', 'restore'):
+            self.assertRegex(run.refusal([key], CANDIDATE, None), 'need the fixture package')
+
+    def test_checks_run_in_order_after_inventory(self):
+        statuses, clean, results = self.run_it(['restore', 'drag', 'radar'])
+        self.assertEqual([('inventory', 'passed'), ('radar', 'passed'), ('drag', 'passed'),
+                          ('restore', 'passed')], statuses)
+        self.assertTrue(clean)
+        self.assertEqual(['inventory', 'radar', 'drag', 'restore'], self.seen)
+        self.assertEqual('candidate', results[0]['detail']['identity'])
+        self.assertEqual('9', results[2]['detail']['program'])
+        self.assertEqual({'4': self.d.forecast, '7': (300, 100, 400, 300)}, self.d.frames)
+
+    def test_inventory_alone_runs_without_a_candidate(self):
+        statuses, clean, results = self.run_it(['inventory'], None, None)
+        self.assertEqual([('inventory', 'passed')], statuses)
+        self.assertEqual('unknown', results[0]['detail']['identity'])
+        self.assertTrue(clean)
+
+    def test_board_that_is_not_the_candidate_is_left_alone(self):
+        statuses, clean, results = self.run_it(['radar', 'drag'], {**CANDIDATE, 'input_id': 'f' * 16})
+        self.assertEqual([('inventory', 'failed'), ('radar', 'blocked'), ('drag', 'blocked')], statuses)
+        self.assertRegex(results[0]['detail'], '^input_id: the board reads')
+        self.assertTrue(clean)
+        self.assertEqual([], [line for line in self.d.board.executed if line.startswith('write')])
+
+    def test_failed_check_with_the_desktop_restored_lets_the_next_run(self):
+        self.d.break_growth = True
+        statuses, clean, results = self.run_it(['radar', 'drag'])
+        self.assertEqual([('inventory', 'passed'), ('radar', 'failed'), ('drag', 'passed')], statuses)
+        self.assertRegex(results[1]['detail'], 'grown by half')
+        self.assertTrue(clean)
+
+    def test_cleanup_problem_blocks_the_checks_after_it(self):
+        self.d.break_back = True
+        statuses, clean, results = self.run_it(['radar', 'drag', 'restore'])
+        self.assertEqual([('inventory', 'passed'), ('radar', 'failed'), ('drag', 'blocked'),
+                          ('restore', 'blocked')], statuses)
+        self.assertRegex(results[1]['detail'], 'Forecast with no radar image.*; cleanup: return Weather')
+        self.assertEqual('the desktop was not restored after radar', results[2]['detail'])
+        self.assertFalse(clean)
+
+    def test_lost_link_in_a_check_is_a_failure_without_cleanup(self):
+        d = self.d
+        launch = d.on_launch
+
+        def die(value):
+            launch(value)
+            d.board.dead = True
+        d.board.on_write['/surface/launch'] = die
+        statuses, clean, results = self.run_it(['drag', 'restore'])
+        self.assertEqual([('inventory', 'passed'), ('drag', 'failed'), ('restore', 'blocked')], statuses)
+        self.assertFalse(clean)
+
+    def test_forced_failure_whose_cleanup_fails_is_not_clean(self):
+        self.d.break_back = True
+        statuses, clean, results = self.run_it(['restore'])
+        self.assertEqual([('inventory', 'passed'), ('restore', 'failed')], statuses)
+        self.assertFalse(clean)
+
+    def test_shell_that_does_not_answer_fails_inventory_and_blocks_the_rest(self):
+        self.d.board.dead = True
+        statuses, clean, results = self.run_it(['radar'])
+        self.assertEqual([('inventory', 'failed'), ('radar', 'blocked')], statuses)
+        self.assertTrue(clean)
+
+    def test_line_noise_before_the_run_is_passed_by_the_resync(self):
+        self.d.board.out += b'half a rep'
+        statuses, _clean, _results = self.run_it(['inventory'])
+        self.assertEqual([('inventory', 'passed')], statuses)
+
+
+class LoadTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.manifest = Path(self.dir.name) / 'candidate.json'
+
+    def write(self, candidate):
+        self.manifest.write_text(candidate if isinstance(candidate, str)
+                                 else json.dumps(candidate))
+
+    def refused(self, candidate, text):
+        self.write(candidate)
+        with self.assertRaisesRegex(run.CheckFailed, 'candidate.json: ' + text):
+            run.load(self.manifest)
+
+    def test_manifest_and_the_fixture_package_beside_it_are_read(self):
+        self.write(CANDIDATE)
+        candidate, bundle, provenance = run.load(self.manifest)
+        self.assertEqual((CANDIDATE, None), (candidate, bundle))
+        self.assertEqual({'target_manifest': str(self.manifest),
+                          'candidate_id': hashlib.sha256(self.manifest.read_bytes()).hexdigest()},
+                         provenance)
+        (self.manifest.parent / 'bench').mkdir()
+        (self.manifest.parent / 'bench/tsb-fixtures.tsp').write_bytes(BUNDLE)
+        _candidate, bundle, provenance = run.load(str(self.manifest))
+        self.assertEqual(BUNDLE, bundle)
+        self.assertEqual(hashlib.sha256(BUNDLE).hexdigest(), provenance['fixtures'])
+
+    def test_manifest_that_inventory_cannot_compare_is_refused(self):
+        self.refused('{"board": ', 'Expecting value')
+        self.refused('[]', 'not a candidate manifest')
+        for key in ('board', 'profile', 'input_id', 'sdk_abi'):
+            self.refused({k: v for k, v in CANDIDATE.items() if k != key}, f'no {key}$')
+        self.refused({**CANDIDATE, 'input_id': 7}, 'no input_id$')
+        self.refused({**CANDIDATE, 'board': 'ek_ra8p1'}, 'no checks for board ek_ra8p1')
+        self.refused({**CANDIDATE, 'files': {}}, 'no digest of assets.bin')
+        self.refused({k: v for k, v in CANDIDATE.items() if k != 'files'}, 'no digest of assets.bin')
+        self.refused({**CANDIDATE, 'packages': {'a': {'file': 'a.tsp'}}}, 'no package digests')
+        self.refused({**CANDIDATE, 'packages': []}, 'no package digests')
+        self.manifest.unlink()
+        with self.assertRaisesRegex(run.CheckFailed, 'No such file'):
+            run.load(self.manifest)
+
+
+class Wire:
+    """A serial port whose far end answers the package channel's frames with
+    ``status``; ``requests`` holds each command letter with its body."""
+
+    ESCAPES = {0xc0: 0xdc, 0xdb: 0xdd, 0: 0xde}
+
+    def __init__(self):
+        self.requests = []
+        self.reply = b''
+        self.status = 0
+
+    @property
+    def in_waiting(self):
+        return len(self.reply)
+
+    def read(self, count):
+        data, self.reply = self.reply[:count], self.reply[count:]
+        return data
+
+    def write(self, frame):
+        frame = bytes(frame)
+        assert frame[0] == frame[-1] == 0xc0 and frame[1] == 0xf7, frame
+        body, escaped = bytearray(), False
+        for byte in frame[2:-1]:
+            if escaped:
+                body.append({0xdc: 0xc0, 0xdd: 0xdb}[byte])
+                escaped = False
+            elif byte == 0xdb:
+                escaped = True
+            else:
+                body.append(byte)
+        self.requests.append((chr(body[0]), bytes(body[5:])))
+        reply = bytearray([0xc0, 0xf7])
+        for byte in bytes(body[:5]) + struct.pack('b', self.status):
+            reply.extend((0xdb, self.ESCAPES[byte]) if byte in self.ESCAPES else (byte,))
+        self.reply += bytes(reply) + b'\xc0'
+
+
+class PackageChannelTests(unittest.TestCase):
+    MANIFEST = b'version=1\nid=tsb-fixtures\nname=Bench fixtures\n'
+    PACKAGE = struct.pack('<8sII', b'TSAPP001', len(MANIFEST), 600) + MANIFEST + bytes(600)
+
+    def setUp(self):
+        self.wire = Wire()
+        self.channel = run.PackageChannel(self.wire)
+
+    def test_install_sends_the_package_and_returns_its_id(self):
+        self.assertEqual('tsb-fixtures', self.channel.install(self.PACKAGE))
+        data = self.PACKAGE
+        self.assertEqual([('B', struct.pack('<I', len(data)) + b'tsb-fixtures'),
+                          ('D', struct.pack('<I', 0) + data[:512]),
+                          ('D', struct.pack('<I', 512) + data[512:]),
+                          ('C', hashlib.sha256(data).digest())], self.wire.requests)
+
+    def test_remove_names_the_package(self):
+        self.channel.remove('tsb-fixtures')
+        self.assertEqual([('R', b'tsb-fixtures')], self.wire.requests)
+
+    def test_refusal_carries_the_stores_status(self):
+        self.wire.status = -9
+        with self.assertRaises(RuntimeError) as raised:
+            self.channel.remove('tsb-fixtures')
+        self.assertEqual(-9, raised.exception.status)
+
+    def test_guard_installs_and_removes_through_the_channel(self):
+        d = Desktop()
+        wire = self.wire
+
+        class Both:
+            def install(_self, data):
+                d.install(data)
+                return self.channel.install(data)
+
+            def remove(_self, name):
+                d.remove(name)
+                self.channel.remove(name)
+        with driver.DesktopGuard(d.drv, installer=Both()) as guard:
+            guard.fixtures(self.PACKAGE)
+        self.assertEqual(['B', 'D', 'D', 'C', 'R'], [op for op, _body in wire.requests])
+        self.assertTrue(guard.cleanup_ok)
+
+
+if __name__ == '__main__':
+    unittest.main()

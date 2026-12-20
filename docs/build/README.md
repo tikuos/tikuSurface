@@ -136,8 +136,9 @@ against the complete PSRAM reservation.
 `bench/` holds TikuSurface's suites for
 [TikuBench](https://github.com/tikuos/TikuBench). TikuBench loads them when
 `TIKUBENCH_SUITES` names the directory and runs each only when it is named.
-Both suites run on the host and open no board port. Run them from the TikuBench
-checkout of the TikuOS checkout that holds this one:
+`tikusurface-host` and `tikusurface-size` run on the host and open no board
+port; `tikusurface-run` drives the image installed on a P4X. Run them from the
+TikuBench checkout of the TikuOS checkout that holds this one:
 
 ```sh
 cd /path/to/tikuOS/TikuBench
@@ -173,12 +174,56 @@ its limit or keeps fewer bytes than its `min_remaining` in
 region name to `{"remaining": n}` each, adds each region's change from that
 parent to the record.
 
+`tikusurface-run` builds and installs nothing. It takes the board, its port and
+its USB serial, and for every check but `inventory` the candidate the board
+must match:
+
+```sh
+TIKUBENCH_SUITES=/path/to/tikuOS/tikuSurface/bench python3 -m tikubench run tikusurface-run \
+    --board p4x_function_ev --port "$PORT" --serial "$SERIAL" \
+    --target-manifest /path/to/candidate/candidate.json
+```
+
+It runs four categories in this order, and `--only` names a subset:
+
+- `inventory` waits for `/sys/desktop` to read `ready=1` and reads the records
+  under `/surface` that identify the image. With a manifest it compares the
+  board, the profile, `input_id`, `sdk_abi`, the digest of `assets.bin`, the
+  screen size, the display state and each installed package's digest, and
+  names the first that differs. It runs before any other category, selected
+  or not: a board that is not the candidate is left as it is.
+- `radar` installs the fixture package, arms it, sets the Weather source to
+  `internet` and the location to `Bench,0.5,0.5`, taps the Weather widget into
+  Radar and back, and reads `/surface/widgets/weather/radar`,
+  `/surface/fixture`, the window list and `heap_live` at each step.
+- `drag` launches Calculator, turns both snap settings off, places Weather
+  across the program's left edge and drags it through three checkpoints,
+  reading the window list at each.
+- `restore` fails the `radar` check while Radar is open and compares the
+  windows, the settings, the packages, the fixture state and the Radar record
+  with what they read before.
+
+Each category that changes the desktop saves what it changes and restores it
+when it ends, pass or fail. When a restore step fails, the categories after it
+are reported blocked, and TikuBench keeps the attempt's file under
+`results/attempts/`. A saved Weather location appears in no report. A fixture
+package that a run left installed fails the next `inventory`;
+`tools/surface_packages.py --port "$PORT" remove tsb-fixtures` removes it.
+
+`radar` and `restore` read the fixture package from
+`bench/tsb-fixtures.tsp` beside the manifest. `make -f
+tikuSurface/desktop/p4x-flash.mk ... surface-p4x-fixtures` builds it there for
+the image in `BUILD_DIR`, from `bench/fixtures/`: a module that does not start,
+the map of the two URLs the radar requests for that location, the index and a
+256 x 256 tile.
+
 Each entry under `bench/limits/` carries the reason for its figure. Run records
 and logs stay in the TikuBench checkout. `bench/driver.py` drives a board
-through the TikuOS shell's `read` and `write` commands over a byte link.
-`make test-tools` runs the unit tests of `bench/host.py`, `bench/size.py` and
-`bench/driver.py`, which load each module by path and need no TikuBench
-checkout.
+through the TikuOS shell's `read` and `write` commands over a byte link, and
+`bench/run.py` holds the checks of `tikusurface-run`.
+`make test-tools` runs the unit tests of `bench/host.py`, `bench/size.py`,
+`bench/driver.py` and `bench/run.py`, which load each module by path and need
+no TikuBench checkout.
 
 ## Package sources
 

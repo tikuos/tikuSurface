@@ -23,7 +23,7 @@ from pathlib import Path
 from tikubench.core import board, ledger
 from tikubench.core.registry import suite
 
-from . import host, size
+from . import driver, host, run, size
 
 SURFACE = Path(__file__).resolve().parents[1]
 GROUP = 'TikuSurface'
@@ -132,3 +132,59 @@ def run_size(ctx):
         else:
             ctx.report.fail(row['name'], f'{text}: {row["reason"]}')
     return int(bool(meta['failed_categories']))
+
+
+@suite('tikusurface-run', 'TikuSurface desktop checks', GROUP, boards=('p4x_function_ev',),
+       firmware='none', explicit_only=True, allows_flash=False, explicit_port=True,
+       journaled=True, repos=_repos(),
+       description='Checks of the image installed on a board, through its shell: identity '
+                   'against --target-manifest, the Weather Radar round trip on a fixture '
+                   'tile, a held drag and a forced failure with the desktop restored. '
+                   'Needs --port and --serial; inventory alone runs without a manifest.')
+def run_board(ctx):
+    keys = [key for key, _label in run.CATEGORIES]
+    labels = dict(run.CATEGORIES)
+    selected = list(ctx.select) if ctx.select else keys
+    candidate = bundle = None
+    meta = ctx.run_metadata
+    # The journal entry of this attempt stays unless the desktop is known to
+    # be as it was: until the port opens nothing has been sent to the board.
+    meta['cleanup_ok'] = True
+    try:
+        if ctx.target_manifest:
+            candidate, bundle, meta['provenance'] = run.load(ctx.target_manifest)
+    except run.CheckFailed as e:
+        ctx.report.fail('inputs', str(e))
+        return 1
+    refused = run.refusal(selected, candidate, bundle)
+    if refused:
+        ctx.report.fail('inputs', refused)
+        return 1
+    meta.update(scheduled_categories=[key for key in keys if key in selected or key == 'inventory'],
+                completed_categories=[], failed_categories=[], blocked_categories=[],
+                category_results=[])
+
+    def finished(result):
+        key = result['key']
+        meta['category_results'].append(result)
+        if result['status'] == 'passed':
+            meta['completed_categories'].append(key)
+            ctx.report.ok(key, labels[key])
+        elif result['status'] == 'blocked':
+            meta['blocked_categories'].append(key)
+            ctx.report.skip(key, 'Blocked: ' + result['detail'])
+        else:
+            meta['failed_categories'].append(key)
+            ctx.report.fail(key, result['detail'])
+
+    # The port this call opens is the one the package channel uses to the
+    # end: the session does not reopen it after a reset.
+    wire, session = ctx.open_text(reconnect=False, expect_shell=False)
+    meta['cleanup_ok'] = False
+    try:
+        drv = driver.Driver(driver.SessionLink(session))
+        _results, meta['cleanup_ok'] = run.run(drv, run.PackageChannel(wire), selected,
+                                               candidate, bundle, finished=finished)
+    finally:
+        wire.close()
+    return int(bool(meta['failed_categories'] or meta['blocked_categories']))

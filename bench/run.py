@@ -1,0 +1,577 @@
+#
+# Tiku Operating System v0.06
+# Simple. Persistent. Intelligent.
+# http://tiku-os.org
+#
+# Authors: Ambuj Varshney <ambuj@tiku-os.org>
+#
+# run.py - Checks of a running desktop
+#
+# The checks of tikusurface-run on an installed image: the board's identity
+# against a candidate, the Weather widget's Radar round trip on a staged
+# tile, a held drag of the widget across a program window, and a failure
+# forced while Radar is open, after which the desktop reads as before.
+#
+# SPDX-License-Identifier: Apache-2.0
+
+"""Check a running TikuSurface desktop through the shell driver.
+
+Each check takes a ``driver.Driver``.  A check that changes the desktop also
+takes a ``driver.DesktopGuard`` it has entered, and leaves the restoring to it.
+"""
+import hashlib
+import importlib.util
+import json
+from pathlib import Path
+
+from . import driver
+
+FIXTURE_PACKAGE = 'tsb-fixtures'
+# The Weather location bench/fixtures/fixture.map names its tile for.
+LOCATION = 'Bench,0.5,0.5'
+# Width and height of each board's screen.
+SCREENS = {'p4x_function_ev': (1024, 600)}
+# Bytes heap_live may differ by after a Radar round trip.  A decoded tile the
+# widget kept is 384 * 384 * 4 = 589,824 bytes.
+RADAR_RETAINED_MAX = 65536
+# Pixels a held widget may lie from the pointer's displacement.
+DRAG_SLOP = 8
+# Seconds a window-list assertion polls: the list trails the desktop by up to
+# 500 ms while input moves.
+LIST_DEADLINE = 1.0
+
+DESKTOP = '/sys/desktop'
+BUILD = '/surface/build'
+MEMORY = '/surface/memory'
+WINDOWS = '/surface/windows/list'
+RADAR = '/surface/widgets/weather/radar'
+FIXTURE = '/surface/fixture'
+WEATHER_OPEN = '/surface/widgets/weather/open'
+WEATHER_MODE = '/surface/sync/weather/mode'
+WEATHER_LOCATION = '/surface/sync/weather/location'
+SNAP_ON_RELEASE = '/surface/widgets/snap_on_release'
+AUTO_SNAP = '/surface/widgets/auto_snap'
+
+RADAR_SETTINGS = (WEATHER_MODE, WEATHER_LOCATION, WEATHER_OPEN)
+DRAG_SETTINGS = (SNAP_ON_RELEASE, AUTO_SNAP, WEATHER_OPEN)
+PRIVATE = (WEATHER_LOCATION,)
+
+_F = driver.Field
+BUILD_RECORD = driver.Schema('surface.build', 1, (
+    _F('board', 'text'), _F('profile', 'text'), _F('input_id', 'hex', length=16),
+    _F('foundation', 'text'), _F('sdk_abi', 'hex', length=64),
+    _F('assets', 'hex', length=64)), stamped=True)
+SCREEN_RECORD = driver.Schema('surface.screen', 1, (
+    _F('width'), _F('height'), _F('bpp'), _F('accel')))
+DISPLAY_RECORD = driver.Schema('surface.display', 1, (
+    _F('enabled'), _F('completed'), _F('errors')))
+MEMORY_RECORD = driver.Schema('surface.memory', 1, (
+    _F('psram'), _F('tier'), _F('spare'), _F('span'), _F('heap'), _F('frames'),
+    _F('stack', 'text'), _F('jobs', 'text'), _F('store'), _F('heap_live'), _F('scan_gen')))
+RADAR_RECORD = driver.Schema('surface.radar', 1, (
+    _F('view', 'enum', choices=('forecast', 'radar')),
+    _F('state', 'enum', choices=('idle', 'fetching', 'decoding', 'ready', 'cached', 'error')),
+    _F('live_images'), _F('jobs'), _F('fixture', 'text')), stamped=True)
+FIXTURE_RECORD = driver.Schema('surface.fixture', 1, (
+    _F('state', 'enum', choices=('off', 'armed')), _F('package', 'text'),
+    _F('served'), _F('refused'), _F('released')), stamped=True)
+
+
+class Mismatch(driver.DriverError):
+    """The board is not the candidate; the text names the first difference."""
+
+
+class CheckFailed(driver.DriverError):
+    """An assertion of a check did not hold."""
+
+
+class Forced(CheckFailed):
+    """The failure the forced-failure check asks for."""
+
+
+# Reading
+
+def _frame(text):
+    x, y, w, h = (int(part) for part in text.split(','))
+    return x, y, w, h
+
+
+def windows(drv):
+    """Return the window list as dicts with ``id``, ``focused``, ``frame``
+    (x, y, w, h), ``hidden``, ``widget``, ``title`` and ``index``, in list order."""
+    rows = drv.read_list(WINDOWS, 7)
+    return [{'id': r[0], 'focused': r[1] == '1', 'frame': _frame(r[3]), 'hidden': r[4] == '1',
+             'widget': r[5] == '1', 'title': r[6], 'index': i} for i, r in enumerate(rows)]
+
+
+def _widget(rows, title):
+    found = [row for row in rows if row['widget'] and row['title'] == title]
+    return found[0] if len(found) == 1 else None
+
+
+def _poll(drv, read, accept, deadline, what, refuse=None, interval=0.1):
+    """Read until ``accept(value)`` holds and return the value.  Raise
+    CheckFailed with the last value at ``deadline`` seconds, or at once when
+    ``refuse(value)`` returns a reason."""
+    end = drv.clock() + deadline
+    while True:
+        value = read()
+        if accept(value):
+            return value
+        reason = refuse(value) if refuse else None
+        if reason:
+            raise CheckFailed(f'{what}: {reason}; last read {value}')
+        if drv.clock() >= end:
+            raise CheckFailed(f'{what}: not seen in {deadline:g} s; last read {value}')
+        drv.sleep(interval)
+
+
+def desktop_ready(drv, deadline=10.0):
+    """Wait for /sys/desktop to name the flash desktop with a frame presented;
+    return its line."""
+    def read():
+        return drv.read_text(DESKTOP).strip()
+    return _poll(drv, read, lambda line: 'TikuSurface flash' in line
+                 and 'ready=1' in line.split(), deadline, DESKTOP)
+
+
+def _pairs(drv, path):
+    """Return the ``key=value`` fields of a one-line record as a dict of strings."""
+    line = drv.read_text(path).strip()
+    fields = dict(token.partition('=')[::2] for token in line.split())
+    if not fields or '' in fields.values():
+        raise driver.RecordError(f'{path}: {line!r} is not a record')
+    return fields
+
+
+# Identity
+
+def inventory(drv, candidate=None, extra=()):
+    """Read what identifies the board and return it as a dict.
+
+    Without ``candidate``, a node the image lacks, or prints in another
+    form, is recorded as None and ``identity`` is ``unknown``.  With one, the
+    parsed candidate manifest, every node is required, and Mismatch names the
+    first of these that differs from it: board, profile, ``input_id``,
+    ``sdk_abi``, the digest of ``assets.bin``, the screen size, the display
+    state, and the installed packages with their digests.  ``extra`` names
+    packages allowed beside the candidate's.
+    """
+    strict = candidate is not None
+
+    def read(action):
+        try:
+            return action()
+        except (driver.ShellError, driver.RecordError):
+            if strict:
+                raise
+            return None
+    facts = {'desktop': desktop_ready(drv), 'uptime': drv.wait_uptime()}
+    facts['build'] = read(lambda: drv.read_record(BUILD, BUILD_RECORD))
+    facts['screen'] = read(lambda: drv.read_record('/surface/screen', SCREEN_RECORD))
+    facts['display'] = read(lambda: drv.read_record('/surface/display', DISPLAY_RECORD))
+    for name in ('status', 'timing', 'input_timing'):
+        facts[name] = read(lambda name=name: _pairs(drv, '/surface/' + name))
+    facts['memory'] = read(lambda: drv.read_record(MEMORY, MEMORY_RECORD))
+    launch = read(lambda: drv.read_list('/surface/launch', 3))
+    facts['launch'] = None if launch is None else [row[0] for row in launch]
+    packages = read(lambda: drv.read_list('/surface/packages', 4))
+    facts['packages'] = None if packages is None else {row[0]: row[2] for row in packages}
+    facts['identity'] = 'unknown'
+    if not strict:
+        return facts
+
+    build = facts['build']
+    for key in ('board', 'profile', 'input_id', 'sdk_abi'):
+        if build[key] != candidate[key]:
+            raise Mismatch(f'{key}: the board reads {build[key]}, the candidate has {candidate[key]}')
+    assets = candidate['files']['assets.bin']
+    if build['assets'] != assets:
+        raise Mismatch(f'assets.bin: the board holds {build["assets"]}, the candidate has {assets}')
+    size = SCREENS[candidate['board']]
+    if (facts['screen']['width'], facts['screen']['height']) != size:
+        raise Mismatch(f'screen: {facts["screen"]["width"]} x {facts["screen"]["height"]}, '
+                       f'{size[0]} x {size[1]} expected')
+    if facts['display']['enabled'] != 1 or facts['display']['errors'] != 0:
+        raise Mismatch(f'display: enabled={facts["display"]["enabled"]} '
+                       f'errors={facts["display"]["errors"]}')
+    if facts['memory']['heap_live'] == 0:
+        raise Mismatch('memory: heap_live=0')
+    if not facts['launch']:
+        raise Mismatch('launch: the list is empty')
+    wanted = {name: entry['sha256'][:16] for name, entry in candidate['packages'].items()}
+    for name in sorted(wanted):
+        if name not in facts['packages']:
+            raise Mismatch(f'package {name}: not installed')
+        if facts['packages'][name] != wanted[name]:
+            raise Mismatch(f'package {name}: digest {facts["packages"][name]} on the board, '
+                           f'{wanted[name]} in the candidate')
+    for row in packages:
+        if row[0] not in wanted and row[0] not in extra:
+            raise Mismatch(f'package {row[0]}: installed and not in the candidate')
+        if row[0] in wanted and row[3] != build['sdk_abi'][:16]:
+            raise Mismatch(f'package {row[0]}: built for SDK {row[3]}, the image has '
+                           f'{build["sdk_abi"][:16]}')
+    facts['identity'] = 'candidate'
+    return facts
+
+
+# Weather
+
+def _toggle(guard, frame):
+    """Tap the Weather widget's view button.  It is 96 x 30, 110 pixels from
+    the content's right edge and 11 below its top; the content starts one
+    border (5) and one tab below the frame, and the tab is 21 to 39 pixels
+    for the point chosen here."""
+    x, y, w, _h = frame
+    guard.pointer('tap', x + w - 67, y + 55)
+
+
+def _weather(drv):
+    """Open the Weather widget when it is closed and return its window row."""
+    if drv.read_text(WEATHER_OPEN).strip() != '1':
+        drv.write(WEATHER_OPEN, '1')
+    return _poll(drv, lambda: _widget(windows(drv), 'Weather'), bool, 2.0,
+                 'the Weather widget in ' + WINDOWS)
+
+
+def _set(drv, path, value):
+    if drv.read_text(path).rstrip('\n') != value:
+        drv.write(path, value)
+
+
+def radar_round_trip(drv, guard, bundle, screen, deadline=30.0, stop_in_radar=False):
+    """Open Radar on the fixture tile and return to Forecast.
+
+    ``guard`` saves RADAR_SETTINGS with PRIVATE private and has the package
+    channel.  Installs and arms ``bundle``, sets the Weather source and
+    location, taps the view button and expects ``view=radar state=ready
+    live_images=1`` with two fixture answers, the index and the tile, and the
+    widget grown by half within the screen; taps again and expects ``view=forecast
+    live_images=0``, the frame as before and ``heap_live`` within
+    RADAR_RETAINED_MAX of its first value.  With ``stop_in_radar``, raises
+    Forced once Radar is ready.  Returns the frames, the ``heap_live``
+    readings and ``refused``, the requests the fixture refused meanwhile:
+    those of other widgets, since the radar's own refusal ends in an error.
+    """
+    def radar():
+        return drv.read_record(RADAR, RADAR_RECORD)
+
+    def heap():
+        return drv.read_record(MEMORY, MEMORY_RECORD)['heap_live']
+
+    first = radar()
+    if first['view'] != 'forecast' or first['live_images'] != 0:
+        raise CheckFailed(f'Weather is not at rest in Forecast before the check: {first}')
+    package = guard.fixtures(bundle)
+    guard.arm(package)
+    _set(drv, WEATHER_MODE, 'internet')
+    _set(drv, WEATHER_LOCATION, LOCATION)
+    effective = drv.read_text(WEATHER_MODE.replace('/mode', '/effective_mode')).strip()
+    if effective != 'internet':
+        raise CheckFailed(f'the Weather source is {effective} with its mode set to internet; '
+                          'the radar runs on internet only')
+    window = _weather(drv)
+    frame = window['frame']
+    heap_before = heap()
+
+    def back():
+        if radar()['view'] != 'radar':
+            return
+        row = _widget(windows(drv), 'Weather')
+        if row:
+            _toggle(guard, row['frame'])
+            _poll(drv, radar, lambda r: r['view'] == 'forecast', 2.0, 'Forecast after the tap')
+    guard.defer('return Weather to Forecast', back)
+    _toggle(guard, frame)
+    shown = _poll(drv, radar, lambda r: (r['view'], r['state'], r['live_images'])
+                  == ('radar', 'ready', 1), deadline, 'Radar ready on the fixture tile',
+                  refuse=lambda r: (f'the radar reports an error; {FIXTURE} reads '
+                                    f'{drv.read_text(FIXTURE).strip()}')
+                  if r['state'] == 'error' else None)
+    if shown['fixture'] != package:
+        raise CheckFailed(f'{RADAR}: fixture={shown["fixture"]}, {package} armed')
+    served = drv.read_record(FIXTURE, FIXTURE_RECORD)
+    if (served['state'], served['package'], served['served']) != ('armed', package, 2):
+        raise CheckFailed(f'{FIXTURE}: {served}; the index and one tile answered expected')
+    wide = min(frame[2] + frame[2] // 2, screen[0])
+    grown = _poll(drv, lambda: _widget(windows(drv), 'Weather')['frame'],
+                  lambda now: now[2] == wide and now[3] > frame[3], LIST_DEADLINE,
+                  f'the Forecast frame {frame} grown by half')
+    heap_radar = heap()
+    if stop_in_radar:
+        raise Forced('forced failure with Radar open')
+    _toggle(guard, grown)
+    _poll(drv, radar, lambda r: (r['view'], r['live_images'], r['jobs']) == ('forecast', 0, 0),
+          5.0, 'Forecast with no radar image after the second tap')
+    _poll(drv, lambda: _widget(windows(drv), 'Weather')['frame'], lambda now: now == frame,
+          LIST_DEADLINE, f'the Forecast frame {frame} after the round trip')
+    heap_after = heap()
+    if abs(heap_after - heap_before) > RADAR_RETAINED_MAX:
+        raise CheckFailed(f'heap_live {heap_before} before and {heap_after} after the round '
+                          f'trip: more than {RADAR_RETAINED_MAX} apart')
+    return {'forecast_frame': frame, 'radar_frame': grown, 'heap_before': heap_before,
+            'heap_radar': heap_radar, 'heap_after': heap_after, 'refused': served['refused']}
+
+
+# Drag
+
+CHECKPOINTS = ((40, 0), (80, 30), (120, 60))
+
+
+def held_drag(drv, guard, program, launch_deadline=5.0):
+    """Drag the Weather widget from partly behind a program window, holding
+    at each checkpoint.
+
+    ``guard`` saves DRAG_SETTINGS.  Launches ``program``, a /surface/launch
+    ID, and waits for its window; turns both snap settings off; places
+    Weather across the program's left edge; presses on the widget's free
+    part and moves through CHECKPOINTS.  At each, within LIST_DEADLINE, the
+    widget's frame lies within DRAG_SLOP of its start moved by the pointer's
+    displacement, the program's frame is unchanged and the two keep their
+    order in the list.  LIST_DEADLINE after the release the widget is where
+    it was held.  Returns the frames seen.
+    """
+    before = {row['id'] for row in windows(drv)}
+    drv.write('/surface/launch', program)
+    opened = _poll(drv, lambda: [r for r in windows(drv) if r['id'] not in before and not r['widget']],
+                   lambda rows: len(rows) == 1, launch_deadline, f'one new window for {program}')[0]
+    _set(drv, SNAP_ON_RELEASE, '0')
+    _set(drv, AUTO_SNAP, '0')
+    widget = _weather(drv)
+    px, py, _pw, _ph = opened['frame']
+    _x, _y, w, h = widget['frame']
+    start = (max(px - w // 2, 0), py + 40, w, h)
+    grab = (start[0] + 20, start[1] + h // 2)
+    if grab[0] >= px:
+        raise CheckFailed(f'{program} at {opened["frame"]} leaves no free part of Weather '
+                          f'at {start} to press on')
+    drv.write(f'/surface/windows/{widget["id"]}/frame', ','.join(str(v) for v in start))
+
+    def pair():
+        rows = {row['id']: row for row in windows(drv)}
+        return rows.get(widget['id']), rows.get(opened['id'])
+    placed, under = _poll(drv, pair, lambda p: p[0] and p[1] and p[0]['frame'] == start,
+                          LIST_DEADLINE, f'Weather placed at {start}')
+    below = placed['index'] < under['index']
+    seen = []
+    guard.pointer('down', *grab)
+    for dx, dy in CHECKPOINTS:
+        guard.pointer('move', grab[0] + dx, grab[1] + dy)
+        want = (start[0] + dx, start[1] + dy)
+
+        def held(p, want=want):
+            return (p[0] and abs(p[0]['frame'][0] - want[0]) <= DRAG_SLOP
+                    and abs(p[0]['frame'][1] - want[1]) <= DRAG_SLOP)
+        moved, under = _poll(drv, pair, held, LIST_DEADLINE,
+                             f'Weather held near {want} at checkpoint {dx},{dy}')
+        if under is None or under['frame'] != opened['frame']:
+            raise CheckFailed(f'{program} moved during the drag: {under}')
+        if (moved['index'] < under['index']) != below or moved['frame'][2:] != (w, h):
+            raise CheckFailed(f'Weather changed its order or size at checkpoint {dx},{dy}: '
+                              f'{moved}, {program} at index {under["index"]}')
+        seen.append(moved['frame'])
+    guard.pointer('up', grab[0] + CHECKPOINTS[-1][0], grab[1] + CHECKPOINTS[-1][1])
+    drv.sleep(LIST_DEADLINE)
+    rest = pair()[0]
+    if rest is None or rest['frame'] != seen[-1]:
+        raise CheckFailed(f'Weather at {rest and rest["frame"]} after the release, held at '
+                          f'{seen[-1]} with snapping off')
+    return {'program': opened['id'], 'start': start, 'held': seen}
+
+
+# Forced failure
+
+def state(drv, settings):
+    """Return what a guard restores, for comparison: the windows without
+    their list order, each setting as a digest, the package IDs, the fixture
+    source's state and package, and the Radar record."""
+    return {
+        'windows': sorted((r['id'], r['focused'], r['frame'], r['hidden']) for r in windows(drv)),
+        'settings': {path: hashlib.sha256(drv.read_text(path).encode()).hexdigest()[:16]
+                     for path in settings},
+        'packages': sorted(row[0] for row in drv.read_list('/surface/packages', 4)),
+        'fixture': [drv.read_record(FIXTURE, FIXTURE_RECORD)[key] for key in ('state', 'package')],
+        'radar': drv.read_record(RADAR, RADAR_RECORD),
+    }
+
+
+def forced_failure(drv, make_guard, bundle, screen, deadline=30.0):
+    """Fail the round trip while Radar is open and expect the desktop back.
+
+    ``make_guard()`` returns a guard for RADAR_SETTINGS.  The Forced error
+    must reach here without a cleanup note, and what state() reads must equal
+    what it read before.  Returns the names of what was compared.
+    """
+    before = state(drv, RADAR_SETTINGS)
+    try:
+        with make_guard() as guard:
+            radar_round_trip(drv, guard, bundle, screen, deadline, stop_in_radar=True)
+    except Forced as failure:
+        notes = getattr(failure, '__notes__', [])
+        if notes:
+            raise CheckFailed('the forced failure left the desktop changed: ' + '; '.join(notes))
+    else:
+        raise CheckFailed('the forced failure was not reported')
+    after = state(drv, RADAR_SETTINGS)
+    changed = [name for name in before if before[name] != after[name]]
+    if changed:
+        detail = '; '.join(f'{name}: {before[name]} before, {after[name]} after'
+                           for name in changed if name != 'settings')
+        raise CheckFailed('after the forced failure these differ: ' + ', '.join(changed)
+                          + ('; ' + detail if detail else ''))
+    return sorted(before)
+
+
+# The suite
+
+# Key and label, in run order.
+CATEGORIES = (
+    ('inventory', 'Identity, records and packages'),
+    ('radar', 'Weather Radar round trip on the fixture tile'),
+    ('drag', 'Weather held across a program window'),
+    ('restore', 'Desktop restored after a failure forced in Radar'),
+)
+# The /surface/launch ID of the program the drag crosses.
+DRAG_PROGRAM = 'calculator'
+
+
+def load(manifest):
+    """Read the candidate manifest at ``manifest`` and the fixture package
+    ``bench/tsb-fixtures.tsp`` beside it.
+
+    Returns ``(candidate, bundle, provenance)``: the manifest, the package's
+    bytes or None when the file is absent, and the SHA-256 of each file read.
+    Raises ``CheckFailed`` for a manifest that cannot be read, names a board
+    with no entry in SCREENS, or lacks a field ``inventory`` compares.
+    """
+    manifest = Path(manifest)
+    try:
+        raw = manifest.read_bytes()
+        candidate = json.loads(raw)
+    except (OSError, ValueError) as e:
+        raise CheckFailed(f'{manifest}: {e}') from e
+    if not isinstance(candidate, dict):
+        raise CheckFailed(f'{manifest}: not a candidate manifest')
+    for key in ('board', 'profile', 'input_id', 'sdk_abi'):
+        if not isinstance(candidate.get(key), str):
+            raise CheckFailed(f'{manifest}: no {key}')
+    if candidate['board'] not in SCREENS:
+        raise CheckFailed(f'{manifest}: no checks for board {candidate["board"]}')
+    files, packages = candidate.get('files'), candidate.get('packages')
+    if not isinstance(files, dict) or not isinstance(files.get('assets.bin'), str):
+        raise CheckFailed(f'{manifest}: no digest of assets.bin')
+    if not isinstance(packages, dict) or not all(
+            isinstance(entry, dict) and isinstance(entry.get('sha256'), str)
+            for entry in packages.values()):
+        raise CheckFailed(f'{manifest}: no package digests')
+    provenance = {'target_manifest': str(manifest), 'candidate_id': hashlib.sha256(raw).hexdigest()}
+    bundle = None
+    fixtures = manifest.parent / 'bench' / (FIXTURE_PACKAGE + '.tsp')
+    if fixtures.is_file():
+        try:
+            bundle = fixtures.read_bytes()
+        except OSError as e:
+            raise CheckFailed(f'{fixtures}: {e}') from e
+        provenance['fixtures'] = hashlib.sha256(bundle).hexdigest()
+    return candidate, bundle, provenance
+
+
+class PackageChannel:
+    """The package channel of tools/surface_packages.py on the serial port
+    ``wire``, with the two calls a ``driver.DesktopGuard`` makes.
+
+    The channel's frames share the port with the shell: call it between
+    driver commands, with no reply pending.
+    """
+
+    TOOL = Path(__file__).resolve().parents[1] / 'tools/surface_packages.py'
+
+    def __init__(self, wire):
+        spec = importlib.util.spec_from_file_location('surface_packages', self.TOOL)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        self._client = module.Installer(wire)
+
+    def install(self, data):
+        """Install the package ``data`` and return its manifest ID."""
+        return self._client.install(data)
+
+    def remove(self, package):
+        """Remove the installed package ``package``."""
+        self._client.request('R', package.encode())
+
+
+def refusal(selected, candidate, bundle):
+    """Return why ``selected`` cannot start with these inputs, or None.
+
+    Every check but ``inventory`` changes the desktop and needs the candidate
+    the board must match; ``radar`` and ``restore`` need the fixture package.
+    """
+    keys = [key for key, _label in CATEGORIES]
+    unknown = sorted(set(selected) - set(keys))
+    if unknown:
+        return 'unknown category: ' + ', '.join(unknown)
+    changing = [key for key in keys if key in selected and key != 'inventory']
+    if changing and candidate is None:
+        return ', '.join(changing) + ': a check that changes the desktop needs --target-manifest'
+    if bundle is None and any(key in selected for key in ('radar', 'restore')):
+        return 'radar and restore need the fixture package beside the candidate'
+    return None
+
+
+def run(drv, installer, selected, candidate=None, bundle=None, finished=None):
+    """Run ``inventory``, then the selected checks in CATEGORIES order.
+
+    ``inventory`` runs whether selected or not, after the shell has answered
+    a resync: no check changes a board that is not the candidate.  A check that fails with the desktop restored lets
+    the next one run; after one that leaves a cleanup problem the rest are
+    ``blocked``.  Returns ``(results, cleanup_ok)``: one dict per category
+    with ``key``, ``status`` (``passed``, ``failed`` or ``blocked``) and
+    ``detail``, what the check returned or why it did not pass.
+    ``finished`` receives each dict once decided.
+    """
+    results = []
+
+    def done(key, status, detail):
+        results.append({'key': key, 'status': status, 'detail': detail})
+        if finished:
+            finished(results[-1])
+    order = [key for key, _label in CATEGORIES if key in selected and key != 'inventory']
+    try:
+        drv.resync()
+        done('inventory', 'passed', inventory(drv, candidate))
+    except driver.DriverError as e:
+        done('inventory', 'failed', str(e))
+        for key in order:
+            done(key, 'blocked', 'the board did not pass inventory')
+        return results, True
+    stopped = None
+    for key in order:
+        if stopped:
+            done(key, 'blocked', f'the desktop was not restored after {stopped}')
+            continue
+        guards = []
+
+        def guard(settings):
+            guards.append(driver.DesktopGuard(drv, settings=settings, installer=installer,
+                                              private=PRIVATE))
+            return guards[-1]
+        screen = SCREENS[candidate['board']]
+        try:
+            if key == 'radar':
+                with guard(RADAR_SETTINGS) as entered:
+                    detail = radar_round_trip(drv, entered, bundle, screen)
+            elif key == 'drag':
+                with guard(DRAG_SETTINGS) as entered:
+                    detail = held_drag(drv, entered, DRAG_PROGRAM)
+            else:
+                detail = forced_failure(drv, lambda: guard(RADAR_SETTINGS), bundle, screen)
+            status = 'passed'
+        except driver.DriverError as e:
+            status = 'failed'
+            detail = '; '.join([str(e), *getattr(e, '__notes__', [])])
+        done(key, status, detail)
+        if not guards or guards[-1].cleanup_ok is not True:
+            stopped = key
+    return results, stopped is None
