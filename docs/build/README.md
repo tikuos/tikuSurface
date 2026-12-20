@@ -374,9 +374,9 @@ same arguments takes a subset, and its record is not a benchmark run:
   shows the last move it carries. `motion.drag.latency_us` is the completion
   of each shown move's frame less the time the move was due,
   `post_delay_us` the posting less the due time, and `frame_gap_us` the time
-  between two frames; the shown positions and the dropped moves are counted.
-  An overflow, a last move without a frame, or no shown position between the
-  ends of the replays fails it.
+  between two frames of one replay; the shown positions and the dropped moves
+  are counted. An overflow, a last move without a frame, or no shown position
+  between the ends of the replays fails it.
 - `memory` reads `heap_live` at rest, with Radar ready and after round trips
   1, 10 and 100, each of which must end with no radar image and within
   65,536 bytes of the reading at rest.

@@ -489,12 +489,14 @@ def motion_report(head, records, steps):
     """Judge the trace of replays of ``steps`` moves each and return its
     figures.
 
-    A frame is the set of records with one completion time, and the
-    position it shows is that of the last of them.  ``latency`` is each
-    shown move's completion less its due time, ``post_delay`` each move's
-    posting less its due time, ``gaps`` the times between two frames,
-    ``leading_gap`` the first frame less the first due time and
-    ``trailing_gap`` the last frame less the last due time.  Raises
+    A frame is the set of records with one completion time; the position
+    it shows, and the replay it belongs to, are those of the last of them.
+    ``latency`` is each shown move's completion less its due time,
+    ``post_delay`` each move's posting less its due time, ``gaps`` the
+    times between two frames of one replay, ``pauses`` the times between
+    the last frame of a replay and the first of the next, which the host
+    takes to start it, ``leading_gap`` the first frame less the first due
+    time and ``trailing_gap`` the last frame less the last due time.  Raises
     CheckFailed for an overflow, a recording or a replay still running, a
     move count that is not a multiple of ``steps``, a time before its due
     time, a last move with no frame, or no shown position between the ends
@@ -515,10 +517,13 @@ def motion_report(head, records, steps):
     if not records[-1]['present']:
         raise CheckFailed('the last move of the trace was never shown: ' + str(records[-1]))
     shown = [record for record in records if record['present']]
-    frames = {}
-    for record in shown:
-        frames[record['present']] = record
+    frames, replay = {}, {}
+    for at, record in enumerate(records):
+        if record['present']:
+            frames[record['present']] = record
+            replay[record['present']] = at // steps
     order = sorted(frames)
+    pairs = list(zip(order, order[1:]))
     ends = {(record['x'], record['y']) for record in records if record['seq'] == steps}
     positions = {(frames[at]['x'], frames[at]['y']) for at in order}
     if not positions - ends:
@@ -526,7 +531,8 @@ def motion_report(head, records, steps):
                           f'{len(order)} frames at {sorted(positions)}')
     return {'latency': [record['present'] - record['sched'] for record in shown],
             'post_delay': [record['post'] - record['sched'] for record in records],
-            'gaps': [b - a for a, b in zip(order, order[1:])],
+            'gaps': [b - a for a, b in pairs if replay[a] == replay[b]],
+            'pauses': [b - a for a, b in pairs if replay[a] != replay[b]],
             'leading_gap': order[0] - records[0]['sched'],
             'trailing_gap': order[-1] - records[-1]['sched'],
             'frames': len(order), 'positions': len(positions), 'shown': len(shown),

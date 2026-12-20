@@ -881,7 +881,8 @@ class MotionReportTests(unittest.TestCase):
         report = timing.motion_report({**HEAD, 'dropped_moves': 1}, records, 3)
         self.assertEqual([500, 1700, 700, 500, 500], report['latency'])
         self.assertEqual([100] * 6, report['post_delay'])
-        self.assertEqual([2200, 2800, 1000], report['gaps'])
+        self.assertEqual([2200, 1000], report['gaps'])
+        self.assertEqual([2800], report['pauses'])
         self.assertEqual((500, 500), (report['leading_gap'], report['trailing_gap']))
         self.assertEqual((4, 3, 5, 6, 1), tuple(report[key] for key in (
             'frames', 'positions', 'shown', 'moves', 'dropped_moves')))
@@ -896,6 +897,25 @@ class MotionReportTests(unittest.TestCase):
             timing.motion_report(HEAD, records, 2)
         records[2] = record(1, 12, 3000)
         self.assertEqual(3, timing.motion_report(HEAD, records, 2)['positions'])
+
+    def test_gap_is_taken_inside_one_replay(self):
+        # Frames 40 ms apart in each replay, and 540 ms between the two: the
+        # time the host took to start the second.
+        first = [record(n, 10 + n, 40000 * n, present=40000 * n + 9000) for n in (1, 2, 3)]
+        second = [record(n, 13 - n, 660000 + 40000 * n, present=660000 + 40000 * n + 9000)
+                  for n in (1, 2, 3)]
+        report = timing.motion_report(HEAD, first + second, 3)
+        self.assertEqual([40000] * 4, report['gaps'])
+        self.assertEqual([580000], report['pauses'])
+        self.assertEqual(6, report['frames'])
+
+    def test_frame_belongs_to_the_replay_of_the_move_it_shows(self):
+        # The last move of the first replay and the first of the second
+        # share a frame: it is the second replay's.
+        records = [record(1, 11, 1000, present=1500), record(2, 12, 2000, present=9000),
+                   record(1, 11, 8000, present=9000), record(2, 10, 9500, present=9900)]
+        report = timing.motion_report(HEAD, records, 2)
+        self.assertEqual(([900], [7500]), (report['gaps'], report['pauses']))
 
     def test_position_differs_by_either_coordinate(self):
         records = [record(1, 10, 1000, y=51), record(2, 10, 2000, y=52)]
@@ -938,13 +958,14 @@ class MotionTests(Case):
         self.assertEqual([12000] * 60, named['motion.drag.latency_us']['samples'])
         self.assertEqual([3000] * 120, named['motion.drag.post_delay_us']['samples'])
         gaps = named['motion.drag.frame_gap_us']['samples']
-        self.assertEqual(59, len(gaps))
-        self.assertEqual(34000, min(gaps))
-        self.assertGreater(max(gaps), 34000)
+        self.assertEqual([34000] * 58, gaps)
         self.assertEqual(([31], 'count', 'higher'), tuple(
             named['motion.drag.positions'][key] for key in ('samples', 'unit', 'direction')))
         self.assertEqual(([60], 'count', 'lower'), tuple(
             named['motion.drag.dropped_moves'][key] for key in ('samples', 'unit', 'direction')))
+        pauses = result['report'].pop('pauses')
+        self.assertEqual(1, len(pauses))
+        self.assertGreater(pauses[0], 34000)
         self.assertEqual({'leading_gap': 29000, 'trailing_gap': 12000, 'frames': 60,
                           'positions': 31, 'shown': 60, 'moves': 120, 'dropped_moves': 60},
                          result['report'])
