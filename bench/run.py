@@ -748,6 +748,247 @@ def weather_views(drv, guard, bundle, screen, deadline=30.0):
             'heap_per_trip': (heap_after - heap_before) / ROUND_TRIPS, 'press_pixels': samples}
 
 
+# The reading position in the News reader
+
+NEWS_STATE = '/surface/news/state'
+NEWS_STATUS = '/surface/widgets/news/status'
+NEWS_RELOAD = '/surface/widgets/news/reload'
+# The /surface/launch ID of the News reader and the title of its window.
+NEWS_PROGRAM, NEWS_TITLE = 'news', 'TikuNews'
+# The tag the fixture map gives the photo of the first article.
+PHOTO_TAG = 'photo'
+# The pixels one move scrolls the article, and the move the photo is released
+# after: by then the article has scrolled RELEASE_AT * SCROLL_STEP pixels,
+# past the place the photo takes below a headline of up to three lines.
+SCROLL_STEP = 120
+RELEASE_AT = 3
+# The most moves the article may take from the release to its end.
+SCROLL_MOVES_MAX = 40
+# Seconds a move is given to show in the reading record.
+MOVE_DEADLINE = 1.0
+# The press point of a move, from the right and the bottom edge of the
+# reader's frame: in the article, left of its scroll bar.
+ARTICLE_INSET = (150, 110)
+# The rows the top of the frame keeps above a move's highest point.
+ARTICLE_TOP = 60
+NEWS_RECORD = driver.Schema('surface.news', 1, (
+    _F('article', 'int', lo=-1), _F('scroll_y', 'int'), _F('anchor_line', 'int', lo=-1),
+    _F('anchor_y', 'int'),
+    _F('photo_state', 'enum', choices=('idle', 'loading', 'ready', 'error')), _F('photo_h')),
+    stamped=True)
+
+
+def own_news(drv, before, deadline=30.0):
+    """Ask the News widget for its own feed when its status differs from
+    ``before``, the text read before the fixture was armed, and wait for the
+    status to change again.  The reader hands a feed it loads to a widget set
+    to the same URL."""
+    now = drv.read_text(NEWS_STATUS)
+    if now == before:
+        return
+    drv.write(NEWS_RELOAD, '1')
+    end = drv.clock() + deadline
+    while drv.read_text(NEWS_STATUS) == now:
+        if drv.clock() >= end:
+            raise CheckFailed(f'the status of the News widget did not change {deadline:g} s '
+                              'after the widget was asked to fetch its own feed again')
+        drv.sleep(0.5)
+
+
+def _reading(drv):
+    return drv.read_record(NEWS_STATE, NEWS_RECORD)
+
+
+def _position(record):
+    return f'line {record["anchor_line"]} at y {record["anchor_y"]}'
+
+
+def _move(drv, guard, point, travel, before):
+    """Drag from ``point`` up by ``travel`` pixels, down when negative, in
+    one move, and return the first reading record whose ``scroll_y`` differs
+    from that of ``before``, or the reading at MOVE_DEADLINE."""
+    x, y = point
+    guard.pointer('down', x, y)
+    guard.pointer('move', x, y - travel)
+    guard.pointer('up', x, y - travel)
+    end = drv.clock() + MOVE_DEADLINE
+    while True:
+        now = _reading(drv)
+        if now['scroll_y'] != before['scroll_y'] or drv.clock() >= end:
+            return now
+        drv.sleep(0.1)
+
+
+def _open_reader(drv, known, photo, deadline):
+    """Launch the News reader and wait for its window and for the first
+    article with its photo ``photo``, ``loading`` or ``ready``.  Returns the
+    window's row, the press point of a move and the reading record."""
+    drv.write(programs.LAUNCH, NEWS_PROGRAM)
+    opened = _poll(drv, lambda: [r for r in windows(drv) if r['id'] not in known],
+                   lambda rows: len(rows) == 1 and rows[0]['title'] == NEWS_TITLE
+                   and not rows[0]['widget'], deadline, 'one new window titled ' + NEWS_TITLE)[0]
+
+    def refuse(record):
+        if record['photo_state'] == 'error':
+            return 'the photo was not loaded'
+        if photo == 'loading' and record['photo_state'] == 'ready':
+            return (f'the photo arrived with {PHOTO_TAG} not released: the fixture package is '
+                    'not the one built from this map')
+        return None
+
+    def shown(record):
+        return (record['article'] == 0 and record['photo_state'] == photo
+                and record['anchor_line'] >= 0 and (photo == 'loading') == (record['photo_h'] == 0))
+    _poll(drv, lambda: _reading(drv), shown, deadline,
+          f'the first article with its photo {photo}', refuse)
+    drv.sleep(0.2)
+    record = _reading(drv)
+    if not shown(record) or record['scroll_y'] != 0:
+        raise CheckFailed(f'the first article opened with its photo {photo} reads {record}; '
+                          'scroll_y 0 and that photo expected')
+    x, y, w, h = opened['frame']
+    point = (x + w - ARTICLE_INSET[0], y + h - ARTICLE_INSET[1])
+    if point[1] - SCROLL_STEP < y + ARTICLE_TOP or point[0] < x:
+        raise CheckFailed(f'{NEWS_TITLE} at {opened["frame"]} is too small for a move of '
+                          f'{SCROLL_STEP} px in its article')
+    over = _covering(drv, opened['id'], *point)
+    if over:
+        raise CheckFailed(f'the point {point[0]},{point[1]} of the article in {NEWS_TITLE} at '
+                          f'{opened["frame"]} is under {over}')
+    return opened, point, record
+
+
+def _close_reader(drv, window, deadline=programs.CLOSE_DEADLINE):
+    drv.write(f'/surface/windows/{window["id"]}/close', '1')
+    _poll(drv, lambda: (any(r['id'] == window['id'] for r in windows(drv)), _reading(drv)),
+          lambda seen: not seen[0] and seen[1]['article'] == -1, deadline,
+          f'{NEWS_TITLE} closed and no article in the reading record')
+
+
+def news_reading(drv, guard, bundle, deadline=15.0):
+    """Scroll the first article of the fixture's feed while its photo
+    arrives, and again with the photo there from the start.
+
+    ``guard`` has the package channel.  Requires no News reader open: the
+    check opens its own on the reader's first feed, which the fixture map
+    answers with three articles, the first with a photo tagged PHOTO_TAG.
+
+    - With the photo held the article opens at ``scroll_y`` 0 with the photo
+      ``loading``; each of RELEASE_AT moves scrolls SCROLL_STEP pixels and
+      the photo stays ``loading``.
+    - PHOTO_TAG is released.  Within ``deadline`` the photo is ``ready``
+      with a height, and ``anchor_line`` and ``anchor_y`` read as before the
+      release.
+    - Each further move scrolls SCROLL_STEP pixels until one scrolls fewer
+      and the next none: the end, within SCROLL_MOVES_MAX moves.
+    - The reader is closed and opened again; the photo is ``ready`` at once.
+      After RELEASE_AT moves and one more of the pixels ``scroll_y`` changed
+      by when the photo arrived, the reading record equals the first
+      reader's after the arrival, and after each further move it equals the
+      first reader's after that move, to the end.
+    - The fixture answered at least four requests and took one release, and
+      once the reader is closed ``heap_live`` reads no more than
+      RADAR_RETAINED_MAX over its lowest reading before the check.
+
+    A move that scrolls nothing reads the same at the end and where the
+    scroll has stopped short of it; the second reader tells the two apart
+    where the photo's arrival is the cause.  The reader opens where the
+    desktop places it.  When the News widget's status changes during the
+    check, own_news() asks for the widget's own feed once the guard has
+    restored the desktop.  Returns the frame, the positions and the heap
+    readings.
+    """
+    if any(row['title'] == NEWS_TITLE and not row['widget'] for row in windows(drv)):
+        raise CheckFailed(f'{NEWS_TITLE} is open: the check opens and closes its own reader and '
+                          'leaves this one as it finds it')
+    status = drv.read_text(NEWS_STATUS)
+    guard.defer('fetch the own feed of the News widget', lambda: own_news(drv, status),
+                restored=True)
+    heap = _lowest_heap(drv)
+    guard.arm(guard.fixtures(bundle))
+    start = drv.read_record(FIXTURE, FIXTURE_RECORD)
+    known = {row['id'] for row in windows(drv)}
+
+    def step(point, at, n, photo, what):
+        now = _move(drv, guard, point, SCROLL_STEP, at)
+        if (now['scroll_y'] != n * SCROLL_STEP or now['article'] != 0
+                or now['photo_state'] != photo):
+            raise CheckFailed(f'move {n} of {SCROLL_STEP} px {what}: the reader reads {now}; '
+                              f'scroll_y {n * SCROLL_STEP} and the photo {photo} expected')
+        return now
+
+    window, point, at = _open_reader(drv, known, 'loading', deadline)
+    for n in range(1, RELEASE_AT + 1):
+        at = step(point, at, n, 'loading', 'with the photo held')
+    before = at
+    guard.release(PHOTO_TAG)
+    _poll(drv, lambda: _reading(drv), lambda r: r['photo_state'] == 'ready' and r['photo_h'] > 0,
+          deadline, f'the photo in the article after {PHOTO_TAG} was released',
+          lambda r: 'the photo was not loaded' if r['photo_state'] == 'error' else None)
+    drv.sleep(0.2)
+    arrived = _reading(drv)
+    if (arrived['article'], arrived['anchor_line'], arrived['anchor_y']) != (
+            0, before['anchor_line'], before['anchor_y']):
+        raise CheckFailed(f'the reading position moved when the photo arrived: {_position(before)} '
+                          f'before, {_position(arrived)} after; the reader reads {arrived}')
+    shift = arrived['scroll_y'] - before['scroll_y']
+    later, at, short = [], arrived, False
+    while True:
+        now = _move(drv, guard, point, SCROLL_STEP, at)
+        moved = now['scroll_y'] - at['scroll_y']
+        if any(now[key] != arrived[key] for key in ('article', 'photo_state', 'photo_h')):
+            raise CheckFailed(f'move {RELEASE_AT + len(later) + 1} after the photo arrived: the '
+                              f'reader reads {now}')
+        later.append(now)
+        if moved == 0:
+            break
+        if short or not 0 < moved <= SCROLL_STEP:
+            raise CheckFailed(f'move {RELEASE_AT + len(later)} scrolled {moved} px from '
+                              f'{at["scroll_y"]}'
+                              + (f' after one that scrolled fewer than {SCROLL_STEP}: only the '
+                                 'last move before the end scrolls fewer' if short
+                                 else f'; {SCROLL_STEP} expected, or fewer at the end'))
+        short = moved < SCROLL_STEP
+        if len(later) >= SCROLL_MOVES_MAX:
+            raise CheckFailed(f'the article has not ended {SCROLL_MOVES_MAX} moves after the '
+                              f'photo arrived: the reader reads {now}')
+        at = now
+    served = drv.read_record(FIXTURE, FIXTURE_RECORD)
+    if served['released'] - start['released'] != 1:
+        raise CheckFailed(f'the fixture counts {served["released"] - start["released"]} releases '
+                          f'after the one of {PHOTO_TAG}: {served}')
+    _close_reader(drv, window)
+
+    again, point, at = _open_reader(drv, known, 'ready', deadline)
+    if at['photo_h'] != arrived['photo_h'] or again['frame'] != window['frame']:
+        raise CheckFailed(f'the second reader opened at {again["frame"]} with a photo '
+                          f'{at["photo_h"]} px high; the first at {window["frame"]} with one of '
+                          f'{arrived["photo_h"]} px')
+    for n in range(1, RELEASE_AT + 1):
+        at = step(point, at, n, 'ready', 'with the photo there from the start')
+    if shift:
+        at = _move(drv, guard, point, shift, at)
+    if at != arrived:
+        raise CheckFailed(f'{RELEASE_AT} moves and {shift} px with the photo there from the start '
+                          f'read {at}; the reader read {arrived} when the photo arrived at move '
+                          f'{RELEASE_AT}')
+    for n, want in enumerate(later, RELEASE_AT + 1):
+        at = _move(drv, guard, point, SCROLL_STEP, at)
+        if at != want:
+            raise CheckFailed(f'move {n} with the photo there from the start reads {at}; {want} '
+                              'where the photo arrived on the way')
+    _close_reader(drv, again)
+    served = drv.read_record(FIXTURE, FIXTURE_RECORD)
+    if served['served'] - start['served'] < 4:
+        raise CheckFailed(f'the fixture answered {served["served"] - start["served"]} requests; '
+                          f'each reader asks for the feed and the photo: {served}')
+    after = _settled_heap(drv, heap, 'two readers')
+    return {'frame': window['frame'], 'released_at': before['scroll_y'], 'shift': shift,
+            'photo_h': arrived['photo_h'], 'anchor': (arrived['anchor_line'], arrived['anchor_y']),
+            'moves': RELEASE_AT + len(later), 'end': later[-1]['scroll_y'],
+            'heap_before': heap, 'heap_after': after}
+
+
 # Drag
 
 CHECKPOINTS = ((40, 0), (80, 30), (120, 60))
@@ -1187,12 +1428,13 @@ CATEGORIES = (
     ('workload-drag', 'Weather dragged under each pair of snap settings'),
     ('workload-modes', 'Widgets mode under each theme and snap setting'),
     ('workload-weather', 'Weather left in the fetch and the decode, its frames and round trips'),
+    ('workload-news', 'The reading position in News when the photo arrives'),
     ('restore', 'Desktop restored after a failure forced in Radar'),
 )
 # The /surface/launch ID of the program the drag crosses.
 DRAG_PROGRAM = 'calculator'
 # The checks that arm the fixture package.
-FIXTURE_CHECKS = ('radar', 'workload-weather', 'restore')
+FIXTURE_CHECKS = ('radar', 'workload-weather', 'workload-news', 'restore')
 
 
 def load(manifest):
@@ -1339,6 +1581,9 @@ def run(drv, installer, selected, candidate=None, bundle=None, finished=None):
             elif key == 'workload-weather':
                 with guard(WEATHER_SETTINGS) as entered:
                     detail = weather_views(drv, entered, bundle, screen)
+            elif key == 'workload-news':
+                with guard(()) as entered:
+                    detail = news_reading(drv, entered, bundle)
             else:
                 detail = forced_failure(drv, lambda: guard(RADAR_SETTINGS), bundle, screen)
             status = 'passed'

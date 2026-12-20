@@ -10,8 +10,8 @@
 #
 # Builds tsb-fixtures.tsp for a board SDK: the module, fixture-map.tsv as the
 # package's fixture.map, the forecast, the radar index and a radar tile drawn
-# here.  The map tags the tile: the fixture source holds it until the tag is
-# released.
+# here, the news feed and a photo drawn here.  The map tags the tile and the
+# photo: the fixture source holds each until its tag is released.
 #
 # SPDX-License-Identifier: Apache-2.0
 
@@ -49,6 +49,32 @@ def radar_tile():
             + chunk(b'IDAT', zlib.compress(bytes(rows), 9)) + chunk(b'IEND', b''))
 
 
+def _png(width, height, rgba):
+    """Return an 8-bit RGBA PNG of ``rgba``, the rows top first."""
+    rows = b''.join(b'\0' + rgba[y * width * 4:(y + 1) * width * 4] for y in range(height))
+
+    def chunk(kind, data):
+        return (struct.pack('>I', len(data)) + kind + data
+                + struct.pack('>I', zlib.crc32(kind + data)))
+    return (b'\x89PNG\r\n\x1a\n'
+            + chunk(b'IHDR', struct.pack('>IIBBBBB', width, height, 8, 6, 0, 0, 0))
+            + chunk(b'IDAT', zlib.compress(rows, 9)) + chunk(b'IEND', b''))
+
+
+# The size of the news photo in pixels.
+PHOTO = (480, 270)
+
+
+def news_photo():
+    """Return a 480 x 270 opaque PNG: bands of colour 30 pixels high."""
+    width, height = PHOTO
+    rgba = bytearray()
+    for y in range(height):
+        band = y // 30
+        rgba += bytes((40 + 20 * band, 90, 200 - 15 * band, 0xff)) * width
+    return _png(width, height, bytes(rgba))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--sdk', type=Path, required=True)
@@ -73,10 +99,14 @@ def main():
         # The fixture source reads the map under the name fixture.map.
         mapping = work / 'fixture.map'
         mapping.write_bytes((FIXTURES / 'fixture-map.tsv').read_bytes())
+        photo = work / 'news-photo.png'
+        photo.write_bytes(news_photo())
         subprocess.run([*cli, 'package', module, FIXTURES / 'tsb-fixtures.manifest',
                         '-o', args.output.resolve(), '--resource', tile, '--resource', mapping,
                         '--resource', FIXTURES / 'radar-index.json',
-                        '--resource', FIXTURES / 'forecast.json'], check=True)
+                        '--resource', FIXTURES / 'forecast.json',
+                        '--resource', FIXTURES / 'news-feed.xml',
+                        '--resource', photo], check=True)
     print(f'{args.output}: {args.output.stat().st_size} bytes')
 
 

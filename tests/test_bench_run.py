@@ -1006,7 +1006,12 @@ class FixtureFileTests(unittest.TestCase):
              'application/json'],
             [f'https://tilecache.rainviewer.com{frame["path"]}/256/7/{latitude}/{longitude}'
              '/2/1_0.png', 'radar-tile.png', 'image/png', run.TILE_TAG],
-            [self.feed_url(latitude, longitude), 'forecast.json', 'application/json']], rows)
+            [self.feed_url(latitude, longitude), 'forecast.json', 'application/json'],
+            [self.first_news_feed(), 'news-feed.xml', 'application/rss+xml'],
+            ['https://www.channelnewsasia.com/tsb/photo.png', 'news-photo.png', 'image/png',
+             run.PHOTO_TAG]], rows)
+        # The fixture source reads a map of at most 2,048 bytes.
+        self.assertLessEqual((self.FIXTURES / 'fixture-map.tsv').stat().st_size, 2048)
         tile = packager.radar_tile()
         # The radar accepts a PNG whose header names 256 x 256.
         self.assertEqual(bytes([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13]) + b'IHDR'
@@ -1015,6 +1020,12 @@ class FixtureFileTests(unittest.TestCase):
         manifest = (self.FIXTURES / 'tsb-fixtures.manifest').read_text().splitlines()
         self.assertIn('id=' + run.FIXTURE_PACKAGE, manifest)
 
+
+    def first_news_feed(self):
+        """The URL of the first source in desktop/news.c, which the reader opens on."""
+        source = (ROOT / 'desktop/news.c').read_text()
+        table = source[source.index('news_builtin_feeds[NEWS_BUILTIN_COUNT] = {'):]
+        return re.search(r'\{\s*"[^"]*",\s*"([^"]*)"', table).group(1)
 
     def feed_url(self, latitude, longitude):
         """The Weather feed's URL as desktop/data_sources.c writes it."""

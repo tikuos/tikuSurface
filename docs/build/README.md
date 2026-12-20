@@ -184,7 +184,7 @@ TIKUBENCH_SUITES=/path/to/tikuOS/tikuSurface/bench python3 -m tikubench run tiku
     --target-manifest /path/to/candidate/candidate.json
 ```
 
-It runs nine categories in this order, and `--only` names a subset:
+It runs ten categories in this order, and `--only` names a subset:
 
 - `inventory` waits for `/sys/desktop` to read `ready=1` and reads the records
   under `/surface` that identify the image. With a manifest it compares the
@@ -255,6 +255,23 @@ It runs nine categories in this order, and `--only` names a subset:
   the smallest `pixels` of `/surface/input_timing` after the first press is no
   more than the button's 2,880. The check reads the daily forecast's text at
   each size and not the icons, which need a capture.
+- `workload-news` opens the News reader on its first source, which the
+  fixture answers with three articles, and keeps the photo of the first one
+  held. A move is a drag of 120 pixels in the article. After three moves the
+  check releases the photo and reads it ready, with a height, and
+  `anchor_line` and `anchor_y` of `/surface/news/state` as before the
+  release. It moves on to the end of the article, where a move scrolls fewer
+  pixels and the next none. It closes the reader and opens it again with the
+  photo there from the start, makes the three moves and one more of the
+  pixels `scroll_y` changed by when the photo arrived, and reads the record
+  the first reader gave after the arrival; after each further move it reads
+  the record the first reader gave after that move. Then the fixture has
+  answered four requests or more and `heap_live` reads within 65,536 bytes of
+  its value before the check. The check fails without a press when a News
+  reader is open, which it leaves as it is, or when the Deskbar or a window
+  covers the point it presses. The reader hands its feed to a News widget
+  set to the same source: when the widget's status changes during the check,
+  the check writes `/surface/widgets/news/reload` once the fixture is off.
 - `restore` fails the `radar` check while Radar is open and compares the
   windows, the settings, the packages, the fixture state and the Radar record
   with what they read before.
@@ -285,16 +302,19 @@ report. A fixture
 package that a run left installed fails the next `inventory`;
 `tools/surface_packages.py --port "$PORT" remove tsb-fixtures` removes it.
 
-`radar`, `workload-weather` and `restore` read the fixture package from
+`radar`, `workload-weather`, `workload-news` and `restore` read the fixture
+package from
 `bench/tsb-fixtures.tsp` beside the manifest. `make -f
 tikuSurface/desktop/p4x-flash.mk ... surface-p4x-fixtures` builds it there for
 the image in `BUILD_DIR`, from `bench/fixtures/`: a module that does not start,
 the map of the URL the Weather feed requests for that location and the two the
-radar requests, the forecast, the index and a 256 x 256 tile. The map tags
-the tile `tile`: the image holds its answer until `fixture=release:tile` is
-written to `/surface/control`, which `radar` and `restore` write before they
-open Radar. A package built before the tag answers the tile at once, and
-`workload-weather` fails on it by name.
+radar requests, the forecast, the index and a 256 x 256 tile, and for News
+the URL of the reader's first source with a feed of three articles and the
+URL of a 480 x 270 photo. The map tags the tile `tile` and the photo
+`photo`: the image holds each answer until `fixture=release:<tag>` is
+written to `/surface/control`, which `radar` and `restore` write for the tile
+before they open Radar. A package built before a tag answers at once, and
+`workload-weather` and `workload-news` fail on it by name.
 
 While a fixture package is armed, the image answers the Weather feed and each
 application HTTP request from the package when its map names the URL, refuses

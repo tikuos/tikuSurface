@@ -585,7 +585,7 @@ class SuiteTests(unittest.TestCase):
         d.settings.update({run.FONT_SIZE: '10', run.HOURLY_OPEN: '0', run.AUTO_SNAP: '0'})
         d.forecast = d.frames['4'] = (HOME[0], HOME[1], 286, 252)
         keys = [key for key, _label in run.CATEGORIES]
-        self.assertEqual(['workload-weather', 'restore'], keys[-2:])
+        self.assertLess(keys.index('workload-weather'), keys.index('restore'))
         results, clean = run.run(d.drv, d, ['workload-weather'], base.CANDIDATE, base.BUNDLE)
         self.assertEqual([('inventory', 'passed'), ('workload-weather', 'passed')],
                          [(r['key'], r['status']) for r in results])

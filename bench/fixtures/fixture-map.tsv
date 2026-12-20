@@ -1,3 +1,5 @@
 https://api.rainviewer.com/public/weather-maps.json	radar-index.json	application/json
 https://tilecache.rainviewer.com/v2/radar/tsb0001/256/7/0.5/0.5/2/1_0.png	radar-tile.png	image/png	tile
 https://api.open-meteo.com/v1/forecast?latitude=0.5&longitude=0.5&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,weather_code&daily=temperature_2m_max,temperature_2m_min,weather_code&hourly=temperature_2m,weather_code&forecast_days=4&forecast_hours=12&timezone=auto	forecast.json	application/json
+https://www.channelnewsasia.com/api/v1/rss-outbound-feed?_format=xml&category=10416	news-feed.xml	application/rss+xml
+https://www.channelnewsasia.com/tsb/photo.png	news-photo.png	image/png	photo
