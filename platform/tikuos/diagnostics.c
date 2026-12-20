@@ -21,6 +21,9 @@
 #if SURFACE_PACKAGES
 #include "packages_vfs.h"
 #endif
+#if SURFACE_FIXTURE_SOURCE
+#include "fixture_source.h"
+#endif
 #if SURFACE_NATIVE_DESKTOP
 #include "../../desktop/local_programs.h"
 #include "../../desktop/timezone.h"
@@ -175,7 +178,14 @@ static int control_write(const char *text, size_t length)
 {
     unsigned value;
     if (!surface_os_in_owner()) return TIKU_VFS_EACCES;
-    if (!text || !length || length > 64) return TIKU_VFS_EINVAL;
+    if (!text || !length) return TIKU_VFS_EINVAL;
+#if SURFACE_FIXTURE_SOURCE
+    /* fixture=arm:<package>, fixture=release:<tag> or fixture=off; the source
+     * bounds the package ID and the tag, so an ID of 63 bytes fits. */
+    if (length > 8 && !memcmp(text, "fixture=", 8))
+        return surface_fixture_control(text + 8, length - 8);
+#endif
+    if (length > 64) return TIKU_VFS_EINVAL;
     if (length == 5 && !memcmp(text, "start", 5))
         return tiku_application_start() ? TIKU_VFS_OK : TIKU_VFS_EIO;
     if (length == 4 && !memcmp(text, "stop", 4)) {
@@ -1879,6 +1889,9 @@ static const tiku_vfs_node_t children[] = {
     {.name = "queues", .type = TIKU_VFS_FILE, .read = surface_program_queue_status, .desc = &desc_str},
     {.name = "program", .type = TIKU_VFS_FILE, .read = surface_basic_window_status, .desc = &desc_str},
 #endif
+#endif
+#if SURFACE_FIXTURE_SOURCE
+    {.name = "fixture", .type = TIKU_VFS_FILE, .read = surface_fixture_read, .desc = &desc_str},
 #endif
 #if SURFACE_PACKAGES
     {.name = "packages", .type = TIKU_VFS_FILE, .read = surface_packages_read, .desc = &desc_str},

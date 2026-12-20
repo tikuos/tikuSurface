@@ -19,6 +19,9 @@
 
 #include "app_catalog.h"
 #include "packages_vfs.h"
+#if SURFACE_FIXTURE_SOURCE
+#include "fixture_source.h"
+#endif
 #if SURFACE_APP_PROCESSES
 #include "app_worker.h"
 #endif
@@ -122,6 +125,57 @@ void tiku_trk_package_close(const tiku_app_descriptor_t *descriptor)
 {
     (void)tiku_thread_call(close_package, (void *)descriptor);
 }
+
+#if SURFACE_FIXTURE_SOURCE
+/* The package fixture_source.c holds open while it is armed. */
+static const tiku_app_descriptor_t *held_package;
+static char held_id[TIKU_TFS_NAME_MAX];
+
+static int hold_package(void *arg)
+{
+    const char *id = arg;
+
+    if (!id) {
+        if (held_package) surface_catalog_close(&catalog, held_package);
+        held_package = NULL;
+        return 0;
+    }
+    if (held_package) return TFS_ERR_BUSY;
+    if (strlen(id) >= sizeof held_id) return TFS_ERR_INVAL;
+    held_package = surface_catalog_open(&catalog, id);
+    if (!held_package) return TFS_ERR_NOTFOUND;
+    strcpy(held_id, id);
+    return 0;
+}
+
+int surface_package_hold(const char *id)
+{
+    return tiku_thread_call(hold_package, (void *)id);
+}
+
+struct range_request {
+    const char *name;
+    size_t offset;
+    void *out;
+    size_t capacity, *copied, *total;
+};
+
+static int read_range(void *arg)
+{
+    struct range_request *r = arg;
+
+    if (!held_package) return TFS_ERR_NOTFOUND;
+    return surface_catalog_resource_range(&catalog, held_id, r->name, r->offset, r->out,
+                                          r->capacity, r->copied, r->total);
+}
+
+int surface_package_range(const char *name, size_t offset, void *out, size_t capacity,
+                          size_t *copied, size_t *total)
+{
+    struct range_request r = {name, offset, out, capacity, copied, total};
+    return tiku_thread_call(read_range, &r);
+}
+#endif
 
 struct asset_request {
     const char *id, *name;

@@ -21,8 +21,10 @@ $(BUILD)/vfs.o: $(TIKUOS_ROOT)/kernel/vfs/tiku_vfs.c mk/tikuos-test.mk | $(BUILD
 	$(CC) $(KERNEL_FLAGS) -MMD -MP -c $< -o $@
 $(BUILD)/vfs-hooks.o: $(BENCH)/vfs_host_hooks.c mk/tikuos-test.mk | $(BUILD)
 	$(CC) $(KERNEL_FLAGS) -MMD -MP -c $< -o $@
-$(BUILD)/test-diagnostics: tests/test_diagnostics.c tests/heap_trap.c platform/tikuos/diagnostics.c platform/tikuos/runtime.c platform/tikuos/runtime.h platform/tikuos/boot.h $(PRODUCT) $(HEADERS) $(LIBS) $(BUILD)/vfs.o $(BUILD)/vfs-hooks.o mk/tikuos-test.mk
-	$(CC) $(FLAGS) -Iplatform/tikuos -I$(TIKUOS_ROOT) tests/test_diagnostics.c tests/heap_trap.c platform/tikuos/diagnostics.c platform/tikuos/runtime.c $(PRODUCT) $(BUILD)/vfs.o $(BUILD)/vfs-hooks.o $(SDK_LIBRARIES) -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free,--wrap=strdup -o $@
+# The fixture source, as a P4X image with packages and the network links it.
+FIXTURE_FLAGS := -DSURFACE_FIXTURE_SOURCE=1 -Iproduct/include
+$(BUILD)/test-diagnostics: tests/test_diagnostics.c tests/heap_trap.c platform/tikuos/diagnostics.c platform/tikuos/fixture_source.c platform/tikuos/fixture_source.h platform/tikuos/runtime.c platform/tikuos/runtime.h platform/tikuos/boot.h $(PRODUCT) $(HEADERS) $(LIBS) $(BUILD)/vfs.o $(BUILD)/vfs-hooks.o mk/tikuos-test.mk
+	$(CC) $(FLAGS) $(FIXTURE_FLAGS) -Iplatform/tikuos -I$(TIKUOS_ROOT) tests/test_diagnostics.c tests/heap_trap.c platform/tikuos/diagnostics.c platform/tikuos/fixture_source.c platform/tikuos/runtime.c $(PRODUCT) $(BUILD)/vfs.o $(BUILD)/vfs-hooks.o $(SDK_LIBRARIES) -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free,--wrap=strdup -o $@
 .PHONY: diagnostics-test
 diagnostics-test: $(BUILD)/test-diagnostics
 	$(BUILD)/test-diagnostics
@@ -649,6 +651,15 @@ $(BUILD)/test-app-catalog: $(catalog_sources) platform/tikuos/app_catalog.h plat
 
 .PHONY: module-catalog-test
 module-catalog-test: $(BUILD)/test-app-catalog
+	$<
+
+fixture_sources := tests/p4x/test_fixture_source.c platform/tikuos/fixture_source.c
+$(BUILD)/test-fixture-source: $(fixture_sources) platform/tikuos/fixture_source.h product/include/tiku_app_http.h | $(BUILD)
+	$(CC) -I$(TIKUOS_ROOT) -include $(BENCH)/include/tiku.h $(KERNEL_FLAGS) -Iplatform/tikuos -Iproduct/include \
+	    $(fixture_sources) -o $@
+
+.PHONY: fixture-source-test
+fixture-source-test: $(BUILD)/test-fixture-source
 	$<
 
 module_file_sources := tests/p4x/test_app_file.c platform/tikuos/app_file.c $(TIKUOS_ROOT)/kernel/fs/tiku_tfs.c

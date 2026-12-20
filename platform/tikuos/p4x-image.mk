@@ -218,6 +218,11 @@ $(package_volume): $(surface)/platform/tikuos/p4x_store.c $(surface)/platform/ti
 -include $(package_volume:.o=.d)
 ifeq ($(SURFACE_PACKAGES),1)
 app_adapter += $(addprefix $(BUILD_DIR)/$(surface)/platform/tikuos/,app_package.o app_catalog.o p4x_packages.o)
+ifeq ($(SURFACE_P4X_NET),1)
+# An armed fixture package answers app HTTP requests (/surface/control fixture=).
+P4_FLAGS += -DSURFACE_FIXTURE_SOURCE=1
+app_adapter += $(BUILD_DIR)/$(surface)/platform/tikuos/fixture_source.o
+endif
 ifeq ($(SURFACE_APP_PROCESSES),1)
 TIKU_APP_TLSF_DIR ?= $(IDF_PATH)/components/heap/tlsf
 app_tlsf := $(BUILD_DIR)/app_tlsf.o

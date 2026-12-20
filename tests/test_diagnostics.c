@@ -19,6 +19,7 @@
 
 #include "runtime.h"
 #include "boot.h"
+#include "fixture_source.h"
 #include <kernel/vfs/tiku_vfs.h>
 #include <assert.h>
 #include <stdio.h>
@@ -53,12 +54,70 @@ int tiku_application_start(void)
 void tiku_application_stop(void)
 { surface_runtime_stop(); }
 
+/* The fixture package: tsb-fixtures, with a map that names one URL. */
+static int fixture_held;
+
+void surface_app_http_drop(void) {}
+
+int surface_package_hold(const char *id)
+{
+    if (!id) {
+        fixture_held = 0;
+        return 0;
+    }
+    if (fixture_held || strcmp(id, "tsb-fixtures")) return -6;
+    fixture_held = 1;
+    return 0;
+}
+
+int surface_package_range(const char *name, size_t offset, void *out, size_t capacity,
+                          size_t *copied, size_t *total)
+{
+    static const char map[] = "https://api.example/index.json\tindex.json\tapplication/json\n";
+
+    if (!fixture_held || strcmp(name, SURFACE_FIXTURE_MAP)) return -6;
+    *total = sizeof map - 1u;
+    *copied = offset < *total ? *total - offset : 0u;
+    if (*copied > capacity) *copied = capacity;
+    if (*copied) memcpy(out, map + offset, *copied);
+    return 0;
+}
+
 /** @brief Submit a bounded text command through capability enforcement and dispatch. */
 static int command(const char *text)
 { return tiku_vfs_write("/surface/control", text, strlen(text)); }
 /** @brief Read status without modifying runtime progress. */
 static void snapshot(char *text, size_t capacity)
 { assert(tiku_vfs_read("/surface/status", text, capacity) > 0); }
+/** @brief fixture= reaches the fixture source under the control's checks, with
+ *         a package ID of 63 bytes, and /surface/fixture reads its record
+ *         without a capability. */
+static void fixture_control(void)
+{
+    static const char off[] = "schema=1 state=off package=none served=0 refused=0 released=0\n";
+    char text[160];
+
+    tiku_vfs_caller_cap_set(TIKU_VFS_CAP_NONE);
+    assert(command("fixture=arm:tsb-fixtures") == TIKU_VFS_EPERM && !fixture_held);
+    assert(tiku_vfs_read("/surface/fixture", text, sizeof text) == (int)strlen(off) && !strcmp(text, off));
+    tiku_vfs_caller_cap_set(TIKU_VFS_CAP_SYS);
+    owner = 0;
+    assert(command("fixture=arm:tsb-fixtures") == TIKU_VFS_EACCES && !fixture_held);
+    owner = 1;
+    assert(command("fixture=") == TIKU_VFS_EINVAL && command("fixture=arm:") == TIKU_VFS_EINVAL);
+    assert(command("fixture=arm:absent") == TIKU_VFS_EIO && !fixture_held);
+    snprintf(text, sizeof text, "fixture=arm:%063d", 0);
+    assert(command(text) == TIKU_VFS_EIO && !fixture_held);
+    snprintf(text, sizeof text, "fixture=arm:%064d", 0);
+    assert(command(text) == TIKU_VFS_EINVAL && !fixture_held);
+    assert(command("fixture=arm:tsb-fixtures") == TIKU_VFS_OK && fixture_held);
+    assert(command("fixture=release:radar") == TIKU_VFS_OK);
+    assert(tiku_vfs_read("/surface/fixture", text, sizeof text) > 0);
+    assert(!strcmp(text, "schema=1 state=armed package=tsb-fixtures served=0 refused=0 released=1\n"));
+    assert(command("fixture=off") == TIKU_VFS_OK && !fixture_held);
+    assert(tiku_vfs_read("/surface/fixture", text, sizeof text) > 0 && !strcmp(text, off));
+}
+
 /** @brief Reject malformed, restricted and wrong-owner operations without side effects. */
 static void refusals(void)
 {
@@ -149,6 +208,7 @@ int main(void)
     for (unsigned i = 0; i < 2; ++i) {
         tiku_vfs_init(&root);
         assert(!tiku_vfs_mount("/", tiku_application_vfs_get()));
+        fixture_control();
         refusals();
         lifecycle();
     }

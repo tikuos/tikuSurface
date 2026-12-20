@@ -18,6 +18,9 @@
 
 #include "sync_service.h"
 #include "tiku_app_http.h"
+#if SURFACE_FIXTURE_SOURCE
+#include "fixture_source.h"
+#endif
 
 #if defined(SURFACE_NET_PREFS) && SURFACE_NET_PREFS && \
     defined(TIKU_NET_MGR_ENABLE) && TIKU_NET_MGR_ENABLE && \
@@ -239,6 +242,9 @@ static struct {
     uint8_t                        cur_stream;
     uint16_t                       cur_port;
     char                           cur_host[64];
+#if SURFACE_FIXTURE_SOURCE
+    uint8_t                        no_ring;   /**< the request of status_id has no body in the ring */
+#endif
     uint32_t                       ring_head;
     uint32_t                       ring_tail;
     uint32_t                       last_progress_bytes;
@@ -2375,6 +2381,56 @@ void surface_sync_browser_cancel(uint32_t req_id)
     tiku_process_poll(&surface_sync_process);
 }
 
+#if SURFACE_FIXTURE_SOURCE
+/** @brief Register a request for the armed fixture to answer or refuse; the
+ *         network does not see it.  While it is the latest request, its
+ *         status reads as an error whenever the fixture does not answer it.
+ *  @return the request's ID. */
+static uint32_t app_http_fixture_start(const char *url, uint8_t tls, uint8_t stream)
+{
+    uint32_t id;
+    uint8_t cancel;
+
+    tiku_atomic_enter();
+    id = ++app_http_req.next_id;
+    if (id == 0u) id = ++app_http_req.next_id;
+    app_http_req.pending_id = 0u;
+    cancel = app_http_req.active_id != 0u;
+    if (cancel) app_http_req.cancel_req = 1u;
+    app_http_req.status_id = id;
+    app_http_req.no_ring = 1u;
+    app_http_req.ring_head = 0u;
+    app_http_req.ring_tail = 0u;
+    memset(&app_http_req.status, 0, sizeof app_http_req.status);
+    app_http_req.status.req_id = id;
+    app_http_req.status.state = TIKU_APP_HTTP_ERROR;
+    snprintf(app_http_req.status.error, sizeof app_http_req.status.error, "fixture: closed");
+    tiku_atomic_exit();
+    surface_fixture_start(id, url, tls, stream ? UINT32_MAX : SURFACE_BROWSER_BODY_MAX);
+    if (cancel) {
+        tiku_thread_wake_one(&sync_stream_wq);
+        tiku_process_poll(&surface_sync_process);
+    }
+    return id;
+}
+
+void surface_app_http_drop(void)
+{
+    tiku_atomic_enter();
+    app_http_req.pending_id = 0u;
+    if (app_http_req.active_id != 0u) app_http_req.cancel_req = 1u;
+    app_http_req.no_ring = 1u;
+    if (app_http_req.status_id != 0u && app_http_req.status.state != TIKU_APP_HTTP_ERROR) {
+        app_http_req.status.state = TIKU_APP_HTTP_ERROR;
+        app_http_req.status.avail_bytes = 0u;
+        snprintf(app_http_req.status.error, sizeof app_http_req.status.error, "fixture: armed");
+    }
+    tiku_atomic_exit();
+    tiku_thread_wake_one(&sync_stream_wq);
+    tiku_process_poll(&surface_sync_process);
+}
+#endif
+
 static uint32_t app_http_start_common(const char *url, uint8_t stream)
 {
     char host[64];
@@ -2387,9 +2443,22 @@ static uint32_t app_http_start_common(const char *url, uint8_t stream)
                             path, sizeof path)) {
         return 0u;
     }
+#if SURFACE_FIXTURE_SOURCE
+    if (surface_fixture_armed()) return app_http_fixture_start(url, tls, stream);
+#endif
     surface_sync_service_start();
 
     tiku_atomic_enter();
+#if SURFACE_FIXTURE_SOURCE
+    /* Arming ends the request registered before it, so one that registers
+     * after it must go to the fixture: the check is repeated in the section
+     * that registers the request. */
+    if (surface_fixture_armed()) {
+        tiku_atomic_exit();
+        return app_http_fixture_start(url, tls, stream);
+    }
+    app_http_req.no_ring = 0u;
+#endif
     id = ++app_http_req.next_id;
     if (id == 0u) id = ++app_http_req.next_id;
     app_http_req.pending_id = id;
@@ -2437,6 +2506,10 @@ int surface_sync_app_http_busy(void)
     busy = (app_http_req.active_id != 0u || app_http_req.pending_id != 0u)
                ? 1 : 0;
     tiku_atomic_exit();
+#if SURFACE_FIXTURE_SOURCE
+    /* An answer held for its tag is a request in transfer. */
+    if (surface_fixture_busy()) busy = 1;
+#endif
     return busy;
 }
 
@@ -2447,8 +2520,20 @@ size_t tiku_app_http_read(uint32_t req_id, void *buf, size_t cap)
     uint8_t *dst = (uint8_t *)buf;
 
     if (req_id == 0u || buf == NULL || cap == 0u) return 0u;
+#if SURFACE_FIXTURE_SOURCE
+    /* A request the fixture answers is read from its package. */
+    if (surface_fixture_body(req_id, buf, cap, &take)) return take;
+#endif
 
     tiku_atomic_enter();
+#if SURFACE_FIXTURE_SOURCE
+    /* A request the fixture took, or one an arming ended, has no body here:
+     * the ring may hold bytes of a response the network path was writing. */
+    if (app_http_req.no_ring) {
+        tiku_atomic_exit();
+        return 0u;
+    }
+#endif
     if (app_http_req.status_id != req_id) {
         tiku_atomic_exit();
         return 0u;
@@ -2488,6 +2573,9 @@ size_t tiku_app_http_read(uint32_t req_id, void *buf, size_t cap)
 void tiku_app_http_poll(uint32_t req_id, tiku_app_http_status_t *out)
 {
     if (out == NULL) return;
+#if SURFACE_FIXTURE_SOURCE
+    if (surface_fixture_status(req_id, out)) return;
+#endif
     tiku_atomic_enter();
     if (req_id != 0u && app_http_req.status_id == req_id) {
         *out = app_http_req.status;
@@ -2501,6 +2589,9 @@ void tiku_app_http_poll(uint32_t req_id, tiku_app_http_status_t *out)
 
 void tiku_app_http_cancel(uint32_t req_id)
 {
+#if SURFACE_FIXTURE_SOURCE
+    surface_fixture_cancel(req_id);
+#endif
     tiku_atomic_enter();
     if (req_id == 0u || app_http_req.pending_id == req_id) {
         app_http_req.pending_id = 0u;
