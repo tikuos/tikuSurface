@@ -617,7 +617,7 @@ network-preferences-test: $(BUILD)/test-network-preferences
 	$(BUILD)/test-network-preferences
 test: network-preferences-test
 
-$(BUILD)/test-data-sources: tests/test_data_sources.c desktop/data_sources.c desktop/data_sources.h packages/widgets/dengue/dengue_sg.c packages/widgets/dengue/dengue_sg.h | $(BUILD)
+$(BUILD)/test-data-sources: tests/test_data_sources.c desktop/data_sources.c desktop/data_sources.h packages/widgets/dengue/dengue_sg.c packages/widgets/dengue/dengue_sg.h bench/fixtures/forecast.json | $(BUILD)
 	$(CC) -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
 	    -Idesktop $(filter %.c,$^) -lm -o $@
 .PHONY: data-sources-test

@@ -18,6 +18,7 @@ import hashlib
 import importlib
 import importlib.util
 import json
+import re
 from pathlib import Path
 import struct
 import sys
@@ -56,7 +57,10 @@ class Desktop:
     switches the view; Radar becomes ready ``radar_reads`` reads of its record
     later when a fixture package is armed, the source is internet and the
     location is the fixture's.  The source is internet when the mode is,
-    unless ``effective`` names another.  A press on the widget drags it by the
+    unless ``effective`` names another.  A write of the Weather mode or
+    location makes the feed due; ``feed_reads`` reads of the city later it is
+    answered: from the armed fixture for the fixture's location, refused by
+    it for another, and from the network with nothing armed.  A press on the widget drags it by the
     pointer's displacement; with a snap setting on, the widget's left edge
     goes to a multiple of 16, while it moves for ``auto_snap`` and at the
     release for ``snap_on_release``.  The attributes named ``break_*`` switch one
@@ -79,6 +83,11 @@ class Desktop:
         self.radar_reads = 3
         self.armed = None
         self.served = self.refused = 0
+        self.weather = {'city': 'Home Town', 'temp': '30', 'condition': 'clear',
+                        'forecast': 'Mon:clear:31/25'}
+        self.feed = {'state': 'ok', 'last_error': ''}
+        self.feed_due = None
+        self.feed_reads = 2
         self.heap = 400000
         self.drag = None
         self.control = []
@@ -89,6 +98,7 @@ class Desktop:
         self.break_growth = self.break_retain = self.break_back = False
         self.break_jump = self.break_snap = self.break_program = self.break_order = False
         self.break_launch = self.break_image = self.break_flat = False
+        self.break_feed = self.break_tile = False
         self.late_snap = self.snap_at = None
         nodes = board.nodes
         nodes.update({
@@ -107,6 +117,10 @@ class Desktop:
             '/surface/packages': self.packages, run.RADAR: self.radar, run.FIXTURE: self.fixture,
             '/surface/sync/weather/effective_mode': lambda: self.source() + '\n',
         })
+        for name in self.weather:
+            nodes[f'{run.WEATHER}/{name}'] = lambda name=name: self.weather_node(name)
+        for name in self.feed:
+            nodes[f'{run.WEATHER_SYNC}/{name}'] = lambda name=name: self.feed[name] + '\n'
         for path in self.settings:
             nodes[path] = lambda path=path: self.settings[path] + '\n'
             board.on_write[path] = lambda value, path=path: self.set(path, value)
@@ -124,6 +138,30 @@ class Desktop:
     def source(self):
         return self.effective or ('internet' if self.settings[run.WEATHER_MODE] == 'internet'
                                   else 'manual')
+
+    def weather_node(self, name):
+        if name == 'city' and self.feed_due is not None:
+            self.feed_due -= 1
+            if self.feed_due <= 0:
+                self.feed_due = None
+                self.answer_feed()
+        return self.weather[name] + '\n'
+
+    def answer_feed(self):
+        city = self.settings[run.WEATHER_LOCATION].split(',')[0]
+        if self.break_feed or self.source() != 'internet':
+            self.feed = {'state': 'error', 'last_error': 'network offline'}
+        elif not self.armed:
+            self.weather = {'city': city, 'temp': '30', 'condition': 'clear',
+                            'forecast': 'Mon:clear:31/25'}
+            self.feed = {'state': 'ok', 'last_error': ''}
+        elif self.settings[run.WEATHER_LOCATION] == run.LOCATION:
+            self.weather = dict(run.FORECAST)
+            self.feed = {'state': 'ok', 'last_error': ''}
+            self.served += 1
+        else:
+            self.feed = {'state': 'error', 'last_error': 'fixture: no answer for this URL'}
+            self.refused += 1
 
     def memory(self):
         return ('psram=1 tier=2 spare=3 span=4 heap=5 frames=6 stack=100/8192 jobs=50/4096 '
@@ -146,7 +184,7 @@ class Desktop:
         if self.state in ('fetching', 'decoding'):
             self.countdown -= 1
             if self.countdown <= 0:
-                ready = (self.armed and self.source() == 'internet'
+                ready = (self.armed and self.source() == 'internet' and not self.break_tile
                          and self.settings[run.WEATHER_LOCATION] == run.LOCATION)
                 self.state = 'ready' if ready else 'error'
                 self.images = int(bool(ready) and not self.break_image)
@@ -163,6 +201,8 @@ class Desktop:
     # Writes
     def set(self, path, value):
         self.settings[path] = value
+        if path in (run.WEATHER_MODE, run.WEATHER_LOCATION):
+            self.feed_due = self.feed_reads
         if path == run.WEATHER_OPEN and value == '1' and '4' not in self.frames:
             self.frames['4'] = self.forecast
         elif path == run.WEATHER_OPEN and value == '0':
@@ -391,10 +431,37 @@ class RadarTests(unittest.TestCase):
         self.d.effective = 'agent'
         self.fails('the Weather source is agent')
 
+    def test_forecast_is_awaited_before_the_tap(self):
+        self.d.feed_reads = 40
+        self.trip()
+        self.assertEqual(run.FORECAST, self.d.weather)
+
+    def test_forecast_that_the_fixture_does_not_fill_fails_before_the_tap(self):
+        self.d.break_feed = True
+        self.fails('the Forecast of the fixture: not shown in 15 s; city, condition, forecast, '
+                   'temp read otherwise; /surface/sync/weather: state=error '
+                   'last_error=network offline')
+        self.assertEqual(['fixture=arm:tsb-fixtures', 'fixture=off'], self.d.control)
+
+    def test_one_forecast_value_that_differs_is_named(self):
+        d = self.d
+        answer = d.answer_feed
+
+        def warmer():
+            answer()
+            d.weather['temp'] = '22'
+        d.answer_feed = warmer
+        self.fails('not shown in 15 s; temp read otherwise; /surface/sync/weather: state=ok')
+
+    def test_feed_asked_for_another_location_is_refused_and_named(self):
+        self.d.board.on_write[run.WEATHER_LOCATION] = lambda value: self.d.set(run.WEATHER_MODE, 'internet')
+        error = self.fails('last_error=fixture: no answer for this URL')
+        self.assertNotIn('Home', str(error))
+
     def test_radar_error_fails_at_once_with_the_fixture_record(self):
-        self.d.board.on_write[run.WEATHER_LOCATION] = lambda value: None
+        self.d.break_tile = True
         error = self.fails('the radar reports an error; /surface/fixture reads schema=1 '
-                           'state=armed package=tsb-fixtures served=0 refused=1')
+                           'state=armed package=tsb-fixtures served=1 refused=1')
         self.assertNotIn('not seen', str(error))
 
     def test_ready_without_an_image_fails_at_the_deadline(self):
@@ -411,11 +478,23 @@ class RadarTests(unittest.TestCase):
 
         def once_more():
             text = radar()
-            if d.state == 'ready' and d.served == 2:
-                d.served = 3
+            if d.state == 'ready' and d.served == 3:
+                d.served = 4
             return text
         d.board.nodes[run.RADAR] = once_more
-        self.fails("'served': 3")
+        self.fails("'served': 4.*1 answered before the tap")
+
+    def test_tile_answered_alone_fails(self):
+        d = self.d
+        radar = d.radar
+
+        def tile_only():
+            text = radar()
+            if d.state == 'ready' and d.served == 3:
+                d.served = 2
+            return text
+        d.board.nodes[run.RADAR] = tile_only
+        self.fails("'served': 2.*1 answered before the tap")
 
     def test_another_package_named_in_the_radar_record_fails(self):
         radar = self.d.radar
@@ -592,7 +671,8 @@ class ForcedFailureTests(unittest.TestCase):
 
 
 class FixtureFileTests(unittest.TestCase):
-    """The committed fixture files against what the radar requests."""
+    """The committed fixture files against what the Weather feed and the
+    radar request."""
 
     FIXTURES = ROOT / 'bench/fixtures'
 
@@ -613,7 +693,8 @@ class FixtureFileTests(unittest.TestCase):
             ['https://api.rainviewer.com/public/weather-maps.json', 'radar-index.json',
              'application/json'],
             [f'https://tilecache.rainviewer.com{frame["path"]}/256/7/{latitude}/{longitude}'
-             '/2/1_0.png', 'radar-tile.png', 'image/png']], rows)
+             '/2/1_0.png', 'radar-tile.png', 'image/png'],
+            [self.feed_url(latitude, longitude), 'forecast.json', 'application/json']], rows)
         tile = packager.radar_tile()
         # The radar accepts a PNG whose header names 256 x 256.
         self.assertEqual(bytes([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13]) + b'IHDR'
@@ -621,6 +702,29 @@ class FixtureFileTests(unittest.TestCase):
         self.assertLess(len(tile), 256 * 256 * 4 + 4096)
         manifest = (self.FIXTURES / 'tsb-fixtures.manifest').read_text().splitlines()
         self.assertIn('id=' + run.FIXTURE_PACKAGE, manifest)
+
+
+    def feed_url(self, latitude, longitude):
+        """The Weather feed's URL as desktop/data_sources.c writes it."""
+        source = (ROOT / 'desktop/data_sources.c').read_text()
+        host = re.search(r'snprintf\(host_out, host_cap, "(api\.open-meteo\.com)"\);', source)
+        path = re.search(r'snprintf\(path_out, path_cap,\s*((?:"[^"]*"\s*)+),\s*lat, lon\);', source)
+        return (f'https://{host.group(1)}'
+                + ''.join(re.findall(r'"([^"]*)"', path.group(1))) % (latitude, longitude))
+
+    def test_forecast_values_are_those_the_parser_test_pins(self):
+        forecast = json.loads((self.FIXTURES / 'forecast.json').read_text())
+        self.assertEqual((0.5, 0.5), (forecast['latitude'], forecast['longitude']))
+        self.assertLess((self.FIXTURES / 'forecast.json').stat().st_size, 4096)
+        pinned = (ROOT / 'tests/test_data_sources.c').read_text()
+        start = pinned.index('bench/fixtures/forecast.json')
+        block = pinned[start:pinned.index('\n    }\n', start)]
+        want = run.FORECAST
+        for text in (f'wsnap.city, "{want["city"]}"', f'wsnap.temp_c == {want["temp"]} ',
+                     f'wsnap.condition, "{want["condition"]}"',
+                     f'wsnap.forecast, "{want["forecast"]}"'):
+            self.assertIn(text, block)
+        self.assertEqual(want['city'], run.LOCATION.split(',')[0])
 
 
 class SuiteTests(unittest.TestCase):

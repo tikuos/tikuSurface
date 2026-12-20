@@ -193,9 +193,12 @@ It runs four categories in this order, and `--only` names a subset:
   names the first that differs. It runs before any other category, selected
   or not: a board that is not the candidate is left as it is.
 - `radar` installs the fixture package, arms it, sets the Weather source to
-  `internet` and the location to `Bench,0.5,0.5`, taps the Weather widget into
+  `internet` and the location to `Bench,0.5,0.5`, and waits for the Weather
+  nodes to read the fixture's forecast. It then taps the Weather widget into
   Radar and back, and reads `/surface/widgets/weather/radar`,
-  `/surface/fixture`, the window list and `heap_live` at each step.
+  `/surface/fixture`, the window list and `heap_live` at each step. The
+  Weather feed starts only with the network ready and the time set, armed or
+  not; without them this category fails with the feed's state and last error.
 - `drag` launches Calculator, turns both snap settings off, places Weather
   across the program's left edge and drags it through three checkpoints,
   reading the window list at each.
@@ -214,8 +217,13 @@ package that a run left installed fails the next `inventory`;
 `bench/tsb-fixtures.tsp` beside the manifest. `make -f
 tikuSurface/desktop/p4x-flash.mk ... surface-p4x-fixtures` builds it there for
 the image in `BUILD_DIR`, from `bench/fixtures/`: a module that does not start,
-the map of the two URLs the radar requests for that location, the index and a
-256 x 256 tile.
+the map of the URL the Weather feed requests for that location and the two the
+radar requests, the forecast, the index and a 256 x 256 tile.
+
+While a fixture package is armed, the image answers the Weather feed and each
+application HTTP request from the package when its map names the URL, refuses
+the others and starts no Stocks or Dengue feed. The built-in browser, DNS and
+the time service are not behind the fixture.
 
 Each entry under `bench/limits/` carries the reason for its figure. Run records
 and logs stay in the TikuBench checkout. `bench/driver.py` drives a board

@@ -327,6 +327,25 @@ int main(void)
     CHECK(strcmp(wsnap.forecast, "Thu:cloudy:32/26 Fri:clear:30/25 Sat:partly_cloudy:32/26") == 0);
     CHECK(strcmp(wsnap.hourly, "12:00:moderate_rain:28 15:00:cloudy:29 18:00:partly_cloudy:27 21:00:clear:26") == 0);
 
+    /* 7c. The bench's Forecast fixture, as the Weather feed parses it. */
+    {
+        static char fixture[SURFACE_SYNC_BODY_MAX];
+        FILE *file = fopen("bench/fixtures/forecast.json", "rb");
+        size_t length;
+
+        CHECK(file != NULL);
+        length = file ? fread(fixture, 1, sizeof fixture, file) : 0u;
+        if (file) fclose(file);
+        CHECK(length > 0u && length < sizeof fixture);
+        CHECK(surface_sync_parse_weather_json((const uint8_t *)fixture, length,
+                                              "Bench,0.5,0.5", &wsnap) == SURFACE_SYNC_OK);
+        CHECK(strcmp(wsnap.city, "Bench") == 0 && wsnap.temp_c == 21 && wsnap.feels_c == 20 &&
+              wsnap.humidity == 55 && wsnap.wind_kmh == 12 && wsnap.high_c == 24 && wsnap.low_c == 15);
+        CHECK(strcmp(wsnap.condition, "cloudy") == 0 && strcmp(wsnap.updated, "10:30") == 0);
+        CHECK(strcmp(wsnap.forecast, "Fri:clear:26/16 Sat:light_rain:23/15 Sun:partly_cloudy:27/18") == 0);
+        CHECK(strcmp(wsnap.hourly, "10:00:cloudy:21 13:00:partly_cloudy:24 16:00:clear:23 19:00:cloudy:20") == 0);
+    }
+
     /* 7b. WMO rainfall intensity mapping (drizzle, light, moderate, heavy) and aliases. */
     {
         static const struct {

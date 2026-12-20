@@ -9,7 +9,8 @@
 # package.py - Bench fixture package builder
 #
 # Builds tsb-fixtures.tsp for a board SDK: the module, fixture-map.tsv as the
-# package's fixture.map, the radar index and a radar tile drawn here.
+# package's fixture.map, the forecast, the radar index and a radar tile drawn
+# here.
 #
 # SPDX-License-Identifier: Apache-2.0
 
@@ -24,7 +25,7 @@ import zlib
 from zipfile import ZipFile
 
 FIXTURES = Path(__file__).resolve().parent
-# The Weather location the map's tile URL is written for.
+# The Weather location the map's forecast and tile URLs are written for.
 LOCATION = 'Bench,0.5,0.5'
 # The side of a radar tile in pixels.
 TILE = 256
@@ -73,7 +74,8 @@ def main():
         mapping.write_bytes((FIXTURES / 'fixture-map.tsv').read_bytes())
         subprocess.run([*cli, 'package', module, FIXTURES / 'tsb-fixtures.manifest',
                         '-o', args.output.resolve(), '--resource', tile, '--resource', mapping,
-                        '--resource', FIXTURES / 'radar-index.json'], check=True)
+                        '--resource', FIXTURES / 'radar-index.json',
+                        '--resource', FIXTURES / 'forecast.json'], check=True)
     print(f'{args.output}: {args.output.stat().st_size} bytes')
 
 

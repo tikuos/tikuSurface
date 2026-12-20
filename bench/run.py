@@ -52,6 +52,12 @@ WEATHER_LOCATION = '/surface/sync/weather/location'
 SNAP_ON_RELEASE = '/surface/widgets/snap_on_release'
 AUTO_SNAP = '/surface/widgets/auto_snap'
 
+WEATHER = '/surface/widgets/weather'
+WEATHER_SYNC = '/surface/sync/weather'
+# What the Weather nodes read once the feed has parsed bench/fixtures/forecast.json.
+FORECAST = {'city': 'Bench', 'temp': '21', 'condition': 'cloudy',
+            'forecast': 'Fri:clear:26/16 Sat:light_rain:23/15 Sun:partly_cloudy:27/18'}
+
 RADAR_SETTINGS = (WEATHER_MODE, WEATHER_LOCATION, WEATHER_OPEN)
 DRAG_SETTINGS = (SNAP_ON_RELEASE, AUTO_SNAP, WEATHER_OPEN)
 PRIVATE = (WEATHER_LOCATION,)
@@ -240,19 +246,43 @@ def _set(drv, path, value):
         drv.write(path, value)
 
 
+def fixture_forecast(drv, deadline=15.0):
+    """Wait until the Weather nodes read FORECAST, the fixture's Forecast as
+    the feed parses it.  The failure names the nodes that read otherwise and
+    the feed's state and last error, and none of the values read: the city is
+    part of the location."""
+    def read():
+        return sorted(name for name, want in FORECAST.items()
+                      if drv.read_text(f'{WEATHER}/{name}').strip() != want)
+    end = drv.clock() + deadline
+    while True:
+        differ = read()
+        if not differ:
+            return
+        if drv.clock() >= end:
+            feed = ' '.join(f'{name}={drv.read_text(f"{WEATHER_SYNC}/{name}").strip()}'
+                            for name in ('state', 'last_error'))
+            raise CheckFailed(f'the Forecast of the fixture: not shown in {deadline:g} s; '
+                              f'{", ".join(differ)} read otherwise; {WEATHER_SYNC}: {feed}')
+        drv.sleep(0.1)
+
+
 def radar_round_trip(drv, guard, bundle, screen, deadline=30.0, stop_in_radar=False):
-    """Open Radar on the fixture tile and return to Forecast.
+    """Fill Forecast from the fixture, open Radar on the fixture tile and
+    return to Forecast.
 
     ``guard`` saves RADAR_SETTINGS with PRIVATE private and has the package
     channel.  Installs and arms ``bundle``, sets the Weather source and
-    location, taps the view button and expects ``view=radar state=ready
-    live_images=1`` with two fixture answers, the index and the tile, and the
-    widget grown by half within the screen; taps again and expects ``view=forecast
-    live_images=0``, the frame as before and ``heap_live`` within
-    RADAR_RETAINED_MAX of its first value.  With ``stop_in_radar``, raises
-    Forced once Radar is ready.  Returns the frames, the ``heap_live``
-    readings and ``refused``, the requests the fixture refused meanwhile:
-    those of other widgets, since the radar's own refusal ends in an error.
+    location and waits for the fixture's Forecast; taps the view button and
+    expects ``view=radar state=ready live_images=1`` with two more fixture
+    answers, the index and the tile, and the widget grown by half within the
+    screen; taps again and expects ``view=forecast live_images=0``, the frame
+    as before and ``heap_live`` within RADAR_RETAINED_MAX of its first value.
+    With ``stop_in_radar``, raises Forced once Radar is ready.  Returns the
+    frames, the ``heap_live`` readings and ``refused``, the requests the
+    fixture refused meanwhile: those of other widgets and of a Weather feed
+    asked for another location, since the radar's own refusal ends in an
+    error.
     """
     def radar():
         return drv.read_record(RADAR, RADAR_RECORD)
@@ -271,6 +301,8 @@ def radar_round_trip(drv, guard, bundle, screen, deadline=30.0, stop_in_radar=Fa
     if effective != 'internet':
         raise CheckFailed(f'the Weather source is {effective} with its mode set to internet; '
                           'the radar runs on internet only')
+    fixture_forecast(drv)
+    answered = drv.read_record(FIXTURE, FIXTURE_RECORD)['served']
     window = _weather(drv)
     frame = window['frame']
     heap_before = heap()
@@ -292,8 +324,9 @@ def radar_round_trip(drv, guard, bundle, screen, deadline=30.0, stop_in_radar=Fa
     if shown['fixture'] != package:
         raise CheckFailed(f'{RADAR}: fixture={shown["fixture"]}, {package} armed')
     served = drv.read_record(FIXTURE, FIXTURE_RECORD)
-    if (served['state'], served['package'], served['served']) != ('armed', package, 2):
-        raise CheckFailed(f'{FIXTURE}: {served}; the index and one tile answered expected')
+    if (served['state'], served['package'], served['served']) != ('armed', package, answered + 2):
+        raise CheckFailed(f'{FIXTURE}: {served}; {answered} answered before the tap, and the '
+                          'index and one tile expected since')
     wide = min(frame[2] + frame[2] // 2, screen[0])
     grown = _poll(drv, lambda: _widget(windows(drv), 'Weather')['frame'],
                   lambda now: now[2] == wide and now[3] > frame[3], LIST_DEADLINE,
