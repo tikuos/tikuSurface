@@ -1,0 +1,5 @@
+version=1
+id=tsb-fixtures
+name=Bench fixtures
+module=tsb_fixtures.so
+category=development

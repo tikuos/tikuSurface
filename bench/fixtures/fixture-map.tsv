@@ -1,0 +1,2 @@
+https://api.rainviewer.com/public/weather-maps.json	radar-index.json	application/json
+https://tilecache.rainviewer.com/v2/radar/tsb0001/256/7/0.5/0.5/2/1_0.png	radar-tile.png	image/png

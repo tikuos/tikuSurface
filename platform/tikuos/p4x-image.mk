@@ -251,6 +251,13 @@ surface-p4x-widget-packages: $(app_sdk_archive) $(BUILD_DIR)/native.elf $(surfac
 	$(APP_SDK_PYTHON) $(surface)/packages/widgets/package_widgets.py --sdk "$(app_sdk_archive)" \
 	    --firmware "$(BUILD_DIR)/native.elf" --cross "$(P4_TOOL)" --output-dir "$(BUILD_DIR)/packages"
 
+# The bench's fixture package.  It is built outside packages/, whose files a
+# candidate lists as the packages its profile installs.
+.PHONY: surface-p4x-fixtures
+surface-p4x-fixtures: $(BUILD_DIR)/bench/tsb-fixtures.tsp
+$(BUILD_DIR)/bench/tsb-fixtures.tsp: $(app_sdk_archive) $(BUILD_DIR)/native.elf $(wildcard $(surface)/bench/fixtures/*)
+	$(APP_SDK_PYTHON) $(surface)/bench/fixtures/package.py --sdk "$(app_sdk_archive)" \
+	    --firmware "$(BUILD_DIR)/native.elf" --cross "$(P4_TOOL)" -o $@
 ifeq ($(SURFACE_EXTERNAL_TERMINAL),1)
 .PHONY: surface-p4x-terminal-package
 surface-p4x-terminal-package: $(BUILD_DIR)/packages/terminal.tsp
