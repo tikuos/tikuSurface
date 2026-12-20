@@ -10,7 +10,8 @@
 # The checks of tikusurface-run on an installed image: the board's identity
 # against a candidate, the Weather widget's Radar round trip on a staged
 # tile, a held drag of the widget across a program window, and a failure
-# forced while Radar is open, after which the desktop reads as before.
+# forced while Radar is open, after which the desktop reads as before.  The
+# checks of the input paths and of the programs are in programs.py.
 #
 # SPDX-License-Identifier: Apache-2.0
 
@@ -24,7 +25,8 @@ import importlib.util
 import json
 from pathlib import Path
 
-from . import driver
+from . import driver, programs
+from .programs import CheckFailed, windows
 
 FIXTURE_PACKAGE = 'tsb-fixtures'
 # The Weather location bench/fixtures/fixture.map names its tile for.
@@ -64,7 +66,7 @@ FORECAST = {'city': 'Bench', 'temp': '21', 'condition': 'cloudy',
 
 RADAR_SETTINGS = (WEATHER_LOCATION, WEATHER_OPEN)
 DRAG_SETTINGS = (SNAP_ON_RELEASE, AUTO_SNAP, WEATHER_OPEN)
-PRIVATE = (WEATHER_LOCATION,)
+PRIVATE = (WEATHER_LOCATION, programs.CLIPBOARD)
 
 _F = driver.Field
 BUILD_RECORD = driver.Schema('surface.build', 1, (
@@ -91,28 +93,11 @@ class Mismatch(driver.DriverError):
     """The board is not the candidate; the text names the first difference."""
 
 
-class CheckFailed(driver.DriverError):
-    """An assertion of a check did not hold."""
-
-
 class Forced(CheckFailed):
     """The failure the forced-failure check asks for."""
 
 
 # Reading
-
-def _frame(text):
-    x, y, w, h = (int(part) for part in text.split(','))
-    return x, y, w, h
-
-
-def windows(drv):
-    """Return the window list as dicts with ``id``, ``focused``, ``frame``
-    (x, y, w, h), ``hidden``, ``widget``, ``title`` and ``index``, in list order."""
-    rows = drv.read_list(WINDOWS, 7)
-    return [{'id': r[0], 'focused': r[1] == '1', 'frame': _frame(r[3]), 'hidden': r[4] == '1',
-             'widget': r[5] == '1', 'title': r[6], 'index': i} for i, r in enumerate(rows)]
-
 
 def _widget(rows, title):
     found = [row for row in rows if row['widget'] and row['title'] == title]
@@ -516,6 +501,8 @@ def forced_failure(drv, make_guard, bundle, screen, deadline=30.0):
 # Key and label, in run order.
 CATEGORIES = (
     ('inventory', 'Identity, records and packages'),
+    ('input', 'Tap, finger and typed keys reach their controls'),
+    ('apps', 'Programs open, answer a second launch and close'),
     ('radar', 'Weather Radar round trip on the fixture tile'),
     ('drag', 'Weather held across a program window'),
     ('restore', 'Desktop restored after a failure forced in Radar'),
@@ -647,7 +634,12 @@ def run(drv, installer, selected, candidate=None, bundle=None, finished=None):
             return guards[-1]
         screen = SCREENS[candidate['board']]
         try:
-            if key == 'radar':
+            if key == 'input':
+                with guard(programs.INPUT_SETTINGS) as entered:
+                    detail = programs.input_paths(drv, entered, screen)
+            elif key == 'apps':
+                detail = programs.programs(drv, lambda: guard(()), candidate['profile'])
+            elif key == 'radar':
                 with guard(RADAR_SETTINGS) as entered:
                     detail = radar_round_trip(drv, entered, bundle, screen)
             elif key == 'drag':

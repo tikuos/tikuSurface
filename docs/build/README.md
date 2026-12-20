@@ -184,7 +184,7 @@ TIKUBENCH_SUITES=/path/to/tikuOS/tikuSurface/bench python3 -m tikubench run tiku
     --target-manifest /path/to/candidate/candidate.json
 ```
 
-It runs four categories in this order, and `--only` names a subset:
+It runs six categories in this order, and `--only` names a subset:
 
 - `inventory` waits for `/sys/desktop` to read `ready=1` and reads the records
   under `/surface` that identify the image. With a manifest it compares the
@@ -192,6 +192,23 @@ It runs four categories in this order, and `--only` names a subset:
   screen size, the display state and each installed package's digest, and
   names the first that differs. It runs before any other category, selected
   or not: a board that is not the candidate is left as it is.
+- `input` opens the Clock widget, moves it clear of the other windows and
+  the Deskbar, and aims at its mode control: a `tap` changes
+  `/surface/widgets/clock/mode`; a finger placed with `finger=` and lifted
+  with `lift` appends a press and a release to `/surface/touchlog` and changes
+  the mode at the lift; a finger moved off the control before its lift changes
+  nothing but the widget's place. It then launches Calculator, types `12+30`
+  and Return, taps Copy and reads `42` from `/surface/clipboard`. It refuses
+  to start when the clipboard holds text a write cannot put back: more than
+  one line, 224 bytes or more, or both kinds of quote.
+- `apps` launches each program of the profile's table in `bench/programs.py`
+  twice. The first launch opens one window with the program's title; the
+  second focuses it where the table says so, and may open one more window
+  elsewhere. Each window leaves the list within 3 s of
+  `write /surface/windows/<id>/close 1`, and `heap_live` returns to within
+  65,536 bytes of its reading before the launch. A program of the launch list
+  that is in neither the table nor its exclusions fails the category; Terminal,
+  Camera and Sound Recorder are excluded, with the reason in the result.
 - `radar` requires the Weather source to read `internet` and leaves it as it
   is. It installs the fixture package, arms it, sets the location to
   `Bench,0.5,0.5`, writes `weather` to `/surface/sync/refresh` and waits for
@@ -218,7 +235,11 @@ are reported blocked, and TikuBench keeps the attempt's file under
 to read as saved: a tapped widget keeps the focus for a moment. No write
 leaves the desktop without a focused window, so when none was focused before a
 check and one is after it, the result carries that as a note and the check is
-not failed for it. A saved Weather location appears in no report. A fixture
+not failed for it. A window still open 2 s after its close request is closed
+by a tap on its close box, with `/surface/touch_magnifier` off for the tap
+and set back after it: while the touch lens is on it takes a press beside a
+tab box. A saved Weather location and the clipboard's text appear in no
+report. A fixture
 package that a run left installed fails the next `inventory`;
 `tools/surface_packages.py --port "$PORT" remove tsb-fixtures` removes it.
 
@@ -237,10 +258,10 @@ the time service are not behind the fixture.
 Each entry under `bench/limits/` carries the reason for its figure. Run records
 and logs stay in the TikuBench checkout. `bench/driver.py` drives a board
 through the TikuOS shell's `read` and `write` commands over a byte link, and
-`bench/run.py` holds the checks of `tikusurface-run`.
+`bench/run.py` and `bench/programs.py` hold the checks of `tikusurface-run`.
 `make test-tools` runs the unit tests of `bench/host.py`, `bench/size.py`,
-`bench/driver.py` and `bench/run.py`, which load each module by path and need
-no TikuBench checkout.
+`bench/driver.py`, `bench/run.py` and `bench/programs.py`, which load each
+module by path and need no TikuBench checkout.
 
 ## Package sources
 

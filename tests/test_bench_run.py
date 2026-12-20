@@ -853,7 +853,10 @@ class SuiteTests(unittest.TestCase):
         self.assertIsNone(run.refusal(['inventory'], None, None))
         self.assertIsNone(run.refusal(['inventory', 'drag'], CANDIDATE, None))
         self.assertIsNone(run.refusal(['radar', 'restore'], CANDIDATE, BUNDLE))
-        self.assertEqual('unknown category: apps, zoom', run.refusal(['zoom', 'apps', 'drag'], CANDIDATE, None))
+        self.assertEqual('unknown category: news, zoom', run.refusal(['zoom', 'news', 'drag'], CANDIDATE, None))
+        self.assertRegex(run.refusal(['apps', 'input'], None, None),
+                         '^input, apps: a check that changes the desktop needs --target-manifest')
+        self.assertIsNone(run.refusal(['apps', 'input'], CANDIDATE, None))
         self.assertRegex(run.refusal(['inventory', 'drag', 'radar'], None, BUNDLE),
                          '^radar, drag: a check that changes the desktop needs --target-manifest')
         for key in ('radar', 'restore'):
