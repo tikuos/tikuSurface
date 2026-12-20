@@ -8,8 +8,8 @@
  * test_fixture_source.c - Bench fixture source tests
  *
  * Arms the fixture source with packages held in memory and checks the
- * control commands, the record, and the requests it answers, holds and
- * refuses.
+ * control commands, the record, the requests it answers, holds and refuses,
+ * and the feeds it answers and refuses.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -38,6 +38,9 @@ typedef struct {
 #define TYPE63 "application/x-sixty-three-byte-content-type-name-for-a-fixtures"
 #define TYPE64 "application/x-sixty-four-byte-content-type-name-for-the-fixtures"
 
+/* A resource two bytes longer than the map may be, filled by feeds(). */
+static char wide_text[SURFACE_FIXTURE_MAP_MAX + 3u];
+
 /* The fixture package: a map, an index, a tagged tile, a long body and a
  * resource whose name the map may not use. */
 static const resource_t fixtures[] = {
@@ -51,11 +54,13 @@ static const resource_t fixtures[] = {
      "https://api.example/tag16\tindex.json\ttext/plain\tsixteen-char-tag\n"
      "https://api.example/notag\tindex.json\ttext/plain\t\n"
      "https://api.example/absent\tabsent.bin\ttext/plain\n"
+     "https://api.example/wide\twide.txt\ttext/plain\n"
      "https://api.example/long\tlong.txt\ttext/plain"},
     {"index.json", "{\"radar\":{\"past\":[{\"time\":1}]}}"},
     {"tile.png", "\x89PNG tile bytes"},
     {"long.txt", "0123456789abcdefghijklmnopqrstuvwxyz"},
     {"bad name.txt", "refused"},
+    {"wide.txt", wide_text},
     {NULL, NULL}
 };
 static const resource_t no_map[] = {{"index.json", "{}"}, {NULL, NULL}};
@@ -391,12 +396,54 @@ static void overtaken(void)
     assert(control("off") == TIKU_VFS_OK);
 }
 
+/** @brief A feed is answered whole from the line its host and path join to,
+ *         and refused for another URL, a tagged line, a resource that does
+ *         not fit or cannot be read and a buffer the map does not fit; the
+ *         app request in progress keeps its answer. */
+static void feeds(void)
+{
+    static char out[4096];
+    char text[64];
+    const char *index = fixtures[1].data;
+    size_t length = 77;
+
+    memset(wide_text, 'y', SURFACE_FIXTURE_MAP_MAX + 2u);
+    assert(control("arm:tsb-fixtures") == TIKU_VFS_OK);
+    surface_fixture_start(60, "https://api.example/long", 1, 4096);
+    assert(read_body(60, text, 10) == 10);
+
+    memset(out, 0x5a, sizeof out);
+    assert(surface_fixture_feed("api.example", "/index.json", out, sizeof out - 1u, &length));
+    assert(length == strlen(index) && !memcmp(out, index, length));
+    assert(surface_fixture_feed("api.example", "/wide", out, SURFACE_FIXTURE_MAP_MAX + 2u, &length));
+    assert(length == SURFACE_FIXTURE_MAP_MAX + 2u && out[length - 1u] == 'y');
+    record_is("schema=1 state=armed package=tsb-fixtures served=3 refused=0 released=0\n");
+
+    assert(!surface_fixture_feed("api.example", "/wide", out, SURFACE_FIXTURE_MAP_MAX + 1u, &length));
+    assert(!surface_fixture_feed("api.example", "/index.json", out, SURFACE_FIXTURE_MAP_MAX, &length));
+    assert(!surface_fixture_feed("api.example", "/index", out, sizeof out - 1u, &length));
+    assert(!surface_fixture_feed("api.example", "/index.json2", out, sizeof out - 1u, &length));
+    assert(!surface_fixture_feed("pi.example", "/index.json", out, sizeof out - 1u, &length));
+    assert(!surface_fixture_feed("api.example", "/absent", out, sizeof out - 1u, &length));
+    assert(control("release:tile") == TIKU_VFS_OK);
+    assert(!surface_fixture_feed("tiles.example", "/t.png", out, sizeof out - 1u, &length));
+    fail_reads = 1;
+    assert(!surface_fixture_feed("api.example", "/index.json", out, sizeof out - 1u, &length));
+    fail_reads = 0;
+    record_is("schema=1 state=armed package=tsb-fixtures served=3 refused=8 released=1\n");
+
+    assert(status(60).state == TIKU_APP_HTTP_DONE && status(60).avail_bytes == 26u);
+    assert(body(60, text, sizeof text - 1, 64) == 26 && !strcmp(text, "abcdefghijklmnopqrstuvwxyz"));
+    assert(control("off") == TIKU_VFS_OK);
+}
+
 int main(void)
 {
     arming();
     answers();
     endings();
     overtaken();
-    puts("Fixture source: arming, answers, holds, refusals, endings and overtaken reads passed");
+    feeds();
+    puts("Fixture source: arming, answers, holds, refusals, endings, overtaken reads and feeds passed");
     return 0;
 }

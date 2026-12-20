@@ -9,7 +9,9 @@
  *
  * While a fixture package is armed, an app HTTP request for a URL the
  * package's fixture.map names is answered from the package's resources, and
- * a request for any other URL is refused.  Nothing is armed at boot.
+ * a request for any other URL is refused.  The sync service asks for the
+ * Weather feed's URL in the same way and starts no other feed.  Nothing is
+ * armed at boot.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -75,6 +77,16 @@ int surface_fixture_status(uint32_t id, tiku_app_http_status_t *out);
  *         its end and after an error.
  *  @return 1, or 0 when the fixture does not answer @p id. */
 int surface_fixture_body(uint32_t id, void *out, size_t capacity, size_t *copied);
+/** @brief Copy the whole resource that the armed package's map names for
+ *         https://@p host@p path to @p out and store its size in @p *length;
+ *         called on the kernel thread with a package armed.  The answer is
+ *         counted as served.  A URL the map does not name, a line with a
+ *         tag, a resource of more than @p capacity bytes, an unreadable one
+ *         and a @p capacity of SURFACE_FIXTURE_MAP_MAX or less are counted
+ *         as refused, and @p out may then hold other bytes.
+ *  @return 1 when answered, else 0. */
+int surface_fixture_feed(const char *host, const char *path, void *out, size_t capacity,
+                         size_t *length);
 /** @brief Forget request @p id, or the current request when @p id is 0. */
 void surface_fixture_cancel(uint32_t id);
 

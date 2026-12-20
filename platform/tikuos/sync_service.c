@@ -2193,6 +2193,11 @@ static void sync_step_once(void)
 #if SURFACE_EXTERNAL_WIDGETS
         if (f == SURFACE_SYNC_FEED_DENGUE) continue;
 #endif
+#if SURFACE_FIXTURE_SOURCE
+        /* An armed fixture answers the Weather feed below; no other feed
+         * starts while it is armed. */
+        if (f != SURFACE_SYNC_FEED_WEATHER && surface_fixture_armed()) continue;
+#endif
         if (!surface_sync_refresh_due(f, now_s)) continue;
 
         int rc = surface_sync_begin_fetch(f, ns.link_gen,
@@ -2203,6 +2208,19 @@ static void sync_step_once(void)
         if (f == SURFACE_SYNC_FEED_WEATHER) {
             char err[48] = "weather fetch failed";
             sync_sink_mode = SINK_BUF;
+#if SURFACE_FIXTURE_SOURCE
+            if (surface_fixture_armed()) {
+                size_t length = 0;
+                int ok = surface_fixture_feed(sync_ticket.host, sync_ticket.path, sync_rx_buf,
+                                              sizeof sync_rx_buf - 1u, &length);
+
+                /* The body is parsed and committed as a response's is. */
+                sync_parser.body_len = (uint16_t)length;
+                sync_active_feed = (int)f;
+                on_request_finished(ok, "fixture: no answer for this URL", ns.link_gen);
+                return;
+            }
+#endif
             if (start_net_request(sync_ticket.host, sync_ticket.path,
                                   err, sizeof err)) {
                 sync_active_feed = (int)f;

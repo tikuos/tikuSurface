@@ -88,13 +88,25 @@ static int held(void)
     return fx.tag[0] && !released(fx.tag);
 }
 
-/** @brief Find @p url in the armed package's map and copy the resource, the
- *         content type and the tag of its line; a line whose fields do not
- *         fit is skipped.
- *  @return 1 for a line naming @p url exactly, else 0. */
-static int map_find(const char *url, char *resource, char *type, char *tag)
+/** @brief Return 1 when @p text is the three strings of @p url joined. */
+static int url_is(const char *text, const char *const url[3])
 {
-    char map[SURFACE_FIXTURE_MAP_MAX + 1u];
+    for (unsigned i = 0; i < 3u; ++i) {
+        size_t length = strlen(url[i]);
+
+        if (strncmp(text, url[i], length)) return 0;
+        text += length;
+    }
+    return !*text;
+}
+
+/** @brief Read the armed package's map into @p map, of
+ *         SURFACE_FIXTURE_MAP_MAX + 1 bytes, find the URL that the three
+ *         strings of @p url join to, and copy the resource, the content type
+ *         and the tag of its line; a line whose fields do not fit is skipped.
+ *  @return 1 for a line naming the URL exactly, else 0. */
+static int map_find(char *map, const char *const url[3], char *resource, char *type, char *tag)
+{
     size_t copied, total;
 
     if (surface_package_range(SURFACE_FIXTURE_MAP, 0, map, SURFACE_FIXTURE_MAP_MAX, &copied, &total))
@@ -113,7 +125,7 @@ static int map_find(const char *url, char *resource, char *type, char *tag)
                 field[count++] = p + 1;
             }
         }
-        if (count < 3u || strcmp(field[0], url) ||
+        if (count < 3u || !url_is(field[0], url) ||
             !copy_name(resource, NAME_BYTES, field[1], strlen(field[1])) ||
             strlen(field[2]) >= sizeof fx.status.content_type) continue;
         tag[0] = 0;
@@ -225,11 +237,13 @@ int surface_fixture_busy(void)
 
 void surface_fixture_start(uint32_t id, const char *url, uint8_t tls, uint32_t limit)
 {
+    char map[SURFACE_FIXTURE_MAP_MAX + 1u];
     char resource[NAME_BYTES], tag[TAG_BYTES], type[sizeof fx.status.content_type];
+    const char *const parts[3] = {url, "", ""};
     tiku_app_http_status_t st;
     size_t copied, total = 0;
     uint32_t arming = __atomic_load_n(&fx.arming, __ATOMIC_ACQUIRE);
-    int found = map_find(url, resource, type, tag) &&
+    int found = map_find(map, parts, resource, type, tag) &&
                 !surface_package_range(resource, 0, NULL, 0, &copied, &total);
 
     memset(&st, 0, sizeof st);
@@ -315,6 +329,23 @@ int surface_fixture_body(uint32_t id, void *out, size_t capacity, size_t *copied
     }
     tiku_atomic_exit();
     return ours;
+}
+
+int surface_fixture_feed(const char *host, const char *path, void *out, size_t capacity,
+                         size_t *length)
+{
+    char resource[NAME_BYTES], tag[TAG_BYTES], type[sizeof fx.status.content_type];
+    const char *const parts[3] = {"https://", host, path};
+    size_t total = 0;
+    int found = capacity > SURFACE_FIXTURE_MAP_MAX && map_find(out, parts, resource, type, tag) &&
+                !tag[0] && !surface_package_range(resource, 0, out, capacity, length, &total) &&
+                total <= capacity;
+
+    tiku_atomic_enter();
+    if (found) fx.served++;
+    else fx.refused++;
+    tiku_atomic_exit();
+    return found;
 }
 
 void surface_fixture_cancel(uint32_t id)
