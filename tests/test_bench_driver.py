@@ -601,7 +601,7 @@ def desktop(windows=WINDOWS):
     board, drv = make({'/surface/theme': 'light\n', '/surface/reduce_motion': '0\n',
                        '/surface/windows/list': windows,
                        '/surface/packages': f'news\t9000\t{"1" * 16}\t{"a" * 16}\n',
-                       '/surface/control': None})
+                       '/surface/touch_magnifier': '1\n', '/surface/control': None})
     log = []
     board.on_write['/surface/control'] = lambda value: log.append(value)
     frames = {'4': '564,20,212,136', '7': '520,172,256,196'}
@@ -679,10 +679,149 @@ class GuardTests(unittest.TestCase):
     def test_window_that_stays_open_fails_the_cleanup(self):
         board, drv, log, frames = desktop()
         board.on_write['/surface/windows/9/close'] = lambda value: None
-        with self.assertRaisesRegex(driver.CleanupError, 'windows 9 still open'):
+        with self.assertRaisesRegex(driver.CleanupError, '^cleanup: restore windows: CleanupError: '
+                                    'windows 9 still open after a close request and a tap on the '
+                                    'close box; windows read'):
             with driver.DesktopGuard(drv, close_deadline=1.0) as guard:
-                frames['9'] = '0,0,640,400'
+                frames['9'] = '30,40,640,400'
         self.assertFalse(guard.cleanup_ok)
+        self.assertEqual([], guard.notes)
+        self.assertEqual(['tap=40,52'], log)
+        self.assertEqual('1\n', board.nodes['/surface/touch_magnifier'])
+
+    def deaf(self, lens='1'):
+        """A desktop whose windows 8 and 9 ignore a close request and close
+        on a tap in their close box while the touch lens is off."""
+        board, drv, log, frames = desktop()
+        board.nodes['/surface/touch_magnifier'] = lens + '\n'
+        for wid in ('8', '9'):
+            board.on_write[f'/surface/windows/{wid}/close'] = lambda value: None
+            board.on_write[f'/surface/windows/{wid}/focused'] = (
+                lambda value, wid=wid: setattr(board, 'focus', wid))
+
+        def tap(value):
+            log.append(value)
+            x, y = (int(v) for v in value.partition('=')[2].split(','))
+            fx, fy = (int(v) for v in frames.get(board.focus, '0,0').split(',')[:2])
+            lens_off = board.nodes['/surface/touch_magnifier'] == '0\n'
+            if board.focus in ('8', '9') and lens_off and fx <= x < fx + 24 and fy <= y < fy + 24:
+                del frames[board.focus]
+                board.focus = '7'
+        board.on_write['/surface/control'] = tap
+        return board, drv, log, frames
+
+    def test_window_that_ignores_the_close_request_is_closed_by_its_close_box(self):
+        board, drv, log, frames = self.deaf()
+        with driver.DesktopGuard(drv, close_deadline=1.0) as guard:
+            frames['8'] = '300,200,640,400'
+            frames['9'] = '30,40,640,400'
+        self.assertTrue(guard.cleanup_ok)
+        self.assertEqual(['windows 8, 9 stayed open 1 s after the close request and were closed '
+                          'by the close box'], guard.notes)
+        self.assertEqual(['tap=310,212', 'tap=40,52'], log)
+        self.assertEqual('1\n', board.nodes['/surface/touch_magnifier'])
+        wrote = [line for line in board.executed if line.startswith('write ')]
+        self.assertEqual(['write /surface/windows/8/close 1', 'write /surface/windows/9/close 1',
+                          'write /surface/touch_magnifier 0', 'write /surface/windows/8/focused 1',
+                          'write /surface/control tap=310,212', 'write /surface/windows/9/focused 1',
+                          'write /surface/control tap=40,52', 'write /surface/touch_magnifier 1'],
+                         wrote)
+
+    def test_window_that_closes_at_the_request_needs_no_close_box(self):
+        board, drv, log, frames = self.deaf()
+        board.on_write['/surface/windows/9/close'] = lambda value: frames.pop('9', None) and None
+        with driver.DesktopGuard(drv, close_deadline=1.0) as guard:
+            frames['8'] = '300,200,640,400'
+            frames['9'] = '30,40,640,400'
+        self.assertEqual(['windows 8 stayed open 1 s after the close request and were closed by '
+                          'the close box'], guard.notes)
+        self.assertEqual(['tap=310,212'], log)
+
+    def test_lens_that_is_off_is_left_off(self):
+        board, drv, log, frames = self.deaf(lens='0')
+        with driver.DesktopGuard(drv, close_deadline=1.0) as guard:
+            frames['9'] = '30,40,640,400'
+        self.assertTrue(guard.cleanup_ok)
+        self.assertEqual([], [line for line in board.executed if 'touch_magnifier ' in line
+                              and line.startswith('write ')])
+
+    def test_lens_is_set_back_when_a_close_box_tap_is_refused(self):
+        board, drv, log, frames = self.deaf()
+        board.on_write['/surface/control'] = lambda value: 'EINVAL'
+        with self.assertRaisesRegex(driver.CleanupError, 'restore windows: ShellError'):
+            with driver.DesktopGuard(drv, close_deadline=1.0):
+                frames['9'] = '30,40,640,400'
+        self.assertEqual('1\n', board.nodes['/surface/touch_magnifier'])
+
+    def test_close_box_is_tapped_once_the_window_is_focused(self):
+        board, drv, log, frames = self.deaf()
+        clock = drv.clock
+        late = {}
+        board.on_write['/surface/windows/9/focused'] = (
+            lambda value: late.__setitem__('at', clock() + 0.5))
+        listed = board.nodes['/surface/windows/list']
+
+        def windows_list():
+            if late and clock() >= late['at']:
+                board.focus = '9'
+                late.clear()
+            return listed()
+        board.nodes['/surface/windows/list'] = windows_list
+        with driver.DesktopGuard(drv, close_deadline=1.0) as guard:
+            frames['9'] = '30,40,640,400'
+        self.assertTrue(guard.cleanup_ok)
+        self.assertEqual(['tap=40,52'], log)
+
+    def test_next_close_box_is_tapped_after_the_window_before_has_left(self):
+        board, drv, log, frames = self.deaf()
+        clock = drv.clock
+        closing = {}
+
+        def tap(value):
+            log.append(value)
+            if closing or board.focus not in ('8', '9'):
+                return
+            closing.update(wid=board.focus, at=clock() + 0.3)
+        board.on_write['/surface/control'] = tap
+        listed = board.nodes['/surface/windows/list']
+
+        def windows_list():
+            if closing and clock() >= closing['at']:
+                del frames[closing['wid']]
+                closing.clear()
+            return listed()
+        board.nodes['/surface/windows/list'] = windows_list
+        with driver.DesktopGuard(drv, close_deadline=1.0) as guard:
+            frames['8'] = '300,200,640,400'
+            frames['9'] = '30,40,640,400'
+        self.assertTrue(guard.cleanup_ok)
+        self.assertEqual(['tap=310,212', 'tap=40,52'], log)
+
+    def test_finger_left_placed_is_lifted_on_exit(self):
+        board, drv, log, frames = desktop()
+        with self.assertRaisesRegex(AssertionError, 'stop'):
+            with driver.DesktopGuard(drv) as guard:
+                guard.finger(100, 200)
+                guard.finger(100, 140)
+                raise AssertionError('stop')
+        self.assertEqual(['finger=100,200', 'finger=100,140', 'lift'], log)
+        self.assertTrue(guard.cleanup_ok)
+
+    def test_finger_lifted_by_the_test_is_not_lifted_again(self):
+        board, drv, log, frames = desktop()
+        with driver.DesktopGuard(drv) as guard:
+            guard.finger(100, 200)
+            guard.lift()
+        self.assertEqual(['finger=100,200', 'lift'], log)
+
+    def test_finger_whose_placing_is_refused_is_still_lifted(self):
+        board, drv, log, frames = desktop()
+        board.on_write['/surface/control'] = lambda value: log.append(value) or (
+            'EINVAL' if value.startswith('finger') else None)
+        with self.assertRaises(driver.ShellError):
+            with driver.DesktopGuard(drv) as guard:
+                guard.finger(100, 200)
+        self.assertEqual(['finger=100,200', 'lift'], log)
 
     def test_exception_mid_test_still_cleans_up_and_propagates(self):
         board, drv, log, frames = desktop()

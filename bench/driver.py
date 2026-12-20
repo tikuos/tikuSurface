@@ -505,7 +505,7 @@ class DesktopGuard:
 
     On entry it reads each path in ``settings``, the window list and, when
     ``packages`` names a node, the package list.  On exit, by any path, it
-    releases a held pointer, runs the deferred actions, last first, disarms fixtures, removes the fixture package,
+    releases a held pointer, lifts a placed finger, runs the deferred actions, last first, disarms fixtures, removes the fixture package,
     closes windows that were not open on entry and waits up to
     ``close_deadline`` seconds for them to leave the list, restores settings,
     frames and focus, reads each back, waiting up to ``settle`` seconds in all
@@ -513,7 +513,10 @@ class DesktopGuard:
     until then.  The wait covers a write the desktop has queued and a focus it
     drops by itself: a tapped widget keeps it for a moment.  The tree has no write that leaves no window
     focused: when none was focused on entry and one still is after the wait,
-    ``notes`` says so and it is not a problem.  ``cleanup_ok`` is False when any step failed
+    ``notes`` says so and it is not a problem.  A window still listed
+    ``close_deadline`` seconds after its close request is closed by a tap on
+    its close box, with the touch lens off for the tap, and ``notes`` names
+    it.  ``cleanup_ok`` is False when any step failed
     or read back differently, and ``problems`` says which.  An exception from
     the test carries the problems as a note; when the test passed, they raise
     CleanupError.  ``installer`` has ``install(data)``, returning the package
@@ -524,6 +527,9 @@ class DesktopGuard:
     WINDOWS = '/surface/windows/list'
     WINDOW_COLUMNS = 7  # ID, focused, minimized, frame, hidden, widget, title
     CONTROL = '/surface/control'
+    LENS = '/surface/touch_magnifier'
+    # A point inside the close box of a window tab, from the frame's corner.
+    CLOSE_BOX = (10, 12)
 
     def __init__(self, driver, settings=(), installer=None, packages='/surface/packages',
                  close_deadline=2.0, private=(), settle=5.0):
@@ -536,6 +542,7 @@ class DesktopGuard:
         self.problems = []
         self.notes = []
         self._held = None
+        self._finger = False
         self._armed = False
         self._installed = None
         self._deferred = []
@@ -570,6 +577,17 @@ class DesktopGuard:
             self._held = (x, y)
         elif kind in ('up', 'tap'):
             self._held = None
+
+    def finger(self, x, y):
+        """Place a finger at ``x``, ``y`` through the touch path, or move the
+        one placed; it stays until ``lift()`` or the guard's exit."""
+        self._finger = True
+        self.driver.write(self.CONTROL, f'finger={x},{y}')
+
+    def lift(self):
+        """Lift the finger placed by ``finger()``."""
+        self.driver.write(self.CONTROL, 'lift')
+        self._finger = False
 
     def arm(self, package):
         """Serve fixture URLs from ``package`` until the guard exits."""
@@ -608,11 +626,52 @@ class DesktopGuard:
         except Exception as e:  # noqa: BLE001 - every step runs and is reported
             self.problems.append(f'{what}: {type(e).__name__}' + ('' if private else f': {e}'))
 
+    def _gone(self, wanted):
+        """Read the window list until none of ``wanted`` is in it or
+        ``close_deadline`` passes; return the frames and focus last read."""
+        drv = self.driver
+        end = drv.clock() + self.close_deadline
+        while True:
+            frames, focus = self._windows()
+            if not any(wid in frames for wid in wanted) or drv.clock() >= end:
+                return frames, focus
+            drv.sleep(0.1)
+
+    def _close_boxes(self, wanted):
+        """Raise each window of ``wanted`` and tap its close box.  The touch
+        lens takes a press beside a tab box when it is on, so it is off for
+        the taps and set back after them."""
+        drv = self.driver
+        lens = drv.read_text(self.LENS).rstrip('\n')
+        if lens != '0':
+            drv.write(self.LENS, '0')
+            end = drv.clock() + self.close_deadline
+            while drv.read_text(self.LENS).rstrip('\n') != '0' and drv.clock() < end:
+                drv.sleep(0.1)
+        try:
+            for wid in wanted:
+                drv.write(f'/surface/windows/{wid}/focused', '1')
+                end = drv.clock() + self.close_deadline
+                while True:
+                    frames, focus = self._windows()
+                    if wid not in frames or focus == wid or drv.clock() >= end:
+                        break
+                    drv.sleep(0.1)
+                if wid in frames:
+                    x, y = (int(part) for part in frames[wid].split(',')[:2])
+                    self.pointer('tap', x + self.CLOSE_BOX[0], y + self.CLOSE_BOX[1])
+                    self._gone([wid])
+        finally:
+            if lens != '0':
+                drv.write(self.LENS, lens)
+
     def _restore(self):
         drv = self.driver
         if self._held:
             x, y = self._held
             self._step('release the pointer', lambda: self.pointer('up', x, y))
+        if self._finger:
+            self._step('lift the finger', self.lift)
         for what, action in reversed(self._deferred):
             self._step(what, action)
         if self._armed:
@@ -626,15 +685,18 @@ class DesktopGuard:
             for wid in opened:
                 drv.write(f'/surface/windows/{wid}/close', '1')
             if opened:
-                end = drv.clock() + self.close_deadline
-                while True:
-                    frames, focus = self._windows()
-                    if not any(wid in frames for wid in opened):
-                        break
-                    if drv.clock() >= end:
-                        raise CleanupError(f'windows {", ".join(opened)} still open '
-                                           f'{self.close_deadline:g} s after closing')
-                    drv.sleep(0.1)
+                frames, focus = self._gone(opened)
+                left = [wid for wid in opened if wid in frames]
+                if left:
+                    self._close_boxes(left)
+                    frames, focus = self._gone(left)
+                    still = [wid for wid in left if wid in frames]
+                    if still:
+                        raise CleanupError(f'windows {", ".join(still)} still open after a close '
+                                           'request and a tap on the close box')
+                    self.notes.append(f'windows {", ".join(left)} stayed open '
+                                      f'{self.close_deadline:g} s after the close request and '
+                                      'were closed by the close box')
             for wid, frame in self.frames.items():
                 if wid in frames and frames[wid] != frame:
                     drv.write(f'/surface/windows/{wid}/frame', frame)
