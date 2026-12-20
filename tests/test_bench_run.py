@@ -79,9 +79,13 @@ class Desktop:
         self.drv = driver.Driver(board, clock=self.clock, sleep=self.clock.sleep, timeout=2.0)
         self.forecast = (700, 40, 286, 344)
         self.frames = {'4': self.forecast, '7': (300, 100, 400, 300)}
-        self.titles = {'4': 'Weather', '7': 'Notes'}
+        self.titles = {'4': 'Weather', '5': 'News', '7': 'Notes'}
         self.order = ['4', '7']
+        self.widgets = {'4', '5'}
         self.focus = '7'
+        self.focus_until = 0.0
+        self.flipped = False
+        self.hidden = set()
         self.view = 'forecast'
         self.state = 'idle'
         self.images = 0
@@ -124,6 +128,7 @@ class Desktop:
             '/surface/timing': 'frame_us=16000 max_frame_us=21000 frame_count=900\n',
             '/surface/input_timing': 'input_frame=3 input_us=900 present_us=14000 pixels=2880\n',
             '/surface/launch': 'notes\twidgets\tSticky Notes\ncalculator\tutilities\tCalculator\n',
+            run.programs.DESKBAR_FRAME: '0,560,1024,40\n',
             '/surface/memory': self.memory, '/surface/windows/list': self.windows,
             '/surface/packages': self.packages, run.RADAR: self.radar, run.FIXTURE: self.fixture,
             '/surface/sync/weather/effective_mode': lambda: self.source() + '\n',
@@ -138,12 +143,12 @@ class Desktop:
         board.on_write['/surface/control'] = self.on_control
         board.on_write[run.SYNC_REFRESH] = self.on_refresh
         board.on_write['/surface/launch'] = self.on_launch
-        for wid in ('4', '7', '9'):
+        for wid in ('4', '5', '7', '9'):
             board.on_write[f'/surface/windows/{wid}/frame'] = (
                 lambda value, wid=wid: self.frames.__setitem__(
                     wid, tuple(int(v) for v in value.split(','))))
             board.on_write[f'/surface/windows/{wid}/focused'] = (
-                lambda value, wid=wid: setattr(self, 'focus', wid))
+                lambda value, wid=wid: self.raise_(wid))
             board.on_write[f'/surface/windows/{wid}/close'] = lambda value, wid=wid: self.close(wid)
 
     # Nodes
@@ -188,9 +193,35 @@ class Desktop:
             x, y, w, h = self.frames['4']
             self.frames['4'] = (x - x % 16, y, w, h)
             self.snap_at = None
+        if self.focus in self.widgets and self.clock() >= self.focus_until:
+            self.focus = None
         return ''.join(f'{wid}\t{int(wid == self.focus)}\t0\t{",".join(map(str, self.frames[wid]))}'
-                       f'\t0\t{int(wid == "4")}\t{self.titles[wid]}\n'
-                       for wid in self.order if wid in self.frames) or '\n'
+                       f'\t{int(wid in self.hidden)}\t{int(wid in self.widgets)}'
+                       f'\t{self.titles[wid]}\n' for wid in self.stack()) or '\n'
+
+    def stack(self):
+        """The open windows lowest first: the widgets, then the programs."""
+        shown = [wid for wid in self.order if wid in self.frames]
+        kinds = ([wid for wid in shown if wid in self.widgets],
+                 [wid for wid in shown if wid not in self.widgets])
+        return kinds[1] + kinds[0] if self.flipped else kinds[0] + kinds[1]
+
+    def raise_(self, wid):
+        """A focus write: the window goes above the others of its kind, and
+        a widget keeps the focus for 3 s."""
+        if wid not in self.frames:
+            return 'ENOENT'
+        self.order.remove(wid)
+        self.order.append(wid)
+        self.focus, self.focus_until = wid, self.clock() + 3.0
+        return None
+
+    def covered(self, wid, px, py):
+        """Whether a window above ``wid`` holds the point."""
+        stack = self.stack()
+        return any(x <= px < x + w and y <= py < y + h
+                   for x, y, w, h in (self.frames[o] for o in stack[stack.index(wid) + 1:]
+                                      if o not in self.hidden))
 
     def packages(self):
         return ''.join(f'{name}\t9000\t{digest}\t{SDK[:16]}\n'
@@ -247,8 +278,8 @@ class Desktop:
 
     def close(self, wid):
         self.frames.pop(wid, None)
-        if wid == self.focus:
-            # The focus falls to the program window below.
+        if wid == self.focus or wid not in self.widgets:
+            # A program that closes leaves the focus with the program below.
             self.focus = '7' if '7' in self.frames else None
         if wid == '4':
             self.view, self.state, self.images = 'forecast', 'idle', 0
@@ -258,7 +289,7 @@ class Desktop:
         if value != 'calculator':
             return 'EINVAL'
         if not self.break_launch:
-            self.frames['9'] = (500, 120, 420, 320)
+            self.frames['9'] = (500, 190, 420, 320)
             self.titles['9'] = 'Calculator'
             self.order.append('9')
             self.focus = '9'
@@ -293,14 +324,13 @@ class Desktop:
         px, py = (int(v) for v in rest.split(','))
         if verb == 'tap' and '4' in self.frames:
             bx, by, bw, bh = self.button()
-            if bx <= px < bx + bw and by <= py < by + bh:
+            if bx <= px < bx + bw and by <= py < by + bh and not self.covered('4', px, py):
                 self.toggle()
         elif verb == 'down' and '4' in self.frames:
             x, y, w, h = self.frames['4']
-            # The program covers the widget where the two overlap.
-            covered = '9' in self.frames and px >= self.frames['9'][0]
-            if x <= px < x + w and y <= py < y + h and not covered:
+            if x <= px < x + w and y <= py < y + h and not self.covered('4', px, py):
                 self.drag = (px, py, x, y)
+                self.raise_('4')
         elif verb == 'move' and self.drag:
             sx, sy, x, y = self.drag
             dx, dy = px - sx, py - sy
@@ -313,11 +343,11 @@ class Desktop:
                 left -= left % 16
             self.frames['4'] = (left, y + dy, *self.frames['4'][2:])
             if self.break_program:
-                self.frames['9'] = (501, 120, 420, 320)
-            if self.break_order:
-                self.order = ['7', '9', '4']
+                self.frames['9'] = (501, 190, 420, 320)
+            self.flipped = self.break_order
         elif verb == 'up' and self.drag:
             self.drag = None
+            self.flipped = False
             if self.late_snap is not None:
                 self.snap_at = self.clock() + self.late_snap
             if self.break_snap or self.settings[run.SNAP_ON_RELEASE] == '1':
@@ -454,6 +484,70 @@ class RadarTests(unittest.TestCase):
                          self.d.control)
         self.assertTrue(self.guard.cleanup_ok)
         self.at_rest()
+
+    def taps(self):
+        return [value for value in self.d.control if value.startswith('tap=')]
+
+    def focus_writes(self):
+        return [line for line in self.d.board.executed
+                if line.startswith('write /surface/windows/') and line.endswith('/focused 1')]
+
+    def test_weather_under_another_widget_is_put_above_it_for_the_taps(self):
+        d = self.d
+        # News lies above Weather and over the view button in both views.
+        d.frames['5'] = (600, 20, 420, 560)
+        d.order = ['4', '5', '7']
+        self.trip()
+        self.assertEqual(['tap=919,95', 'tap=957,95'], self.taps())
+        self.assertTrue(self.guard.cleanup_ok, self.guard.problems)
+        self.assertEqual(['4', '5', '7'], d.stack())
+        self.assertEqual(['write /surface/windows/4/focused 1', 'write /surface/windows/5/focused 1',
+                          'write /surface/windows/7/focused 1'], self.focus_writes())
+
+    def test_weather_above_the_other_widgets_gets_no_focus_write(self):
+        d = self.d
+        d.frames['5'] = (600, 20, 420, 560)
+        d.order = ['5', '4', '7']
+        self.trip()
+        self.assertEqual(['tap=919,95', 'tap=957,95'], self.taps())
+        self.assertEqual([], self.focus_writes())
+
+    def test_weather_that_does_not_come_above_fails_before_a_tap(self):
+        d = self.d
+        d.frames['5'] = (600, 20, 420, 560)
+        d.order = ['4', '5', '7']
+        d.board.on_write['/surface/windows/4/focused'] = lambda value: None
+        self.fails('Weather above the other widgets: not seen in 1 s')
+        self.assertEqual([], self.taps())
+
+    def test_view_button_under_a_program_or_the_deskbar_is_not_tapped(self):
+        self.d.frames['7'] = (919, 95, 1, 1)
+        self.fails('the view button of Weather at 919,95 is under Notes')
+        self.d.frames['7'] = (300, 100, 400, 300)
+        self.d.board.nodes[run.programs.DESKBAR_FRAME] = '919,95,1,1\n'
+        self.fails('the view button of Weather at 919,95 is under the Deskbar')
+        self.assertEqual([], self.taps())
+
+    def test_window_beside_the_view_button_or_hidden_over_it_leaves_it_clear(self):
+        d = self.d
+        for frame in ((918, 95, 1, 1), (920, 95, 1, 1), (919, 94, 1, 1), (919, 96, 1, 1)):
+            d.frames['7'] = frame
+            d.control.clear()
+            self.trip()
+            self.assertEqual(['tap=919,95', 'tap=957,95'], self.taps(), frame)
+        d.frames['7'] = (900, 80, 100, 100)
+        d.hidden = {'7'}
+        d.control.clear()
+        self.trip()
+        self.assertEqual(['tap=919,95', 'tap=957,95'], self.taps())
+
+    def test_second_tap_under_a_program_fails_and_leaves_radar_open(self):
+        self.d.frames['7'] = (950, 90, 10, 10)
+        with self.assertRaisesRegex(run.CheckFailed, 'at 957,95 is under Notes') as raised:
+            self.trip()
+        self.assertEqual(['tap=919,95'], self.taps())
+        self.assertRegex(raised.exception.__notes__[0], 'return Weather to Forecast: CheckFailed')
+        self.assertFalse(self.guard.cleanup_ok)
 
     def test_closed_widget_is_opened_and_closed_again(self):
         self.d.set(run.WEATHER_OPEN, '0')
@@ -689,22 +783,42 @@ class DragTests(unittest.TestCase):
 
     def test_widget_is_held_at_each_checkpoint_and_the_desktop_restored(self):
         result = self.drag()
-        self.assertEqual({'program': '9', 'start': (357, 160, 286, 344),
-                          'held': [(397, 160, 286, 344), (437, 190, 286, 344),
-                                   (477, 220, 286, 344)]}, result)
-        self.assertEqual(['down=377,332', 'move=417,332', 'move=457,362', 'move=497,392',
-                          'up=497,392'], self.d.control)
+        self.assertEqual({'program': '9', 'start': (357, 230, 286, 344),
+                          'held': [(397, 230, 286, 344), (437, 260, 286, 344),
+                                   (477, 290, 286, 344)]}, result)
+        self.assertEqual(['down=377,402', 'move=417,402', 'move=457,432', 'move=497,462',
+                          'up=497,462'], self.d.control)
         self.assertEqual({'4': self.d.forecast, '7': (300, 100, 400, 300)}, self.d.frames)
         self.assertEqual(('1', '1', '7'), (self.d.settings[run.SNAP_ON_RELEASE],
                                            self.d.settings[run.AUTO_SNAP], self.d.focus))
 
+    def test_weather_under_another_widget_is_put_above_it_for_the_press(self):
+        d = self.d
+        # News lies above Weather and over the point pressed.
+        d.frames['5'] = (300, 380, 200, 100)
+        d.order = ['4', '5', '7']
+        result = self.drag()
+        self.assertEqual((357, 230, 286, 344), result['start'])
+        self.assertEqual('down=377,402', d.control[0])
+        self.assertTrue(self.guard.cleanup_ok, self.guard.problems)
+        self.assertEqual(['4', '5', '7'], d.stack())
+        self.assertEqual({'4': d.forecast, '5': (300, 380, 200, 100), '7': (300, 100, 400, 300)},
+                         d.frames)
+
+    def test_press_point_under_another_program_fails_before_the_press(self):
+        self.d.frames['7'] = (377, 402, 1, 1)
+        with self.assertRaisesRegex(run.CheckFailed, r'the point 377,402 of Weather at '
+                                    r'\(357, 230, 286, 344\) to press on is under Notes'):
+            self.drag()
+        self.assertEqual([], self.d.control)
+
     def test_jump_to_the_end_point_fails_at_the_first_checkpoint(self):
         self.d.break_jump = True
-        self.fails(r'Weather held near \(397, 160\) at checkpoint 40,0: not seen in 1 s')
+        self.fails(r'Weather held near \(397, 230\) at checkpoint 40,0: not seen in 1 s')
 
     def test_widget_that_keeps_its_height_on_screen_fails(self):
         self.d.break_flat = True
-        self.fails(r'Weather held near \(437, 190\) at checkpoint 80,30: not seen in 1 s')
+        self.fails(r'Weather held near \(437, 260\) at checkpoint 80,30: not seen in 1 s')
 
     def test_program_that_moves_fails(self):
         self.d.break_program = True
@@ -716,11 +830,11 @@ class DragTests(unittest.TestCase):
 
     def test_widget_that_moves_after_the_release_fails(self):
         self.d.break_snap = True
-        self.fails(r'Weather at \(464, 220, 286, 344\) after the release')
+        self.fails(r'Weather at \(464, 290, 286, 344\) after the release')
 
     def test_widget_that_moves_in_the_list_after_the_release_fails(self):
         self.d.late_snap = 0.8
-        self.fails(r'Weather at \(464, 220, 286, 344\) after the release')
+        self.fails(r'Weather at \(464, 290, 286, 344\) after the release')
 
     def test_launch_without_a_window_fails(self):
         self.d.break_launch = True
@@ -871,6 +985,15 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual('candidate', results[0]['detail']['identity'])
         self.assertEqual('9', results[2]['detail']['program'])
         self.assertEqual({'4': self.d.forecast, '7': (300, 100, 400, 300)}, self.d.frames)
+
+    def test_program_left_focused_where_none_was_gives_way_to_the_widget(self):
+        self.d.focus = None
+        statuses, clean, results = self.run_it(['drag'])
+        self.assertEqual([('inventory', 'passed'), ('drag', 'passed')], statuses)
+        self.assertTrue(clean)
+        self.assertNotIn('cleanup_notes', results[1]['detail'])
+        self.assertIsNone(self.d.focus)
+        self.assertEqual(['4', '7'], self.d.stack())
 
     def test_focus_left_where_none_was_is_a_note_in_the_detail(self):
         self.d.focus = None

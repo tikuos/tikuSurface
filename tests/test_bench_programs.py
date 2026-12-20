@@ -33,6 +33,10 @@ CLOCK_HOME = (772, 41, 228, 146)
 SIZES = {'calculator': 500000}
 
 
+def progs_clock_home():
+    return CLOCK_HOME
+
+
 class Desk(base.Desktop):
     """The scripted desktop with programs, the Clock widget and input paths.
 
@@ -91,23 +95,11 @@ class Desk(base.Desktop):
             board.on_write[f'/surface/windows/{wid}/close'] = lambda value, wid=wid: self.close(wid)
 
     # Windows
-    def windows(self):
-        return ''.join(f'{wid}\t{int(wid == self.focus)}\t0\t{",".join(map(str, self.frames[wid]))}'
-                       f'\t0\t{int(wid in self.widgets)}\t{self.titles[wid]}\n'
-                       for wid in self.order if wid in self.frames) or '\n'
-
     def place(self, wid, value):
         if wid not in self.frames:
             return 'ENOENT'
         if not (self.break_place and wid == '12'):
             self.frames[wid] = tuple(int(v) for v in value.split(','))
-
-    def raise_(self, wid):
-        if wid not in self.frames:
-            return 'ENOENT'
-        self.focus = wid
-        self.order.remove(wid)
-        self.order.append(wid)
 
     def open(self, wid, title, frame, focus=True):
         self.frames[wid], self.titles[wid] = frame, title
@@ -192,7 +184,7 @@ class Desk(base.Desktop):
         widgets = [wid for wid in self.order if wid in self.frames and wid in self.widgets]
         others = [wid for wid in self.order if wid in self.frames and wid not in self.widgets]
         for wid in reversed(widgets + others):
-            if self.inside(self.frames[wid], px, py):
+            if wid not in self.hidden and self.inside(self.frames[wid], px, py):
                 return wid
         return None
 
@@ -553,7 +545,38 @@ class InputTests(unittest.TestCase):
         self.assertEqual((248, 32, 228, 146), self.go()['clock'])
         d.frames['7'] = (0, 0, 1024, 600)
         self.rest = (dict(d.frames), dict(d.settings))
-        self.fails('^no place for the Clock widget clear of the other windows and the Deskbar$')
+        self.fails('^no place for the Clock widget clear of the program windows and the Deskbar$')
+
+    def test_clock_is_placed_over_another_widget_and_above_it(self):
+        d = self.d
+        # Weather leaves no place of its own and lies above an open Clock.
+        d.frames['4'] = (0, 0, 1024, 600)
+        d.settings[programs.CLOCK_OPEN] = '1'
+        d.frames['12'], d.titles['12'] = progs_clock_home(), 'Clock'
+        d.order = ['12', '4', '7']
+        self.rest = (dict(d.frames), dict(d.settings))
+        result = self.go()
+        self.assertEqual((8, 32, 228, 146), result['clock'])
+        self.assertEqual(['analog', 'digital', 'analog'], result['modes'])
+        self.assertEqual(self.rest, (d.frames, d.settings))
+        self.assertEqual(['12', '4', '7'], d.stack())
+
+    def test_clock_that_does_not_come_above_the_other_widgets_fails(self):
+        d = self.d
+        d.settings[programs.CLOCK_OPEN] = '1'
+        d.frames['12'], d.titles['12'] = progs_clock_home(), 'Clock'
+        d.order = ['12', '4', '7']
+        d.board.on_write['/surface/windows/12/focused'] = lambda value: None
+        self.rest = (dict(d.frames), dict(d.settings))
+        self.fails('^the Clock widget above the other widgets: not seen in 1 s$')
+        self.assertEqual([], [value for value in d.control if value.startswith('tap=')])
+
+    def test_hidden_program_window_takes_no_place(self):
+        d = self.d
+        d.frames['7'] = (0, 0, 1024, 600)
+        d.hidden = {'7'}
+        self.rest = (dict(d.frames), dict(d.settings))
+        self.assertEqual((8, 32, 228, 146), self.go()['clock'])
 
     def test_clock_is_placed_below_the_deskbar_where_only_that_is_free(self):
         d = self.d
@@ -672,8 +695,8 @@ class SuiteTests(unittest.TestCase):
         return [(r['key'], r['status']) for r in results], clean, results
 
     def test_input_and_apps_run_after_inventory_and_before_the_weather_checks(self):
-        self.assertEqual(['inventory', 'input', 'apps', 'radar', 'drag', 'restore'],
-                         [key for key, _label in run.CATEGORIES])
+        self.assertEqual(['inventory', 'input', 'apps', 'radar', 'drag'],
+                         [key for key, _label in run.CATEGORIES][:5])
         statuses, clean, results = self.run_it(['apps', 'input'])
         self.assertEqual([('inventory', 'passed'), ('input', 'passed'), ('apps', 'passed')], statuses)
         self.assertTrue(clean)

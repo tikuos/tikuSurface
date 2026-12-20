@@ -262,6 +262,20 @@ def _pill(frame, mode):
     return (x + w - 54 if mode == 'analog' else x + 54), y + h - 26
 
 
+def raise_widget(drv, wid, name):
+    """Put widget ``wid`` above the other widgets when it is not: a press
+    goes to the topmost window at its point, and a focus write puts a widget
+    above the other widgets.  ``name`` names the widget in the failure."""
+    def top():
+        return [row['id'] for row in windows(drv) if row['widget']][-1:] == [wid]
+    if top():
+        return
+    drv.write(f'/surface/windows/{wid}/focused', '1')
+    _, seen = _until(drv, top, bool, 1.0)
+    if not seen:
+        raise CheckFailed(f'{name} above the other widgets: not seen in 1 s')
+
+
 def free_place(size, screen, taken):
     """Return the top left corner of the first place on a grid of 20 pixels
     where a rectangle of ``size`` meets none of the rectangles ``taken`` and
@@ -291,8 +305,9 @@ def input_paths(drv, guard, screen):
 
     ``guard`` saves INPUT_SETTINGS; the clipboard's text appears in no
     failure.  The check refuses, before any write, a clipboard whose text a
-    write cannot put back.  It opens the Clock widget, moves it to a place
-    clear of the other windows and the Deskbar, and then:
+    write cannot put back.  It opens the Clock widget, puts it above the
+    other widgets, moves it to a place clear of the program windows and the
+    Deskbar, and then:
 
     - a ``tap`` on the mode control changes the mode within INPUT_DEADLINE
       and leaves the seconds setting;
@@ -320,11 +335,13 @@ def input_paths(drv, guard, screen):
     widget, seen = _until(drv, clock, bool, INPUT_DEADLINE)
     if not seen:
         raise CheckFailed(f'no Clock widget in {WINDOWS} {INPUT_DEADLINE:g} s after it was opened')
-    taken = [row['frame'] for row in windows(drv) if row['id'] != widget['id'] and not row['hidden']]
+    raise_widget(drv, widget['id'], 'the Clock widget')
+    taken = [row['frame'] for row in windows(drv) if not row['widget'] and not row['hidden']]
     taken.append(tuple(int(part) for part in drv.read_text(DESKBAR_FRAME).strip().split(',')))
     place = free_place(CLOCK_SIZE, screen, taken)
     if place is None:
-        raise CheckFailed('no place for the Clock widget clear of the other windows and the Deskbar')
+        raise CheckFailed('no place for the Clock widget clear of the program windows and the '
+                          'Deskbar')
     frame = (*place, *widget['frame'][2:])
     drv.write(f'/surface/windows/{widget["id"]}/frame', ','.join(str(v) for v in frame))
     widget, seen = _until(drv, clock, lambda row: row and row['frame'] == frame, INPUT_DEADLINE)

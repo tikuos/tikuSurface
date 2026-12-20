@@ -213,21 +213,43 @@ def inventory(drv, candidate=None, extra=()):
 
 # Weather
 
-def _toggle(guard, frame):
-    """Tap the Weather widget's view button.  It is 96 x 30, 110 pixels from
-    the content's right edge and 11 below its top; the content starts one
-    border (5) and one tab below the frame, and the tab is 21 to 39 pixels
-    for the point chosen here."""
-    x, y, w, _h = frame
-    guard.pointer('tap', x + w - 67, y + 55)
+def _covering(drv, wid, x, y):
+    """What takes a press at ``x``, ``y`` in place of window ``wid``: the
+    Deskbar, or the title of a visible window listed after ``wid``, which
+    the desktop draws above it.  None when the point is clear."""
+    def holds(rect):
+        return rect[0] <= x < rect[0] + rect[2] and rect[1] <= y < rect[1] + rect[3]
+    if holds(tuple(int(part) for part in drv.read_text(programs.DESKBAR_FRAME).strip().split(','))):
+        return 'the Deskbar'
+    rows = windows(drv)
+    at = next(row['index'] for row in rows if row['id'] == wid)
+    return next((row['title'] for row in rows[at + 1:]
+                 if not row['hidden'] and holds(row['frame'])), None)
+
+
+def _toggle(drv, guard, window):
+    """Tap the view button of the Weather widget, the window row
+    ``window``.  The button is 96 x 30, 110 pixels from the content's right
+    edge and 11 below its top; the content starts one border (5) and one tab
+    below the frame, and the tab is 21 to 39 pixels for the point chosen
+    here.  The tap is not sent when something covers the point."""
+    x, y, w, _h = window['frame']
+    px, py = x + w - 67, y + 55
+    over = _covering(drv, window['id'], px, py)
+    if over:
+        raise CheckFailed(f'the view button of Weather at {px},{py} is under {over}')
+    guard.pointer('tap', px, py)
 
 
 def _weather(drv):
-    """Open the Weather widget when it is closed and return its window row."""
+    """Open the Weather widget when it is closed, put it above the other
+    widgets when it is not, and return its window row as read before that."""
     if drv.read_text(WEATHER_OPEN).strip() != '1':
         drv.write(WEATHER_OPEN, '1')
-    return _poll(drv, lambda: _widget(windows(drv), 'Weather'), bool, 2.0,
-                 'the Weather widget in ' + WINDOWS)
+    row = _poll(drv, lambda: _widget(windows(drv), 'Weather'), bool, 2.0,
+                'the Weather widget in ' + WINDOWS)
+    programs.raise_widget(drv, row['id'], 'Weather')
+    return row
 
 
 def _set(drv, path, value, deadline=2.0):
@@ -347,10 +369,10 @@ def radar_round_trip(drv, guard, bundle, screen, deadline=30.0, stop_in_radar=Fa
             return
         row = _widget(windows(drv), 'Weather')
         if row:
-            _toggle(guard, row['frame'])
+            _toggle(drv, guard, row)
             _poll(drv, radar, lambda r: r['view'] == 'forecast', 2.0, 'Forecast after the tap')
     guard.defer('return Weather to Forecast', back)
-    _toggle(guard, frame)
+    _toggle(drv, guard, window)
     shown = _poll(drv, radar, lambda r: (r['view'], r['state'], r['live_images'])
                   == ('radar', 'ready', 1), deadline, 'Radar ready on the fixture tile',
                   refuse=lambda r: (f'the radar reports an error; {FIXTURE} reads '
@@ -369,7 +391,7 @@ def radar_round_trip(drv, guard, bundle, screen, deadline=30.0, stop_in_radar=Fa
     heap_radar = heap()
     if stop_in_radar:
         raise Forced('forced failure with Radar open')
-    _toggle(guard, grown)
+    _toggle(drv, guard, {**window, 'frame': grown})
     _poll(drv, radar, lambda r: (r['view'], r['live_images'], r['jobs']) == ('forecast', 0, 0),
           5.0, 'Forecast with no radar image after the second tap')
     _poll(drv, lambda: _widget(windows(drv), 'Weather')['frame'], lambda now: now == frame,
@@ -427,6 +449,10 @@ def held_drag(drv, guard, program, launch_deadline=5.0):
     placed, under = _poll(drv, pair, lambda p: p[0] and p[1] and p[0]['frame'] == start,
                           LIST_DEADLINE, f'Weather placed at {start}')
     below = placed['index'] < under['index']
+    over = _covering(drv, widget['id'], *grab)
+    if over:
+        raise CheckFailed(f'the point {grab[0]},{grab[1]} of Weather at {start} to press on is '
+                          f'under {over}')
     seen = []
     guard.pointer('down', *grab)
     for dx, dy in CHECKPOINTS:

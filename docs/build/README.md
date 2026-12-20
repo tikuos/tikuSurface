@@ -192,7 +192,7 @@ It runs six categories in this order, and `--only` names a subset:
   screen size, the display state and each installed package's digest, and
   names the first that differs. It runs before any other category, selected
   or not: a board that is not the candidate is left as it is.
-- `input` opens the Clock widget, moves it clear of the other windows and
+- `input` opens the Clock widget, moves it clear of the program windows and
   the Deskbar, and aims at its mode control: a `tap` changes
   `/surface/widgets/clock/mode`; a finger placed with `finger=` and lifted
   with `lift` appends a press and a release to `/surface/touchlog` and changes
@@ -227,6 +227,11 @@ It runs six categories in this order, and `--only` names a subset:
 - `restore` fails the `radar` check while Radar is open and compares the
   windows, the settings, the packages, the fixture state and the Radar record
   with what they read before.
+
+A press goes to the topmost window at its point. A check that taps or presses
+the Clock or Weather first puts it above the other widgets with a focus write.
+`radar` and `drag` fail without the tap or the press when a program window or
+the Deskbar covers the point.
 
 Each category that changes the desktop saves what it changes and restores it
 when it ends, pass or fail. When a restore step fails, the categories after it
