@@ -99,6 +99,65 @@ class HostRunnerTests(unittest.TestCase):
         self.assertEqual('make output for asan\n', Path(asan['log']).read_text())
         self.assertEqual(['passed'] * 4, [r['status'] for r in results[:4]])
 
+    def test_failed_category_names_the_tests_its_log_reports(self):
+        log = ('test_a (tests.test_x.A.test_a) ... ok\n'
+               'FAIL: test_b (tests.test_x.A.test_b)\n'
+               "ERROR: test_c (tests.test_y.B.test_c) (key='radar')\n"
+               'FAIL: test_b (tests.test_x.A.test_b)\n'
+               "build/host/test_ui_vfs: tests/test_ui_vfs.c:812: test_capture: Assertion "
+               "`rows == 600 && strcmp(a, \"x: y\") == 0' failed.\n"
+               "make[1]: *** [mk/host.mk:90: test] Error 134\n"
+               '==7==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x1\n'
+               'SUMMARY: AddressSanitizer: heap-buffer-overflow desktop/runtime.c:1203 in '
+               'capture_page\n'
+               'SUMMARY: UndefinedBehaviorSanitizer: undefined-behavior desktop/news.c:40:9\n')
+        want = ['tests.test_x.A.test_b', 'tests.test_y.B.test_c',
+                'tests/test_ui_vfs.c: test_capture: rows == 600 && strcmp(a, "x: y") == 0',
+                'AddressSanitizer: heap-buffer-overflow in capture_page',
+                'UndefinedBehaviorSanitizer: undefined-behavior']
+        self.assertEqual(want, host.failures(log))
+        self.assertEqual([], host.failures('Ran 3 tests\nOK\nnote: FAIL: x (y)\n'))
+
+        def make(argv, path, timeout):
+            key = Path(path).stem
+            Path(path).write_text(log)
+            return {'check': 1, 'host': None}.get(key, 0) if key != 'asan' else 2
+        results = {r['key']: r for r in self.run_host(make)}
+        self.assertEqual(want, results['check']['failures'])
+        self.assertEqual(want, results['asan']['failures'])
+        # A category that passed names none, whatever its log holds.
+        self.assertEqual([], results['sdk']['failures'])
+        # One that failed with no log names none.
+        def absent(argv, path, timeout):
+            raise OSError('no make')
+        gone = self.run_host(absent, selected=['check'])[0]
+        # The log of the run before is still there and is not read.
+        self.assertEqual(('failed', [], True),
+                         (gone['status'], gone['failures'], Path(gone['log']).exists()))
+        late = self.run_host(Make(raises={'check': subprocess.TimeoutExpired('make', 1)}),
+                             selected=['check'])[0]
+        Path(late['log']).write_text(log)
+        self.assertEqual([], late['failures'])
+
+        def slow(argv, path, timeout):
+            Path(path).write_text(log)
+            raise subprocess.TimeoutExpired('make', 1)
+        self.assertEqual(want, self.run_host(slow, selected=['check'])[0]['failures'])
+        blocked = self.run_host(Make({'sdk': 1}))
+        self.assertEqual([[], [], [], [], []], [r['failures'] for r in blocked])
+
+    def test_failed_category_reports_its_tests_by_name_then_the_log(self):
+        result = {'failures': ['t.A.test_a', 'x.c: f: a == b'], 'reason': 'exit 2',
+                  'log': '/logs/check.log'}
+        self.assertEqual([('t.A.test_a', 'behavior'), ('x.c: f: a == b', 'behavior'),
+                          ('exit 2; log /logs/check.log', 'harness')], host.reports(result))
+        self.assertEqual([('exit 2; log /logs/check.log', 'harness')],
+                         host.reports(dict(result, failures=[])))
+        many = host.reports(dict(result, failures=[f't.A.test_{n}' for n in range(80)]))
+        self.assertEqual(50, host.FAILURES_REPORTED)
+        self.assertEqual((51, ('t.A.test_49', 'behavior'), 'harness'),
+                         (len(many), many[49], many[50][1]))
+
     def test_timeout_fails_the_category_and_blocks_its_dependents(self):
         make = Make(raises={'sdk': subprocess.TimeoutExpired(['make'], 5)})
         results = {r['key']: r for r in self.run_host(make, timeout=5)}

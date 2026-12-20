@@ -17,6 +17,7 @@
 import hashlib
 import json
 import os
+import re
 import signal
 import subprocess
 import time
@@ -49,6 +50,38 @@ def command(key, surface, os_root):
     if key == 'tikuos':
         argv.append('TIKUOS_ROOT=' + os_root)
     return argv
+
+
+_PYTHON = re.compile(r'^(?:FAIL|ERROR): \S+ \(([\w.]+)\)', re.M)
+_ASSERT = re.compile(r"^[^\n]*?: ([^\s:]+):\d+: (\w+): Assertion `(.*)' failed\.$", re.M)
+_SANITIZER = re.compile(r'^SUMMARY: (\w+Sanitizer): (\S+)(?: \S+ in (\S+))?', re.M)
+
+
+def failures(text):
+    """Return the failed tests the log ``text`` names, each once, in order
+    of kind: a Python test by its dotted name, a C assertion as
+    ``file: function: expression`` and a sanitizer report as ``sanitizer:
+    error in function``.  A name holds no line number, so it stays the same
+    when lines above the test change."""
+    names = [found.group(1) for found in _PYTHON.finditer(text)]
+    names += [f'{found.group(1)}: {found.group(2)}: {found.group(3)}'
+              for found in _ASSERT.finditer(text)]
+    names += [f'{found.group(1)}: {found.group(2)}'
+              + (f' in {found.group(3)}' if found.group(3) else '')
+              for found in _SANITIZER.finditer(text)]
+    return list(dict.fromkeys(names))
+
+
+# The most failed tests one category reports by name.
+FAILURES_REPORTED = 50
+
+
+def reports(result):
+    """Return what a failed category's ``result`` reports, as (text, kind):
+    each failed test its log names, at most FAILURES_REPORTED, as
+    ``behavior``, then the reason with the log's path as ``harness``."""
+    rows = [(name, 'behavior') for name in result['failures'][:FAILURES_REPORTED]]
+    return rows + [(f"{result['reason']}; log {result['log']}", 'harness')]
 
 
 def manifest_hash():
@@ -87,7 +120,9 @@ def run(surface, os_root, log_dir, selected=None, execute=execute, started=None,
     one dict per selected category with ``key``, ``label``, ``status``
     (``passed``, ``failed`` or ``blocked``), ``rc`` (None when the command did
     not run, did not start or timed out), ``log`` (None when blocked),
-    ``seconds`` and ``reason``.  ``started`` receives each key before its
+    ``seconds``, ``reason`` and ``failures``, what failures() reads in the
+    log of a category whose command started and failed or timed out.
+    ``started`` receives each key before its
     command runs and ``finished`` each dict once decided.  Raises ValueError,
     before any command runs, for a name that is not a category.
     """
@@ -103,7 +138,7 @@ def run(surface, os_root, log_dir, selected=None, execute=execute, started=None,
         if key not in chosen:
             continue
         result = {'key': key, 'label': label, 'rc': None, 'log': None, 'seconds': 0.0,
-                  'reason': ''}
+                  'reason': '', 'failures': []}
         stopped = [need for need in needs if status.get(need) in ('failed', 'blocked')]
         if stopped:
             result.update(status='blocked',
@@ -113,18 +148,22 @@ def run(surface, os_root, log_dir, selected=None, execute=execute, started=None,
                 started(key)
             log = os.path.join(log_dir, key + '.log')
             begun = time.monotonic()
+            log_written = log
             try:
                 rc = execute(command(key, surface, os_root), log, timeout)
             except subprocess.TimeoutExpired:
                 rc = None
                 result['reason'] = f'timed out after {timeout} s'
             except OSError as e:
-                rc = None
+                rc = log_written = None
                 result['reason'] = f'{type(e).__name__}: {e}'
             if rc:
                 result['reason'] = f'exit {rc}'
             result.update(status='passed' if rc == 0 else 'failed', rc=rc, log=log,
                           seconds=round(time.monotonic() - begun, 1))
+            if rc != 0 and log_written and os.path.isfile(log):
+                with open(log, encoding='utf-8', errors='replace') as text:
+                    result['failures'] = failures(text.read())
         status[key] = result['status']
         results.append(result)
         if finished:

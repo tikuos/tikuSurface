@@ -21,9 +21,10 @@ import os
 from pathlib import Path
 
 from tikubench.core import board, ledger, markers
+from tikubench.core.defects import Defect
 from tikubench.core.registry import suite
 
-from . import driver, host, run, size, states, timing
+from . import driver, host, proofs, run, size, states, timing
 
 SURFACE = Path(__file__).resolve().parents[1]
 GROUP = 'TikuSurface'
@@ -38,6 +39,15 @@ def _repos():
             ('tikusurface_apps', rel(SURFACE / 'packages/apps')),
             ('tikusurface_widgets', rel(SURFACE / 'packages/widgets')),
             ('tikukits', 'tikukits'))
+
+
+# TikuBench reads these two names from a suite directory.  An edit is made
+# in a copy of the TikuOS tree, so a checkout outside that tree exports none.
+_HERE = os.path.relpath(SURFACE, board.PROJ_DIR)
+DEFECTS = CATEGORIES = ()
+if _HERE != os.pardir and not _HERE.startswith(os.pardir + os.sep):
+    DEFECTS = tuple(Defect(*fields) for fields in proofs.defects(_HERE))
+    CATEGORIES = proofs.categories(_HERE, str(SURFACE))
 
 
 def _print_tail(path, lines=40):
@@ -86,7 +96,8 @@ def run_host(ctx):
             meta['failed_categories'].append(key)
             if result['log']:
                 _print_tail(result['log'])
-            ctx.report.fail(key, f"{result['reason']}; log {result['log']}")
+            for text, kind in host.reports(result):
+                ctx.report.fail(key, text, kind=kind)
 
     host.run(str(SURFACE), board.PROJ_DIR, log_dir, selected, started=started,
              finished=finished)

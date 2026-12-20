@@ -155,7 +155,34 @@ test-display test-input test-settings` against that TikuOS checkout) and `asan`
 exports; when `sdk` fails they are reported blocked and do not run. `--only check,sdk`
 runs the named categories. Each category writes its make output to
 `results/tikusurface-host/<attempt>/<category>.log` in the TikuBench checkout,
-and a failed category prints the last 40 lines of its log.
+and a failed category prints the last 40 lines of its log. It reports each
+failed test that log names, up to 50: a Python test by its dotted name
+(`test_bench_driver.RecordTests.test_out_of_range_value_fails`), a C assertion
+as its file, function and expression (`tests/test_ui_vfs.c: main:
+capture_row_asked == 65535u`) and a sanitizer report as the sanitizer, the
+error and the function.
+
+`bench/proofs.py` names five source changes the host checks must fail under,
+each with the category that runs its test and the test that fails: a record
+field accepted one above its range and two pixels that compare equal when
+their low bytes differ (`check`), a capture page that ends a row short and a
+capture seek that goes to row 0 (`tikuos`), and a presentation error after
+which the presenter accepts frames (`host`). TikuBench makes the change in a
+copy of the TikuOS checkout, runs the category there and records whether the
+named test failed:
+
+```sh
+TIKUBENCH_SUITES=/path/to/tikuOS/tikuSurface/bench python3 -m tikubench run tikusurface-host \
+    --expect-fail surface-capture-row-cut
+TIKUBENCH_SUITES=/path/to/tikuOS/tikuSurface/bench python3 -m tikubench seen --board host
+```
+
+A record stands until the file the change edits, the change itself or a file
+of the category's test changes: `Makefile` and `tests/test_*.py` for `check`,
+`mk/host.mk`, `tests/*.c` and `tests/*.h` for `host` and `asan`, and
+`mk/tikuos-test.mk`, `tests/*.c`, `tests/*.h` and the files of `tests/tikuos/`
+for `tikuos`. The checkout exports the changes only when it lies inside the
+TikuOS checkout, where the copy reaches it.
 
 `tikusurface-size` measures a built P4X candidate: a directory holding
 `worker.bin`, `assets.bin`, `worker.elf` and `native.map` from one link, and a
@@ -513,8 +540,8 @@ pixels, their bounding box and an image that marks them.
 the layout of each board's states and the comparison with the references.
 `make test-tools` runs the unit tests of `bench/host.py`, `bench/size.py`,
 `bench/driver.py`, `bench/run.py`, `bench/programs.py`, `bench/timing.py`,
-`bench/screens.py` and `bench/states.py`, which load each module by path and
-need no TikuBench checkout.
+`bench/screens.py`, `bench/states.py` and `bench/proofs.py`, which load each
+module by path and need no TikuBench checkout.
 
 The suite injects its presses and moves through `/surface/control`, after the
 touch controller: the controller's own delay is in no figure. It times no key
