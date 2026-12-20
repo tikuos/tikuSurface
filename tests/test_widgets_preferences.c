@@ -193,11 +193,11 @@ int tiku_posix_open(const char *path, int flags)
             size_t pos = 0u;
             if (mock_pkg_dengue_open) {
                 pos += (size_t)snprintf(d + pos, cap - pos,
-                                        "42\t1\t0\t100,80,296,282\tDengue (SG)\n");
+                                        "42\t1\t0\t100,80,296,282\t0\t1\tDengue (SG)\n");
             }
             if (mock_pkg_pomo_open) {
                 pos += (size_t)snprintf(d + pos, cap - pos,
-                                        "43\t0\t0\t420,80,256,240\tPomodoro\n");
+                                        "43\t0\t0\t420,80,256,240\t0\t1\tPomodoro\n");
             }
             (void)pos;
         } else if (strcmp(path, "/data/ts/dengue") == 0) {

@@ -295,33 +295,33 @@ class RecordTests(unittest.TestCase):
             self.read(RECORD + RECORD)
 
 
-WINDOWS = '4\t0\t0\t564,20,212,136\tClock\n7\t1\t0\t520,172,256,196\tWeather Radar\n'
+WINDOWS = '4\t0\t0\t564,20,212,136\t0\t1\tClock\n7\t1\t0\t520,172,256,196\t0\t1\tWeather Radar\n'
 
 
 class ListTests(unittest.TestCase):
     def test_one_read_gives_rows_of_columns(self):
         board, drv = make({'/surface/windows/list': WINDOWS})
-        rows = drv.read_list('/surface/windows/list', 5)
-        self.assertEqual([['4', '0', '0', '564,20,212,136', 'Clock'],
-                          ['7', '1', '0', '520,172,256,196', 'Weather Radar']], rows)
+        rows = drv.read_list('/surface/windows/list', 7)
+        self.assertEqual([['4', '0', '0', '564,20,212,136', '0', '1', 'Clock'],
+                          ['7', '1', '0', '520,172,256,196', '0', '1', 'Weather Radar']], rows)
         self.assertEqual(['read /surface/windows/list'], board.executed)
 
     def test_truncated_row_fails(self):
         board, drv = make({'/surface/windows/list': WINDOWS + '9\t0\t0\n'})
         with self.assertRaisesRegex(driver.RecordError, 'truncated row'):
-            drv.read_list('/surface/windows/list', 5)
+            drv.read_list('/surface/windows/list', 7)
 
     def test_duplicate_id_fails(self):
-        board, drv = make({'/surface/windows/list': WINDOWS + '4\t0\t0\t1,1,1,1\tAgain\n'})
+        board, drv = make({'/surface/windows/list': WINDOWS + '4\t0\t0\t1,1,1,1\t0\t0\tAgain\n'})
         with self.assertRaisesRegex(driver.RecordError, 'duplicate.*4'):
-            drv.read_list('/surface/windows/list', 5)
+            drv.read_list('/surface/windows/list', 7)
 
     def test_empty_reply_fails_and_an_empty_list_is_no_rows(self):
         board, drv = make({'/surface/windows/list': ''})
-        self.assertEqual([], drv.read_list('/surface/windows/list', 5))
+        self.assertEqual([], drv.read_list('/surface/windows/list', 7))
         board.streams['read'] = b''
         with self.assertRaisesRegex(driver.RecordError, 'empty reply'):
-            drv.read_list('/surface/windows/list', 5)
+            drv.read_list('/surface/windows/list', 7)
 
     def test_error_reply_fails(self):
         board, drv = make()
@@ -570,7 +570,7 @@ def desktop(windows=WINDOWS):
     frames = {'4': '564,20,212,136', '7': '520,172,256,196'}
 
     def windows_list():
-        return ''.join(f'{i}\t{int(i == board.focus)}\t0\t{frame}\t{"T" + i}\n'
+        return ''.join(f'{i}\t{int(i == board.focus)}\t0\t{frame}\t0\t0\t{"T" + i}\n'
                        for i, frame in frames.items())
     board.focus = '7'
     board.nodes['/surface/windows/list'] = windows_list
@@ -601,6 +601,15 @@ class GuardTests(unittest.TestCase):
         self.assertEqual('0\n', board.nodes['/surface/reduce_motion'])
         self.assertEqual({'4': '564,20,212,136', '7': '520,172,256,196'}, frames)
         self.assertEqual('7', board.focus)
+
+    def test_window_rows_without_the_flags_stop_the_guard_on_entry(self):
+        board, drv, log, frames = desktop()
+        board.nodes['/surface/windows/list'] = '4\t0\t0\t564,20,212,136\tClock\n'
+        ran = []
+        with self.assertRaisesRegex(driver.RecordError, 'truncated row'):
+            with driver.DesktopGuard(drv):
+                ran.append(True)
+        self.assertEqual([], ran)
 
     def test_closing_a_terminal_lets_its_ctrl_c_pass_before_reading_back(self):
         board, drv, log, frames = desktop()

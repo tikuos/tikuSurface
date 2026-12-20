@@ -501,6 +501,7 @@ class DesktopGuard:
     """
 
     WINDOWS = '/surface/windows/list'
+    WINDOW_COLUMNS = 7  # ID, focused, minimized, frame, hidden, widget, title
     CONTROL = '/surface/control'
 
     def __init__(self, driver, settings=(), installer=None, packages='/surface/packages',
@@ -515,7 +516,7 @@ class DesktopGuard:
         self._installed = None
 
     def _windows(self):
-        rows = self.driver.read_list(self.WINDOWS, 5)
+        rows = self.driver.read_list(self.WINDOWS, self.WINDOW_COLUMNS)
         frames = {row[0]: row[3] for row in rows}
         focus = next((row[0] for row in rows if row[1] == '1'), None)
         return frames, focus

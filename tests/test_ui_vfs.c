@@ -862,7 +862,7 @@ int main(void)
     mock.focused_id = 7u;
     mock.wins[0] = (tiku_trk_builtin_win_t){
         .id = 4u, .frame = { 564, 20, 212, 136 }, .focused = 0u,
-        .minimized = 0u, .resizable = 0u, .zoomed = 0u, .title = "Clock"
+        .minimized = 0u, .resizable = 0u, .zoomed = 0u, .widget = 1u, .title = "Clock"
     };
     mock.wins[1] = (tiku_trk_builtin_win_t){
         .id = 7u, .frame = { 520, 172, 256, 196 }, .focused = 1u,
@@ -1052,6 +1052,16 @@ int main(void)
     tiku_trk_builtin_turn_hook();
     assert(tiku_vfs_read("/surface/windows/7/zoom", buf, sizeof buf) > 0 && strcmp(buf, "1\n") == 0);
     assert(tiku_vfs_read("/surface/windows/7/frame", buf, sizeof buf) > 0 && strcmp(buf, "100,80,400,280\n") == 0);
+    /* A row is the ID, focus, minimized, frame, hidden and widget flags, then
+     * the title, which keeps any further tabs. */
+    mock.wins[1].hidden = 1u;
+    tiku_trk_builtin_turn_hook();
+    assert(tiku_vfs_read("/surface/windows/list", buf, sizeof buf) > 0 &&
+           strcmp(buf, "4\t0\t0\t564,20,212,136\t0\t1\tClock\n"
+                       "7\t1\t0\t100,80,400,280\t1\t0\tSlideshow\n") == 0);
+    mock.wins[1].hidden = 0u;
+    tiku_trk_builtin_turn_hook();
+
 
     /* Clock, Calendar, Sticky Notes, and Slideshow widget VFS nodes. */
     assert(tiku_vfs_write("/surface/widgets/clock/mode", "analog", 6u) == TIKU_VFS_OK);

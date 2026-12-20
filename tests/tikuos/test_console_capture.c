@@ -112,7 +112,7 @@ static int value_read(char *buf, size_t max) { return snprintf(buf, max, "%s\n",
 
 static int list_read(char *buf, size_t max)
 {
-    return snprintf(buf, max, "7\t1\t0\t0,0,320,200\tTerminal\n");
+    return snprintf(buf, max, "7\t1\t0\t0,0,320,200\t0\t0\tTerminal\n");
 }
 
 static int window_write(const char *name, const char *buf, size_t len)
@@ -225,7 +225,7 @@ int main(void)
      *    list, closes a window and writes the control node; a node that
      *    needs NET is refused. */
     send("read /surface/windows/list\n");
-    assert(strstr(printed(), "7\t1\t0\t0,0,320,200\tTerminal"));
+    assert(strstr(printed(), "7\t1\t0\t0,0,320,200\t0\t0\tTerminal"));
     send("write /surface/windows/7/close 1\n");
     assert(!strcmp(value, "closed 7"));
     unsigned before = writes;

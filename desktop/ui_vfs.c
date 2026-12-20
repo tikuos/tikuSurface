@@ -1824,10 +1824,11 @@ int surface_ui_read_windows_list(char *buf, size_t cap)
         const tiku_trk_builtin_win_t *w = &s->shell.wins[i];
         int wrote = snprintf((buf && total < cap) ? buf + total : NULL,
                              (buf && total < cap) ? cap - total : 0u,
-                             "%lu\t%u\t%u\t%d,%d,%d,%d\t%s\n",
+                             "%lu\t%u\t%u\t%d,%d,%d,%d\t%u\t%u\t%s\n",
                              (unsigned long)w->id, (unsigned)w->focused,
                              (unsigned)w->minimized, w->frame.x, w->frame.y,
-                             w->frame.w, w->frame.h, w->title);
+                             w->frame.w, w->frame.h, (unsigned)w->hidden,
+                             (unsigned)w->widget, w->title);
 
         if (wrote > 0) total += (size_t)wrote;
     }

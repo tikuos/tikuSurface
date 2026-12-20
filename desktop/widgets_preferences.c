@@ -685,15 +685,15 @@ static void refresh_snapshot(wp_prefs_t *st)
         while (*p != '\0') {
             char *nl = strchr(p, '\n');
             if (nl) *nl = '\0';
-            /* Format: <id>\t<focused>\t<min>\t<x,y,w,h>\t<title> */
+            /* Format: <id>\t<focused>\t<min>\t<x,y,w,h>\t<hidden>\t<widget>\t<title> */
             uint32_t wid = (uint32_t)strtoul(p, NULL, 10);
             char *t = p;
             int tabs = 0;
-            while (*t != '\0' && tabs < 4) {
+            while (*t != '\0' && tabs < 6) {
                 if (*t == '\t') tabs++;
                 t++;
             }
-            if (wid != 0u && tabs == 4 && *t != '\0') {
+            if (wid != 0u && tabs == 6 && *t != '\0') {
                 for (int i = WP_BUILTIN_COUNT; i < next.count; i++) {
                     if (next.items[i].is_pkg &&
                         (strcmp(t, next.items[i].win_title) == 0 ||

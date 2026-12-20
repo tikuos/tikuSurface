@@ -168,7 +168,8 @@ int surface_ui_read_windows_count(char *buf, size_t cap);
 int surface_ui_read_windows_focused(char *buf, size_t cap);
 /** @brief Queue focusing window @p id. */
 int surface_ui_write_windows_focused(const char *buf, size_t len);
-/** @brief Read tab-separated table of open windows. */
+/** @brief Read the open windows, one tab-separated row each: ID, focused,
+ *         minimized, frame as x,y,w,h, hidden, widget, and the title last. */
 int surface_ui_read_windows_list(char *buf, size_t cap);
 
 /** @brief Enumerate dynamic children under /surface/windows/@p prefix. */
