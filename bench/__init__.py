@@ -17,14 +17,15 @@
 This is the only module in bench/ that imports TikuBench.  The others import
 nothing from it, and TikuSurface's tests load them by path.
 """
+from datetime import datetime, timezone
 import os
 from pathlib import Path
 
-from tikubench.core import board, ledger, markers
+from tikubench.core import board, ledger, markers, seen
 from tikubench.core.defects import Defect
 from tikubench.core.registry import suite
 
-from . import driver, host, proofs, run, size, states, timing
+from . import driver, gate, host, proofs, run, size, states, timing
 
 SURFACE = Path(__file__).resolve().parents[1]
 GROUP = 'TikuSurface'
@@ -333,3 +334,62 @@ def run_screens(ctx):
     finally:
         wire.close()
     return int(bool(meta['failed_categories'] or meta['blocked_categories']))
+
+
+def _unproven(policy):
+    """Return the categories the policy wants proved that have no seen-failing
+    record standing for the tree as it is: a host suite's under ``host``,
+    another's under its row's board."""
+    entries = seen.load()
+    missing = set()
+    for row in policy['rows']:
+        found = seen.latest(entries, row['board'])
+        for key in row.get('proofs', ()):
+            entry = (found.get(key) or {}).get('seen')
+            if entry is None or seen.staleness(entry):
+                missing.add(key)
+    return missing
+
+
+@suite(gate.SUITE, 'TikuSurface release verdict', GROUP, boards=('any',), firmware='host',
+       host_only=True, explicit_only=True, repos=_repos(),
+       description='The verdict of a policy in bench/policy for one candidate, from the '
+                   'attempts in results/runs.jsonl: pass, fail or not run for each required '
+                   'board. Needs --target-manifest; --target-profile names the policy, '
+                   'p4x_qualification when absent. Exit 2 when the policy, the manifest or a '
+                   'ledger cannot be read. No device needed.')
+def run_gate(ctx):
+    if not ctx.target_manifest:
+        ctx.report.fail('inputs', f'{gate.SUITE} needs --target-manifest')
+        return 2
+    name = ctx.target_profile or 'p4x_qualification'
+    results = os.path.dirname(ledger.ledger_path())
+    try:
+        policy = gate.load_policy(str(SURFACE / 'bench/policy' / (name + '.json')))
+        candidate, candidate_id = gate.load_candidate(ctx.target_manifest)
+        evidence = {
+            'records': gate.load_records(ledger.ledger_path()),
+            'journal': gate.load_journal(ledger.attempts_dir()),
+            'marks': gate.load_marks(seen.state_path()),
+            'unproven': _unproven(policy),
+            'budgets': timing.load_policy(),
+            'breaches': timing.breaches,
+            'references': gate.load_references(
+                str(SURFACE / 'bench/references' / candidate['board'])),
+        }
+    except (gate.GateError, run.CheckFailed, ValueError) as e:
+        ctx.report.fail('inputs', str(e))
+        return 2
+    ctx.run_metadata.update(policy=name, results=results,
+                            provenance={'target_manifest': str(ctx.target_manifest),
+                                        'candidate_id': candidate_id})
+    verdict, boards, rows = gate.judge(policy, candidate, candidate_id, evidence,
+                                       datetime.now(timezone.utc))
+    for row in rows:
+        report = ctx.report.ok if row['verdict'] == gate.PASS else ctx.report.fail
+        report(gate.row_key(row), gate.line(row, key=False), kind='behavior')
+    for row in boards:
+        print(f'{row["board"]}: {gate.line(row)}', flush=True)
+    print(f'{name}: {verdict}', flush=True)
+    ctx.run_metadata['verdict'] = verdict
+    return gate.exit_status(verdict)

@@ -136,9 +136,9 @@ against the complete PSRAM reservation.
 `bench/` holds TikuSurface's suites for
 [TikuBench](https://github.com/tikuos/TikuBench). TikuBench loads them when
 `TIKUBENCH_SUITES` names the directory and runs each only when it is named.
-`tikusurface-host` and `tikusurface-size` run on the host and open no board
-port; `tikusurface-run`, `tikusurface-bench` and `tikusurface-screens` drive
-the image installed on a P4X. Run them from the
+`tikusurface-host`, `tikusurface-size` and `tikusurface-gate` run on the host
+and open no board port; `tikusurface-run`, `tikusurface-bench` and
+`tikusurface-screens` drive the image installed on a P4X. Run them from the
 TikuBench checkout of the TikuOS checkout that holds this one:
 
 ```sh
@@ -538,10 +538,11 @@ the capture as a PNG and, given the reference's pixels, the count of changed
 pixels, their bounding box and an image that marks them.
 `bench/states.py` holds the scene and the states of `tikusurface-screens`,
 the layout of each board's states and the comparison with the references.
+`bench/gate.py` holds the judging of `tikusurface-gate`.
 `make test-tools` runs the unit tests of `bench/host.py`, `bench/size.py`,
 `bench/driver.py`, `bench/run.py`, `bench/programs.py`, `bench/timing.py`,
-`bench/screens.py`, `bench/states.py` and `bench/proofs.py`, which load each
-module by path and need no TikuBench checkout.
+`bench/screens.py`, `bench/states.py`, `bench/proofs.py` and `bench/gate.py`,
+which load each module by path and need no TikuBench checkout.
 
 The suite injects its presses and moves through `/surface/control`, after the
 touch controller: the controller's own delay is in no figure. It times no key
@@ -549,6 +550,49 @@ typed on a keyboard, since `/surface/input_timing` starts at a pointer press,
 and no menu, since no node says that one is open. The fixture package keeps
 the board's requests off the network, so no figure is taken under Wi-Fi or TLS
 work, and none covers the time from reset to the first frame.
+
+### The release verdict
+
+`tikusurface-gate` reads a policy in `bench/policy/` and the attempts
+TikuBench recorded, and gives one verdict for a candidate. It runs nothing
+and opens no port.
+
+```sh
+TIKUBENCH_SUITES=/path/to/tikuOS/tikuSurface/bench python3 -m tikubench run tikusurface-gate \
+    --target-manifest /path/to/candidate/candidate.json --target-profile p4x_qualification
+```
+
+`--target-profile` names the policy; without it the policy is
+`p4x_qualification`. A policy lists rows of board, profile, suite and scope,
+each with the categories it requires, how its attempts are matched to the
+candidate (`candidate`: the SHA-256 of the manifest; `files`: the digests of
+the candidate's files; `revisions`: the revisions the candidate was built at)
+and the categories that need a seen-failing record. `p4x_qualification` has
+five rows: `tikusurface-host` and `tikusurface-size` on the host, and
+`tikusurface-run`, `tikusurface-bench` and `tikusurface-screens` on the P4X.
+
+For each row the gate takes the attempt that started last among those
+recorded in `results/runs.jsonl` for the candidate on that board, run with
+every category and without the live network. A failed attempt is one of them.
+A run with `--only` and an `--expect-fail` run are not. The row is:
+
+| Verdict | When |
+|---|---|
+| `fail` | The board holds firmware built with a defect (`results/board_state.json`). A checkout the suite declares was modified. A category failed or was blocked, the exit status was not 0, or the board was not left as found. A recorded sample or percentile is outside `bench/baselines/surface_benchmarks.json` as it reads now. A state differs from its reference. |
+| `not run` | An entry for the board lies in `results/attempts/`. The candidate has another profile. No attempt is recorded for the candidate. A check was skipped or a required category did not run. The attempt is older than the policy's `max_age_hours`. Fewer attempts in a row than the row's `consecutive` are without a breach. A state was compared with a reference that is no longer the current one. A category in the row's `proofs` has no seen-failing record that stands. |
+| `pass` | None of these. |
+
+`fail` outranks `not run` in a row, on a board and for the candidate. The
+suite prints one line per row and one per board: the verdict, the row that
+decided it, the reason, the observed and allowed values and the attempt. It
+exits 0 for `pass`, 1 for `fail` and `not run`, and 2 when the policy, the
+manifest or a ledger cannot be read.
+
+`p4x_qualification` asks for seen-failing records of five categories on the
+board (`tikusurface-run:drag`, `tikusurface-run:radar`,
+`tikusurface-run:workload-news`, `tikusurface-bench:press` and
+`tikusurface-screens:rest`). No defect for them is in `bench/proofs.py`, and
+their rows read `not run` when everything else passes.
 
 ## Package sources
 

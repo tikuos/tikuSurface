@@ -1,0 +1,115 @@
+{
+ "schema": 1,
+ "name": "p4x_qualification",
+ "description": "What a candidate for the ESP32-P4X needs before it is called qualified: the host checks at the candidate's revisions, the image inside its regions, and the desktop checks, timed measurements and screen comparisons on the board, each from an unmodified checkout.",
+ "max_age_hours": 168,
+ "max_age_reason": "A week: evidence older than the last week of changes to the bench is run again.",
+ "rows": [
+  {
+   "board": "host",
+   "profile": null,
+   "suite": "tikusurface-host",
+   "scope": "full",
+   "match": "revisions",
+   "categories": [
+    "check",
+    "sdk",
+    "host",
+    "tikuos",
+    "asan"
+   ],
+   "proofs": [
+    "tikusurface-host:check",
+    "tikusurface-host:host",
+    "tikusurface-host:tikuos"
+   ]
+  },
+  {
+   "board": "host",
+   "profile": "desktop-net-packages",
+   "suite": "tikusurface-size",
+   "scope": "full",
+   "match": "files",
+   "categories": [
+    "worker.bin",
+    "assets.bin",
+    ".surface_zero",
+    "HP SRAM tier"
+   ]
+  },
+  {
+   "board": "p4x_function_ev",
+   "profile": "desktop-net-packages",
+   "suite": "tikusurface-run",
+   "scope": "full",
+   "match": "candidate",
+   "categories": [
+    "inventory",
+    "input",
+    "apps",
+    "radar",
+    "drag",
+    "workload-drag",
+    "workload-modes",
+    "workload-weather",
+    "workload-news",
+    "restore"
+   ],
+   "proofs": [
+    "tikusurface-run:drag",
+    "tikusurface-run:radar",
+    "tikusurface-run:workload-news"
+   ]
+  },
+  {
+   "board": "p4x_function_ev",
+   "profile": "desktop-net-packages",
+   "suite": "tikusurface-bench",
+   "scope": "full",
+   "match": "candidate",
+   "judge": "budgets",
+   "consecutive": 3,
+   "consecutive_reason": "A pause seen in one run of presses and not in the next is evidence about that run; three attempts in a row without a breach are needed.",
+   "categories": [
+    "inventory",
+    "press",
+    "keys",
+    "switch",
+    "transitions",
+    "motion",
+    "window-drag",
+    "scroll",
+    "loaded",
+    "memory",
+    "soak",
+    "drag-soak",
+    "stacks"
+   ],
+   "proofs": [
+    "tikusurface-bench:press"
+   ]
+  },
+  {
+   "board": "p4x_function_ev",
+   "profile": "desktop-net-packages",
+   "suite": "tikusurface-screens",
+   "scope": "full",
+   "match": "candidate",
+   "judge": "references",
+   "categories": [
+    "inventory",
+    "rest",
+    "forecast",
+    "radar",
+    "window",
+    "drag",
+    "menu",
+    "keyboard",
+    "news"
+   ],
+   "proofs": [
+    "tikusurface-screens:rest"
+   ]
+  }
+ ]
+}
