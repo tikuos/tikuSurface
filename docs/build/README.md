@@ -137,7 +137,8 @@ against the complete PSRAM reservation.
 [TikuBench](https://github.com/tikuos/TikuBench). TikuBench loads them when
 `TIKUBENCH_SUITES` names the directory and runs each only when it is named.
 `tikusurface-host` and `tikusurface-size` run on the host and open no board
-port; `tikusurface-run` drives the image installed on a P4X. Run them from the
+port; `tikusurface-run` and `tikusurface-bench` drive the image installed on a
+P4X. Run them from the
 TikuBench checkout of the TikuOS checkout that holds this one:
 
 ```sh
@@ -332,13 +333,80 @@ application HTTP request from the package when its map names the URL, refuses
 the others and starts no Stocks or Dengue feed. The built-in browser, DNS and
 the time service are not behind the fixture.
 
+`tikusurface-bench` times the installed image. It takes what `tikusurface-run`
+takes, with the manifest required, and records its figures as benchmark
+metrics:
+
+```sh
+TIKUBENCH_SUITES=/path/to/tikuOS/tikuSurface/bench python3 -m tikubench bench run \
+    --suite tikusurface-bench --board p4x_function_ev --port "$PORT" --serial "$SERIAL" \
+    --target-manifest /path/to/candidate/candidate.json
+```
+
+The image must have `queue_us` and `submit_us` in `/surface/input_timing` and
+the `/surface/trace` node. Every measurement but `stacks` runs under the light
+theme and reads the theme, the text size and the display's acceleration before
+and after: a difference fails it, as do a line added to `/surface/touchlog`,
+which a finger on the panel adds, and a reset. `press`, `transitions`,
+`memory` and `soak` fill Forecast from the fixture package at text size 16
+with Hourly open and auto-snap off. The suite runs seven categories in this
+order. `bench run` takes them all; `run tikusurface-bench --only` with the
+same arguments takes a subset, and its record is not a benchmark run:
+
+- `inventory`, as in `tikusurface-run`.
+- `press` presses the view button of Weather and releases beside it, so the
+  view stays. One press is a sample: `input_us` of the frame that followed
+  it, which must equal `queue_us + submit_us + present_us`. The first press
+  in Radar and the first in Forecast after it are
+  `press.first_view.<view>.input_us`; 5 warm-up presses and 32 more give
+  `press.view_button.input_us` and one metric per stage, with the warm-up
+  samples kept beside the 32; 8 presses with the trace recording give
+  `press.traced.input_us`. The least repaint of the 32 must fit the button.
+- `transitions` times five Radar round trips and five launches each of
+  Calculator and Task Manager on the host's clock, from just before the write
+  that starts one to the read that first shows its state:
+  `weather.radar.resize_us` for the Radar frame, `tile_ready_us` for the radar
+  ready on its image, `return_us` for Forecast with the image returned and the
+  frame of before, and `app.launch.<id>_us` for the window. Each metric's
+  resolution is the longest time between two reads.
+- `motion` presses Weather, replays 60 moves over 60 pixels to the right and 60
+  back, 17 ms apart, with snapping off, and reads `/surface/trace`. A frame
+  shows the last move it carries. `motion.drag.latency_us` is the completion
+  of each shown move's frame less the time the move was due,
+  `post_delay_us` the posting less the due time, and `frame_gap_us` the time
+  between two frames; the shown positions and the dropped moves are counted.
+  An overflow, a last move without a frame, or no shown position between the
+  ends of the replays fails it.
+- `memory` reads `heap_live` at rest, with Radar ready and after round trips
+  1, 10 and 100, each of which must end with no radar image and within
+  65,536 bytes of the reading at rest.
+- `soak` takes 300 presses as `press.soak.input_us`.
+- `stacks` waits for two more rounds of stack scans and reads
+  `/surface/memory`: the desktop stack's capacity less its deepest use, and
+  one worker's 393,216-byte stack less the deepest uses of all the workers,
+  which the record adds up.
+
+`bench/baselines/surface_benchmarks.json` is the suite's policy. A `ceiling`
+is a bound no sample of its metric may exceed, warm-up samples included, and
+a `floor` one no sample may fall under; each stands with its reason. A
+measurement with a sample outside them fails and its metrics are still
+recorded. The file's `profiles` hold the reviewed medians that `p50`, and
+`p95` where the budget asks, are compared with; a board with no entry reads
+`unproven`. `bench report` and `bench promote` take the file by name:
+
+```sh
+python3 -m tikubench bench report --suite tikusurface-bench \
+    --baseline /path/to/tikuOS/tikuSurface/bench/baselines/surface_benchmarks.json
+```
+
 Each entry under `bench/limits/` carries the reason for its figure. Run records
 and logs stay in the TikuBench checkout. `bench/driver.py` drives a board
-through the TikuOS shell's `read` and `write` commands over a byte link, and
-`bench/run.py` and `bench/programs.py` hold the checks of `tikusurface-run`.
+through the TikuOS shell's `read` and `write` commands over a byte link,
+`bench/run.py` and `bench/programs.py` hold the checks of `tikusurface-run`
+and `bench/timing.py` the measurements of `tikusurface-bench`.
 `make test-tools` runs the unit tests of `bench/host.py`, `bench/size.py`,
-`bench/driver.py`, `bench/run.py` and `bench/programs.py`, which load each
-module by path and need no TikuBench checkout.
+`bench/driver.py`, `bench/run.py`, `bench/programs.py` and `bench/timing.py`,
+which load each module by path and need no TikuBench checkout.
 
 ## Package sources
 

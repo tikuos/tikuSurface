@@ -1,0 +1,76 @@
+{
+  "version": 1,
+  "suite": "tikusurface-bench",
+  "policy": {
+    "confirmation_runs": 2,
+    "description": "A sample over a ceiling or under a floor fails its run at once. p50 and p95 over budget in one clean run are suspect, and in two consecutive clean runs a regression. A ceiling or a floor is a requirement written with its reason before the first run; a measurement does not change it."
+  },
+  "budgets": {
+    "defaults": {
+      "default": {"percent": 10, "absolute": 2},
+      "us": {"percent": 15, "absolute": 2000},
+      "bytes": {"percent": 5, "absolute": 4096},
+      "count": {"percent": 10, "absolute": 2}
+    },
+    "metrics": {
+      "press.view_button.input_us": {
+        "p95": true, "ceiling": 100000,
+        "reason": "A pressed control shows its pressed state within 100 ms, the delay under which a response reads as immediate."
+      },
+      "press.soak.input_us": {
+        "ceiling": 100000,
+        "reason": "The same 100 ms, over 300 presses: a pause that 37 presses miss."
+      },
+      "press.first_view.radar.input_us": {
+        "ceiling": 250000,
+        "reason": "The first press in a view may draw what later presses reuse, and still answers within 250 ms."
+      },
+      "press.first_view.forecast.input_us": {
+        "ceiling": 250000,
+        "reason": "As for the first press in Radar."
+      },
+      "memory.radar.retained_bytes": {
+        "ceiling": 65536,
+        "reason": "Radar returns its 589,824-byte image and keeps under 64 KiB of the heap."
+      },
+      "memory.radar.retained_last_bytes": {
+        "ceiling": 65536,
+        "reason": "The same 64 KiB after 100 round trips: a round trip that keeps 1 KiB breaks it."
+      },
+      "motion.drag.latency_us": {"p95": true},
+      "stack.desktop.headroom_bytes": {
+        "floor": 65536,
+        "reason": "The desktop stack keeps 64 KiB it has never used."
+      },
+      "stack.jobs.headroom_bytes": {
+        "floor": 65536,
+        "reason": "Each worker stack keeps 64 KiB it has never used."
+      }
+    }
+  },
+  "required_metrics": [
+    "press.view_button.input_us",
+    "press.view_button.queue_us",
+    "press.view_button.submit_us",
+    "press.view_button.present_us",
+    "press.first_view.radar.input_us",
+    "press.first_view.forecast.input_us",
+    "press.soak.input_us",
+    "weather.radar.resize_us",
+    "weather.radar.tile_ready_us",
+    "weather.radar.return_us",
+    "app.launch.calculator_us",
+    "app.launch.task_manager_us",
+    "motion.drag.latency_us",
+    "motion.drag.post_delay_us",
+    "motion.drag.frame_gap_us",
+    "memory.radar.open_bytes",
+    "memory.radar.retained_bytes",
+    "memory.radar.retained_last_bytes",
+    "stack.desktop.headroom_bytes",
+    "stack.jobs.headroom_bytes"
+  ],
+  "required_profiles": ["p4x_function_ev"],
+  "required_repos": ["tikusurface", "stomme"],
+  "profiles": {}
+}

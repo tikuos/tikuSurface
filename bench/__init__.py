@@ -20,10 +20,10 @@ nothing from it, and TikuSurface's tests load them by path.
 import os
 from pathlib import Path
 
-from tikubench.core import board, ledger
+from tikubench.core import board, ledger, markers
 from tikubench.core.registry import suite
 
-from . import driver, host, run, size
+from . import driver, host, run, size, timing
 
 SURFACE = Path(__file__).resolve().parents[1]
 GROUP = 'TikuSurface'
@@ -187,4 +187,81 @@ def run_board(ctx):
                                                candidate, bundle, finished=finished)
     finally:
         wire.close()
+    return int(bool(meta['failed_categories'] or meta['blocked_categories']))
+
+
+def _checked(record):
+    """Return a record of timing.metric() as TikuBench's marker parser
+    returns it, which refuses aggregates that disagree with the samples,
+    with its warm-up samples beside them."""
+    payload = ' '.join(
+        f'{key}={",".join(str(v) for v in value) if key == "samples" else value}'
+        for key, value in record.items() if key != 'warmup_samples')
+    metric = markers.parse_benchmark_marker(payload)
+    if 'warmup_samples' in record:
+        metric['warmup_samples'] = list(record['warmup_samples'])
+    return metric
+
+
+@suite(timing.SUITE, 'TikuSurface timed measurements', GROUP, boards=('p4x_function_ev',),
+       firmware='none', explicit_only=True, allows_flash=False, explicit_port=True,
+       journaled=True, repos=_repos(),
+       description='Timing of the image installed on a board, through its shell: a press by '
+                   'stage, the Radar and launch transitions, a replayed drag with its trace, '
+                   'the memory Radar round trips keep, 300 presses under the pause ceiling and '
+                   'the stacks\' headroom, against bench/baselines/surface_benchmarks.json. '
+                   'Needs --target-manifest, --port and --serial.')
+def run_timed(ctx):
+    keys = [key for key, _label in timing.CATEGORIES]
+    labels = dict(timing.CATEGORIES)
+    selected = list(ctx.select) if ctx.select else keys
+    candidate = bundle = None
+    meta = ctx.run_metadata
+    # As in run_board(): until the port opens nothing has been sent.
+    meta['cleanup_ok'] = True
+    try:
+        budgets = timing.load_policy()
+        if ctx.target_manifest:
+            candidate, bundle, meta['provenance'] = run.load(ctx.target_manifest)
+    except run.CheckFailed as e:
+        ctx.report.fail('inputs', str(e))
+        return 1
+    refused = timing.refusal(selected, candidate, bundle)
+    if refused:
+        ctx.report.fail('inputs', refused)
+        return 1
+    meta.update(bench_profile=candidate['board'], required_categories=keys,
+                scheduled_categories=[key for key in keys if key in selected or key == 'inventory'],
+                completed_categories=[], failed_categories=[], blocked_categories=[],
+                category_results=[])
+
+    def finished(result):
+        key, detail = result['key'], result['detail']
+        meta['category_results'].append(result)
+        if result['status'] == 'passed':
+            meta['completed_categories'].append(key)
+            ctx.report.ok(key, labels[key])
+        elif result['status'] == 'blocked':
+            meta['blocked_categories'].append(key)
+            ctx.report.skip(key, 'Blocked: ' + detail)
+        else:
+            meta['failed_categories'].append(key)
+            ctx.report.fail(key, '; '.join(detail['breaches']) if isinstance(detail, dict)
+                            else detail)
+
+    wire, session = ctx.open_text(reconnect=False, expect_shell=False)
+    meta['cleanup_ok'] = False
+    try:
+        drv = driver.Driver(driver.SessionLink(session))
+        _results, meta['cleanup_ok'], metrics = timing.run_timed(
+            drv, run.PackageChannel(wire), selected, candidate, bundle, budgets,
+            finished=finished)
+    finally:
+        wire.close()
+    try:
+        for record in metrics:
+            ctx.report.add_bench_metric(_checked(record))
+    except ValueError as e:
+        ctx.report.fail('metrics', str(e))
+        return 1
     return int(bool(meta['failed_categories'] or meta['blocked_categories']))
