@@ -528,10 +528,14 @@ class DesktopGuard:
     problems as a note; when the test passed, they raise CleanupError.
     ``installer`` has ``install(data)``, returning the package ID, and
     ``remove(package)``.  The value of a path in ``private`` appears in no
-    problem text.
+    problem text.  ``watch`` names nodes read when a fixture package is
+    armed and again before it is disarmed: ``armed_reading`` and
+    ``disarmed_reading`` map each to its text, and ``refused`` is the
+    fixture's count of refused requests at the second reading.
     """
 
     WINDOWS = '/surface/windows/list'
+    FIXTURE = '/surface/fixture'
     WINDOW_COLUMNS = 7  # ID, focused, minimized, frame, hidden, widget, title
     CONTROL = '/surface/control'
     LENS = '/surface/touch_magnifier'
@@ -539,7 +543,7 @@ class DesktopGuard:
     CLOSE_BOX = (10, 12)
 
     def __init__(self, driver, settings=(), installer=None, packages='/surface/packages',
-                 close_deadline=2.0, private=(), settle=5.0):
+                 close_deadline=2.0, private=(), settle=5.0, watch=()):
         self.driver, self.settings, self.installer, self.packages = (
             driver, tuple(settings), installer, packages)
         self.private = frozenset(private)
@@ -551,6 +555,8 @@ class DesktopGuard:
         self._held = None
         self._finger = False
         self._armed = False
+        self.watch = tuple(watch)
+        self.armed_reading = self.disarmed_reading = self.refused = None
         self._installed = None
         self._deferred = []
         self._restored = []
@@ -604,8 +610,21 @@ class DesktopGuard:
 
     def arm(self, package):
         """Serve fixture URLs from ``package`` until the guard exits."""
+        self.armed_reading = self._watched()
         self.driver.write(self.CONTROL, f'fixture=arm:{package}')
         self._armed = True
+
+    def _watched(self):
+        return {path: self.driver.read_text(path).strip() for path in self.watch}
+
+    def _count(self):
+        """Read the watched nodes and the fixture's refused count."""
+        self.disarmed_reading = self._watched()
+        text = self.driver.read_text(self.FIXTURE).strip()
+        count = re.search(r'(?:^| )refused=(\d+)(?: |$)', text)
+        if not count:
+            raise CleanupError(f'{self.FIXTURE} reads {text!r}, without a refused count')
+        self.refused = int(count.group(1))
 
     def release(self, tag):
         """Let the armed package answer the requests its map tags ``tag``:
@@ -736,6 +755,7 @@ class DesktopGuard:
         for what, action in reversed(self._deferred):
             self._step(what, action)
         if self._armed:
+            self._step('read the fixture counts', self._count)
             self._step('disarm fixtures', lambda: drv.write(self.CONTROL, 'fixture=off'))
         if self._installed:
             self._step(f'remove {self._installed}', lambda: self.installer.remove(self._installed))

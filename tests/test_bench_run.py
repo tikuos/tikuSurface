@@ -68,7 +68,9 @@ class Desktop:
     writes is still refused with EBUSY; a write of the mode or the location
     does not.  ``feed_reads`` reads of the city later the feed is answered:
     from the armed fixture for the fixture's location, refused by it for
-    another, and from the network with nothing armed.  A press on the widget drags it by the
+    another, and from the network with nothing armed.  ``stray`` requests of
+    other widgets are counted as refused.  The network reads ``net`` with the
+    link generation ``link``.  A press on the widget drags it by the
     pointer's displacement; with a snap setting on, the widget's left edge
     goes to a multiple of 16, while it moves for ``auto_snap`` and at the
     release for ``snap_on_release``.  The attributes named ``break_*`` switch one
@@ -99,6 +101,8 @@ class Desktop:
         self.jobs = 0
         self.before = None
         self.served = self.refused = 0
+        self.stray = 0
+        self.net, self.link = 'ready', 8
         self.weather = {'city': 'Home Town', 'temp': '30', 'condition': 'clear',
                         'forecast': 'Mon:clear:31/25'}
         self.feed = {'state': 'ok', 'last_error': ''}
@@ -138,6 +142,8 @@ class Desktop:
             '/surface/memory': self.memory, '/surface/windows/list': self.windows,
             '/surface/packages': self.packages, run.RADAR: self.radar, run.FIXTURE: self.fixture,
             '/surface/sync/weather/effective_mode': lambda: self.source() + '\n',
+            run.NET_STATE: lambda: self.net + '\n',
+            run.NET_GENERATION: lambda: f'{self.link}\n',
         })
         for name in self.weather:
             nodes[f'{run.WEATHER}/{name}'] = lambda name=name: self.weather_node(name)
@@ -264,7 +270,8 @@ class Desktop:
 
     def fixture(self):
         return (f'schema=1 state={"armed" if self.armed else "off"} package={self.armed or "none"} '
-                f'served={self.served} refused={self.refused} released={len(self.released)}\n')
+                f'served={self.served} refused={self.refused + self.stray} '
+                f'released={len(self.released)}\n')
 
     # Writes
     def setting(self, path):

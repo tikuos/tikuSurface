@@ -601,7 +601,9 @@ def desktop(windows=WINDOWS):
     board, drv = make({'/surface/theme': 'light\n', '/surface/reduce_motion': '0\n',
                        '/surface/windows/list': windows,
                        '/surface/packages': f'news\t9000\t{"1" * 16}\t{"a" * 16}\n',
-                       '/surface/touch_magnifier': '1\n', '/surface/control': None})
+                       '/surface/touch_magnifier': '1\n', '/surface/control': None,
+                       '/surface/fixture': ('schema=1 state=armed package=tsb-fixtures served=2 '
+                                            'refused=0 released=0\n')})
     log = []
     board.on_write['/surface/control'] = lambda value: log.append(value)
     frames = {'4': '564,20,212,136', '7': '520,172,256,196'}

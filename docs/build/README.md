@@ -276,6 +276,17 @@ It runs ten categories in this order, and `--only` names a subset:
   windows, the settings, the packages, the fixture state and the Radar record
   with what they read before.
 
+A check that passes after arming the fixture package reports `offline`:
+whether the board proves that it ran without the network. The guard reads
+`/sys/net/state`, `/sys/net/generation` and the board's sent-frame counters
+when it arms the package and again before it disarms it, with the `refused`
+count of `/surface/fixture`. The claim is proven when the fixture refused no
+request and each counter reads the same at both readings. The P4X image has
+no sent-frame counter: there the claim is proven only when the network read
+`offline` at both readings with one link generation, and with the network
+`ready` the report says so in `reasons`. A claim that is not proven does not
+fail the check.
+
 A press goes to the topmost window at its point. A check that taps or presses
 the Clock or Weather first puts it above the other widgets with a focus write.
 `radar` and `drag` fail without the tap or the press when a program window or

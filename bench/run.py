@@ -1389,6 +1389,49 @@ def state(drv, settings):
     }
 
 
+# The offline claim
+
+NET_STATE = '/sys/net/state'
+NET_GENERATION = '/sys/net/generation'
+# The nodes that count the frames an image has sent to the network, by
+# board.  The P4X image has none.
+SENT_FRAMES = {'p4x_function_ev': ()}
+
+
+def offline(guards, counters):
+    """Say whether the board proves that a check ran without the network.
+
+    ``guards`` are the check's guards that armed a fixture package, each
+    with its readings of NET_STATE, NET_GENERATION and ``counters``, the
+    board's sent-frame counters, from the arming and from before the
+    disarming.  The claim is proven when the fixture refused no request,
+    and each counter reads the same at both readings or, on a board with no
+    counter, the network read ``offline`` at both with one link generation.
+    Returns ``proven``, ``refused``, the network state at the last reading
+    and the reasons the claim is not proven.
+    """
+    refused = sum(guard.refused for guard in guards)
+    reasons = []
+    if refused:
+        reasons.append(f'the fixture refused {refused} requests for URLs its map lacks')
+    for guard in guards:
+        before, after = guard.armed_reading, guard.disarmed_reading
+        sent = [f'{path} went from {before[path]} to {after[path]}' for path in counters
+                if before[path] != after[path]]
+        if sent:
+            reasons.append('frames were sent: ' + ', '.join(sent))
+        elif not counters and (before[NET_STATE], after[NET_STATE]) != ('offline', 'offline'):
+            reasons.append('the image has no sent-frame counter and the network read '
+                           f'{before[NET_STATE]} when the fixture was armed and '
+                           f'{after[NET_STATE]} before it was disarmed')
+        elif not counters and before[NET_GENERATION] != after[NET_GENERATION]:
+            reasons.append('the image has no sent-frame counter and the link generation went '
+                           f'from {before[NET_GENERATION]} to {after[NET_GENERATION]} with the '
+                           'fixture armed')
+    return {'proven': not reasons, 'refused': refused,
+            'network': guards[-1].disarmed_reading[NET_STATE], 'reasons': reasons}
+
+
 def forced_failure(drv, make_guard, bundle, screen, deadline=30.0):
     """Fail the round trip while Radar is open and expect the desktop back.
 
@@ -1530,7 +1573,9 @@ def run(drv, installer, selected, candidate=None, bundle=None, finished=None):
     the next one run; after one that leaves a cleanup problem the rest are
     ``blocked``.  Returns ``(results, cleanup_ok)``: one dict per category
     with ``key``, ``status`` (``passed``, ``failed`` or ``blocked``) and
-    ``detail``, what the check returned or why it did not pass.
+    ``detail``, what the check returned or why it did not pass.  The record
+    a passed check returns after arming the fixture gains ``offline``, what
+    offline() says of it.
     ``finished`` receives each dict once decided.
     """
     results = []
@@ -1557,9 +1602,11 @@ def run(drv, installer, selected, candidate=None, bundle=None, finished=None):
 
         def guard(settings):
             guards.append(driver.DesktopGuard(drv, settings=settings, installer=installer,
-                                              private=PRIVATE))
+                                              private=PRIVATE, watch=watch))
             return guards[-1]
         screen = SCREENS[candidate['board']]
+        counters = SENT_FRAMES[candidate['board']]
+        watch = (NET_STATE, NET_GENERATION, *counters)
         try:
             if key == 'input':
                 with guard(programs.INPUT_SETTINGS) as entered:
@@ -1586,6 +1633,9 @@ def run(drv, installer, selected, candidate=None, bundle=None, finished=None):
                     detail = news_reading(drv, entered, bundle)
             else:
                 detail = forced_failure(drv, lambda: guard(RADAR_SETTINGS), bundle, screen)
+            armed = [entered for entered in guards if entered.refused is not None]
+            if armed and isinstance(detail, dict):
+                detail['offline'] = offline(armed, counters)
             status = 'passed'
         except driver.DriverError as e:
             status = 'failed'
