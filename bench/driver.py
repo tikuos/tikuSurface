@@ -508,7 +508,12 @@ class DesktopGuard:
     releases a held pointer, runs the deferred actions, last first, disarms fixtures, removes the fixture package,
     closes windows that were not open on entry and waits up to
     ``close_deadline`` seconds for them to leave the list, restores settings,
-    frames and focus, and reads each back.  ``cleanup_ok`` is False when any step failed
+    frames and focus, reads each back, waiting up to ``settle`` seconds for
+    the frames and the focus to read as saved, and runs the actions deferred
+    until then.  The wait covers a focus the desktop drops by itself: a tapped
+    widget keeps it for a moment.  The tree has no write that leaves no window
+    focused: when none was focused on entry and one still is after the wait,
+    ``notes`` says so and it is not a problem.  ``cleanup_ok`` is False when any step failed
     or read back differently, and ``problems`` says which.  An exception from
     the test carries the problems as a note; when the test passed, they raise
     CleanupError.  ``installer`` has ``install(data)``, returning the package
@@ -521,22 +526,27 @@ class DesktopGuard:
     CONTROL = '/surface/control'
 
     def __init__(self, driver, settings=(), installer=None, packages='/surface/packages',
-                 close_deadline=2.0, private=()):
+                 close_deadline=2.0, private=(), settle=5.0):
         self.driver, self.settings, self.installer, self.packages = (
             driver, tuple(settings), installer, packages)
         self.private = frozenset(private)
         self.close_deadline = close_deadline
+        self.settle = settle
         self.cleanup_ok = None
         self.problems = []
+        self.notes = []
         self._held = None
         self._armed = False
         self._installed = None
         self._deferred = []
+        self._restored = []
 
-    def defer(self, what, action):
-        """Run ``action`` on exit, after a held pointer is released and before
-        fixtures are disarmed; ``what`` names it in a problem."""
-        self._deferred.append((what, action))
+    def defer(self, what, action, restored=False):
+        """Run ``action`` on exit; ``what`` names it in a problem.  It runs
+        after a held pointer is released and before fixtures are disarmed, or
+        with ``restored`` after the settings, frames and focus are restored
+        and read back."""
+        (self._restored if restored else self._deferred).append((what, action))
 
     def _windows(self):
         rows = self.driver.read_list(self.WINDOWS, self.WINDOW_COLUMNS)
@@ -644,13 +654,24 @@ class DesktopGuard:
                     self.problems.append(f'{path} differs from the value saved on entry')
                 elif now != value:
                     self.problems.append(f'{path} reads {now!r} after restoring {value!r}')
-            frames, focus = self._windows()
-            if frames != self.frames or focus != self.focus:
+            end = drv.clock() + self.settle
+            while True:
+                frames, focus = self._windows()
+                if (frames, focus) == (self.frames, self.focus) or drv.clock() >= end:
+                    break
+                drv.sleep(0.25)
+            if frames == self.frames and self.focus is None:
+                if focus is not None:
+                    self.notes.append(f'no window was focused on entry and window {focus} is '
+                                      'now; no write clears the focus')
+            elif frames != self.frames or focus != self.focus:
                 self.problems.append(f'windows read {frames} focus {focus} after restoring '
                                      f'{self.frames} focus {self.focus}')
             if self.packages and self._package_ids() != self.package_ids:
                 self.problems.append(f'{self.packages} differs from the list saved on entry')
         self._step('read back', read_back)
+        for what, action in self._restored:
+            self._step(what, action)
 
     def __exit__(self, kind, error, trace):
         self._restore()

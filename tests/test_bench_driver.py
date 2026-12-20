@@ -735,6 +735,76 @@ class GuardTests(unittest.TestCase):
                           'fixture=off'], log)
         self.assertEqual(['third: ZeroDivisionError: division by zero'], guard.problems)
 
+    def test_actions_deferred_until_restored_run_after_the_settings_are_back(self):
+        board, drv, log, frames = desktop()
+        board.nodes['/surface/theme'] = 'light\n'
+        board.on_write['/surface/theme'] = lambda value: (
+            log.append('theme=' + value), board.nodes.__setitem__('/surface/theme', value + '\n'))[0]
+        seen = []
+        with self.assertRaises(driver.CleanupError):
+            with driver.DesktopGuard(drv, settings=('/surface/theme',)) as guard:
+                guard.arm('tsb-fixtures')
+                drv.write('/surface/theme', 'dark')
+                guard.defer('after', lambda: seen.append(board.nodes['/surface/theme']),
+                            restored=True)
+                guard.defer('later', lambda: 1 / 0, restored=True)
+                guard.defer('before', lambda: log.append('before'))
+        self.assertEqual(['fixture=arm:tsb-fixtures', 'theme=dark', 'before', 'fixture=off',
+                          'theme=light'], log)
+        self.assertEqual(['light\n'], seen)
+        self.assertEqual(['later: ZeroDivisionError: division by zero'], guard.problems)
+
+    def test_focus_the_desktop_drops_by_itself_is_waited_for(self):
+        board, drv, log, frames = desktop()
+        board.focus = None
+        clock = drv.clock
+
+        def tap(value):
+            log.append(value)
+            board.focus, board.until = '4', clock() + 2.0
+        board.on_write['/surface/control'] = tap
+        listed = board.nodes['/surface/windows/list']
+
+        def windows_list():
+            if board.focus and clock() >= board.until:
+                board.focus = None
+            return listed()
+        board.nodes['/surface/windows/list'] = windows_list
+        with driver.DesktopGuard(drv) as guard:
+            guard.pointer('tap', 600, 40)
+        self.assertTrue(guard.cleanup_ok)
+        self.assertEqual([], guard.problems)
+
+    def test_focus_that_stays_where_none_was_saved_is_a_note_after_the_wait(self):
+        board, drv, log, frames = desktop()
+        board.focus = None
+        board.on_write['/surface/control'] = lambda value: setattr(board, 'focus', '4')
+        start = drv.clock()
+        with driver.DesktopGuard(drv, settle=3.0) as guard:
+            guard.pointer('tap', 600, 40)
+        self.assertGreaterEqual(drv.clock() - start, 3.0)
+        self.assertLess(drv.clock() - start, 4.0)
+        self.assertTrue(guard.cleanup_ok)
+        self.assertEqual(['no window was focused on entry and window 4 is now; no write clears '
+                          'the focus'], guard.notes)
+
+    def test_frame_that_differs_where_no_focus_was_saved_is_still_a_problem(self):
+        board, drv, log, frames = desktop()
+        board.focus = None
+        board.on_write['/surface/windows/4/frame'] = lambda value: None
+        with self.assertRaisesRegex(driver.CleanupError, 'windows read'):
+            with driver.DesktopGuard(drv, settle=1.0) as guard:
+                frames['4'] = '1,2,212,136'
+        self.assertEqual([], guard.notes)
+
+    def test_focus_that_moved_from_a_saved_window_is_restored_or_a_problem(self):
+        board, drv, log, frames = desktop()
+        board.on_write['/surface/windows/7/focused'] = lambda value: None
+        with self.assertRaisesRegex(driver.CleanupError, 'focus 4 after restoring .* focus 7'):
+            with driver.DesktopGuard(drv, settle=1.0) as guard:
+                board.focus = '4'
+        self.assertEqual([], guard.notes)
+
     def test_private_setting_stays_out_of_the_cleanup_text(self):
         board, drv, log, frames = desktop()
         board.nodes['/surface/sync/weather/location'] = 'Home Town, 1.5, 2.5\n'
