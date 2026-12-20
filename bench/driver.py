@@ -508,10 +508,10 @@ class DesktopGuard:
     releases a held pointer, runs the deferred actions, last first, disarms fixtures, removes the fixture package,
     closes windows that were not open on entry and waits up to
     ``close_deadline`` seconds for them to leave the list, restores settings,
-    frames and focus, reads each back, waiting up to ``settle`` seconds for
-    the frames and the focus to read as saved, and runs the actions deferred
-    until then.  The wait covers a focus the desktop drops by itself: a tapped
-    widget keeps it for a moment.  The tree has no write that leaves no window
+    frames and focus, reads each back, waiting up to ``settle`` seconds in all
+    for the settings, the frames and the focus to read as saved, and runs the actions deferred
+    until then.  The wait covers a write the desktop has queued and a focus it
+    drops by itself: a tapped widget keeps it for a moment.  The tree has no write that leaves no window
     focused: when none was focused on entry and one still is after the wait,
     ``notes`` says so and it is not a problem.  ``cleanup_ok`` is False when any step failed
     or read back differently, and ``problems`` says which.  An exception from
@@ -648,13 +648,18 @@ class DesktopGuard:
             self._step(f'restore {path}', setting, path in self.private)
 
         def read_back():
+            end = drv.clock() + self.settle
             for path, value in self.saved.items():
-                now = drv.read_text(path).rstrip('\n')
+                # A queued write shows in a read once the desktop has taken it.
+                while True:
+                    now = drv.read_text(path).rstrip('\n')
+                    if now == value or drv.clock() >= end:
+                        break
+                    drv.sleep(0.25)
                 if now != value and path in self.private:
                     self.problems.append(f'{path} differs from the value saved on entry')
                 elif now != value:
                     self.problems.append(f'{path} reads {now!r} after restoring {value!r}')
-            end = drv.clock() + self.settle
             while True:
                 frames, focus = self._windows()
                 if (frames, focus) == (self.frames, self.focus) or drv.clock() >= end:

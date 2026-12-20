@@ -245,9 +245,18 @@ def _weather(drv):
                  'the Weather widget in ' + WINDOWS)
 
 
-def _set(drv, path, value):
-    if drv.read_text(path).rstrip('\n') != value:
-        drv.write(path, value)
+def _set(drv, path, value, deadline=2.0):
+    """Write ``value`` to ``path`` unless it reads so, and return once it
+    does: the desktop queues the write.  The failure names the path alone."""
+    if drv.read_text(path).rstrip('\n') == value:
+        return
+    drv.write(path, value)
+    end = drv.clock() + deadline
+    while drv.read_text(path).rstrip('\n') != value:
+        if drv.clock() >= end:
+            raise CheckFailed(f'{path} does not read the value written {deadline:g} s after '
+                              'the write')
+        drv.sleep(0.1)
 
 
 def refresh_forecast(drv, deadline=10.0):

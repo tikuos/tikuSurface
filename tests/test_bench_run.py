@@ -98,6 +98,8 @@ class Desktop:
         self.refreshes = []
         self.heap = 400000
         self.holds = []
+        self.setting_lag = 0
+        self.queued = []
         self.drag = None
         self.control = []
         self.installed = {'org.tikuos.edit': '11' * 8, 'org.tikuos.widget.todo': '22' * 8}
@@ -131,7 +133,7 @@ class Desktop:
         for name in self.feed:
             nodes[f'{run.WEATHER_SYNC}/{name}'] = lambda name=name: self.feed[name] + '\n'
         for path in self.settings:
-            nodes[path] = lambda path=path: self.settings[path] + '\n'
+            nodes[path] = lambda path=path: self.setting(path)
             board.on_write[path] = lambda value, path=path: self.set(path, value)
         board.on_write['/surface/control'] = self.on_control
         board.on_write[run.SYNC_REFRESH] = self.on_refresh
@@ -213,7 +215,21 @@ class Desktop:
                 f'served={self.served} refused={self.refused} released=0\n')
 
     # Writes
+    def setting(self, path):
+        """The setting at ``path`` once the writes queued for it are due."""
+        for due in [q for q in self.queued if q[0] <= self.clock()]:
+            self.queued.remove(due)
+            self.apply(due[1], due[2])
+        return self.settings[path] + '\n'
+
     def set(self, path, value):
+        """Take a write: at once, or ``setting_lag`` seconds later."""
+        if self.setting_lag:
+            self.queued.append((self.clock() + self.setting_lag, path, value))
+        else:
+            self.apply(path, value)
+
+    def apply(self, path, value):
         self.settings[path] = value
         if path == run.WEATHER_OPEN and value == '1' and '4' not in self.frames:
             self.frames['4'] = self.forecast
@@ -510,9 +526,34 @@ class RadarTests(unittest.TestCase):
         self.fails('not shown in 15 s; temp read otherwise; /surface/sync/weather: state=ok')
 
     def test_feed_asked_for_another_location_is_refused_and_named(self):
-        self.d.board.on_write[run.WEATHER_LOCATION] = lambda value: None
+        d = self.d
+        refresh = d.on_refresh
+
+        def elsewhere(value):
+            if d.armed:
+                d.settings[run.WEATHER_LOCATION] = 'Else Town, 9, 9'
+            return refresh(value)
+        d.board.on_write[run.SYNC_REFRESH] = elsewhere
         error = self.fails('last_error=fixture: no answer for this URL')
-        self.assertNotIn('Home', str(error))
+        self.assertNotRegex(str(error), 'Home|Else')
+
+    def test_location_write_that_does_not_show_is_named_without_its_value(self):
+        self.d.board.on_write[run.WEATHER_LOCATION] = lambda value: None
+        error = self.fails('/surface/sync/weather/location does not read the value written 2 s '
+                           'after the write')
+        self.assertNotRegex(str(error), 'Home|Bench')
+
+    def test_setting_that_shows_late_is_waited_for(self):
+        d = self.d
+        d.setting_lag = 0.7
+        run._set(d.drv, run.AUTO_SNAP, '0')
+        self.assertEqual('0', d.settings[run.AUTO_SNAP])
+        # A setting that reads as wanted is not written.
+        run._set(d.drv, run.AUTO_SNAP, '0')
+        self.assertEqual(1, sum(line.startswith('write ' + run.AUTO_SNAP)
+                                for line in d.board.executed))
+        d.setting_lag = 0
+        self.trip()
 
     def test_radar_error_fails_at_once_with_the_fixture_record(self):
         self.d.break_tile = True
@@ -844,6 +885,13 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual([('inventory', 'passed'), ('drag', 'failed')], statuses)
         self.assertTrue(clean)
         self.assertRegex(results[1]['detail'], 'no window was focused on entry and window 7 is now')
+
+    def test_checks_pass_when_settings_show_late(self):
+        self.d.setting_lag = 0.4
+        statuses, clean, _results = self.run_it(['radar', 'drag', 'restore'])
+        self.assertEqual([('inventory', 'passed'), ('radar', 'passed'), ('drag', 'passed'),
+                          ('restore', 'passed')], statuses)
+        self.assertTrue(clean)
 
     def test_inventory_alone_runs_without_a_candidate(self):
         statuses, clean, results = self.run_it(['inventory'], None, None)

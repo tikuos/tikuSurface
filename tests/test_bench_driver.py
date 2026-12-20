@@ -754,6 +754,27 @@ class GuardTests(unittest.TestCase):
         self.assertEqual(['light\n'], seen)
         self.assertEqual(['later: ZeroDivisionError: division by zero'], guard.problems)
 
+    def test_setting_whose_restore_shows_late_is_waited_for(self):
+        board, drv, log, frames = desktop()
+        clock = drv.clock
+        shown = {'value': 'light', 'next': None, 'at': 0.0}
+
+        def read():
+            if shown['next'] is not None and clock() >= shown['at']:
+                shown['value'], shown['next'] = shown['next'], None
+            return shown['value'] + '\n'
+
+        def queue(value):
+            shown['next'], shown['at'] = value, clock() + 0.6
+        board.nodes['/surface/theme'] = read
+        board.on_write['/surface/theme'] = queue
+        with driver.DesktopGuard(drv, settings=('/surface/theme',)) as guard:
+            drv.write('/surface/theme', 'dark')
+            drv.sleep(1.0)
+            self.assertEqual('dark\n', read())
+        self.assertTrue(guard.cleanup_ok)
+        self.assertEqual('light', shown['value'])
+
     def test_focus_the_desktop_drops_by_itself_is_waited_for(self):
         board, drv, log, frames = desktop()
         board.focus = None
