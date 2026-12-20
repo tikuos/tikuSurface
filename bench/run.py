@@ -678,6 +678,121 @@ def snap_drags(drv, guard, screen):
     return seen
 
 
+# Widgets mode
+
+THEME = '/surface/theme'
+WIDGET_MODE = '/surface/widget_mode'
+MODE_SETTINGS = (THEME, WIDGET_MODE, SNAP_ON_RELEASE, AUTO_SNAP)
+THEMES = ('light', 'dark')
+# A theme switch repaints the screen before the node reads the new theme.
+THEME_DEADLINE = 5.0
+# The pairs of auto-snap and snap on release written in turn inside Widgets
+# mode.  Each differs from the pair before in one setting, and each setting
+# changes once to 0 and once to 1 while the other holds the opposite value.
+MODE_SNAPS = (('0', '0'), ('1', '0'), ('1', '1'), ('0', '1'), ('0', '0'), ('0', '1'), ('1', '1'),
+              ('1', '0'))
+
+
+def _mode_rows(drv, known):
+    """The rows of the windows in ``known`` as (ID, frame, hidden, widget)."""
+    return [(row['id'], row['frame'], row['hidden'], row['widget'])
+            for row in windows(drv) if row['id'] in known]
+
+
+def _in_mode(drv, mode, rest, what, theme):
+    """Write ``mode`` to WIDGET_MODE and wait LIST_DEADLINE for the windows
+    of ``rest`` to read as there, with each program hidden in mode 1 and
+    none in mode 0, each widget shown, and the frames and the order of
+    ``rest``.  The theme must then read ``theme``."""
+    _set(drv, WIDGET_MODE, mode)
+    want = [(wid, frame, mode == '1' and not widget, widget) for wid, frame, _h, widget in rest]
+    _poll(drv, lambda: _mode_rows(drv, {row[0] for row in rest}), lambda rows: rows == want,
+          LIST_DEADLINE, f'{what}: the windows as (ID, frame, hidden, widget) {want}')
+    now = drv.read_text(THEME).strip()
+    if now != theme:
+        raise CheckFailed(f'{what}: {THEME} reads {now}, {theme} before')
+
+
+def mode_round_trips(drv, guard, program, launch_deadline=5.0):
+    """Enter and leave Widgets mode under each theme.
+
+    ``guard`` saves MODE_SETTINGS.  The check leaves Widgets mode when the
+    desktop is in it, launches ``program``, a /surface/launch ID, and waits
+    for its window.  Before the guard restores the windows it turns
+    auto-snap off, leaves Widgets mode and writes the saved theme back.
+    Then:
+
+    - under each theme of THEMES, entering Widgets mode hides each program
+      window and no widget, and leaving it shows them again; each time the
+      frames and the order of the windows are as before and the theme is
+      the one written;
+    - the theme written inside Widgets mode holds there and LIST_DEADLINE
+      after leaving it;
+    - inside Widgets mode each pair of MODE_SNAPS is written, which after
+      the first is a write to one setting, and both settings read as the
+      pair; the last pair still reads so LIST_DEADLINE after leaving.
+
+    Returns the IDs of the program windows hidden and the theme switches.
+    """
+    theme = drv.read_text(THEME).strip()
+
+    def back():
+        _set(drv, AUTO_SNAP, '0')
+        _set(drv, WIDGET_MODE, '0')
+        _set(drv, THEME, theme, THEME_DEADLINE)
+    guard.defer('turn auto-snap off, leave Widgets mode and restore the theme before the windows',
+                back)
+    _set(drv, WIDGET_MODE, '0')
+    before = {row['id'] for row in windows(drv)}
+    drv.write('/surface/launch', program)
+    _poll(drv, lambda: [r for r in windows(drv) if r['id'] not in before and not r['widget']],
+          lambda rows: len(rows) == 1, launch_deadline, f'one new window for {program}')
+    rest = [(row['id'], row['frame'], False, row['widget']) for row in windows(drv)]
+    hidden = [row['id'] for row in windows(drv) if row['hidden']]
+    if hidden:
+        raise CheckFailed(f'windows {", ".join(hidden)} are hidden outside Widgets mode')
+    switches = []
+    for name in THEMES:
+        _set(drv, THEME, name, THEME_DEADLINE)
+        _in_mode(drv, '1', rest, f'Widgets mode entered under the {name} theme', name)
+        _in_mode(drv, '0', rest, f'Widgets mode left under the {name} theme', name)
+        switches.append(name)
+    first, second = THEMES
+    _set(drv, THEME, first, THEME_DEADLINE)
+    _in_mode(drv, '1', rest, f'Widgets mode entered under the {first} theme', first)
+    _set(drv, THEME, second, THEME_DEADLINE)
+    _in_mode(drv, '1', rest, f'the {second} theme written inside Widgets mode', second)
+    _in_mode(drv, '0', rest, f'Widgets mode left with the {second} theme written inside it',
+             second)
+    drv.sleep(LIST_DEADLINE)
+    now = drv.read_text(THEME).strip()
+    if now != second:
+        raise CheckFailed(f'{THEME} reads {now} {LIST_DEADLINE:g} s after Widgets mode was left '
+                          f'with {second} written inside it')
+    switches += [first, second + ' inside']
+
+    def snaps(what, auto, release):
+        now = drv.read_text(AUTO_SNAP).strip(), drv.read_text(SNAP_ON_RELEASE).strip()
+        if now != (auto, release):
+            raise CheckFailed(f'{what}: auto_snap and snap_on_release read {now[0]} and {now[1]}, '
+                              f'{auto} and {release} written')
+    _set(drv, WIDGET_MODE, '1')
+    auto, release = MODE_SNAPS[0]
+    _set(drv, AUTO_SNAP, auto)
+    _set(drv, SNAP_ON_RELEASE, release)
+    for pair in MODE_SNAPS[1:]:
+        if pair[0] != auto:
+            _set(drv, AUTO_SNAP, pair[0])
+        else:
+            _set(drv, SNAP_ON_RELEASE, pair[1])
+        auto, release = pair
+        snaps('inside Widgets mode', auto, release)
+    _set(drv, WIDGET_MODE, '0')
+    drv.sleep(LIST_DEADLINE)
+    snaps(f'{LIST_DEADLINE:g} s after Widgets mode was left', auto, release)
+    return {'programs': [wid for wid, _f, _h, widget in rest if not widget], 'themes': switches}
+
+
 # Forced failure
 
 def state(drv, settings):
@@ -731,6 +846,7 @@ CATEGORIES = (
     ('radar', 'Weather Radar round trip on the fixture tile'),
     ('drag', 'Weather held across a program window'),
     ('workload-drag', 'Weather dragged under each pair of snap settings'),
+    ('workload-modes', 'Widgets mode under each theme and snap setting'),
     ('restore', 'Desktop restored after a failure forced in Radar'),
 )
 # The /surface/launch ID of the program the drag crosses.
@@ -874,6 +990,9 @@ def run(drv, installer, selected, candidate=None, bundle=None, finished=None):
             elif key == 'workload-drag':
                 with guard(SNAP_SETTINGS) as entered:
                     detail = snap_drags(drv, entered, screen)
+            elif key == 'workload-modes':
+                with guard(MODE_SETTINGS) as entered:
+                    detail = mode_round_trips(drv, entered, DRAG_PROGRAM)
             else:
                 detail = forced_failure(drv, lambda: guard(RADAR_SETTINGS), bundle, screen)
             status = 'passed'

@@ -432,7 +432,7 @@ class SuiteTests(unittest.TestCase):
         d = SnapDesk()
         d.settings[run.SNAP_ON_RELEASE] = '0'
         keys = [key for key, _label in run.CATEGORIES]
-        self.assertEqual(['drag', 'workload-drag', 'restore'], keys[-3:])
+        self.assertEqual(['drag', 'workload-drag'], keys[4:6])
         results, clean = run.run(d.drv, d, ['workload-drag'], base.CANDIDATE, base.BUNDLE)
         self.assertEqual([('inventory', 'passed'), ('workload-drag', 'passed')],
                          [(r['key'], r['status']) for r in results])

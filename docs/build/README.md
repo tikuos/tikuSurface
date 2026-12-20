@@ -184,7 +184,7 @@ TIKUBENCH_SUITES=/path/to/tikuOS/tikuSurface/bench python3 -m tikubench run tiku
     --target-manifest /path/to/candidate/candidate.json
 ```
 
-It runs seven categories in this order, and `--only` names a subset:
+It runs eight categories in this order, and `--only` names a subset:
 
 - `inventory` waits for `/sys/desktop` to read `ready=1` and reads the records
   under `/surface` that identify the image. With a manifest it compares the
@@ -231,6 +231,13 @@ It runs seven categories in this order, and `--only` names a subset:
   widget rests where it was held, and with it on it rests 1 to 11 pixels from
   there. A long drag ends over another widget: with auto-snap off Weather
   rests there, and with it on no two widgets overlap 3 s after the release.
+- `workload-modes` launches Calculator and enters and leaves Widgets mode
+  through `/surface/widget_mode` under the light and the dark theme, and with
+  the theme changed inside it. Entering hides each program window and no
+  widget; leaving shows them at their frames and in their order; the theme
+  written holds through both. Inside Widgets mode it writes the two snap
+  settings one at a time and reads both after each write, and reads them
+  again 1 s after leaving. A theme may take 5 s to read as written.
 - `restore` fails the `radar` check while Radar is open and compares the
   windows, the settings, the packages, the fixture state and the Radar record
   with what they read before.
