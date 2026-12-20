@@ -2901,7 +2901,10 @@ static int news_event(void *state, const tiku_event_t *ev)
     news_state_t *st = state;
     news_layout_t L;
 
-    if (ev->type == TIKU_EVENT_CLOSE) return 1;
+    /* Cmd-W is the key the desktop sends for a close request. */
+    if (ev->type == TIKU_EVENT_CLOSE ||
+        (ev->type == TIKU_EVENT_KEY_DOWN && (ev->modifiers & TIKU_MOD_CMD) &&
+         (ev->key == 'w' || ev->key == 'q'))) return 1;
     if (ev->type == TIKU_EVENT_RESIZE) {
         if (ev->x > 0 && ev->y > 0) {
             st->w = ev->x;

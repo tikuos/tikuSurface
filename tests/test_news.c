@@ -1022,6 +1022,19 @@ static void test_news_app_flow(const char *render_dir)
         ev.type = TIKU_EVENT_RESIZE;
         ev.x = 640; ev.y = 380;
         (void)surface_news_app.event(app, &ev);
+        /* Cmd-W, the key the desktop sends for a close request, and Cmd-Q
+         * close; a plain w does not. */
+        memset(&ev, 0, sizeof ev);
+        ev.type = TIKU_EVENT_KEY_DOWN;
+        ev.key = 'w';
+        CHECK(surface_news_app.event(app, &ev) == 0);
+        ev.modifiers = TIKU_MOD_CMD;
+        CHECK(surface_news_app.event(app, &ev) == 1);
+        ev.key = 'q';
+        CHECK(surface_news_app.event(app, &ev) == 1);
+        ev.key = 'e';
+        CHECK(surface_news_app.event(app, &ev) == 0);
+        memset(&ev, 0, sizeof ev);
         ev.type = TIKU_EVENT_CLOSE;
         CHECK(surface_news_app.event(app, &ev) == 1);
     }

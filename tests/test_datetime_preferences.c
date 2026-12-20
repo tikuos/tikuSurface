@@ -358,7 +358,24 @@ int main(void)
     send_click(app, 602 - 12 - 50, 12 + 66 - 20, 5000000LL);
     CHECK(ntp_sync_count == 1);
 
-    /* 6. Tick and clean shutdown. */
+    /* 6. Cmd-W, the key the desktop sends for a close request, and Cmd-Q
+     * close; a plain w does not. */
+    {
+        tiku_event_t key;
+
+        memset(&key, 0, sizeof key);
+        key.type = TIKU_EVENT_KEY_DOWN;
+        key.key = 'w';
+        CHECK(surface_datetime_prefs_app.event(app, &key) == 0);
+        key.modifiers = TIKU_MOD_CMD;
+        CHECK(surface_datetime_prefs_app.event(app, &key) == 1);
+        key.key = 'q';
+        CHECK(surface_datetime_prefs_app.event(app, &key) == 1);
+        key.key = 'e';
+        CHECK(surface_datetime_prefs_app.event(app, &key) == 0);
+    }
+
+    /* 7. Tick and clean shutdown. */
     surface_datetime_prefs_app.tick(app, 6000000LL);
     surface_datetime_prefs_app.stop(app);
     free(px);

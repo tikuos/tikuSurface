@@ -559,7 +559,10 @@ static int dt_event(void *state, const tiku_event_t *ev)
     tiku_dialog_result_t dr;
 
     if (st == NULL || ev == NULL) return 0;
-    if (ev->type == TIKU_EVENT_CLOSE) return 1;
+    /* Cmd-W is the key the desktop sends for a close request. */
+    if (ev->type == TIKU_EVENT_CLOSE ||
+        (ev->type == TIKU_EVENT_KEY_DOWN && (ev->modifiers & TIKU_MOD_CMD) &&
+         (ev->key == 'w' || ev->key == 'q'))) return 1;
     dt_layout(st, &L);
     sync_dialog_controls(st, &L);
 
