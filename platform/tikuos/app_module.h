@@ -23,6 +23,9 @@
 #include <kernel/memory/tiku_mem.h>
 #include <kernel/module/tiku_elf32.h>
 
+/** The section holding the 32-byte SDK fingerprint a module was built for. */
+#define SURFACE_APP_ABI_SECTION ".tiku.abi"
+
 /*---------------------------------------------------------------------------*/
 /* TYPES                                                                     */
 /*---------------------------------------------------------------------------*/

@@ -18,6 +18,7 @@
 /*---------------------------------------------------------------------------*/
 
 #include "app_catalog.h"
+#include "packages_vfs.h"
 #if SURFACE_APP_PROCESSES
 #include "app_worker.h"
 #endif
@@ -30,6 +31,7 @@ int surface_ra8p1_packages_mount(tiku_tfs_t *fs);
 #include "tiku_trk_builtin.h"
 #include "tiku_app_asset.h"
 #include <kernel/threads/tiku_thread.h>
+#include <kernel/vfs/tiku_vfs.h>
 #include <services/console/tiku_console.h>
 #include <string.h>
 
@@ -150,6 +152,31 @@ int surface_package_resource_read(const char *id, const char *name,
 {
     struct asset_request r = {id, name, out, capacity, size};
     return tiku_thread_call(read_installed_asset, &r);
+}
+
+struct print_request {
+    int (*print)(surface_app_catalog_t *catalog, char *out, size_t capacity);
+    char *out;
+    size_t capacity;
+};
+
+static int print_catalog(void *arg)
+{
+    struct print_request *r = arg;
+    int n = r->print(&catalog, r->out, r->capacity);
+    return n < 0 ? TIKU_VFS_EIO : n;
+}
+
+int surface_packages_read(char *out, size_t capacity)
+{
+    struct print_request r = {surface_catalog_print_packages, out, capacity};
+    return tiku_thread_call(print_catalog, &r);
+}
+
+int surface_package_store_read(char *out, size_t capacity)
+{
+    struct print_request r = {surface_catalog_print_store, out, capacity};
+    return tiku_thread_call(print_catalog, &r);
 }
 
 static uint32_t word(const uint8_t *p)

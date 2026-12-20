@@ -66,8 +66,23 @@ void surface_catalog_close(surface_app_catalog_t *catalog, const tiku_app_descri
 /** Copy the resource while the package's instance holds its installed generation. */
 int surface_catalog_resource(surface_app_catalog_t *catalog, const char *id, const char *name,
                              void *out, size_t capacity, size_t *size);
+/** Copy at most capacity bytes of an open package's resource from offset.
+ * Set total to the resource length and copied to the bytes copied, zero at
+ * or past the end. The open package cannot be replaced or removed between calls. */
+int surface_catalog_resource_range(surface_app_catalog_t *catalog, const char *id, const char *name,
+                                   size_t offset, void *out, size_t capacity, size_t *copied,
+                                   size_t *total);
 /** Copy a named resource from any installed package without opening its module. */
 int surface_catalog_installed_resource(surface_app_catalog_t *catalog, const char *id,
                                        const char *name, void *out, size_t capacity,
                                        size_t *size);
+/** Print one line per package in surface_catalog_manifest()'s order: its ID, its
+ * file's bytes, the first 16 hex digits of the file's SHA-256 and those of its
+ * module's SDK fingerprint, or "-" when the module carries none, tab-separated.
+ * Return the length of the whole text, as snprintf() does, or a TFS error. */
+int surface_catalog_print_packages(surface_app_catalog_t *catalog, char *out, size_t capacity);
+/** Print schema=1, the files that hold package slots (every file with a valid
+ * ID), SURFACE_PACKAGE_SLOTS, and the bytes of the store's free and of all its
+ * data slots. A file needs a run of free slots four bytes longer than itself. */
+int surface_catalog_print_store(surface_app_catalog_t *catalog, char *out, size_t capacity);
 #endif

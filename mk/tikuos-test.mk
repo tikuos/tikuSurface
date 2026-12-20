@@ -37,7 +37,7 @@ $(BUILD)/test-ui-vfs: $(UI_VFS_SRC) $(wildcard desktop/*.h platform/tikuos/*.h) 
         $(BUILD)/vfs.o $(BUILD)/vfs-hooks.o mk/tikuos-test.mk | $(BUILD)
 	$(CC) -std=gnu11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all \
 	    -fno-omit-frame-pointer -ffunction-sections -fdata-sections -DSURFACE_NATIVE_DESKTOP=1 -DSURFACE_LCD_ENABLE=1 \
-	    -include $(BENCH)/include/tiku.h -Ifoundation/packages/shell/system/desktop \
+	    -DSURFACE_PACKAGES=1 -include $(BENCH)/include/tiku.h -Ifoundation/packages/shell/system/desktop \
 	    $(addprefix -Ifoundation/kits/,support interface device storage application) -Idesktop -Iplatform/tikuos \
 	    -I$(TIKUOS_ROOT) $(UI_VFS_SRC) $(BUILD)/vfs.o $(BUILD)/vfs-hooks.o -Wl,--gc-sections -o $@
 .PHONY: ui-vfs-test
@@ -636,6 +636,19 @@ $(BUILD)/test-module-lifetime: $(module_sources) platform/tikuos/app_module.h pl
 
 .PHONY: module-lifetime-test
 module-lifetime-test: $(BUILD)/test-module-lifetime
+	$<
+
+catalog_sources := tests/p4x/test_app_catalog.c platform/tikuos/app_catalog.c platform/tikuos/app_package.c \
+    platform/tikuos/app_module.c foundation/kits/support/tiku_manifest.c $(TIKUOS_ROOT)/kernel/fs/tiku_tfs.c \
+    $(TIKUOS_ROOT)/tikukits/crypto/sha256/tiku_kits_crypto_sha256.c
+$(BUILD)/test-app-catalog: $(catalog_sources) platform/tikuos/app_catalog.h platform/tikuos/app_package.h \
+        platform/tikuos/app_module.h foundation/kits/support/tiku_manifest_parse.inl | $(BUILD)
+	$(CC) -I$(TIKUOS_ROOT) -include $(BENCH)/include/tiku.h $(KERNEL_FLAGS) $(module_includes) \
+	    -DTIKU_TFS_NAME_MAX=64 -DTIKU_TFS_MIN_SLOTS=16 -DTIKU_TFS_MAX_SLOTS=4096 -DTIKU_TFS_SLOT_DATA=4092 \
+	    -DTIKU_TFS_SECT=4096 $(catalog_sources) -o $@
+
+.PHONY: module-catalog-test
+module-catalog-test: $(BUILD)/test-app-catalog
 	$<
 
 module_file_sources := tests/p4x/test_app_file.c platform/tikuos/app_file.c $(TIKUOS_ROOT)/kernel/fs/tiku_tfs.c

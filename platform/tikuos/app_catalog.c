@@ -19,6 +19,8 @@
 #include "app_catalog.h"
 #include "app_descriptor.h"
 #include <tikukits/crypto/sha256/tiku_kits_crypto_sha256.h>
+#include <limits.h>
+#include <stdio.h>
 #include <string.h>
 
 /*---------------------------------------------------------------------------*/
@@ -240,6 +242,72 @@ int surface_catalog_resource(surface_app_catalog_t *catalog, const char *id, con
     if (*size && !out) return TFS_ERR_INVAL;
     if (*size) memcpy(out, bytes, *size);
     return 0;
+}
+
+int surface_catalog_resource_range(surface_app_catalog_t *catalog, const char *id, const char *name,
+                                   size_t offset, void *out, size_t capacity, size_t *copied,
+                                   size_t *total)
+{
+    surface_app_package_t p;
+    const void *bytes;
+    if (!catalog || !valid_id(id) || !live(catalog, id) || !name || !copied || !total ||
+        (capacity && !out)) return TFS_ERR_INVAL;
+    int rc = package_file(catalog->fs, id, &p);
+    if (rc) return rc;
+    if (surface_app_package_resource(&p, name, &bytes, total)) return TFS_ERR_NOTFOUND;
+    *copied = offset < *total ? *total - offset : 0;
+    if (*copied > capacity) *copied = capacity;
+    if (*copied) memcpy(out, (const uint8_t *)bytes + offset, *copied);
+    return 0;
+}
+
+/** Write the first eight bytes as 16 lower-case hex digits and a NUL. */
+static void hex8(char out[17], const uint8_t *bytes)
+{
+    static const char digits[] = "0123456789abcdef";
+    for (unsigned i = 0; i < 8; ++i) {
+        out[2 * i] = digits[bytes[i] >> 4];
+        out[2 * i + 1] = digits[bytes[i] & 15];
+    }
+    out[16] = 0;
+}
+
+int surface_catalog_print_packages(surface_app_catalog_t *catalog, char *out, size_t capacity)
+{
+    tiku_manifest_t manifest;
+    size_t total = 0;
+    if (!catalog || !catalog->fs || (capacity && !out)) return TFS_ERR_INVAL;
+    if (capacity) *out = 0;
+    for (unsigned i = 0; !surface_catalog_manifest(catalog, i, &manifest); ++i) {
+        const void *data;
+        size_t length;
+        surface_app_package_t p;
+        uint8_t digest[32], abi[32];
+        char sum[17], identity[17] = "-";
+        if (tiku_tfs_map(catalog->fs, manifest.id, &data, &length) ||
+            surface_app_package_read(data, length, &p) ||
+            tiku_kits_crypto_sha256_hash(data, length, digest)) return TFS_ERR_CORRUPT;
+        tiku_elf_reader_t reader = {&p, p.elf_bytes, read_elf};
+        hex8(sum, digest);
+        if (!tiku_elf32_identity(&reader, SURFACE_APP_ABI_SECTION, abi)) hex8(identity, abi);
+        int n = snprintf(total < capacity ? out + total : NULL, total < capacity ? capacity - total : 0,
+                         "%s\t%lu\t%s\t%s\n", manifest.id, (unsigned long)length, sum, identity);
+        if (n < 0) return TFS_ERR_INVAL;
+        total += (size_t)n;
+    }
+    return (int)total;
+}
+
+int surface_catalog_print_store(surface_app_catalog_t *catalog, char *out, size_t capacity)
+{
+    struct listing list = {.skip = UINT_MAX};
+    if (!catalog || !catalog->fs || (capacity && !out)) return TFS_ERR_INVAL;
+    if (tiku_tfs_list(catalog->fs, visit, &list) < 0) return TFS_ERR_IO;
+    unsigned long slots = catalog->fs->nslots, used = tiku_tfs_used_slots(catalog->fs);
+    return snprintf(out, capacity,
+                    "schema=1 package_files=%u package_slots=%u free_bytes=%lu store_bytes=%lu\n",
+                    UINT_MAX - list.skip, (unsigned)SURFACE_PACKAGE_SLOTS,
+                    (slots - used) * TIKU_TFS_SLOT_BYTES, slots * TIKU_TFS_SLOT_BYTES);
 }
 
 int surface_catalog_installed_resource(surface_app_catalog_t *catalog, const char *id,

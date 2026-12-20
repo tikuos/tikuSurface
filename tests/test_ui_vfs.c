@@ -21,6 +21,7 @@
 #include "bridge.h"
 #include "mouse.h"
 #include "notes.h"
+#include "packages_vfs.h"
 #include "runtime.h"
 #include "tiku_trk_builtin.h"
 #include "touch_preferences.h"
@@ -196,6 +197,21 @@ const tiku_trk_builtin_t *tiku_trk_builtins(int *count)
 
     *count = (int)(sizeof list / sizeof list[0]);
     return list;
+}
+
+/* The package service's readers; tests/p4x/test_app_catalog.c checks their text. */
+static const char packages_text[] = "tsb-fixtures\t22324\t0123456789abcdef\t6bb1280cfbafcb14\n";
+static const char package_store_text[] =
+    "schema=1 package_files=1 package_slots=24 free_bytes=499712 store_bytes=524288\n";
+
+int surface_packages_read(char *out, size_t capacity)
+{
+    return snprintf(out, capacity, "%s", packages_text);
+}
+
+int surface_package_store_read(char *out, size_t capacity)
+{
+    return snprintf(out, capacity, "%s", package_store_text);
 }
 
 int tiku_trk_builtin_shell_snapshot(tiku_trk_builtin_shell_snapshot_t *out)
@@ -1062,6 +1078,12 @@ int main(void)
     mock.wins[1].hidden = 0u;
     tiku_trk_builtin_turn_hook();
 
+    /* The package list and the store record read without a capability. */
+    tiku_vfs_caller_cap_set(TIKU_VFS_CAP_NONE);
+    assert(tiku_vfs_read("/surface/packages", buf, sizeof buf) > 0 && strcmp(buf, packages_text) == 0);
+    assert(tiku_vfs_read("/surface/package_store", buf, sizeof buf) > 0 &&
+           strcmp(buf, package_store_text) == 0);
+    tiku_vfs_caller_cap_set(TIKU_VFS_CAP_ALL);
 
     /* Clock, Calendar, Sticky Notes, and Slideshow widget VFS nodes. */
     assert(tiku_vfs_write("/surface/widgets/clock/mode", "analog", 6u) == TIKU_VFS_OK);

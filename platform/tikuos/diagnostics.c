@@ -18,6 +18,9 @@
 
 #include "boot.h"
 #include "runtime.h"
+#if SURFACE_PACKAGES
+#include "packages_vfs.h"
+#endif
 #if SURFACE_NATIVE_DESKTOP
 #include "../../desktop/local_programs.h"
 #include "../../desktop/timezone.h"
@@ -1876,6 +1879,11 @@ static const tiku_vfs_node_t children[] = {
     {.name = "queues", .type = TIKU_VFS_FILE, .read = surface_program_queue_status, .desc = &desc_str},
     {.name = "program", .type = TIKU_VFS_FILE, .read = surface_basic_window_status, .desc = &desc_str},
 #endif
+#endif
+#if SURFACE_PACKAGES
+    {.name = "packages", .type = TIKU_VFS_FILE, .read = surface_packages_read, .desc = &desc_str},
+    {.name = "package_store", .type = TIKU_VFS_FILE, .read = surface_package_store_read,
+     .desc = &desc_str},
 #endif
     {.name = "control", .type = TIKU_VFS_FILE, .write = control_write,
      .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS}

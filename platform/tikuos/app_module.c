@@ -64,7 +64,7 @@ int surface_app_module_load(surface_app_module_t *module, const tiku_elf_reader_
                             uint32_t max_image_bytes, uint8_t arena_id)
 {
     if (!module || module->arena.active || module->image.write_map) return TIKU_ELF_FORMAT;
-    const tiku_elf_contract_t contract = {".tiku.abi", tiku_surface_app_exports.fingerprint,
+    const tiku_elf_contract_t contract = {SURFACE_APP_ABI_SECTION, tiku_surface_app_exports.fingerprint,
                                           TIKU_APP_EXPORT, sizeof(tiku_app_export_t), max_image_bytes};
     tiku_elf_target_t target = target_for(module);
     module->arena_id = arena_id;
