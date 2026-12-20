@@ -288,6 +288,21 @@ class Driver:
         if not _TOKEN.match(text or ''):
             raise DriverError(f'{what} {text!r} is not one shell token')
 
+    @staticmethod
+    def _argument(value):
+        """Return ``value`` as one shell argument: bare when it is one token,
+        else inside the quote character it does not contain.
+
+        The shell ends a quoted span at the next quote of the same kind and
+        has no escape, so a value with both kinds cannot be sent.
+        """
+        if _TOKEN.match(value):
+            return value
+        for quote in '"\'':
+            if quote not in value:
+                return quote + value + quote
+        raise DriverError('a value with both quote characters is not one shell argument')
+
     # Commands
 
     def command(self, line, timeout=None):
@@ -355,10 +370,10 @@ class Driver:
         return parse_rows(self.read_text(path, timeout), columns, key, path)
 
     def write(self, path, value, timeout=None):
-        """Write ``value``, one shell token, to ``path``; raise ShellError if refused."""
+        """Write ``value`` to ``path``, quoted when it is not one shell token;
+        raise ShellError if refused."""
         self._check_token(path, 'path')
-        self._check_token(value, 'value')
-        reply = self.command(f'write {path} {value}', timeout)
+        reply = self.command(f'write {path} {self._argument(value)}', timeout)
         if reply.strip():
             _shell_error(reply, f'write {path}')
             raise ShellError(f'write {path}: {reply.strip()}', reply.strip())
@@ -490,14 +505,15 @@ class DesktopGuard:
 
     On entry it reads each path in ``settings``, the window list and, when
     ``packages`` names a node, the package list.  On exit, by any path, it
-    releases a held pointer, disarms fixtures, removes the fixture package,
+    releases a held pointer, runs the deferred actions, last first, disarms fixtures, removes the fixture package,
     closes windows that were not open on entry and waits up to
     ``close_deadline`` seconds for them to leave the list, restores settings,
     frames and focus, and reads each back.  ``cleanup_ok`` is False when any step failed
     or read back differently, and ``problems`` says which.  An exception from
     the test carries the problems as a note; when the test passed, they raise
     CleanupError.  ``installer`` has ``install(data)``, returning the package
-    ID, and ``remove(package)``.
+    ID, and ``remove(package)``.  The value of a path in ``private`` appears in
+    no problem text.
     """
 
     WINDOWS = '/surface/windows/list'
@@ -505,15 +521,22 @@ class DesktopGuard:
     CONTROL = '/surface/control'
 
     def __init__(self, driver, settings=(), installer=None, packages='/surface/packages',
-                 close_deadline=2.0):
+                 close_deadline=2.0, private=()):
         self.driver, self.settings, self.installer, self.packages = (
             driver, tuple(settings), installer, packages)
+        self.private = frozenset(private)
         self.close_deadline = close_deadline
         self.cleanup_ok = None
         self.problems = []
         self._held = None
         self._armed = False
         self._installed = None
+        self._deferred = []
+
+    def defer(self, what, action):
+        """Run ``action`` on exit, after a held pointer is released and before
+        fixtures are disarmed; ``what`` names it in a problem."""
+        self._deferred.append((what, action))
 
     def _windows(self):
         rows = self.driver.read_list(self.WINDOWS, self.WINDOW_COLUMNS)
@@ -569,17 +592,19 @@ class DesktopGuard:
                                f'{digest} sent')
         return package
 
-    def _step(self, what, action):
+    def _step(self, what, action, private=False):
         try:
             action()
         except Exception as e:  # noqa: BLE001 - every step runs and is reported
-            self.problems.append(f'{what}: {type(e).__name__}: {e}')
+            self.problems.append(f'{what}: {type(e).__name__}' + ('' if private else f': {e}'))
 
     def _restore(self):
         drv = self.driver
         if self._held:
             x, y = self._held
             self._step('release the pointer', lambda: self.pointer('up', x, y))
+        for what, action in reversed(self._deferred):
+            self._step(what, action)
         if self._armed:
             self._step('disarm fixtures', lambda: drv.write(self.CONTROL, 'fixture=off'))
         if self._installed:
@@ -610,12 +635,14 @@ class DesktopGuard:
             def setting(path=path, value=value):
                 if drv.read_text(path).rstrip('\n') != value:
                     drv.write(path, value)
-            self._step(f'restore {path}', setting)
+            self._step(f'restore {path}', setting, path in self.private)
 
         def read_back():
             for path, value in self.saved.items():
                 now = drv.read_text(path).rstrip('\n')
-                if now != value:
+                if now != value and path in self.private:
+                    self.problems.append(f'{path} differs from the value saved on entry')
+                elif now != value:
                     self.problems.append(f'{path} reads {now!r} after restoring {value!r}')
             frames, focus = self._windows()
             if frames != self.frames or focus != self.focus:

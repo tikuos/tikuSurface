@@ -115,8 +115,28 @@ class Board:
     def say(self, text):
         self.out += text.replace('\n', '\r\n').encode()
 
+    @staticmethod
+    def arguments(line):
+        """Split a line as the shell does: spaces separate arguments, and a
+        quoted span, which ends at the next quote of its kind, is one."""
+        words, i = [], 0
+        while i < len(line):
+            if line[i] == ' ':
+                i += 1
+            elif line[i] in '"\'':
+                end = line.find(line[i], i + 1)
+                end = len(line) if end < 0 else end
+                words.append(line[i + 1:end])
+                i = end + 1
+            else:
+                end = line.find(' ', i)
+                end = len(line) if end < 0 else end
+                words.append(line[i:end])
+                i = end
+        return words
+
     def execute(self, line):
-        words = line.split(' ')
+        words = self.arguments(line)
         if words[0] in self.streams:
             self.out += self.streams[words[0]]
             return
@@ -347,11 +367,28 @@ class WriteTests(unittest.TestCase):
         with self.assertRaisesRegex(driver.ShellError, 'EINVAL'):
             drv.write('/surface/theme', 'plaid')
 
-    def test_value_that_is_not_one_token_is_refused(self):
-        board, drv = make({'/surface/theme': 'light\n'})
-        for value in ('two words', '', 'a"b'):
+    def test_value_with_spaces_arrives_as_one_argument(self):
+        board, drv = make({'/surface/sync/weather/location': 'A,1,2\n'})
+        drv.write('/surface/sync/weather/location', 'New Town, 1.5, -2')
+        self.assertEqual('New Town, 1.5, -2\n', board.nodes['/surface/sync/weather/location'])
+        self.assertEqual(['write /surface/sync/weather/location "New Town, 1.5, -2"'],
+                         board.executed)
+
+    def test_value_with_a_double_quote_or_no_bytes_is_quoted(self):
+        board, drv = make({'/n': 'x\n'})
+        drv.write('/n', 'say "hi"')
+        self.assertEqual('say "hi"\n', board.nodes['/n'])
+        drv.write('/n', '')
+        self.assertEqual('\n', board.nodes['/n'])
+        drv.write('/n', 'plain,1.5')
+        self.assertEqual(['write /n \'say "hi"\'', 'write /n ""', 'write /n plain,1.5'],
+                         board.executed)
+
+    def test_value_or_path_the_shell_cannot_take_is_refused(self):
+        board, drv = make({'/n': 'x\n'})
+        for path, value in (('/n', 'it\'s "so"'), ('/a b', 'x'), ('/n', 'tab\there')):
             with self.assertRaises(driver.DriverError):
-                drv.write('/surface/theme', value)
+                drv.write(path, value)
         self.assertEqual([], board.executed)
 
     def test_wait_returns_the_value_that_satisfied_the_predicate(self):
@@ -684,6 +721,46 @@ class GuardTests(unittest.TestCase):
                 drv.write('/surface/theme', 'dark')
         self.assertFalse(guard.cleanup_ok)
         self.assertIn("'light'", guard.problems[0])
+
+    def test_deferred_actions_run_last_first_before_fixtures_are_disarmed(self):
+        board, drv, log, frames = desktop()
+        with self.assertRaises(driver.CleanupError):
+            with driver.DesktopGuard(drv) as guard:
+                guard.pointer('down', 5, 6)
+                guard.arm('tsb-fixtures')
+                guard.defer('first', lambda: log.append('first'))
+                guard.defer('second', lambda: log.append('second'))
+                guard.defer('third', lambda: 1 / 0)
+        self.assertEqual(['down=5,6', 'fixture=arm:tsb-fixtures', 'up=5,6', 'second', 'first',
+                          'fixture=off'], log)
+        self.assertEqual(['third: ZeroDivisionError: division by zero'], guard.problems)
+
+    def test_private_setting_stays_out_of_the_cleanup_text(self):
+        board, drv, log, frames = desktop()
+        board.nodes['/surface/sync/weather/location'] = 'Home Town, 1.5, 2.5\n'
+        board.on_write['/surface/sync/weather/location'] = lambda value: (
+            board.nodes.__setitem__('/surface/sync/weather/location', 'Bench,1.0,2.0\n')
+            if value == 'Bench,1.0,2.0' else None)
+        with self.assertRaises(driver.CleanupError) as raised:
+            with driver.DesktopGuard(drv, settings=('/surface/sync/weather/location',),
+                                     private=('/surface/sync/weather/location',)) as guard:
+                drv.write('/surface/sync/weather/location', 'Bench,1.0,2.0')
+        self.assertEqual(['/surface/sync/weather/location differs from the value saved on entry'],
+                         guard.problems)
+        self.assertNotIn('Home', str(raised.exception))
+
+    def test_private_setting_that_cannot_be_sent_is_named_without_its_value(self):
+        board, drv, log, frames = desktop()
+        board.nodes['/surface/sync/weather/location'] = 'O\'Hare "ORD", 41.9, -87.9\n'
+        board.on_write['/surface/sync/weather/location'] = lambda value: (
+            board.nodes.__setitem__('/surface/sync/weather/location', value + '\n'))
+        with self.assertRaises(driver.CleanupError):
+            with driver.DesktopGuard(drv, settings=('/surface/sync/weather/location',),
+                                     private=('/surface/sync/weather/location',)) as guard:
+                drv.write('/surface/sync/weather/location', 'Bench,1.0,2.0')
+        self.assertEqual(['restore /surface/sync/weather/location: DriverError',
+                          '/surface/sync/weather/location differs from the value saved on entry'],
+                         guard.problems)
 
     def test_fixtures_install_confirm_and_leave_in_order(self):
         board, drv, log, frames = desktop()
