@@ -68,7 +68,10 @@ class Desktop:
     writes is still refused with EBUSY; a write of the mode or the location
     does not.  ``feed_reads`` reads of the city later the feed is answered:
     from the armed fixture for the fixture's location, refused by it for
-    another, and from the network with nothing armed.  ``stray`` requests of
+    another, and from the network with nothing armed, where the first
+    ``fetch_fails`` answers are a TCP timeout that leaves the forecast.  While
+    a fetch is due the feed's state reads ``fetching``, after one read of
+    the state it had when ``stale_state`` is set.  ``stray`` requests of
     other widgets are counted as refused.  The network reads ``net`` with the
     link generation ``link``.  A press on the widget drags it by the
     pointer's displacement; with a snap setting on, the widget's left edge
@@ -108,6 +111,7 @@ class Desktop:
                         'forecast': 'Mon:clear:31/25'}
         self.feed = {'state': 'ok', 'last_error': ''}
         self.feed_due = None
+        self.fetch_fails, self.stale_state, self.stale = 0, False, None
         self.feed_reads = 2
         self.refresh_busy = 0
         self.refreshes = []
@@ -149,7 +153,7 @@ class Desktop:
         for name in self.weather:
             nodes[f'{run.WEATHER}/{name}'] = lambda name=name: self.weather_node(name)
         for name in self.feed:
-            nodes[f'{run.WEATHER_SYNC}/{name}'] = lambda name=name: self.feed[name] + '\n'
+            nodes[f'{run.WEATHER_SYNC}/{name}'] = lambda name=name: self.feed_node(name)
         for path in self.settings:
             nodes[path] = lambda path=path: self.setting(path)
             board.on_write[path] = lambda value, path=path: self.set(path, value)
@@ -176,10 +180,19 @@ class Desktop:
                 self.answer_feed()
         return self.weather[name] + '\n'
 
+    def feed_node(self, name):
+        if name == 'state' and self.feed_due is not None:
+            stale, self.stale = self.stale, None
+            return (stale or 'fetching') + '\n'
+        return self.feed[name] + '\n'
+
     def answer_feed(self):
         city = self.settings[run.WEATHER_LOCATION].split(',')[0]
         if self.break_feed or self.source() != 'internet':
             self.feed = {'state': 'error', 'last_error': 'network offline'}
+        elif not self.armed and self.fetch_fails:
+            self.fetch_fails -= 1
+            self.feed = {'state': 'error', 'last_error': 'tcp timeout'}
         elif not self.armed:
             self.weather = {'city': city, 'temp': '30', 'condition': 'clear',
                             'forecast': 'Mon:clear:31/25'}
@@ -305,6 +318,7 @@ class Desktop:
             self.refresh_busy -= 1
             return 'EBUSY'
         self.feed_due = self.feed_reads
+        self.stale = self.feed['state'] if self.stale_state else None
 
     def close(self, wid):
         self.frames.pop(wid, None)
@@ -669,6 +683,23 @@ class RadarTests(unittest.TestCase):
         with self.assertRaisesRegex(driver.CleanupError,
                                     "still read the fixture's forecast 30 s after"):
             self.trip()
+        self.assertIs(False, self.guard.cleanup_ok)
+
+    def test_fetch_that_fails_after_the_restore_is_asked_for_again(self):
+        self.d.fetch_fails, self.d.stale_state, self.d.feed_reads = 2, True, 6
+        self.trip()
+        self.assertEqual('Home Town', self.d.weather['city'])
+        self.assertTrue(self.guard.cleanup_ok)
+        self.assertEqual([('weather', None, False)] * 3, self.d.refreshes[1:])
+        self.assertEqual(3, run.OWN_FETCHES)
+
+    def test_fetches_that_all_fail_after_the_restore_are_a_cleanup_problem(self):
+        self.d.fetch_fails = 3
+        with self.assertRaisesRegex(driver.CleanupError,
+                                    "still read the fixture's forecast after 3 fetches for the "
+                                    'restored location ended in an error, the last: tcp timeout'):
+            self.trip()
+        self.assertEqual([('weather', None, False)] * 3, self.d.refreshes[1:])
         self.assertIs(False, self.guard.cleanup_ok)
 
     def test_refresh_refused_while_a_fetch_is_in_flight_is_asked_again(self):

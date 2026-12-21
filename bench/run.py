@@ -395,16 +395,34 @@ def refresh_forecast(drv, deadline=10.0):
         drv.sleep(0.25)
 
 
+# The fetches own_forecast() asks the feed for before it gives up.
+OWN_FETCHES = 3
+
+
 def own_forecast(drv, deadline=30.0):
     """Ask the feed for the forecast of the location now set and wait until
-    the Weather nodes no longer read the fixture's city."""
-    refresh_forecast(drv)
-    end = drv.clock() + deadline
-    while drv.read_text(f'{WEATHER}/city').strip() == FORECAST['city']:
-        if drv.clock() >= end:
-            raise CheckFailed(f'the Weather nodes still read the fixture\'s forecast {deadline:g} s '
-                              'after the feed was asked for the restored location')
-        drv.sleep(0.5)
+    the Weather nodes no longer read the fixture's city.  A fetch the feed
+    is seen to start and to end in ``error`` is asked for again: OWN_FETCHES
+    fetches at most, each given ``deadline`` seconds."""
+    left = f'the Weather nodes still read the fixture\'s forecast {deadline:g} s after the ' \
+           'feed was asked for the restored location'
+    for _fetch in range(OWN_FETCHES):
+        refresh_forecast(drv)
+        end = drv.clock() + deadline
+        started = False
+        while True:
+            if drv.read_text(f'{WEATHER}/city').strip() != FORECAST['city']:
+                return
+            state = drv.read_text(f'{WEATHER_SYNC}/state').strip()
+            started = started or state in ('fetching', 'parsing')
+            if started and state == 'error':
+                break
+            if drv.clock() >= end:
+                raise CheckFailed(left)
+            drv.sleep(0.5)
+    error = drv.read_text(f'{WEATHER_SYNC}/last_error').strip()
+    raise CheckFailed(f'the Weather nodes still read the fixture\'s forecast after {OWN_FETCHES} '
+                      f'fetches for the restored location ended in an error, the last: {error}')
 
 
 def fixture_forecast(drv, deadline=15.0):
