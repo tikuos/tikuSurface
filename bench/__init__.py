@@ -148,6 +148,27 @@ def run_size(ctx):
     return int(bool(meta['failed_categories']))
 
 
+def _driver(ctx, session):
+    """Return a driver on ``session`` for the board of ``ctx``, with the
+    desktop's status line taken out of a console that carries it."""
+    link = driver.SessionLink(session)
+    if ctx.board.key in run.STATUS_CONSOLES:
+        link = driver.QuietLink(link)
+    return driver.Driver(link)
+
+
+def _probe(ctx):
+    """Return why the port of ``ctx`` is not the console of the J-Link
+    TIKUBENCH_JLINK_SN names, for a board whose console is its probe's; None
+    for another board."""
+    if ctx.board.key not in run.PROBE_CONSOLES:
+        return None
+    from serial.tools import list_ports
+    ports = [(port.device, port.vid, port.serial_number or '') for port in list_ports.comports()]
+    return run.probe_refusal(os.path.realpath(ctx.port or ''),
+                             os.environ.get('TIKUBENCH_JLINK_SN'), ports)
+
+
 def _restored(ctx, mark):
     """Return whether the board holds the image a seeded run was to put back,
     and what was found: the board is read against the manifest the mark
@@ -160,9 +181,12 @@ def _restored(ctx, mark):
         candidate, _bundle, _provenance = run.load(path)
     except run.CheckFailed as e:
         return False, str(e)
+    refused = _probe(ctx)
+    if refused:
+        return False, refused
     wire, session = ctx.open_text(reconnect=False, expect_shell=False)
     try:
-        run.inventory(driver.Driver(driver.SessionLink(session)), candidate)
+        run.inventory(_driver(ctx, session), candidate)
     except driver.DriverError as e:
         return False, str(e)
     finally:
@@ -170,15 +194,17 @@ def _restored(ctx, mark):
     return True, f'the board holds the image of {path}'
 
 
-@suite('tikusurface-run', 'TikuSurface desktop checks', GROUP, boards=('p4x_function_ev',),
+@suite('tikusurface-run', 'TikuSurface desktop checks', GROUP,
+       boards=('p4x_function_ev', 'ra8p1'),
        firmware='none', explicit_only=True, allows_flash=False, explicit_port=True,
        journaled=True, repos=_repos(), clears_mark=_restored,
        description='Checks of the image installed on a board, through its shell: identity '
                    'against --target-manifest, the Weather Radar round trip on a fixture '
                    'tile, a held drag and a forced failure with the desktop restored. '
-                   'Needs --port and --serial; inventory alone runs without a manifest.')
+                   'Needs --port and --serial; inventory alone runs without a manifest. '
+                   'The EK-RA8P1 has the inventory check.')
 def run_board(ctx):
-    keys = [key for key, _label in run.CATEGORIES]
+    keys = run.checks(ctx.board.key)
     labels = dict(run.CATEGORIES)
     selected = list(ctx.select) if ctx.select else keys
     candidate = bundle = None
@@ -192,7 +218,7 @@ def run_board(ctx):
     except run.CheckFailed as e:
         ctx.report.fail('inputs', str(e))
         return 1
-    refused = run.refusal(selected, candidate, bundle)
+    refused = run.refusal(selected, candidate, bundle, ctx.board.key) or _probe(ctx)
     if refused:
         ctx.report.fail('inputs', refused)
         return 1
@@ -218,9 +244,9 @@ def run_board(ctx):
     wire, session = ctx.open_text(reconnect=False, expect_shell=False)
     meta['cleanup_ok'] = False
     try:
-        drv = driver.Driver(driver.SessionLink(session))
-        _results, meta['cleanup_ok'] = run.run(drv, run.PackageChannel(wire), selected,
-                                               candidate, bundle, finished=finished)
+        _results, meta['cleanup_ok'] = run.run(
+            _driver(ctx, session), run.PackageChannel(wire), selected, candidate, bundle,
+            finished=finished, board=ctx.board.key)
     finally:
         wire.close()
     return int(bool(meta['failed_categories'] or meta['blocked_categories']))

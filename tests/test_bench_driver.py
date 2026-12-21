@@ -17,12 +17,15 @@
 import hashlib
 import importlib.util
 from pathlib import Path
+import re
 import unittest
 
 spec = importlib.util.spec_from_file_location('surface_bench_driver',
         Path(__file__).resolve().parents[1] / 'bench/driver.py')
 driver = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(driver)
+
+ROOT = Path(__file__).resolve().parents[1]
 
 PROMPT = b'\x1b[32m\x1b[1mtikuOS:/> \x1b[0m'
 
@@ -573,6 +576,174 @@ class SessionLinkTests(unittest.TestCase):
         link = driver.SessionLink(Session(Board(clock)), clock=clock, sleep=clock.sleep)
         self.assertEqual(b'', link.read(0.5))
         self.assertGreaterEqual(clock.now, 0.5)
+
+
+STATUS = (b'desktop: turns=3090 frames=14 waits=2 events=0/0 present=14/14 phase=0 max_us=4340'
+          b' heap=6774784/60000000 refused=0/0 stack=9000/65536 writes=9/88/10:views'
+          b' up_ms=412000 camera=0/0/0\n')
+
+
+class Pieces:
+    """A link that hands out the given pieces, one per read, and then nothing;
+    a read with nothing left waits out its timeout on ``clock``."""
+
+    def __init__(self, clock, *pieces):
+        self.clock, self.pieces, self.written = clock, list(pieces), []
+
+    def write(self, data):
+        self.written.append(bytes(data))
+
+    def read(self, timeout):
+        if self.pieces:
+            return self.pieces.pop(0)
+        self.clock.sleep(timeout)
+        return b''
+
+
+def drained(link, reads=8, timeout=0.05):
+    return b''.join(link.read(timeout) for _ in range(reads))
+
+
+class QuietLinkTests(unittest.TestCase):
+    def test_commands_run_while_the_desktop_prints_its_status(self):
+        """A status line before the echo, inside it and inside the reply
+        leaves each command its reply."""
+        clock = Clock()
+        board = Board(clock, {'/a': 'one two three\n', '/b': 'four\n'})
+        link = driver.QuietLink(board, clock=clock)
+        drv = driver.Driver(link, clock=clock, sleep=clock.sleep)
+        board.out += STATUS
+        self.assertEqual('one two three\n', drv.read_text('/a'))
+        inside = board.write
+
+        def write(data):
+            inside(data[:6])
+            board.out += STATUS
+            inside(data[6:])
+        board.write = write
+        self.assertEqual('four\n', drv.read_text('/b'))
+        board.write = inside
+        board.nodes['/a'] = 'one ' + STATUS.decode() + 'two\n'
+        self.assertEqual('one two\n', drv.read_text('/a'))
+        self.assertEqual(3, link.dropped)
+
+    def test_bare_link_refuses_a_command_after_a_status_line(self):
+        clock = Clock()
+        board = Board(clock, {'/a': 'one\n'})
+        drv = driver.Driver(board, clock=clock, sleep=clock.sleep)
+        board.out += STATUS
+        with self.assertRaisesRegex(driver.DriverError, 'does not begin with the echo'):
+            drv.read_text('/a')
+
+    def test_line_split_at_any_byte_is_removed(self):
+        text = b'before d' + STATUS + b'after\n'
+        for at in range(1, len(text)):
+            clock = Clock()
+            link = driver.QuietLink(Pieces(clock, text[:at], text[at:]), clock=clock)
+            self.assertEqual((b'before dafter\n', 1), (drained(link), link.dropped), at)
+
+    def test_line_ends_at_its_last_field(self):
+        """Bytes of the writes= field that are a line end, an escape or not
+        text do not end the line; a line end before the last field leaves
+        the start kept back."""
+        for name in (b'a\nb', b'\x1b[2J', b'\xe0E\x17h', b'\n'):
+            clock = Clock()
+            line = STATUS.replace(b':views', b':' + name)
+            link = driver.QuietLink(Pieces(clock, b'x' + line + b'y'), clock=clock)
+            self.assertEqual((b'xy', 1), (drained(link), link.dropped), name)
+        clock = Clock()
+        link = driver.QuietLink(Pieces(clock, b'x' + STATUS[:40] + b'\ny'), clock=clock)
+        self.assertEqual((b'x', 0), (link.read(0.05), link.dropped))
+
+    def test_two_lines_and_the_start_of_a_third(self):
+        clock = Clock()
+        link = driver.QuietLink(Pieces(clock, b'a' + STATUS + STATUS[:20], STATUS[20:] + b'b' + STATUS[:9]),
+                                clock=clock)
+        self.assertEqual(b'a', link.read(0.05))
+        self.assertEqual(b'b', link.read(0.05))
+        self.assertEqual(2, link.dropped)
+        self.assertEqual(b'', link.read(0.05))
+
+    def test_bytes_that_begin_no_status_line_pass_with_the_next_read(self):
+        clock = Clock()
+        link = driver.QuietLink(Pieces(clock, b'method', b' desk', b'top: turned\n'), clock=clock)
+        self.assertEqual(b'metho', link.read(0.05))
+        self.assertEqual(b'd ', link.read(0.05))
+        self.assertEqual(b'desktop: turned\n', link.read(0.05))
+        self.assertEqual(0, link.dropped)
+
+    def test_start_without_an_end_passes_after_the_hold(self):
+        clock = Clock()
+        link = driver.QuietLink(Pieces(clock, b'x' + STATUS[:30]), clock=clock)
+        self.assertEqual(b'x', link.read(0.25))
+        waited = 0.0
+        while waited + 0.25 < driver.STATUS_HOLD:
+            self.assertEqual(b'', link.read(0.25))
+            waited += 0.25
+        self.assertEqual(STATUS[:30], link.read(0.25))
+
+    def test_hold_is_timed_from_the_bytes_kept_back(self):
+        """A second start, kept back after the first was removed, has the
+        whole hold of its own."""
+        clock = Clock()
+        link = driver.QuietLink(Pieces(clock, STATUS[:30]), clock=clock)
+        link.read(0.25)
+        clock.sleep(driver.STATUS_HOLD - 0.5)
+        link.link.pieces.append(STATUS[30:] + STATUS[:30])
+        self.assertEqual(b'', link.read(0.25))
+        clock.sleep(driver.STATUS_HOLD - 0.5)
+        link.link.pieces.append(STATUS[30:])
+        self.assertEqual(b'', link.read(0.25))
+        self.assertEqual(2, link.dropped)
+
+    def test_hold_begins_when_the_start_arrives(self):
+        """The hold is not timed from the link's first read, nor from bytes
+        kept back before and since passed on."""
+        clock = Clock()
+        link = driver.QuietLink(Pieces(clock), clock=clock)
+        clock.sleep(5 * driver.STATUS_HOLD)
+        link.link.pieces.append(STATUS[:30])
+        self.assertEqual(b'', link.read(0.05))
+        link.link.pieces.append(STATUS[30:] + b'd')
+        self.assertEqual(b'', link.read(0.05))
+        clock.sleep(driver.STATUS_HOLD - 0.2)
+        link.link.pieces.append(b'x' + STATUS[:20])
+        self.assertEqual(b'dx', link.read(0.05))
+        self.assertEqual(b'', link.read(0.25))
+        link.link.pieces.append(STATUS[20:])
+        self.assertEqual(b'', link.read(0.05))
+        self.assertEqual(2, link.dropped)
+
+    def test_start_after_a_long_reply_is_kept_back(self):
+        clock = Clock()
+        reply = b'y' * (driver.STATUS_MAX + 40)
+        link = driver.QuietLink(Pieces(clock, reply + STATUS[:30], STATUS[30:]), clock=clock)
+        self.assertEqual(reply, link.read(0.05))
+        self.assertEqual(b'', link.read(0.05))
+        self.assertEqual(1, link.dropped)
+
+    def test_longest_line_is_the_desktop_buffer(self):
+        """STATUS_MAX is the size of the buffer the desktop formats its
+        status line in."""
+        text = (ROOT / 'desktop/runtime.c').read_text()
+        found = re.search(r'>= STATUS_US\) \{\n\s+char line\[(\d+)\];', text)
+        self.assertEqual(driver.STATUS_MAX, int(found.group(1)))
+        self.assertIn('"desktop: turns=%lu ', text)
+        self.assertIn('" camera=%lu/%lu/%lu\\n",', text)
+
+    def test_start_longer_than_a_status_line_passes(self):
+        clock = Clock()
+        long = STATUS[:-1] + b'x' * (driver.STATUS_MAX + 1 - len(STATUS[:-1]))
+        link = driver.QuietLink(Pieces(clock, long[:-1], long[-1:]), clock=clock)
+        self.assertEqual(b'', link.read(0.05))
+        self.assertEqual(long, link.read(0.05))
+        self.assertEqual(0, link.dropped)
+
+    def test_writes_reach_the_link(self):
+        clock = Clock()
+        inner = Pieces(clock)
+        driver.QuietLink(inner, clock=clock).write(b'cat /a\n')
+        self.assertEqual([b'cat /a\n'], inner.written)
 
 
 class Installer:

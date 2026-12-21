@@ -24,6 +24,7 @@ import hashlib
 import importlib.util
 import json
 from pathlib import Path
+import re
 
 from . import driver, programs
 from .programs import CheckFailed, windows
@@ -32,7 +33,20 @@ FIXTURE_PACKAGE = 'tsb-fixtures'
 # The Weather location bench/fixtures/fixture.map names its tile for.
 LOCATION = 'Bench,0.5,0.5'
 # Width and height of each board's screen.
-SCREENS = {'p4x_function_ev': (1024, 600)}
+SCREENS = {'p4x_function_ev': (1024, 600), 'ra8p1': (1024, 600)}
+# The board whose nodes a reading without a candidate and without a named
+# board expects.
+P4X = 'p4x_function_ev'
+# The candidate file whose digest /surface/build holds as ``assets``, by
+# board; None for an image without an assets file, whose record reads
+# ``none``.
+ASSETS = {'p4x_function_ev': 'assets.bin', 'ra8p1': None}
+# The boards whose desktop prints its status line on the shell's console.
+STATUS_CONSOLES = ('ra8p1',)
+# The boards whose console is a port of their J-Link, and SEGGER's USB
+# vendor ID.
+PROBE_CONSOLES = ('ra8p1',)
+SEGGER = 0x1366
 # Bytes heap_live may differ by after a Radar round trip.  A decoded tile the
 # widget kept is 384 * 384 * 4 = 589,824 bytes.
 RADAR_RETAINED_MAX = 65536
@@ -72,10 +86,13 @@ DRAG_SETTINGS = (SNAP_ON_RELEASE, AUTO_SNAP, WEATHER_OPEN)
 PRIVATE = (WEATHER_LOCATION, programs.CLIPBOARD)
 
 _F = driver.Field
+_BUILD = (_F('board', 'text'), _F('profile', 'text'), _F('input_id', 'hex', length=16),
+          _F('foundation', 'text'), _F('sdk_abi', 'hex', length=64))
 BUILD_RECORD = driver.Schema('surface.build', 1, (
-    _F('board', 'text'), _F('profile', 'text'), _F('input_id', 'hex', length=16),
-    _F('foundation', 'text'), _F('sdk_abi', 'hex', length=64),
-    _F('assets', 'hex', length=64)), stamped=True)
+    *_BUILD, _F('assets', 'hex', length=64)), stamped=True)
+# The record of an image without an assets file.
+BUILD_RECORD_BARE = driver.Schema('surface.build', 1, (
+    *_BUILD, _F('assets', 'enum', choices=('none',))), stamped=True)
 SCREEN_RECORD = driver.Schema('surface.screen', 1, (
     _F('width'), _F('height'), _F('bpp'), _F('accel')))
 DISPLAY_RECORD = driver.Schema('surface.display', 1, (
@@ -130,13 +147,30 @@ def _poll(drv, read, accept, deadline, what, refuse=None, interval=0.1, check=No
         drv.sleep(interval)
 
 
-def desktop_ready(drv, deadline=10.0):
-    """Wait for /sys/desktop to name the flash desktop with a frame presented;
-    return its line."""
+def _p4x_up(line):
+    return 'TikuSurface flash' in line and 'ready=1' in line.split()
+
+
+def _ra8p1_up(line):
+    fields = line.split()
+    return ('running=1' in fields and 'stopping=0' in fields
+            and any(re.fullmatch(r'frames=[1-9]\d*', field) for field in fields))
+
+
+# The node that says a board's desktop is up, and what its line then holds:
+# /sys/desktop names the P4X's flash desktop with ready=1; the EK-RA8P1 image
+# has no such node, and its /surface/status counts the frames presented.
+READY = {'p4x_function_ev': (DESKTOP, _p4x_up), 'ra8p1': ('/surface/status', _ra8p1_up)}
+
+
+def desktop_ready(drv, deadline=10.0, board=P4X):
+    """Wait for the node of READY to say the desktop of ``board`` runs with a
+    frame presented; return its line."""
+    path, up = READY[board]
+
     def read():
-        return drv.read_text(DESKTOP).strip()
-    return _poll(drv, read, lambda line: 'TikuSurface flash' in line
-                 and 'ready=1' in line.split(), deadline, DESKTOP)
+        return drv.read_text(path).strip()
+    return _poll(drv, read, up, deadline, path)
 
 
 def _pairs(drv, path):
@@ -150,18 +184,28 @@ def _pairs(drv, path):
 
 # Identity
 
-def inventory(drv, candidate=None, extra=()):
+def inventory(drv, candidate=None, extra=(), board=None):
     """Read what identifies the board and return it as a dict.
 
     Without ``candidate``, a node the image lacks, or prints in another
-    form, is recorded as None and ``identity`` is ``unknown``.  With one, the
-    parsed candidate manifest, every node is required, and Mismatch names the
-    first of these that differs from it: board, profile, ``input_id``,
-    ``sdk_abi``, the digest of ``assets.bin``, the screen size, the display
-    state, and the installed packages with their digests.  ``extra`` names
-    packages allowed beside the candidate's.
+    form, is recorded as None and ``identity`` is ``unknown``; ``board``
+    names the board then, the P4X when None.  With a candidate, the parsed
+    manifest, every node is required, and Mismatch names the first of these
+    that differs from it: board, profile, ``input_id``, ``sdk_abi``, the
+    digest of the board's file in ASSETS, the screen size, the display state,
+    and the installed packages with their digests.  The board is compared
+    before a node that only the candidate's board has is read.  ``extra``
+    names packages allowed beside the candidate's.
     """
     strict = candidate is not None
+    board = candidate['board'] if strict else board or P4X
+    if strict:
+        named = _pairs(drv, BUILD).get('board')
+        if named != board:
+            raise Mismatch(f'board: the board reads {named}, the candidate has {board}')
+    if board not in READY:
+        raise Mismatch(f'board: no checks for board {board}')
+    record = BUILD_RECORD if ASSETS[board] else BUILD_RECORD_BARE
 
     def read(action):
         try:
@@ -170,8 +214,8 @@ def inventory(drv, candidate=None, extra=()):
             if strict:
                 raise
             return None
-    facts = {'desktop': desktop_ready(drv), 'uptime': drv.wait_uptime()}
-    facts['build'] = read(lambda: drv.read_record(BUILD, BUILD_RECORD))
+    facts = {'desktop': desktop_ready(drv, board=board), 'uptime': drv.wait_uptime()}
+    facts['build'] = read(lambda: drv.read_record(BUILD, record))
     facts['screen'] = read(lambda: drv.read_record('/surface/screen', SCREEN_RECORD))
     facts['display'] = read(lambda: drv.read_record('/surface/display', DISPLAY_RECORD))
     for name in ('status', 'timing', 'input_timing'):
@@ -186,13 +230,15 @@ def inventory(drv, candidate=None, extra=()):
         return facts
 
     build = facts['build']
-    for key in ('board', 'profile', 'input_id', 'sdk_abi'):
+    for key in ('profile', 'input_id', 'sdk_abi'):
         if build[key] != candidate[key]:
             raise Mismatch(f'{key}: the board reads {build[key]}, the candidate has {candidate[key]}')
-    assets = candidate['files']['assets.bin']
-    if build['assets'] != assets:
-        raise Mismatch(f'assets.bin: the board holds {build["assets"]}, the candidate has {assets}')
-    size = SCREENS[candidate['board']]
+    if ASSETS[board]:
+        assets = candidate['files'][ASSETS[board]]
+        if build['assets'] != assets:
+            raise Mismatch(f'{ASSETS[board]}: the board holds {build["assets"]}, '
+                           f'the candidate has {assets}')
+    size = SCREENS[board]
     if (facts['screen']['width'], facts['screen']['height']) != size:
         raise Mismatch(f'screen: {facts["screen"]["width"]} x {facts["screen"]["height"]}, '
                        f'{size[0]} x {size[1]} expected')
@@ -1506,6 +1552,15 @@ CATEGORIES = (
 DRAG_PROGRAM = 'calculator'
 # The checks that arm the fixture package.
 FIXTURE_CHECKS = ('radar', 'workload-weather', 'workload-news', 'restore')
+# The checks of a board other than the P4X, which has each of CATEGORIES.
+# The EK-RA8P1 image has no fixture source, whose record a check that
+# changes the desktop reads before and after.
+BOARD_CHECKS = {'ra8p1': ('inventory',)}
+
+
+def checks(board):
+    """Return the keys of CATEGORIES the desktop of ``board`` has, in run order."""
+    return [key for key, _label in CATEGORIES if key in BOARD_CHECKS.get(board, (key,))]
 
 
 def load(manifest):
@@ -1531,8 +1586,10 @@ def load(manifest):
     if candidate['board'] not in SCREENS:
         raise CheckFailed(f'{manifest}: no checks for board {candidate["board"]}')
     files, packages = candidate.get('files'), candidate.get('packages')
-    if not isinstance(files, dict) or not isinstance(files.get('assets.bin'), str):
-        raise CheckFailed(f'{manifest}: no digest of assets.bin')
+    assets = ASSETS[candidate['board']]
+    if not isinstance(files, dict) or (assets and not isinstance(files.get(assets), str)):
+        raise CheckFailed(f'{manifest}: no digest of {assets}' if assets
+                          else f'{manifest}: no file digests')
     if not isinstance(packages, dict) or not all(
             isinstance(entry, dict) and isinstance(entry.get('sha256'), str)
             for entry in packages.values()):
@@ -1574,16 +1631,49 @@ class PackageChannel:
         self._client.request('R', package.encode())
 
 
-def refusal(selected, candidate, bundle):
+def probe_refusal(port, wanted, ports):
+    """Return why ``port`` is not a console of the J-Link with serial
+    ``wanted``, or None.
+
+    ``ports`` holds the device path, USB vendor ID and USB serial of each
+    serial port of the computer.  Two serials of digits are the same when
+    their numbers are.  The reason names no serial.
+    """
+    if not wanted:
+        return 'the board\'s J-Link is not named: set TIKUBENCH_JLINK_SN to its serial'
+    found = [(vendor, serial) for device, vendor, serial in ports if device == port]
+    if not found:
+        return f'{port} is not a serial port of this computer'
+    vendor, serial = found[0]
+    if vendor != SEGGER:
+        return f'{port} is not a port of a J-Link'
+    if serial.isdigit() and wanted.isdigit():
+        same = int(serial) == int(wanted)
+    else:
+        same = serial == wanted
+    if not same:
+        return f'{port} belongs to another J-Link than the one TIKUBENCH_JLINK_SN names'
+    return None
+
+
+def refusal(selected, candidate, bundle, board=None):
     """Return why ``selected`` cannot start with these inputs, or None.
 
-    Every check but ``inventory`` changes the desktop and needs the candidate
-    the board must match; those of FIXTURE_CHECKS need the fixture package.
+    ``board`` names the board the run is for; a candidate must be for it, and
+    each selected check must be among checks() of it.  Every check but
+    ``inventory`` changes the desktop and needs the candidate the board must
+    match; those of FIXTURE_CHECKS need the fixture package.
     """
     keys = [key for key, _label in CATEGORIES]
     unknown = sorted(set(selected) - set(keys))
     if unknown:
         return 'unknown category: ' + ', '.join(unknown)
+    if candidate is not None and board is not None and candidate['board'] != board:
+        return f'the manifest is for board {candidate["board"]}, and the run is for {board}'
+    board = candidate['board'] if candidate is not None else board
+    absent = [key for key in keys if key in selected and key not in checks(board)]
+    if absent:
+        return ', '.join(absent) + f': not among the checks of board {board}'
     changing = [key for key in keys if key in selected and key != 'inventory']
     if changing and candidate is None:
         return ', '.join(changing) + ': a check that changes the desktop needs --target-manifest'
@@ -1593,8 +1683,9 @@ def refusal(selected, candidate, bundle):
     return None
 
 
-def run(drv, installer, selected, candidate=None, bundle=None, finished=None):
+def run(drv, installer, selected, candidate=None, bundle=None, finished=None, board=None):
     """Run ``inventory``, then the selected checks in CATEGORIES order.
+    ``board`` names the board for an inventory without a candidate.
 
     ``inventory`` runs whether selected or not, after the shell has answered
     a resync: no check changes a board that is not the candidate.  A check that fails with the desktop restored lets
@@ -1617,7 +1708,7 @@ def run(drv, installer, selected, candidate=None, bundle=None, finished=None):
     order = [key for key, _label in CATEGORIES if key in selected and key != 'inventory']
     try:
         drv.resync()
-        done('inventory', 'passed', inventory(drv, candidate))
+        done('inventory', 'passed', inventory(drv, candidate, board=board))
     except driver.DriverError as e:
         done('inventory', 'failed', str(e))
         for key in order:

@@ -490,6 +490,64 @@ class SessionLink:
             self.sleep(min(self.poll, left))
 
 
+# The line a desktop on a UART console prints there every two seconds, in one
+# console write (STATUS_US in desktop/runtime.c).  It runs from its first
+# field to its last, camera=; its writes= field holds bytes of a file name,
+# which the pattern lets be any byte.
+_STATUS_HEAD = b'desktop: turns='
+# The desktop's status line holds at most this many bytes.
+STATUS_MAX = 560
+_STATUS_LINE = re.compile(re.escape(_STATUS_HEAD) + rb'.{0,%d}? camera=\d+/\d+/\d+\r?\n' % STATUS_MAX,
+                          re.S)
+# How long the first bytes of a status line are kept back for its end, in
+# seconds: STATUS_MAX bytes take 0.6 s at 9600 baud.
+STATUS_HOLD = 1.0
+
+
+class QuietLink:
+    """A link that takes the desktop's status line out of what ``link`` reads.
+
+    A status line is removed wherever it lies: between two replies, inside
+    an echo or inside a reply's line.  Bytes that may begin one are kept back
+    until its end arrives; they are passed on once STATUS_HOLD seconds have
+    gone by or STATUS_MAX bytes have come without one.  ``dropped`` counts
+    the lines removed.  The end of a line whose start was sent before the
+    port opened is not removed: resync() the driver before its first command.
+    """
+
+    def __init__(self, link, clock=time.monotonic):
+        self.link, self.clock = link, clock
+        self.dropped = 0
+        self._held = b''
+        self._since = 0.0
+
+    def write(self, data):
+        self.link.write(data)
+
+    def _open(self, data):
+        """Return where an unfinished status line begins in ``data``, or its length."""
+        at = data.find(_STATUS_HEAD)
+        if at >= 0:
+            return at
+        for length in range(min(len(_STATUS_HEAD) - 1, len(data)), 0, -1):
+            if data.endswith(_STATUS_HEAD[:length]):
+                return len(data) - length
+        return len(data)
+
+    def read(self, timeout):
+        data, count = _STATUS_LINE.subn(b'', self._held + self.link.read(timeout))
+        self.dropped += count
+        cut = self._open(data)
+        now = self.clock()
+        # The bytes kept back are other bytes than those of the last read.
+        if not self._held or cut or count:
+            self._since = now
+        if len(data) - cut > STATUS_MAX or now - self._since >= STATUS_HOLD:
+            cut = len(data)
+        self._held = data[cut:]
+        return data[:cut]
+
+
 def _package_reason(status):
     if status in (-2, -3):
         return 'store full'

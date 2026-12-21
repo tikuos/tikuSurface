@@ -499,6 +499,132 @@ class InventoryTests(unittest.TestCase):
                 run.inventory(self.d.drv)
 
 
+RA8P1 = {**CANDIDATE, 'board': 'ra8p1', 'profile': 'desktop-net-packages-processes',
+         'files': {'native.elf': 'ef' * 32, 'main.map': '12' * 32}}
+RA8P1_STATUS = ('running=1 stopping=0 turns=3090 frames=14 allocations=0 live_bytes=6774784 '
+                'peak_bytes=6774784 last_us=155 max_us=4340 overruns=0 failures=0 app=0\n')
+
+
+def ra8p1_desktop():
+    """A Desktop whose nodes are the EK-RA8P1's: no /sys/desktop, a status
+    record that counts frames and a build record without an assets digest."""
+    d = Desktop()
+    nodes = d.board.nodes
+    del nodes['/sys/desktop']
+    nodes['/surface/status'] = RA8P1_STATUS
+    nodes['/surface/build'] = (f'schema=1 board=ra8p1 profile={RA8P1["profile"]} '
+                               f'input_id={RA8P1["input_id"]} foundation=07b87b41e0f5 '
+                               f'sdk_abi={SDK} assets=none\n')
+    return d
+
+
+class Ra8p1InventoryTests(unittest.TestCase):
+    def setUp(self):
+        self.d = ra8p1_desktop()
+
+    def test_matching_board_is_the_candidate(self):
+        facts = run.inventory(self.d.drv, RA8P1)
+        self.assertEqual(('candidate', 'none'), (facts['identity'], facts['build']['assets']))
+        self.assertEqual(RA8P1_STATUS.strip(), facts['desktop'])
+
+    def test_desktop_is_up_once_it_runs_with_a_frame_presented(self):
+        nodes = self.d.board.nodes
+        for old, new in (('running=1', 'running=0'), ('stopping=0', 'stopping=1'),
+                         ('frames=14', 'frames=0'), ('frames=14', 'frames=')):
+            with self.subTest(new=new):
+                nodes['/surface/status'] = RA8P1_STATUS.replace(old, new)
+                with self.assertRaisesRegex(run.CheckFailed, '/surface/status: not seen in 10 s'):
+                    run.inventory(self.d.drv, RA8P1)
+        nodes['/surface/status'] = RA8P1_STATUS.replace('frames=14', 'frames=100')
+        self.assertEqual('candidate', run.inventory(self.d.drv, RA8P1)['identity'])
+
+    def test_record_with_an_assets_digest_is_not_this_boards(self):
+        nodes = self.d.board.nodes
+        nodes['/surface/build'] = nodes['/surface/build'].replace('assets=none', 'assets=' + ASSETS)
+        with self.assertRaisesRegex(driver.RecordError, 'assets='):
+            run.inventory(self.d.drv, RA8P1)
+
+    def test_identity_fields_and_packages_are_compared(self):
+        for key, value in (('profile', 'desktop'), ('input_id', 'f' * 16), ('sdk_abi', 'ef' * 32)):
+            with self.subTest(key=key), self.assertRaisesRegex(
+                    run.Mismatch, f'^{key}: the board reads .* the candidate has {value}$'):
+                run.inventory(self.d.drv, {**RA8P1, key: value})
+        del self.d.installed['org.tikuos.widget.todo']
+        with self.assertRaisesRegex(run.Mismatch, 'package org.tikuos.widget.todo: not installed'):
+            run.inventory(self.d.drv, RA8P1)
+
+    def test_board_is_compared_before_a_node_of_one_board_is_read(self):
+        """A P4X is not asked for the EK-RA8P1's status record, nor an
+        EK-RA8P1 for /sys/desktop."""
+        p4x = Desktop()
+        with self.assertRaisesRegex(run.Mismatch, '^board: the board reads p4x_function_ev, '
+                                    'the candidate has ra8p1$'):
+            run.inventory(p4x.drv, RA8P1)
+        self.assertEqual(['read /surface/build'], p4x.board.executed)
+        with self.assertRaisesRegex(run.Mismatch, '^board: the board reads ra8p1, '
+                                    'the candidate has p4x_function_ev$'):
+            run.inventory(self.d.drv, CANDIDATE)
+        self.assertEqual(['read /surface/build'], self.d.board.executed)
+        with self.assertRaisesRegex(run.Mismatch, '^board: no checks for board esp32s31_korvo1$'):
+            run.inventory(self.d.drv, board='esp32s31_korvo1')
+
+    def test_named_board_without_a_candidate_is_read_as_that_board(self):
+        facts = run.inventory(self.d.drv, board='ra8p1')
+        self.assertEqual(('unknown', 'ra8p1'), (facts['identity'], facts['build']['board']))
+        with self.assertRaises(driver.ShellError):
+            run.inventory(self.d.drv)
+
+    def test_suite_has_the_inventory_check_for_the_board(self):
+        self.assertEqual(['inventory'], run.checks('ra8p1'))
+        self.assertEqual([key for key, _label in run.CATEGORIES], run.checks('p4x_function_ev'))
+        self.assertEqual(run.checks('p4x_function_ev'), run.checks(None))
+        self.assertIsNone(run.refusal(['inventory'], RA8P1, None, 'ra8p1'))
+        self.assertIsNone(run.refusal(['inventory'], None, None, 'ra8p1'))
+        self.assertEqual('input, drag: not among the checks of board ra8p1',
+                         run.refusal(['drag', 'input', 'inventory'], RA8P1, None, 'ra8p1'))
+        self.assertEqual('apps: not among the checks of board ra8p1',
+                         run.refusal(['apps'], RA8P1, None))
+        self.assertEqual('apps: not among the checks of board ra8p1',
+                         run.refusal(['apps'], None, None, 'ra8p1'))
+        self.assertEqual('the manifest is for board ra8p1, and the run is for p4x_function_ev',
+                         run.refusal(['inventory'], RA8P1, None, 'p4x_function_ev'))
+        self.assertEqual('the manifest is for board p4x_function_ev, and the run is for ra8p1',
+                         run.refusal(['inventory'], CANDIDATE, None, 'ra8p1'))
+        self.assertIsNone(run.refusal(['apps', 'input'], CANDIDATE, None, 'p4x_function_ev'))
+
+    def test_run_takes_the_board_for_an_inventory_without_a_candidate(self):
+        results, clean = run.run(self.d.drv, self.d, ['inventory'], board='ra8p1')
+        self.assertEqual([('inventory', 'passed', True)],
+                         [(r['key'], r['status'], clean) for r in results])
+        results, _clean = run.run(self.d.drv, self.d, ['inventory'])
+        self.assertEqual('failed', results[0]['status'])
+
+    def test_port_must_be_the_console_of_the_named_probe(self):
+        ports = [('/dev/ttyACM0', run.SEGGER, '000123456789'), ('/dev/ttyACM1', 0x303a, 'AA:BB'),
+                 ('/dev/ttyACM2', run.SEGGER, '000987654321'), ('/dev/ttyACM3', run.SEGGER, 'E2A1')]
+        self.assertIsNone(run.probe_refusal('/dev/ttyACM0', '000123456789', ports))
+        self.assertIsNone(run.probe_refusal('/dev/ttyACM0', '123456789', ports))
+        self.assertIsNone(run.probe_refusal('/dev/ttyACM3', 'E2A1', ports))
+        for port, wanted, text in (
+                ('/dev/ttyACM0', None, 'set TIKUBENCH_JLINK_SN'),
+                ('/dev/ttyACM0', '', 'set TIKUBENCH_JLINK_SN'),
+                ('/dev/ttyACM9', '123456789', '/dev/ttyACM9 is not a serial port of this computer'),
+                ('/dev/ttyACM1', 'AA:BB', '/dev/ttyACM1 is not a port of a J-Link'),
+                ('/dev/ttyACM2', '123456789', '/dev/ttyACM2 belongs to another J-Link'),
+                ('/dev/ttyACM0', '1234567890', 'another J-Link'),
+                ('/dev/ttyACM3', 'e2a1', 'another J-Link'),
+                ('/dev/ttyACM3', '123456789', 'another J-Link')):
+            with self.subTest(port=port, wanted=wanted):
+                reason = run.probe_refusal(port, wanted, ports)
+                self.assertIn(text, reason)
+                self.assertNotRegex(reason, '123456789|987654321|E2A1|AA:BB')
+        self.assertEqual(('ra8p1',), run.PROBE_CONSOLES)
+
+    def test_console_of_the_board_carries_the_status_line(self):
+        self.assertIn('ra8p1', run.STATUS_CONSOLES)
+        self.assertNotIn('p4x_function_ev', run.STATUS_CONSOLES)
+
+
 class RadarTests(unittest.TestCase):
     def setUp(self):
         self.d = Desktop()
@@ -1276,6 +1402,10 @@ class LoadTests(unittest.TestCase):
         self.refused({**CANDIDATE, 'board': 'ek_ra8p1'}, 'no checks for board ek_ra8p1')
         self.refused({**CANDIDATE, 'files': {}}, 'no digest of assets.bin')
         self.refused({k: v for k, v in CANDIDATE.items() if k != 'files'}, 'no digest of assets.bin')
+        self.refused({k: v for k, v in RA8P1.items() if k != 'files'}, 'no file digests')
+        self.refused({**RA8P1, 'files': []}, 'no file digests')
+        self.write(RA8P1)
+        self.assertEqual(RA8P1, run.load(self.manifest)[0])
         self.refused({**CANDIDATE, 'packages': {'a': {'file': 'a.tsp'}}}, 'no package digests')
         self.refused({**CANDIDATE, 'packages': []}, 'no package digests')
         self.manifest.unlink()

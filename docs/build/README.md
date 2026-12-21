@@ -139,7 +139,8 @@ against the complete PSRAM reservation.
 `tikusurface-host`, `tikusurface-size`, `tikusurface-look` and
 `tikusurface-gate` run on the host and open no board port; `tikusurface-run`, `tikusurface-bench` and
 `tikusurface-screens` drive the image installed on a P4X,
-`tikusurface-install` writes a candidate's image to it, and
+`tikusurface-run` also reads the identity of an EK-RA8P1,
+`tikusurface-install` writes a candidate's image to a P4X, and
 `tikusurface-seeded` installs one built with a defect and puts the first
 back. Run them from the
 TikuBench checkout of the TikuOS checkout that holds this one:
@@ -376,6 +377,25 @@ While a fixture package is armed, the image answers the Weather feed and each
 application HTTP request from the package when its map names the URL, refuses
 the others and starts no Stocks or Dengue feed. The built-in browser, DNS and
 the time service are not behind the fixture.
+
+On the EK-RA8P1 the suite has the `inventory` category. The board is `ra8p1`,
+its console is a port of its J-Link, and `TIKUBENCH_JLINK_SN` names that
+probe in place of `--serial`:
+
+```sh
+TIKUBENCH_JLINK_SN="$JLINK_SN" TIKUBENCH_SUITES=/path/to/tikuOS/tikuSurface/bench \
+    python3 -m tikubench run tikusurface-run --board ra8p1 --port "$PORT" \
+    --target-manifest /path/to/candidate/candidate.json
+```
+
+The suite refuses a port that is not a port of the named probe. There
+`inventory` waits for `/surface/status` to read `running=1` and `stopping=0`
+with a frame presented, since the image has no `/sys/desktop`, and reads
+`assets=none` in `/surface/build`, since the image has no assets file. The
+board's desktop prints a status line on the console every two seconds, and
+the suite takes that line out of what it reads. The other categories are
+refused for the board: each reads `/surface/fixture`, which the image does
+not have.
 
 `tikusurface-bench` times the installed image. It takes what `tikusurface-run`
 takes, with the manifest required, and records its figures as benchmark
