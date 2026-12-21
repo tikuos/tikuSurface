@@ -48,6 +48,8 @@ off_t _lseek(int fd, off_t offset, int whence);
 int _fstat(int fd, struct stat *st);
 int _stat(const char *path, struct stat *st);
 int surface_desktop_files(void);
+void surface_desktop_write_stats(uint32_t *console, uint32_t *files, uint32_t *calls,
+                                 const char **last);
 int surface_desktop_views_load(void);
 int surface_desktop_views_save(void);
 int _fcntl(int fd, int cmd, int arg);
@@ -354,6 +356,34 @@ static int changes_since(uint64_t *next, char *out, size_t max, int *complete)
 /** @brief Each change records the directory whose listing it changes, read
  *  from a place of the reader's own; a lost record makes the answer
  *  partial, and an id gives its directory's path. */
+/* The statistics name the file written last while it exists: once it is
+ * removed, or another file is renamed over it, they name none. */
+static void test_write_stats(void)
+{
+    uint32_t console, files, calls, before;
+    const char *last;
+    int fd;
+
+    surface_desktop_write_stats(&console, &files, &before, &last);
+    fd = _open("/tmp/stat-a", O_CREAT | O_WRONLY, 0600);
+    assert(fd >= 0 && _write(fd, "12", 2) == 2 && _close(fd) == 0);
+    surface_desktop_write_stats(&console, &files, &calls, &last);
+    assert(calls == before + 1 && !strcmp(last, "stat-a"));
+    assert(_unlink("/tmp/stat-a") == 0);
+    surface_desktop_write_stats(&console, &files, &calls, &last);
+    assert(calls == before + 1 && !strcmp(last, ""));
+
+    fd = _open("/tmp/stat-b", O_CREAT | O_WRONLY, 0600);
+    assert(fd >= 0 && _write(fd, "3", 1) == 1 && _close(fd) == 0);
+    touch("/tmp/stat-c");
+    surface_desktop_write_stats(&console, &files, &calls, &last);
+    assert(!strcmp(last, "stat-b"));
+    assert(_rename("/tmp/stat-c", "/tmp/stat-b") == 0);
+    surface_desktop_write_stats(&console, &files, &calls, &last);
+    assert(!strcmp(last, ""));
+    assert(_unlink("/tmp/stat-b") == 0);
+}
+
 static void test_changes(void)
 {
     uint64_t next = UINT64_MAX, other;
@@ -677,6 +707,7 @@ int main(int argc, char **argv)
 
     test_settings_store();
     test_attributes();
+    test_write_stats();
     test_changes();
     puts("posix layer: without a card the home's folders say so and take nothing new; directory streams outlive the "
          "entries they reach; files have no date while the clock is unset; "

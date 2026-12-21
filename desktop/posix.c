@@ -344,8 +344,13 @@ static void card_forget(rnode_t *n);
 
 static void attrs_free(rnode_t *n);
 
+/* The node of the file written last, which surface_desktop_write_stats()
+ * names: NULL before a write and after that node is freed. */
+static const rnode_t *last_written;
+
 static void node_free(rnode_t *n)
 {
+    if (last_written == n) last_written = NULL;
     attrs_free(n);
     free(n->data);
     card_forget(n);
@@ -2273,12 +2278,11 @@ static _ssize_t read_at(int fd, void *buf, size_t n, const off_t *at)
 
 static _ssize_t _read_locked(int fd, void *buf, size_t n) { return read_at(fd, buf, n, NULL); }
 
-/* Bytes written to the console and to files, and the file written last. */
+/* Bytes written to the console and to files, and the write calls on files. */
 static uint32_t console_bytes, file_bytes, file_writes;
-static const rnode_t *last_written;
 
 /** @brief Console and file bytes written, file write calls, and the name of
- *  the file written last (empty before any). */
+ *  the file written last (empty before a write and once its node is freed). */
 void surface_desktop_write_stats(uint32_t *console, uint32_t *files, uint32_t *calls,
                                  const char **last)
 {
