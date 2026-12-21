@@ -1084,8 +1084,9 @@ def held_drag(drv, guard, program, launch_deadline=5.0):
 
     ``guard`` saves DRAG_SETTINGS.  Launches ``program``, a /surface/launch
     ID, and waits for its window; turns both snap settings off; places
-    Weather across the program's left edge; presses on the widget's free
-    part and moves through CHECKPOINTS.  At each, within LIST_DEADLINE, the
+    Weather across the program's left edge; presses 20 pixels inside the
+    widget's left edge, at the first row of PRESS_ROWS that no window
+    covers, and moves through CHECKPOINTS.  At each, within LIST_DEADLINE, the
     widget's frame lies within DRAG_SLOP of its start moved by the pointer's
     displacement, the program's frame is unchanged and the two keep their
     order in the list.  LIST_DEADLINE after the release the widget is where
@@ -1101,8 +1102,7 @@ def held_drag(drv, guard, program, launch_deadline=5.0):
     px, py, _pw, _ph = opened['frame']
     _x, _y, w, h = widget['frame']
     start = (max(px - w // 2, 0), py + 40, w, h)
-    grab = (start[0] + 20, start[1] + h // 2)
-    if grab[0] >= px:
+    if start[0] + 20 >= px:
         raise CheckFailed(f'{program} at {opened["frame"]} leaves no free part of Weather '
                           f'at {start} to press on')
     drv.write(f'/surface/windows/{widget["id"]}/frame', ','.join(str(v) for v in start))
@@ -1113,10 +1113,16 @@ def held_drag(drv, guard, program, launch_deadline=5.0):
     placed, under = _poll(drv, pair, lambda p: p[0] and p[1] and p[0]['frame'] == start,
                           LIST_DEADLINE, f'Weather placed at {start}')
     below = placed['index'] < under['index']
-    over = _covering(drv, widget['id'], *grab)
-    if over:
-        raise CheckFailed(f'the point {grab[0]},{grab[1]} of Weather at {start} to press on is '
-                          f'under {over}')
+    covered = []
+    for row in PRESS_ROWS:
+        grab = (start[0] + 20, start[1] + row)
+        over = _covering(drv, widget['id'], *grab) if row < h else 'its own lower edge'
+        if not over:
+            break
+        covered.append(f'{grab[0]},{grab[1]} under {over}')
+    else:
+        raise CheckFailed(f'no point of Weather at {start} to press on is clear: '
+                          + '; '.join(covered))
     seen = []
     guard.pointer('down', *grab)
     for dx, dy in CHECKPOINTS:
@@ -1560,14 +1566,12 @@ CATEGORIES = (
     ('workload-news', 'The reading position in News when the photo arrives'),
     ('restore', 'Desktop restored after a failure forced in Radar'),
 )
-# The /surface/launch ID of the program the drag crosses.
-DRAG_PROGRAM = 'calculator'
 # The checks that arm the fixture package.
 FIXTURE_CHECKS = ('radar', 'workload-weather', 'workload-news', 'restore')
 # The checks of a board other than the P4X, which has each of CATEGORIES.
-# The EK-RA8P1 has the two whose steps arm no fixture and post no touch: its
-# image has no fixture source.
-BOARD_CHECKS = {'ra8p1': ('inventory', 'apps')}
+# The EK-RA8P1 has those outside FIXTURE_CHECKS: its image has no fixture
+# source.
+BOARD_CHECKS = {'ra8p1': ('inventory', 'input', 'apps', 'drag', 'workload-drag', 'workload-modes')}
 
 
 def checks(board):
@@ -1744,7 +1748,8 @@ def run(drv, installer, selected, candidate=None, bundle=None, finished=None, bo
         try:
             if key == 'input':
                 with guard(programs.INPUT_SETTINGS) as entered:
-                    detail = programs.input_paths(drv, entered, screen)
+                    detail = programs.input_paths(drv, entered, screen,
+                                                  programs.calculator(candidate['profile']))
             elif key == 'apps':
                 detail = programs.programs(drv, lambda: guard(()), candidate['profile'])
             elif key == 'radar':
@@ -1752,13 +1757,14 @@ def run(drv, installer, selected, candidate=None, bundle=None, finished=None, bo
                     detail = radar_round_trip(drv, entered, bundle, screen)
             elif key == 'drag':
                 with guard(DRAG_SETTINGS) as entered:
-                    detail = held_drag(drv, entered, DRAG_PROGRAM)
+                    detail = held_drag(drv, entered, programs.calculator(candidate['profile']))
             elif key == 'workload-drag':
                 with guard(SNAP_SETTINGS) as entered:
                     detail = snap_drags(drv, entered, screen)
             elif key == 'workload-modes':
                 with guard(MODE_SETTINGS) as entered:
-                    detail = mode_round_trips(drv, entered, DRAG_PROGRAM)
+                    detail = mode_round_trips(drv, entered,
+                                              programs.calculator(candidate['profile']))
             elif key == 'workload-weather':
                 with guard(WEATHER_SETTINGS) as entered:
                     detail = weather_views(drv, entered, bundle, screen)

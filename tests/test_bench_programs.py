@@ -782,6 +782,44 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual(([('inventory', 'passed'), ('apps', 'failed')], True),
                          ([(r['key'], r['status']) for r in results], clean))
 
+    def test_checks_open_the_calculator_of_the_candidates_profile(self):
+        def desk(made=None):
+            made = base.ra8p1_desktop(Desk) if made is None else made
+            for path in run.MODE_SETTINGS:
+                made.board.nodes.setdefault(path, '0\n')
+            return made
+        d = desk()
+        got = {}
+
+        def took(name, at):
+            def stub(*args, **kwargs):
+                got[name] = args[at]
+                return {}
+            return stub
+        saved = (run.programs.input_paths, run.held_drag, run.mode_round_trips)
+        run.programs.input_paths = took('input', 3)
+        run.held_drag, run.mode_round_trips = took('drag', 2), took('workload-modes', 2)
+        try:
+            selected = ['input', 'drag', 'workload-modes']
+            results, clean = run.run(d.drv, None, selected, base.RA8P1, None, board='ra8p1')
+            self.assertEqual((['passed'] * 4, True), ([r['status'] for r in results], clean), results)
+            self.assertEqual({key: 'org.tikuos.calculator' for key in selected}, got)
+            results, _clean = run.run(desk(Desk()).drv, None, selected, base.CANDIDATE, None)
+            self.assertEqual({key: 'calculator' for key in selected}, got)
+            got.clear()
+            other = {**base.RA8P1, 'profile': 'desktop'}
+            d.board.nodes['/surface/build'] = d.board.nodes['/surface/build'].replace(
+                'profile=' + base.RA8P1['profile'], 'profile=desktop')
+            results, clean = run.run(d.drv, None, selected, other, None, board='ra8p1')
+            self.assertEqual(({}, True), (got, clean))
+            self.assertEqual([('inventory', 'passed')]
+                             + [(key, 'failed') for key in selected],
+                             [(r['key'], r['status']) for r in results])
+            self.assertEqual({'no Calculator is named for the profile desktop'},
+                             {r['detail'] for r in results[1:]})
+        finally:
+            run.programs.input_paths, run.held_drag, run.mode_round_trips = saved
+
     def test_input_and_apps_run_after_inventory_and_before_the_weather_checks(self):
         self.assertEqual(['inventory', 'input', 'apps', 'radar', 'drag'],
                          [key for key, _label in run.CATEGORIES][:5])

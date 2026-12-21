@@ -78,6 +78,10 @@ PROGRAMS = {
         ('org.tikuos.vfs-explorer', 'VFS Explorer', True),
     ),
 }
+# The launch ID of the Calculator by profile: the program the input check
+# types into, and the one the drag and mode checks open.
+CALCULATOR = {'desktop-net-packages': 'calculator',
+              'desktop-net-packages-processes': 'org.tikuos.calculator'}
 # Programs of the launch list this check does not start, and why.
 EXCLUDED = {
     'terminal': 'its keys enter the shell the checks use',
@@ -326,8 +330,17 @@ def _mode(drv):
     return drv.read_text(CLOCK_MODE).strip()
 
 
-def input_paths(drv, guard, screen):
+def calculator(profile):
+    """Return the launch ID of the Calculator in ``profile``; raises
+    CheckFailed for a profile without an entry in CALCULATOR."""
+    if profile not in CALCULATOR:
+        raise CheckFailed(f'no Calculator is named for the profile {profile}')
+    return CALCULATOR[profile]
+
+
+def input_paths(drv, guard, screen, program='calculator'):
     """Send a tap, a finger and typed keys, and read what each reached.
+    ``program`` is the launch ID of the Calculator.
 
     ``guard`` saves INPUT_SETTINGS; the clipboard's text appears in no
     failure.  The check refuses, before any write, a clipboard whose text a
@@ -419,7 +432,7 @@ def input_paths(drv, guard, screen):
     tail = _log(drv)[-3:]
 
     known = {row['id'] for row in windows(drv)}
-    drv.write(LAUNCH, 'calculator')
+    drv.write(LAUNCH, program)
     rows, seen = _until(drv, lambda: [row for row in windows(drv) if row['id'] not in known],
                         lambda rows: len(rows) == 1 and rows[0]['focused'], LAUNCH_DEADLINE)
     if not seen:

@@ -378,7 +378,8 @@ application HTTP request from the package when its map names the URL, refuses
 the others and starts no Stocks or Dengue feed. The built-in browser, DNS and
 the time service are not behind the fixture.
 
-On the EK-RA8P1 the suite has the categories `inventory` and `apps`. The board is `ra8p1`,
+On the EK-RA8P1 the suite has the categories `inventory`, `input`, `apps`,
+`drag`, `workload-drag` and `workload-modes`. The board is `ra8p1`,
 its console is a port of its J-Link, and `TIKUBENCH_JLINK_SN` names that
 probe in place of `--serial`:
 
@@ -395,9 +396,10 @@ with a frame presented, since the image has no `/sys/desktop`, and reads
 board's desktop prints a status line on the console every two seconds, and
 the suite takes that line out of what it reads. `apps` goes by the table of
 programs of the profile `desktop-net-packages-processes`, whose launch list
-names the program of a package by the package's ID. The other categories are
-refused for the board: its image has no fixture source, and no check that
-posts a touch has been run on its panel.
+names the program of a package by the package's ID; `input`, `drag` and
+`workload-modes` open the Calculator under that ID. The four categories that
+arm the fixture package are refused for the board: its image has no fixture
+source.
 
 `tikusurface-bench` times the installed image. It takes what `tikusurface-run`
 takes, with the manifest required, and records its figures as benchmark

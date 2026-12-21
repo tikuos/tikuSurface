@@ -576,7 +576,8 @@ class Ra8p1InventoryTests(unittest.TestCase):
             run.inventory(self.d.drv)
 
     def test_suite_has_the_inventory_check_for_the_board(self):
-        self.assertEqual(['inventory', 'apps'], run.checks('ra8p1'))
+        self.assertEqual(['inventory', 'input', 'apps', 'drag', 'workload-drag', 'workload-modes'],
+                         run.checks('ra8p1'))
         self.assertEqual([key for key, _label in run.CATEGORIES], run.checks('p4x_function_ev'))
         self.assertEqual(run.checks('p4x_function_ev'), run.checks(None))
         self.assertIsNone(run.refusal(['inventory'], RA8P1, None, 'ra8p1'))
@@ -584,8 +585,11 @@ class Ra8p1InventoryTests(unittest.TestCase):
         self.assertIsNone(run.refusal(['apps'], RA8P1, None, 'ra8p1'))
         self.assertEqual('apps: a check that changes the desktop needs --target-manifest',
                          run.refusal(['apps'], None, None, 'ra8p1'))
-        self.assertEqual('input, drag: not among the checks of board ra8p1',
-                         run.refusal(['drag', 'input', 'inventory'], RA8P1, None, 'ra8p1'))
+        self.assertIsNone(run.refusal(['drag', 'input', 'workload-drag', 'workload-modes'],
+                                      RA8P1, None, 'ra8p1'))
+        self.assertEqual('radar, workload-weather, workload-news, restore: not among the checks of '
+                         'board ra8p1',
+                         run.refusal([key for key, _label in run.CATEGORIES], RA8P1, None, 'ra8p1'))
         self.assertEqual('radar: not among the checks of board ra8p1',
                          run.refusal(['radar'], RA8P1, None))
         self.assertEqual('restore: not among the checks of board ra8p1',
@@ -1088,12 +1092,32 @@ class DragTests(unittest.TestCase):
         self.assertEqual({'4': d.forecast, '5': (300, 380, 200, 100), '7': (300, 100, 400, 300)},
                          d.frames)
 
-    def test_press_point_under_another_program_fails_before_the_press(self):
+    def test_press_goes_to_the_first_row_no_window_covers(self):
         self.d.frames['7'] = (377, 402, 1, 1)
-        with self.assertRaisesRegex(run.CheckFailed, r'the point 377,402 of Weather at '
-                                    r'\(357, 230, 286, 344\) to press on is under Notes'):
+        result = self.drag()
+        self.assertEqual((357, 230, 286, 344), result['start'])
+        self.assertEqual('down=377,290', self.d.control[0])
+        self.assertTrue(self.guard.cleanup_ok, self.guard.problems)
+
+    def test_press_points_all_under_another_program_fail_before_the_press(self):
+        self.d.frames['7'] = (377, 230, 1, 344)
+        with self.assertRaisesRegex(
+                run.CheckFailed, r'^no point of Weather at \(357, 230, 286, 344\) to press on is '
+                r'clear: 377,402 under Notes; 377,290 under Notes; 377,530 under Notes; '
+                r'377,350 under Notes; 377,470 under Notes; 377,560 under the Deskbar$'):
             self.drag()
         self.assertEqual([], self.d.control)
+
+    def test_row_below_a_short_widget_is_not_pressed(self):
+        d = self.d
+        d.forecast = d.frames['4'] = (d.forecast[0], d.forecast[1], 286, 172)
+        d.frames['7'] = (377, 230, 1, 172)
+        with self.assertRaisesRegex(run.CheckFailed, r'377,402 under its own lower edge; '
+                                    r'377,290 under Notes; 377,530 under its own lower edge; '
+                                    r'377,350 under Notes; 377,470 under its own lower edge; '
+                                    r'377,560 under its own lower edge$'):
+            self.drag()
+        self.assertEqual([], d.control)
 
     def test_jump_to_the_end_point_fails_at_the_first_checkpoint(self):
         self.d.break_jump = True
@@ -1134,6 +1158,25 @@ class DragTests(unittest.TestCase):
         self.d.board.on_write['/surface/launch'] = at_the_left_edge
         self.fails('leaves no free part of Weather')
         self.assertEqual([], self.d.control)
+
+    def test_press_needs_twenty_free_columns_of_the_widget(self):
+        launch = self.d.on_launch
+
+        def opened_at(x):
+            def launched(value):
+                launch(value)
+                self.d.frames['9'] = (x, 120, 420, 320)
+            return launched
+        self.d.board.on_write['/surface/launch'] = opened_at(20)
+        with self.assertRaisesRegex(run.CheckFailed, r'calculator at \(20, 120, 420, 320\) leaves no '
+                                    r'free part of Weather at \(0, 160, 286, 344\) to press on'):
+            self.drag()
+        self.assertEqual([], self.d.control)
+        self.setUp()
+        launch = self.d.on_launch
+        self.d.board.on_write['/surface/launch'] = opened_at(21)
+        self.assertEqual((0, 160, 286, 344), self.drag()['start'])
+        self.assertEqual('down=20,332', self.d.control[0])
 
 
 class ForcedFailureTests(unittest.TestCase):
