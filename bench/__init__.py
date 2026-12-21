@@ -27,7 +27,7 @@ from tikubench.core import board, ledger, markers, seen
 from tikubench.core.defects import Defect
 from tikubench.core.registry import suite
 
-from . import driver, gate, host, install, proofs, run, seeded, size, states, timing
+from . import driver, gate, host, install, look, proofs, run, seeded, size, states, timing
 
 SURFACE = Path(__file__).resolve().parents[1]
 GROUP = 'TikuSurface'
@@ -357,6 +357,55 @@ def run_screens(ctx):
             drv, run.PackageChannel(wire), selected, candidate, bundle, out, finished=finished)
     finally:
         wire.close()
+    return int(bool(meta['failed_categories'] or meta['blocked_categories']))
+
+
+@suite(look.SUITE, 'TikuSurface look of the reference pictures', GROUP, boards=('any',),
+       firmware='host', host_only=True, explicit_only=True, repos=_repos(),
+       description='Rules of spacing, alignment, clearance, contrast and text size, measured '
+                   'in the reference pictures of tikusurface-screens for the board of '
+                   '--target-manifest: the keys of the Calculator and of the touch keyboard, '
+                   'the rows of the Deskbar menu, the cards and the text of Weather, News and '
+                   'the editor. No device needed.')
+def run_look(ctx):
+    keys = [key for key, _label in look.CATEGORIES]
+    labels = dict(look.CATEGORIES)
+    selected = list(ctx.select) if ctx.select else keys
+    if not ctx.target_manifest:
+        ctx.report.fail('inputs', f'{look.SUITE} needs --target-manifest')
+        return 1
+    try:
+        name = size.read_candidate(ctx.target_manifest)['board']
+    except size.SizeError as e:
+        ctx.report.fail('inputs', str(e))
+        return 1
+    refused = look.refusal(selected, name)
+    if refused:
+        ctx.report.fail('inputs', refused)
+        return 1
+    meta = ctx.run_metadata
+    meta.update(scheduled_categories=[key for key in keys
+                                      if key in selected or key == 'references'],
+                completed_categories=[], failed_categories=[], blocked_categories=[],
+                category_results=[],
+                provenance={'target_manifest': ctx.target_manifest, 'board': name,
+                            'references': os.path.relpath(states.REFERENCES / name, SURFACE)})
+
+    def finished(result):
+        key, detail = result['key'], result['detail']
+        meta['category_results'].append(result)
+        if result['status'] == 'passed':
+            meta['completed_categories'].append(key)
+            ctx.report.ok(key, labels[key])
+        elif result['status'] == 'blocked':
+            meta['blocked_categories'].append(key)
+            ctx.report.skip(key, 'Blocked: ' + detail)
+        else:
+            meta['failed_categories'].append(key)
+            for text in look.sentences(detail) if isinstance(detail, list) else [detail]:
+                ctx.report.fail(key, text, kind='behavior')
+
+    print(look.render(look.run(name, selected, finished=finished)), flush=True)
     return int(bool(meta['failed_categories'] or meta['blocked_categories']))
 
 

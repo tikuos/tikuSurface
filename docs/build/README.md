@@ -136,8 +136,8 @@ against the complete PSRAM reservation.
 `bench/` holds TikuSurface's suites for
 [TikuBench](https://github.com/tikuos/TikuBench). TikuBench loads them when
 `TIKUBENCH_SUITES` names the directory and runs each only when it is named.
-`tikusurface-host`, `tikusurface-size` and `tikusurface-gate` run on the host
-and open no board port; `tikusurface-run`, `tikusurface-bench` and
+`tikusurface-host`, `tikusurface-size`, `tikusurface-look` and
+`tikusurface-gate` run on the host and open no board port; `tikusurface-run`, `tikusurface-bench` and
 `tikusurface-screens` drive the image installed on a P4X,
 `tikusurface-install` writes a candidate's image to it, and
 `tikusurface-seeded` installs one built with a defect and puts the first
@@ -526,6 +526,66 @@ state shows it by a tap on its button and hides it again by its Hide key.
 With a keyboard paired the touch keyboard stays closed and `keyboard` is
 reported as blocked.
 
+A reference holds what the panel showed when it was promoted, and
+`tikusurface-screens` passes while the panel shows the same. Neither says
+that the picture is laid out as intended. `tikusurface-look` measures the
+pictures and judges what it finds by rules. It runs on the host, reads the
+references of the board `--target-manifest` names and opens no board port:
+
+```sh
+TIKUBENCH_SUITES=/path/to/tikuOS/tikuSurface/bench python3 -m tikubench run tikusurface-look \
+    --target-manifest /path/to/candidate/candidate.json
+```
+
+`references` comes first and passes when the picture of each state hashes as
+the record beside it says. Then come `forecast`, `radar`, `window`, `menu`,
+`keyboard` and `news`, and `--only` names a subset. A state whose picture is
+missing or is not its record's is reported as blocked.
+
+`bench/look.py` declares the figures of each state: a part of the picture
+with its place, counted from the corners `bench/states.py` gives the board's
+layout, and the rules it is judged by. A figure is one of four kinds:
+
+| Kind | Found as | On the P4X |
+|---|---|---|
+| grid | cells in rows, which lines of one ground colour separate | the keys of the Calculator and its mode buttons, the keys of the touch keyboard, the hours and the day cards of Forecast |
+| list | rows on one ground colour, each an icon and then a label, in groups that a separator ends | the rows of the Deskbar menu |
+| text | what is drawn on the fill of a box | buttons, titles, dates, the status lines of the editor and of News, the lines of Weather |
+| stack | parts one above the other on one fill | the Disks icon over its label |
+
+The rules, with lengths in pixels of the panel:
+
+| Rule | Of | Broken when |
+|---|---|---|
+| `gaps` | grid | the gaps between the cells of the rows differ by more than 1, or the gaps between the rows do |
+| `level` | grid | the cells of a row differ in top or in height |
+| `widths`, `heights` | grid | the cells differ by more than 1 |
+| `margins` | grid | the space of the box to the left of the rows and the space to their right differ by more than 1 |
+| `labels` | grid | a cell has nothing drawn in it, or a cell declared blank has something |
+| `centred` | grid, text, stack | the space to the left of what is drawn and the space to its right differ by more than 2 |
+| `clear` | grid, text | what is drawn reaches the border of its cell, or an edge of its box that the figure names |
+| `contrast` | grid, list, text | the contrast of the text against the colour it is drawn on is under 4.5, computed as WCAG 2.2 does for success criterion 1.4.3 |
+| `size` | text | a line is under 10 high: the cap height of `tiku_font_small()` at the text size 16 of the scene |
+| `pitch` | list | the tops of the labels of a group are not one distance apart, each within 1 of its place |
+| `icons` | list | the middles of the icons lie more than 1 apart across, or an icon is larger than 24 x 24 |
+| `labels` | list | the labels start at columns more than 1 apart |
+| `beside` | list | the middle of a label is more than 2 above or below the middle of its icon |
+| `clear` | list | a label leaves less of the box to its right than the icons leave to their left |
+| `axis` | stack | the middles of the parts lie more than 1 apart across |
+
+A state fails when a rule of one of its figures is broken, and names the
+figure, the rule and the lengths or the contrast it measured. The suite
+prints a table of every figure with what was measured. A figure that is not
+found where it is declared, after a change of layout or of the fixture,
+fails its state with what was found there: its place in `bench/look.py` is
+then declared again with the new reference. A figure whose place meets a
+rectangle the reference leaves out is not measured and fails its state.
+
+The suite judges the six pictures, which show the light theme at text size
+16. `rest` and `drag` have no figures: they show Forecast on the wallpaper
+and held in a drag. It does not judge the pixels a reference leaves out, a
+program that has no reference, or the shapes of the glyphs.
+
 Each entry under `bench/limits/` carries the reason for its figure. Run records
 and logs stay in the TikuBench checkout. `bench/driver.py` drives a board
 through the TikuOS shell's `read` and `write` commands over a byte link,
@@ -541,14 +601,16 @@ the capture as a PNG and, given the reference's pixels, the count of changed
 pixels, their bounding box and an image that marks them.
 `bench/states.py` holds the scene and the states of `tikusurface-screens`,
 the layout of each board's states and the comparison with the references.
+`bench/look.py` holds the measures of `tikusurface-look`, the rules and the
+figures of each board's states.
 `bench/gate.py` holds the judging of `tikusurface-gate`,
 `bench/seeded.py` the order of the steps of `tikusurface-seeded` and
 `bench/install.py` that of `tikusurface-install`.
 `make test-tools` runs the unit tests of `bench/host.py`, `bench/size.py`,
 `bench/driver.py`, `bench/run.py`, `bench/programs.py`, `bench/timing.py`,
-`bench/screens.py`, `bench/states.py`, `bench/proofs.py`, `bench/gate.py`,
-`bench/seeded.py` and `bench/install.py`, which load each module by path and
-need no TikuBench checkout.
+`bench/screens.py`, `bench/states.py`, `bench/look.py`, `bench/proofs.py`,
+`bench/gate.py`, `bench/seeded.py` and `bench/install.py`, which load each
+module by path and need no TikuBench checkout.
 
 The suite injects its presses and moves through `/surface/control`, after the
 touch controller: the controller's own delay is in no figure. It times no key
