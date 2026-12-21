@@ -47,6 +47,7 @@ REFERENCES = {state: f'{state}-digest' for state in STATES}
 BUDGETS = {'press.view_button.input_us': {'ceiling': 100000}}
 HOST, SIZE, RUN, BENCH, SCREENS = ('tikusurface-host', 'tikusurface-size', 'tikusurface-run',
                                    'tikusurface-bench', 'tikusurface-screens')
+LOOK = 'tikusurface-look'
 
 
 def breaches(metric, budgets):
@@ -84,6 +85,8 @@ def record(suite, hours=1.0, /, **changed):
         made.update(provenance={'candidate_id': ID}, cleanup_ok=True)
     elif row['match'] == 'files':
         made['provenance'] = {'files': dict(CANDIDATE['files'])}
+    elif row['match'] == 'board':
+        made['provenance'] = {'board': BOARD}
     if suite == BENCH:
         made['bench'] = {'press.view_button.input_us': {'samples': [5000, 6000], 'unit': 'us'}}
     if suite == SCREENS:
@@ -91,6 +94,13 @@ def record(suite, hours=1.0, /, **changed):
             {'key': state, 'status': 'passed',
              'detail': {'state': state, 'match': True, 'sha256': REFERENCES[state]}}
             for state in STATES]
+    if suite == LOOK:
+        # A state of REFERENCES was judged in its picture; the others have
+        # no reference here and no digest.
+        made['category_results'] = [{'key': 'references', 'status': 'passed', 'detail': ''}] + [
+            dict({'key': state, 'status': 'passed', 'detail': []},
+                 **({'sha256': REFERENCES[state]} if state in REFERENCES else {}))
+            for state in row['categories'][1:]]
     made.update(changed)
     return made
 
@@ -108,7 +118,8 @@ def failed(suite, key, hours=1.0, /, **changed):
 
 def passing():
     return [record(HOST), record(SIZE), record(RUN),
-            record(BENCH, 3), record(BENCH, 2), record(BENCH, 1), record(SCREENS)]
+            record(BENCH, 3), record(BENCH, 2), record(BENCH, 1), record(SCREENS),
+            record(LOOK)]
 
 
 def evidence(records=None, **changed):
@@ -133,18 +144,20 @@ def without(suite, *more):
 
 
 class PolicyTests(unittest.TestCase):
-    def test_policy_file_names_five_rows(self):
+    def test_policy_file_names_six_rows(self):
         held = policy()
         self.assertEqual(['host/-/tikusurface-host/full',
                           f'host/{PROFILE}/tikusurface-size/full',
                           f'{BOARD}/{PROFILE}/tikusurface-run/full',
                           f'{BOARD}/{PROFILE}/tikusurface-bench/full',
-                          f'{BOARD}/{PROFILE}/tikusurface-screens/full'],
+                          f'{BOARD}/{PROFILE}/tikusurface-screens/full',
+                          'host/-/tikusurface-look/full'],
                          [gate.row_key(found) for found in held['rows']])
         self.assertEqual(('p4x_qualification', 168), (held['name'], held['max_age_hours']))
         self.assertEqual((3, 'budgets'), (row_of(BENCH)['consecutive'], row_of(BENCH)['judge']))
-        self.assertEqual('references', row_of(SCREENS)['judge'])
-        self.assertEqual(['revisions', 'files', 'candidate', 'candidate', 'candidate'],
+        self.assertEqual(('references', 'pictures'),
+                         (row_of(SCREENS)['judge'], row_of(LOOK)['judge']))
+        self.assertEqual(['revisions', 'files', 'candidate', 'candidate', 'candidate', 'board'],
                          [found['match'] for found in held['rows']])
         for found in held['rows']:
             # A host category is proved by its own suite, a board category
@@ -192,9 +205,10 @@ class PolicyTests(unittest.TestCase):
             refused(at(0, name, ''), f'a row has no {name}')
         refused(at(1, 'profile', 7), 'a row of tikusurface-size has a profile that is not a name')
         refused(at(0, 'scope', 'smoke'), 'host/-/tikusurface-host/smoke: scope smoke is not full')
-        refused(drop(0, 'match'), 'match is not one of candidate, files, revisions')
-        refused(at(0, 'match', 'name'), 'match is not one of candidate, files, revisions')
-        refused(at(0, 'judge', 'eyes'), 'judge is not one of categories, budgets, references')
+        refused(drop(0, 'match'), 'match is not one of candidate, files, revisions, board')
+        refused(at(0, 'match', 'name'), 'match is not one of candidate, files, revisions, board')
+        refused(at(0, 'judge', 'eyes'),
+                'judge is not one of categories, budgets, references, pictures')
         for value in ([], 'check', ['check', ''], ['check', 3]):
             refused(at(0, 'categories', value), 'names no category')
         refused(drop(0, 'categories'), 'names no category')
@@ -230,14 +244,15 @@ class VerdictTests(unittest.TestCase):
         verdict, boards, rows = judged()
         self.assertEqual('pass', verdict)
         self.assertEqual(0, gate.exit_status(verdict))
-        self.assertEqual(['pass'] * 5, [found['verdict'] for found in rows])
+        self.assertEqual(['pass'] * 6, [found['verdict'] for found in rows])
         self.assertEqual([('host', HOST), (BOARD, RUN)],
                          [(found['board'], found['suite']) for found in boards])
         self.assertEqual(f'pass: host/-/{HOST}/full: every required check passed '
                          f'[attempt {HOST}-1.0]', gate.line(rows[0]))
         self.assertEqual(f'pass: every required check passed [attempt {HOST}-1.0]',
                          gate.line(rows[0], key=False))
-        self.assertEqual([f'{HOST}-1.0', f'{SIZE}-1.0', f'{RUN}-1.0', f'{BENCH}-1', f'{SCREENS}-1.0'],
+        self.assertEqual([f'{HOST}-1.0', f'{SIZE}-1.0', f'{RUN}-1.0', f'{BENCH}-1',
+                          f'{SCREENS}-1.0', f'{LOOK}-1.0'],
                          [found['attempt_id'] for found in rows])
 
     def test_pass_then_failure_then_selected_pass_gives_fail(self):
@@ -268,7 +283,7 @@ class VerdictTests(unittest.TestCase):
         journal = [{'attempt_id': 'a-9', 'suite': RUN, 'board': BOARD}]
         verdict, boards, rows = judged(journal=journal)
         self.assertEqual(('not run', 1), (verdict, gate.exit_status(verdict)))
-        self.assertEqual(['pass', 'pass', 'not run', 'not run', 'not run'],
+        self.assertEqual(['pass', 'pass', 'not run', 'not run', 'not run', 'pass'],
                          [found['verdict'] for found in rows])
         self.assertEqual((f'an attempt of {RUN} on {BOARD} is in flight or was interrupted',
                           '1 journal entries', 'none', 'a-9'),
@@ -298,7 +313,7 @@ class VerdictTests(unittest.TestCase):
             self.assertNotEqual(ident, other_id)
             verdict, _boards, rows = judged(records, other, other_id)
             self.assertEqual('not run', verdict)
-            self.assertEqual(['pass', 'pass', 'not run', 'not run', 'not run'],
+            self.assertEqual(['pass', 'pass', 'not run', 'not run', 'not run', 'pass'],
                              [found['verdict'] for found in rows])
             self.assertEqual(('no attempt recorded for this candidate', None),
                              (rows[2]['reason'], rows[2]['attempt_id']))
@@ -403,7 +418,7 @@ class SelectionTests(unittest.TestCase):
     def test_candidate_of_another_profile_is_not_run(self):
         candidate = dict(CANDIDATE, profile='desktop')
         verdict, _boards, rows = judged(candidate=candidate)
-        self.assertEqual(['pass', 'not run', 'not run', 'not run', 'not run'],
+        self.assertEqual(['pass', 'not run', 'not run', 'not run', 'not run', 'pass'],
                          [found['verdict'] for found in rows])
         self.assertEqual(('the candidate is of profile desktop', 'desktop', PROFILE),
                          (rows[1]['reason'], rows[1]['observed'], rows[1]['allowed']))
@@ -541,12 +556,55 @@ class JudgingTests(unittest.TestCase):
         # A references row is the only one that reads them.
         self.assertEqual('pass', self.one(RUN, [record(RUN)], references={})['verdict'])
 
+    def test_look_row_takes_each_state_judged_in_the_current_reference(self):
+        self.assertEqual('pass', self.one(LOOK, [record(LOOK)])['verdict'])
+        made = record(LOOK)
+        made['category_results'][2]['sha256'] = 'an-older-picture'
+        found = self.one(LOOK, [made])
+        self.assertEqual(('not run', 'radar was judged in a picture that is not the current '
+                          'reference', 'an-older-pic', 'radar-digest'),
+                         (found['verdict'], found['reason'], found['observed'], found['allowed']))
+        made = record(LOOK)
+        del made['category_results'][1]['sha256']
+        found = self.one(LOOK, [made])
+        self.assertEqual(('not run', 'forecast was judged in a picture that is not the current '
+                          'reference', 'None', 'forecast-dig'),
+                         (found['verdict'], found['reason'], found['observed'], found['allowed']))
+        self.assertEqual('not run',
+                         self.one(LOOK, [record(LOOK, category_results=None)])['verdict'])
+        # A state judged in a picture whose reference is no longer held.
+        fewer = {state: digest for state, digest in REFERENCES.items() if state != 'menu'}
+        found = self.one(LOOK, [record(LOOK)], references=fewer)
+        self.assertEqual(('not run', 'menu has no reference', 'no reference',
+                          'a reviewed reference'),
+                         (found['verdict'], found['reason'], found['observed'], found['allowed']))
+        # A broken rule fails the row, in the current picture too.
+        found = self.one(LOOK, [failed(LOOK, 'news')])
+        self.assertEqual(('fail', 'news failed: news went wrong'),
+                         (found['verdict'], found['reason']))
+        # The row of the screens is not judged by these digests.
+        made = record(SCREENS)
+        for result in made['category_results']:
+            result['sha256'] = 'an-older-picture'
+        self.assertEqual('pass', self.one(SCREENS, [made])['verdict'])
+
+    def test_look_matches_by_the_board_of_its_pictures(self):
+        for provenance in ({'board': 'ek_ra8p1'}, {}, None):
+            found = self.one(LOOK, [record(LOOK, provenance=provenance)])
+            self.assertEqual(('not run', 'no attempt recorded for this candidate'),
+                             (found['verdict'], found['reason']), provenance)
+        # The revisions of the bench that judged the pictures are not the
+        # candidate's to match.
+        made = record(LOOK)
+        made['repos'][0]['revision'] = 'x9'
+        self.assertEqual('pass', self.one(LOOK, [made])['verdict'])
+
     def test_recovery_pending_fails_its_board_before_anything_else(self):
         marks = {BOARD: {'defect': 'surface-drag-jump', 'ts': 'x'}}
         verdict, boards, rows = judged(marks=marks, journal=[{'attempt_id': 'a', 'suite': RUN,
                                                               'board': BOARD}])
         self.assertEqual('fail', verdict)
-        self.assertEqual(['pass', 'pass', 'fail', 'fail', 'fail'],
+        self.assertEqual(['pass', 'pass', 'fail', 'fail', 'fail', 'pass'],
                          [found['verdict'] for found in rows])
         self.assertEqual((f'recovery pending: {BOARD} holds firmware built with '
                           'surface-drag-jump', 'marked', 'no mark', None),
@@ -561,7 +619,7 @@ class JudgingTests(unittest.TestCase):
                     'tikusurface-seeded:tikusurface-run/drag', 'tikusurface-size:assets.bin'}
         verdict, _boards, rows = judged(unproven=unproven)
         self.assertEqual('not run', verdict)
-        self.assertEqual(['not run', 'pass', 'not run', 'pass', 'pass'],
+        self.assertEqual(['not run', 'pass', 'not run', 'pass', 'pass', 'pass'],
                          [found['verdict'] for found in rows])
         self.assertEqual(('unproven: no current seen-failing proof of tikusurface-host:check, '
                           'tikusurface-host:tikuos', '2 unproven', 'a proof of each'),
@@ -582,7 +640,7 @@ class JudgingTests(unittest.TestCase):
         made['repos'][0]['dirty'] = True
         records = [r for r in records if r['suite'] != SCREENS] + [made]
         verdict, boards, rows = judged(records, unproven={'tikusurface-seeded:tikusurface-bench/press'})
-        self.assertEqual(['pass', 'not run', 'fail', 'not run', 'fail'],
+        self.assertEqual(['pass', 'not run', 'fail', 'not run', 'fail', 'pass'],
                          [found['verdict'] for found in rows])
         self.assertEqual('fail', verdict)
         self.assertEqual([('host', SIZE, 'not run'), (BOARD, RUN, 'fail')],
@@ -590,7 +648,7 @@ class JudgingTests(unittest.TestCase):
         self.assertEqual((0, 1, 1), tuple(gate.exit_status(v) for v in
                                           ('pass', 'fail', 'not run')))
         self.assertEqual('not run', judged([])[0])
-        self.assertEqual(['no attempt recorded for this candidate'] * 5,
+        self.assertEqual(['no attempt recorded for this candidate'] * 6,
                          [found['reason'] for found in judged([])[2]])
 
 

@@ -586,7 +586,9 @@ the record beside it says. Then come the states that have figures, in the
 order `tikusurface-screens` captures them: `forecast`, `radar`, `window`,
 `menu`, `keyboard` and `news`, the eleven `app-` states, the six `widget-`
 states and the `dark-` twin of each. `--only` names a subset. A state whose
-picture is missing or is not its record's is reported as blocked.
+picture is missing or is not its record's is reported as blocked. The run's
+record holds, for each state judged, the digest of the picture it was judged
+in; `tikusurface-gate` compares it with the reference in force.
 
 `bench/look.py` declares the figures of each state: a part of the picture
 with its place, counted from the corners `bench/states.py` gives the board's
@@ -780,10 +782,12 @@ TIKUBENCH_SUITES=/path/to/tikuOS/tikuSurface/bench python3 -m tikubench run tiku
 `p4x_qualification`. A policy lists rows of board, profile, suite and scope,
 each with the categories it requires, how its attempts are matched to the
 candidate (`candidate`: the SHA-256 of the manifest; `files`: the digests of
-the candidate's files; `revisions`: the revisions the candidate was built at)
-and the categories that need a seen-failing record. `p4x_qualification` has
-five rows: `tikusurface-host` and `tikusurface-size` on the host, and
-`tikusurface-run`, `tikusurface-bench` and `tikusurface-screens` on the P4X.
+the candidate's files; `revisions`: the revisions the candidate was built at;
+`board`: the candidate's board, for a suite that judges the pictures held for
+that board) and the categories that need a seen-failing record.
+`p4x_qualification` has six rows: `tikusurface-host`, `tikusurface-size` and
+`tikusurface-look` on the host, and `tikusurface-run`, `tikusurface-bench` and
+`tikusurface-screens` on the P4X.
 
 For each row the gate takes the attempt that started last among those
 recorded in `results/runs.jsonl` for the candidate on that board, run with
@@ -793,7 +797,7 @@ A run with `--only` and an `--expect-fail` run are not. The row is:
 | Verdict | When |
 |---|---|
 | `fail` | The board holds firmware built with a defect (`results/board_state.json`). A checkout the suite declares was modified. A category failed or was blocked, the exit status was not 0, or the board was not left as found. A recorded sample or percentile is outside `bench/baselines/surface_benchmarks.json` as it reads now. A state differs from its reference. |
-| `not run` | An entry for the board lies in `results/attempts/`. The candidate has another profile. No attempt is recorded for the candidate. A check was skipped or a required category did not run. The attempt is older than the policy's `max_age_hours`. Fewer attempts in a row than the row's `consecutive` are without a breach. A state was compared with a reference that is no longer the current one. A category in the row's `proofs` has no seen-failing record that stands. |
+| `not run` | An entry for the board lies in `results/attempts/`. The candidate has another profile. No attempt is recorded for the candidate. A check was skipped or a required category did not run. The attempt is older than the policy's `max_age_hours`. Fewer attempts in a row than the row's `consecutive` are without a breach. A state was compared with a reference that is no longer the current one, or `tikusurface-look` judged it in a picture that is not the current reference. A category in the row's `proofs` has no seen-failing record that stands. |
 | `pass` | None of these. |
 
 `fail` outranks `not run` in a row, on a board and for the candidate. The

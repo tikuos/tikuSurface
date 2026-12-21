@@ -29,10 +29,11 @@ PASS, FAIL, NOT_RUN = 'pass', 'fail', 'not run'
 _RANK = {PASS: 0, NOT_RUN: 1, FAIL: 2}
 
 # How a row finds the attempts made for a candidate: by the digest of its
-# manifest, by the digests of its files, or by the revisions it was built at.
-MATCHES = ('candidate', 'files', 'revisions')
+# manifest, by the digests of its files, by the revisions it was built at,
+# or by its board, for a suite that judges what the board's checkout holds.
+MATCHES = ('candidate', 'files', 'revisions', 'board')
 # What judges a row beyond the checks every row gets.
-KINDS = ('categories', 'budgets', 'references')
+KINDS = ('categories', 'budgets', 'references', 'pictures')
 # The name a suite's record gives a checkout and the manifest's name for it.
 REPOSITORIES = {'tikusurface': 'tikusurface', 'stomme': 'foundation',
                 'tikusurface_apps': 'apps', 'tikusurface_widgets': 'widgets',
@@ -228,6 +229,8 @@ def _for_candidate(record, row, candidate, candidate_id):
         return provenance.get('candidate_id') == candidate_id
     if row['match'] == 'files':
         return provenance.get('files') == candidate['files']
+    if row['match'] == 'board':
+        return provenance.get('board') == candidate['board']
     found = {entry.get('name'): entry.get('revision') for entry in record.get('repos') or ()
              if isinstance(entry, dict)}
     wanted = {name: (candidate['repositories'].get(theirs) or {}).get('revision')
@@ -348,6 +351,26 @@ def _references(row, record, evidence):
     return found
 
 
+def _pictures(row, record, evidence):
+    """Findings of a look row: a state that was not judged in the picture
+    of the reference in force now."""
+    found = []
+    recorded = {result.get('key'): result.get('sha256')
+                for result in record.get('category_results') or ()}
+    for key in row['categories']:
+        current = evidence['references'].get(key)
+        if recorded.get(key) is None and current is None:
+            continue
+        if current is None:
+            found.append(_finding(NOT_RUN, f'{key} has no reference', 'no reference',
+                                  'a reviewed reference'))
+        elif recorded.get(key) != current:
+            found.append(_finding(NOT_RUN, f'{key} was judged in a picture that is not the '
+                                  'current reference', str(recorded.get(key))[:12],
+                                  current[:12]))
+    return found
+
+
 def judge_row(row, policy, candidate, candidate_id, evidence, now):
     """Judge one row and return its verdict with ``reason``, ``observed``,
     ``allowed`` and ``attempt_id``.
@@ -385,6 +408,8 @@ def judge_row(row, policy, candidate, candidate_id, evidence, now):
         found += _budgets(row, chosen, evidence)
     elif kind == 'references':
         found += _references(row, record, evidence)
+    elif kind == 'pictures':
+        found += _pictures(row, record, evidence)
     unproven = sorted(key for key in row.get('proofs', ()) if key in evidence['unproven'])
     if unproven:
         found.append(_finding(NOT_RUN, 'unproven: no current seen-failing proof of '

@@ -14,6 +14,7 @@
 
 """Tests of bench/look.py: the measures, the rules of each figure and the run."""
 import importlib
+import json
 from pathlib import Path
 import struct
 import sys
@@ -785,6 +786,19 @@ class RunTests(unittest.TestCase):
         self.assertEqual(['it has a contrast of 4.15 against its ground, under 4.5'],
                          results[4]['detail'][0]['broken'])
 
+    def test_each_state_names_the_picture_it_was_judged_in(self):
+        self.write(faint=('menu',))
+        results = self.run_look()
+        self.assertNotIn('sha256', results[0])
+        for result in results[1:]:
+            record = screens.load_reference(self.directory / f'{result["key"]}.json')
+            self.assertEqual(record['sha256'], result['sha256'], result['key'])
+        self.assertEqual(64, len(results[4]['sha256']))
+        self.assertNotEqual(results[3]['sha256'], results[4]['sha256'])
+        # A state that was not judged names none.
+        (self.directory / 'radar.png').unlink()
+        self.assertNotIn('sha256', self.run_look(['radar'])[1])
+
     def test_only_the_selected_states_are_judged(self):
         self.write()
         self.assertEqual(['references', 'radar', 'news'],
@@ -848,7 +862,7 @@ class RunTests(unittest.TestCase):
                          results[1]['detail'][0]['broken'])
 
     def test_references_default_to_those_of_the_checkout(self):
-        with mock.patch.object(look, 'held', side_effect=ValueError('unread')) as held:
+        with mock.patch.object(look, '_held', side_effect=ValueError('unread')) as held:
             look.run('board', [])
         self.assertEqual(states.REFERENCES / 'board', held.call_args.args[0])
 
@@ -879,6 +893,14 @@ class DeclaredTests(unittest.TestCase):
                 self.assertIn(board, states.LAYOUTS)
         self.assertEqual([], [state for state in STATES if state not in captured])
         self.assertEqual('references', look.CATEGORIES[0][0])
+
+    def test_qualification_policy_asks_for_each_category(self):
+        policy = json.loads((ROOT / 'bench/policy/p4x_qualification.json').read_text())
+        rows = [row for row in policy['rows'] if row['suite'] == look.SUITE]
+        self.assertEqual([[key for key, _label in look.CATEGORIES]],
+                         [row['categories'] for row in rows])
+        self.assertEqual([('host', 'board', 'pictures')],
+                         [(row['board'], row['match'], row['judge']) for row in rows])
 
     def test_figures_of_a_state_have_their_own_names(self):
         for board, figures in look.FIGURES.items():

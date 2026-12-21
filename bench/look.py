@@ -796,6 +796,11 @@ def held(directory, state):
     """The reference of ``state`` in ``directory`` as ``(picture, masks)``.
     Raises ValueError when a file is missing or the picture is not the one
     the record names."""
+    return _held(directory, state)[:2]
+
+
+def _held(directory, state):
+    """As held(), with the digest the record gives the picture."""
     record = screens.load_reference(Path(directory) / f'{state}.json')
     path = Path(directory) / f'{state}.png'
     if not path.is_file():
@@ -804,7 +809,7 @@ def held(directory, state):
     if ((frame.width, frame.height) != (record['width'], record['height'])
             or screens.digest(frame, record['masks']) != record['sha256']):
         raise ValueError(f'{path} does not hash as the record beside it says')
-    return Picture(frame), record['masks']
+    return Picture(frame), record['masks'], record['sha256']
 
 
 def judge(figures, picture, masks):
@@ -842,20 +847,21 @@ def run(board, selected, references=states.REFERENCES, finished=None):
     a picture that hashes as its record says.  A state whose reference
     failed that is ``blocked``.  A state is ``passed`` when no rule of its
     figures is broken and ``failed`` otherwise; its ``detail`` is what
-    judge() returned.  Returns one dict a category with ``key``, ``status``
-    and ``detail``; ``finished`` is called with each.
+    judge() returned and its ``sha256`` the digest of the picture it was
+    judged in.  Returns one dict a category with ``key``, ``status`` and
+    ``detail``; ``finished`` is called with each.
     """
     results = []
 
-    def done(key, status, detail):
-        results.append({'key': key, 'status': status, 'detail': detail})
+    def done(key, status, detail, **more):
+        results.append({'key': key, 'status': status, 'detail': detail, **more})
         if finished:
             finished(results[-1])
     directory = Path(references) / board
     loaded, missing = {}, {}
     for state in FIGURES[board]:
         try:
-            loaded[state] = held(directory, state)
+            loaded[state] = _held(directory, state)
         except (OSError, ValueError) as e:
             missing[state] = str(e)
     if missing:
@@ -868,8 +874,10 @@ def run(board, selected, references=states.REFERENCES, finished=None):
         if key in missing:
             done(key, 'blocked', missing[key])
             continue
-        rows = judge(FIGURES[board][key], *loaded[key])
-        done(key, 'failed' if any(row['broken'] for row in rows) else 'passed', rows)
+        picture, masks, digest = loaded[key]
+        rows = judge(FIGURES[board][key], picture, masks)
+        done(key, 'failed' if any(row['broken'] for row in rows) else 'passed', rows,
+             sha256=digest)
     return results
 
 
