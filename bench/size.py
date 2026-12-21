@@ -8,12 +8,13 @@
 # size.py - Candidate region sizes
 #
 # Measures the regions of a P4X candidate from its deployable files, boot ELF,
-# link map and the installer's flash slots, and judges each region against
-# the committed limits.
+# link map and the installer's flash slots, and those of an EK-RA8P1
+# candidate from its ELF and link map, and judges each region against the
+# committed limits.
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Measure a P4X candidate's flash, PSRAM and SRAM regions and judge them against limits."""
+"""Measure a candidate's flash, external memory and SRAM regions and judge them against limits."""
 import hashlib
 import json
 import os
@@ -24,6 +25,18 @@ LIMITS_SCHEMA = 1
 P4X_FILES = ('worker.bin', 'assets.bin', 'worker.elf', 'native.map')
 P4X_REGIONS = ('worker.bin', 'assets.bin', '.surface_zero', 'HP SRAM tier')
 TIER_SYMBOLS = ('__tier_sram_start', '__tier_sram_end')
+RA8P1_FILES = ('native.elf', 'main.map')
+RA8P1_REGIONS = ('MRAM code', '.persistent', '.surface_image', 'SDRAM', 'SRAM tier')
+# The symbols an EK-RA8P1 link places by what it holds: native.elf and
+# main.map must agree on each.
+RA8P1_LINKED = ('__data_end', '__persistent_end', '__surface_image_end',
+                '__surface_psram_bss_end') + TIER_SYMBOLS
+# The symbols of the board's layout that measure_ra8p1() reads from the map.
+RA8P1_LAYOUT = ('__flash_start', '__tiku_code_limit', '__data_load', '__data_start',
+                '__persistent_start', '__tiku_nvm_mram_end', '__surface_image_start',
+                '__surface_nor_start')
+FILES = {'p4x_function_ev': P4X_FILES, 'ra8p1': RA8P1_FILES}
+REGIONS = {'p4x_function_ev': P4X_REGIONS, 'ra8p1': RA8P1_REGIONS}
 
 _HEX = r'0x[0-9a-fA-F]+'
 _SECTION = re.compile(rf'^(\.[\w.$]+)(?:\s+({_HEX})\s+({_HEX}))?\s*$')
@@ -189,13 +202,85 @@ def measure_p4x(directory, installer):
     return rows
 
 
+def measure_ra8p1(directory):
+    """Measure the EK-RA8P1 candidate in ``directory``.
+
+    Returns one dict per name in RA8P1_REGIONS, shaped as measure_p4x()'s:
+    the code and initialised data in code MRAM up to ``__tiku_code_limit``;
+    ``.persistent`` in the persist partition; ``.surface_image`` in the
+    SURFACE_NOR region from its load address; the bytes of SURFACE_RAM the
+    link places, where the remaining bytes are those the image attaches at
+    boot; and the SRAM tier, which has no used or limit figure.  Raises
+    SizeError when a file is missing or unreadable, or when native.elf and
+    main.map disagree on a symbol of RA8P1_LINKED.
+    """
+    paths = {name: os.path.join(directory, name) for name in RA8P1_FILES}
+    for name, path in paths.items():
+        if not os.path.isfile(path):
+            raise SizeError(f'{path}: missing; an EK-RA8P1 candidate needs '
+                            f'{", ".join(RA8P1_FILES)}')
+    link = read_map(paths['main.map'])
+    elf = read_elf_symbols(paths['native.elf'])
+    at = {}
+    for name in RA8P1_LINKED:
+        if name not in link['symbols'] or name not in elf:
+            raise SizeError(f'{name} is not in both native.elf and main.map')
+        if link['symbols'][name] != elf[name]:
+            raise SizeError(f'{name} is {elf[name]:#x} in native.elf and '
+                            f'{link["symbols"][name]:#x} in main.map: '
+                            'the files come from different links')
+        at[name] = elf[name]
+    for name in RA8P1_LAYOUT:
+        if name not in link['symbols']:
+            raise SizeError(f'{paths["main.map"]}: no assignment of {name}')
+        at[name] = link['symbols'][name]
+    for name in ('SURFACE_NOR', 'SURFACE_RAM'):
+        if name not in link['memory']:
+            raise SizeError(f'{paths["main.map"]}: no {name} memory region')
+    nor_origin, nor_length = link['memory']['SURFACE_NOR']
+    ram_origin, ram_length = link['memory']['SURFACE_RAM']
+
+    rows = [
+        {'name': 'MRAM code',
+         'span': f'{at["__flash_start"]:#x} to {at["__tiku_code_limit"]:#x}',
+         'used': at['__data_load'] + at['__data_end'] - at['__data_start'] - at['__flash_start'],
+         'limit': at['__tiku_code_limit'] - at['__flash_start']},
+        {'name': '.persistent',
+         'span': f'{at["__persistent_start"]:#x} to {at["__tiku_nvm_mram_end"]:#x}',
+         'used': at['__persistent_end'] - at['__persistent_start'],
+         'limit': at['__tiku_nvm_mram_end'] - at['__persistent_start']},
+        {'name': '.surface_image', 'span': f'SURFACE_NOR {nor_origin:#x} + {nor_length:#x}',
+         'used': at['__surface_image_end'] - at['__surface_image_start'],
+         'limit': nor_origin + nor_length - at['__surface_nor_start']},
+        {'name': 'SDRAM', 'span': f'SURFACE_RAM {ram_origin:#x} + {ram_length:#x}',
+         'used': at['__surface_psram_bss_end'] - ram_origin, 'limit': ram_length},
+    ]
+    for row in rows:
+        row['remaining'] = row['limit'] - row['used']
+    rows.append({'name': 'SRAM tier',
+                 'span': f'{at["__tier_sram_end"]:#x} - {at["__tier_sram_start"]:#x}',
+                 'used': None, 'limit': None,
+                 'remaining': at['__tier_sram_end'] - at['__tier_sram_start']})
+    return rows
+
+
+def files(board):
+    """Return the names of the files a candidate for ``board`` holds beside
+    its manifest.  Raises SizeError for a board without a size profile."""
+    if board not in FILES:
+        raise SizeError(f'no size profile for board {board!r}')
+    return FILES[board]
+
+
 def measure(board, directory, installer):
-    """Measure the candidate for ``board`` in ``directory``; see measure_p4x().
+    """Measure the candidate for ``board`` in ``directory``; see measure_p4x()
+    and measure_ra8p1().  ``installer`` is read for the P4X alone.
 
     Raises SizeError for a board without a size profile.
     """
-    if board != 'p4x_function_ev':
-        raise SizeError(f'no size profile for board {board!r}')
+    files(board)
+    if board == 'ra8p1':
+        return measure_ra8p1(directory)
     return measure_p4x(directory, installer)
 
 
@@ -240,8 +325,9 @@ def file_digests(directory, names):
 def load_limits(path, board):
     """Read the committed limits at ``path`` for ``board``.
 
-    Each region in P4X_REGIONS needs an entry with a non-negative integer
-    ``min_remaining`` and a ``reason``.  Raises SizeError otherwise.
+    Each region the board's profile measures needs an entry with a
+    non-negative integer ``min_remaining`` and a ``reason``.  Raises SizeError
+    otherwise, and for a board without a size profile.
     """
     try:
         data = json.loads(_read_text(path))
@@ -254,9 +340,10 @@ def load_limits(path, board):
     regions = data.get('regions')
     if not isinstance(regions, dict):
         raise SizeError(f'{path}: no regions')
-    for name in sorted(set(P4X_REGIONS) ^ set(regions)):
+    files(board)
+    for name in sorted(set(REGIONS[board]) ^ set(regions)):
         raise SizeError(f'{path}: region {name!r} is ' +
-                        ('missing' if name in P4X_REGIONS else 'not measured'))
+                        ('missing' if name in REGIONS[board] else 'not measured'))
     for name, entry in regions.items():
         need = entry.get('min_remaining') if isinstance(entry, dict) else None
         if type(need) is not int or need < 0 or not entry.get('reason'):

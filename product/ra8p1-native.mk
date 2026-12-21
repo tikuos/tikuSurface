@@ -147,5 +147,40 @@ ra8p1-desktop-archive:
 $(RA8P1_DESKTOP_LIB): ra8p1-desktop-archive
 	@test -s $@
 
+# /surface/build starts with the record tools/build_identity.py makes from the
+# build's inputs before diagnostics.o compiles, and ends with the SDK
+# fingerprint.  The image has no assets file, so the record's assets field
+# reads "none".  SURFACE_PROFILE names what the image offers: its kind and
+# the switches that change its programs.
+SURFACE_BENCH_BOARD := ra8p1
+SURFACE_PROFILE ?= desktop$(if $(filter 1,$(TIKU_KIT_NET_ENABLE)),-net)$(if $(filter 1,$(SURFACE_PACKAGES)),-packages)$(if $(filter 1,$(SURFACE_APP_PROCESSES)),-processes)
+RA8P1_BUILD_RECORD := $(BUILD_DIR)/surface_build.h
+RA8P1_BUILD_INPUTS := $(BUILD_DIR)/build-inputs.json
+RA8P1_BUILD_FLAGS := $(BUILD_DIR)/surface-flags
+RA8P1_BUILD_RECORD_OBJ := $(BUILD_DIR)/$(SURFACE_ROOT)/platform/tikuos/diagnostics.o
+$(RA8P1_BUILD_RECORD_OBJ): private CFLAGS += -include $(RA8P1_BUILD_RECORD) \
+    $(if $(filter 1,$(SURFACE_PACKAGES)),-DSURFACE_BUILD_SDK=1)
+$(RA8P1_BUILD_RECORD_OBJ): $(RA8P1_BUILD_RECORD)
+# A target without a file: the record is made again at each build and written
+# only when it differs.
+ra8p1-build-inputs:
+$(RA8P1_BUILD_RECORD): ra8p1-build-inputs $(RA8P1_DESKTOP_LIB) $(SURFACE_ROOT)/tools/build_identity.py \
+        $(if $(filter 1,$(SURFACE_PACKAGES)),$(RA8P1_APP_SDK))
+	$(file >$(RA8P1_BUILD_FLAGS),$(CFLAGS))
+	python3 $(SURFACE_ROOT)/tools/build_identity.py record --board $(SURFACE_BENCH_BOARD) --profile $(SURFACE_PROFILE) \
+	    $(addprefix --repository ,tikuos=. tikukits=tikukits drivers=drivers applications=applications \
+	    tikusurface=$(SURFACE_ROOT) foundation=$(DESKTOP_FOUNDATION) widgets=$(SURFACE_ROOT)/packages/widgets \
+	    apps=$(SURFACE_ROOT)/packages/apps assets=$(DESKTOP_ASSETS)) --compiler "$(CC)" \
+	    --flags $(RA8P1_BUILD_FLAGS) --named '$(RA8P1_DESKTOP_DIR)/flags-*' \
+	    $(if $(filter 1,$(SURFACE_PACKAGES)),--sdk $(RA8P1_APP_SDK)) --output $@ --inputs $(RA8P1_BUILD_INPUTS)
+
+# A candidate: the image, the packages its profile installs and
+# candidate.json, which names native.elf and main.map in BUILD_DIR.
+# CANDIDATE_PARENT names the parent candidate's manifest.
+.PHONY: ra8p1-candidate
+ra8p1-candidate: $(TARGET) $(if $(filter 1,$(SURFACE_PACKAGES)),ra8p1-packages)
+	python3 $(SURFACE_ROOT)/tools/build_identity.py candidate --build $(BUILD_DIR) --inputs $(RA8P1_BUILD_INPUTS) \
+	    $(if $(CANDIDATE_PARENT),--parent "$(CANDIDATE_PARENT)") --output $(BUILD_DIR)/candidate.json
+
 $(RA8P1_LINKER): arch/ra8p1/devices/r7ka8p1kf.ld $(SURFACE_ROOT)/tools/ra8p1_linker.py
 	python3 $(SURFACE_ROOT)/tools/ra8p1_linker.py $< $@

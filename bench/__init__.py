@@ -110,7 +110,7 @@ def run_host(ctx):
 @suite('tikusurface-size', 'TikuSurface image regions', GROUP, boards=('any',), firmware='host',
        host_only=True, explicit_only=True, repos=_repos(),
        description='Use, limit and remaining bytes of each region of a built candidate, read '
-                   'from its deployable files, boot ELF and link map. Needs --target-manifest. '
+                   'from its deployable files, ELF and link map. Needs --target-manifest. '
                    'No device needed.')
 def run_size(ctx):
     if not ctx.target_manifest:
@@ -122,7 +122,7 @@ def run_size(ctx):
         limits_path = str(SURFACE / 'bench/limits' / (candidate['board'] + '.json'))
         rows = size.measure(candidate['board'], candidate['directory'], installer)
         limits = size.load_limits(limits_path, candidate['board'])
-        digests = size.file_digests(candidate['directory'], size.P4X_FILES)
+        digests = size.file_digests(candidate['directory'], size.files(candidate['board']))
     except size.SizeError as e:
         ctx.report.fail('inputs', str(e))
         return 1

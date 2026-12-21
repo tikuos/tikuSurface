@@ -8,8 +8,9 @@
 # test_bench_size.py - Candidate region size tests
 #
 # Checks how tikusurface-size reads a P4X candidate's files, boot ELF, link
-# map and installer slots, refuses inputs from different links and judges
-# each region against its limits.
+# map and installer slots, and an EK-RA8P1 candidate's ELF and link map,
+# refuses inputs from different links and judges each region against its
+# limits.
 #
 # SPDX-License-Identifier: Apache-2.0
 
@@ -109,6 +110,73 @@ def elf32(symbols):
                 struct.pack('<10I', 9, 3, 0, 0, stroff, len(strtab), 0, 0, 1, 0),
                 struct.pack('<10I', 17, 3, 0, 0, shstroff, len(shstrtab), 0, 0, 1, 0)]
     return header + body + b''.join(sections)
+
+
+# The EK-RA8P1 link of tikuSurface 2e7ea21 with the build record: the symbols
+# the link places by what it holds.
+RA8P1 = {'__data_end': 0x22009b7c, '__persistent_end': 0x020fc6a0,
+         '__surface_image_end': 0x6817f060, '__surface_psram_bss_end': 0x68217c40,
+         '__tier_sram_start': 0x22021be0, '__tier_sram_end': 0x22190000}
+
+
+def ra8p1_map(nor_length=0x400000, nor_at=0x93c00000, code_limit=0x02060000, **moved):
+    """Return EK-RA8P1 map text laid out as GNU ld writes it; ``moved`` gives
+    other values to symbols of RA8P1."""
+    at = dict(RA8P1, **moved)
+    return f'''Memory Configuration
+
+Name             Origin             Length             Attributes
+MRAM             0x02000000         0x00100000         xr
+SRAM             0x22004000         0x0019c000         xrw
+SURFACE_NOR      0x93c00000         {nor_length:#010x}         xr
+SURFACE_RAM      0x68000000         0x04000000         rw
+*default*        0x00000000         0xffffffff
+
+Linker script and memory map
+
+                0x02000000                        __flash_start = ORIGIN (MRAM)
+                {code_limit:#010x}                        __tiku_code_limit = (__tiku_layout_code_cap - 0x0)
+                0x02100000                        __tiku_nvm_mram_end = __tiku_layout_top
+
+.surface_image  0x68000000   0x17f060 load address {nor_at:#010x}
+                0x68000000                        __surface_image_start = .
+                {at['__surface_image_end']:#010x}                        __surface_image_end = .
+                {nor_at:#010x}                        __surface_nor_start = LOADADDR (.surface_image)
+
+.data           0x22004000     0x5b7c load address 0x0204ca00
+                0x22004000                        __data_start = .
+                {at['__data_end']:#010x}                        __data_end = .
+                0x0204ca00                        __data_load = LOADADDR (.data)
+
+.surface_zero   0x6817f080    0x98bc0
+                {at['__surface_psram_bss_end']:#010x}                        __surface_psram_bss_end = .
+                {at['__tier_sram_start']:#010x}                        __tier_sram_start = __tiku_tier_span_start
+                {at['__tier_sram_end']:#010x}                        __tier_sram_end = (__tiku_tier_span_limit - __tiku_tier_reserve)
+
+.persistent     0x020fc000      0x6a0
+                0x020fc000                        __persistent_start = .
+                {at['__persistent_end']:#010x}                        __persistent_end = .
+'''
+
+
+class Ra8p1Candidate:
+    """Write an EK-RA8P1 candidate directory into a temporary directory."""
+
+    def __init__(self, tmp, elf=None, **map_args):
+        self.dir = Path(tmp) / 'build'
+        self.dir.mkdir()
+        (self.dir / 'native.elf').write_bytes(elf32(dict(RA8P1, **(elf or {}))))
+        (self.dir / 'main.map').write_text(ra8p1_map(**map_args))
+
+    def measure(self):
+        return size.measure_ra8p1(str(self.dir))
+
+
+def ra8p1_limits(**reserves):
+    regions = {name: {'min_remaining': 0, 'reason': 'test'} for name in size.RA8P1_REGIONS}
+    for name, value in reserves.items():
+        regions[name.replace('_', ' ')]['min_remaining'] = value
+    return {'schema': 1, 'board': 'ra8p1', 'regions': regions}
 
 
 class Candidate:
@@ -229,6 +297,123 @@ class MeasureTests(unittest.TestCase):
             cand.measure()
 
 
+class Ra8p1Tests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def rows(self, **args):
+        return {r['name']: r for r in Ra8p1Candidate(self.tmp.name, **args).measure()}
+
+    def test_recorded_link_reproduces_each_row(self):
+        rows = self.rows()
+        self.assertEqual(list(size.RA8P1_REGIONS), list(rows))
+        figures = {name: tuple(row[k] for k in ('used', 'limit', 'remaining'))
+                   for name, row in rows.items()}
+        self.assertEqual({'MRAM code': (337276, 393216, 55940),
+                          '.persistent': (1696, 16384, 14688),
+                          '.surface_image': (1568864, 4194304, 2625440),
+                          'SDRAM': (2194496, 67108864, 64914368),
+                          'SRAM tier': (None, None, 1500192)}, figures)
+        self.assertEqual({'MRAM code': '0x2000000 to 0x2060000',
+                          '.persistent': '0x20fc000 to 0x2100000',
+                          '.surface_image': 'SURFACE_NOR 0x93c00000 + 0x400000',
+                          'SDRAM': 'SURFACE_RAM 0x68000000 + 0x4000000',
+                          'SRAM tier': '0x22190000 - 0x22021be0'},
+                         {name: row['span'] for name, row in rows.items()})
+
+    def test_image_limit_runs_from_its_load_address_to_the_region_end(self):
+        row = self.rows(nor_at=0x93c01000)['.surface_image']
+        self.assertEqual((1568864, 0x400000 - 0x1000), (row['used'], row['limit']))
+
+    def test_code_limit_is_the_code_window(self):
+        row = self.rows(code_limit=0x02058000)['MRAM code']
+        self.assertEqual((337276, 0x58000, '0x2000000 to 0x2058000'),
+                         (row['used'], row['limit'], row['span']))
+
+    def test_symbol_that_differs_from_the_map_is_refused(self):
+        for name in size.RA8P1_LINKED:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                cand = Ra8p1Candidate(tmp, elf={name: RA8P1[name] + 64})
+                with self.assertRaisesRegex(size.SizeError, name + '.*different links'):
+                    cand.measure()
+
+    def test_symbol_absent_from_the_elf_or_the_map_is_refused(self):
+        cand = Ra8p1Candidate(self.tmp.name)
+        elf = dict(RA8P1)
+        del elf['__surface_image_end']
+        (cand.dir / 'native.elf').write_bytes(elf32(elf))
+        with self.assertRaisesRegex(size.SizeError, '__surface_image_end is not in both'):
+            cand.measure()
+        for name in size.RA8P1_LINKED + size.RA8P1_LAYOUT:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                cand = Ra8p1Candidate(tmp)
+                text = (cand.dir / 'main.map').read_text().replace(f' {name} = ', f' {name}_x = ')
+                (cand.dir / 'main.map').write_text(text)
+                with self.assertRaisesRegex(size.SizeError, name + r'\b'):
+                    cand.measure()
+
+    def test_map_without_a_desktop_region_is_refused(self):
+        for name in ('SURFACE_NOR', 'SURFACE_RAM'):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                cand = Ra8p1Candidate(tmp)
+                text = (cand.dir / 'main.map').read_text().replace(name + ' ', 'OTHER_REGN ')
+                (cand.dir / 'main.map').write_text(text)
+                with self.assertRaisesRegex(size.SizeError, f'no {name} memory region'):
+                    cand.measure()
+
+    def test_missing_file_is_named(self):
+        for name in size.RA8P1_FILES:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                cand = Ra8p1Candidate(tmp)
+                (cand.dir / name).unlink()
+                with self.assertRaisesRegex(size.SizeError, name + ': missing'):
+                    cand.measure()
+
+    def test_recorded_link_passes_the_committed_limits(self):
+        data = size.load_limits(str(ROOT / 'bench/limits/ra8p1.json'), 'ra8p1')
+        self.assertEqual(set(size.RA8P1_REGIONS), set(data['regions']))
+        rows = size.judge(Ra8p1Candidate(self.tmp.name).measure(), data)
+        self.assertEqual(['passed'] * 5, [r['status'] for r in rows])
+
+    def test_image_region_lowered_below_use_fails(self):
+        rows = size.judge(Ra8p1Candidate(self.tmp.name, nor_length=0x100000).measure(),
+                          ra8p1_limits())
+        status = {r['name']: r['status'] for r in rows}
+        self.assertEqual('failed', status.pop('.surface_image'))
+        self.assertEqual(['passed'] * 4, list(status.values()))
+        image = next(r for r in rows if r['name'] == '.surface_image')
+        self.assertEqual(0x100000 - 1568864, image['remaining'])
+        self.assertIn('over its limit', image['reason'])
+
+    def test_tier_below_the_committed_floor_fails(self):
+        data = size.load_limits(str(ROOT / 'bench/limits/ra8p1.json'), 'ra8p1')
+        cand = Ra8p1Candidate(self.tmp.name, elf={'__tier_sram_start': 0x22190000 - 262143},
+                              __tier_sram_start=0x22190000 - 262143)
+        tier = next(r for r in size.judge(cand.measure(), data) if r['name'] == 'SRAM tier')
+        self.assertEqual(('failed', 262143), (tier['status'], tier['remaining']))
+
+    def test_limits_name_the_regions_of_their_board(self):
+        path = Path(self.tmp.name) / 'limits.json'
+        path.write_text(json.dumps(ra8p1_limits()))
+        self.assertEqual('ra8p1', size.load_limits(str(path), 'ra8p1')['board'])
+        path.write_text(json.dumps(dict(limits(), board='ra8p1')))
+        with self.assertRaisesRegex(size.SizeError, r"'\.persistent' is missing"):
+            size.load_limits(str(path), 'ra8p1')
+        path.write_text(json.dumps(dict(ra8p1_limits(), board='p4x_function_ev')))
+        with self.assertRaisesRegex(size.SizeError, r"'\.persistent' is not measured"):
+            size.load_limits(str(path), 'p4x_function_ev')
+
+    def test_measure_and_files_go_by_the_board(self):
+        cand = Ra8p1Candidate(self.tmp.name)
+        rows = size.measure('ra8p1', str(cand.dir), 'unused')
+        self.assertEqual(list(size.RA8P1_REGIONS), [r['name'] for r in rows])
+        self.assertEqual(('native.elf', 'main.map'), size.files('ra8p1'))
+        self.assertEqual(size.P4X_FILES, size.files('p4x_function_ev'))
+
+
 class JudgeTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -307,6 +492,16 @@ class LimitsTests(unittest.TestCase):
         with self.assertRaisesRegex(size.SizeError, 'min_remaining'):
             size.load_limits(self.write(data), 'p4x_function_ev')
 
+    def test_limits_that_are_not_an_object_with_regions_are_refused(self):
+        path = Path(self.tmp.name) / 'limits.json'
+        path.write_text('{')
+        with self.assertRaisesRegex(size.SizeError, 'limits.json: '):
+            size.load_limits(str(path), 'p4x_function_ev')
+        data = limits()
+        data['regions'] = []
+        with self.assertRaisesRegex(size.SizeError, 'no regions'):
+            size.load_limits(self.write(data), 'p4x_function_ev')
+
     def test_reserve_without_a_reason_is_refused(self):
         data = limits()
         data['regions']['assets.bin']['reason'] = ''
@@ -346,8 +541,14 @@ class CandidateTests(unittest.TestCase):
                 size.read_candidate(self.write(data))
 
     def test_board_without_a_size_profile_is_refused(self):
-        with self.assertRaisesRegex(size.SizeError, 'ra8p1'):
-            size.measure('ra8p1', self.tmp.name, 'unused')
+        with self.assertRaisesRegex(size.SizeError, 'no size profile.*esp32s31_korvo1'):
+            size.measure('esp32s31_korvo1', self.tmp.name, 'unused')
+        with self.assertRaisesRegex(size.SizeError, 'no size profile.*esp32s31_korvo1'):
+            size.files('esp32s31_korvo1')
+        path = Path(self.tmp.name) / 'limits.json'
+        path.write_text(json.dumps(dict(limits(), board='esp32s31_korvo1')))
+        with self.assertRaisesRegex(size.SizeError, 'no size profile.*esp32s31_korvo1'):
+            size.load_limits(str(path), 'esp32s31_korvo1')
 
     def test_digests_name_each_candidate_file(self):
         cand = Candidate(self.tmp.name)

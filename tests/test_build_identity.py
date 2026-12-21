@@ -9,7 +9,7 @@
 #
 # Checks which repository revisions appear in labels generated for a product
 # build, what the /surface/build record and its input manifest hold, and the
-# candidate manifest written after a P4X link.
+# candidate manifest written after a link.
 #
 # SPDX-License-Identifier: Apache-2.0
 
@@ -305,7 +305,7 @@ class CandidateTests(unittest.TestCase):
         """A package for another SDK, a repeated package ID and a parent for
         another board each stop the manifest."""
         other = self.parent.dir / 'other.json'
-        other.write_text('{"board": "esp32s31_korvo1"}\n')
+        other.write_text('{"board": "ra8p1"}\n')
         cases = [
             ('a package for another SDK', 'old.tsp', package('org.tiku.old', bytes(32)), (), ['old.tsp']),
             ('a package whose identity is outside its image', 'loose.tsp',
@@ -314,7 +314,8 @@ class CandidateTests(unittest.TestCase):
              ['short.tsp', 'not 32 bytes']),
             ('a repeated package ID', 'again.tsp', package('org.tiku.clock', self.abi), (),
              ['again.tsp', 'clock.tsp']),
-            ('a parent for another board', None, None, ('--parent', str(other)), ['esp32s31_korvo1']),
+            ('a parent for another board', None, None, ('--parent', str(other)),
+             ['the parent is for board ra8p1']),
         ]
         for name, file, data, extra, named in cases:
             with self.subTest(name):
@@ -330,6 +331,39 @@ class CandidateTests(unittest.TestCase):
                     self.assertIn(text, result.stderr)
                 self.assertFalse(self.output.exists())
 
+    def inputs_for(self, board):
+        data = json.loads(self.inputs.read_text())
+        data['board'] = board
+        self.inputs.write_text(json.dumps(data))
+
+    def test_manifest_of_an_ek_ra8p1_image(self):
+        """The inputs' board chooses the files and the regions: native.elf and
+        main.map, measured without an installer."""
+        (Path(self.tmp.name) / 'arm').mkdir()
+        image = size_fixture.Ra8p1Candidate(Path(self.tmp.name) / 'arm')
+        (image.dir / 'packages').mkdir()
+        (image.dir / 'packages/clock.tsp').write_bytes(package('org.tiku.clock', self.abi))
+        self.inputs_for('ra8p1')
+        output = image.dir / 'candidate.json'
+        result = subprocess.run(
+            [sys.executable, str(TOOL), 'candidate', '--build', str(image.dir), '--inputs', str(self.inputs),
+             '--output', str(output)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        manifest = json.loads(output.read_text())
+        self.assertEqual(('ra8p1', self.abi.hex()), (manifest['board'], manifest['sdk_abi']))
+        self.assertEqual(manifest['files'], {name: hashlib.sha256((image.dir / name).read_bytes()).hexdigest()
+                                             for name in ('native.elf', 'main.map')})
+        self.assertEqual(manifest['regions'], {row['name']: {'used': row['used'], 'remaining': row['remaining']}
+                                               for row in image.measure()})
+        self.assertEqual(['org.tiku.clock'], list(manifest['packages']))
+        self.assertNotIn('parent', manifest)
+
+    def test_board_without_a_size_profile_writes_no_manifest(self):
+        self.inputs_for('esp32s31_korvo1')
+        result = self.candidate()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("no size profile for board 'esp32s31_korvo1'", result.stderr)
+        self.assertFalse(self.output.exists())
 
 
 class SectionTests(unittest.TestCase):
@@ -370,3 +404,18 @@ class ImageRuleTests(unittest.TestCase):
         self.assertIn('$(app_tlsf): $(TIKU_APP_TLSF_DIR)/tlsf.c', text)
         recipe = re.search(r'build_identity\.py record (?:.*\\\n)*.*\n', text).group(0)
         self.assertIn(' $(if $(app_tlsf),tlsf=$(TIKU_APP_TLSF_DIR))) ', recipe)
+
+    def test_ek_ra8p1_record_names_the_trees_of_the_p4x_record(self):
+        """The EK-RA8P1 image's record is for board ra8p1 and names each tree
+        the P4X record names without a condition, under the same name; its
+        candidate is made from the inputs that record wrote."""
+        def trees(text):
+            recipe = re.search(r'build_identity\.py record (?:.*\\\n)*.*\n', text).group(0)
+            return set(re.findall(r'[ ,](\w+)=', re.sub(r'\$\(if .*?\)\)', '', recipe)))
+        native = (ROOT / 'product/ra8p1-native.mk').read_text()
+        self.assertEqual(trees((ROOT / 'platform/tikuos/p4x-image.mk').read_text()), trees(native))
+        self.assertEqual(9, len(trees(native)))
+        self.assertIn('\nSURFACE_BENCH_BOARD := ra8p1\n', native)
+        self.assertIn(' record --board $(SURFACE_BENCH_BOARD) ', native)
+        self.assertIn(' --output $@ --inputs $(RA8P1_BUILD_INPUTS)\n', native)
+        self.assertIn(' candidate --build $(BUILD_DIR) --inputs $(RA8P1_BUILD_INPUTS) ', native)

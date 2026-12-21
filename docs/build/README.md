@@ -187,9 +187,9 @@ of the category's test changes: `Makefile` and `tests/test_*.py` for `check`,
 for `tikuos`. The checkout exports the changes only when it lies inside the
 TikuOS checkout, where the copy reaches it.
 
-`tikusurface-size` measures a built P4X candidate: a directory holding
-`worker.bin`, `assets.bin`, `worker.elf` and `native.map` from one link, and a
-`candidate.json` that names the board:
+`tikusurface-size` measures a built candidate. A P4X candidate is a directory
+holding `worker.bin`, `assets.bin`, `worker.elf` and `native.map` from one
+link, and a `candidate.json` that names the board:
 
 ```json
 {"board": "p4x_function_ev"}
@@ -204,6 +204,20 @@ its limit or keeps fewer bytes than its `min_remaining` in
 `bench/limits/p4x_function_ev.json`. An optional `parent_regions` object, a
 region name to `{"remaining": n}` each, adds each region's change from that
 parent to the record.
+
+An EK-RA8P1 candidate (`"board": "ra8p1"`) is a directory holding `native.elf`
+and `main.map` from one link. The suite reads five regions from the map, and
+refuses the pair when the ELF places a section end or the SRAM tier elsewhere:
+
+| Region | Used | Limit |
+|---|---|---|
+| `MRAM code` | The code and its initialised data in code MRAM | `__tiku_code_limit` |
+| `.persistent` | The durable cells | The end of the persist partition |
+| `.surface_image` | The desktop image in NOR | The end of the `SURFACE_NOR` region |
+| `SDRAM` | The image and its zeroed statics in `SURFACE_RAM` | The region's length; the remaining bytes are those the image attaches at boot |
+| `SRAM tier` | | Its size is its remaining bytes |
+
+The reserves are in `bench/limits/ra8p1.json`.
 
 `tikusurface-run` builds and installs nothing. It takes the board, its port and
 its USB serial, and for every check but `inventory` the candidate the board
@@ -890,6 +904,23 @@ make MCU=ra8p1 TIKU_APPLICATION_MANIFEST=tikuSurface/product/ra8p1-native.mk \
 This writes the `.tsp` bundles under `BUILD_DIR/packages/`. Standalone modules
 can also be built with `tools/build_app_sdk.py --target ek-ra8p1` and installed
 over the board console with `tools/surface_packages.py`.
+
+The image answers `cat /surface/build` with the record of its inputs: the
+board key `ra8p1`, the profile (`desktop-net-packages-processes` for the
+defaults), the input ID, the Stomme revision and the SDK fingerprint. The
+image has no assets file, and the record's `assets` field reads `none`. The
+target `ra8p1-candidate` builds the image and its packages and writes
+`candidate.json` beside them in `BUILD_DIR`, with the digests of `native.elf`
+and `main.map`, the regions `tikusurface-size` measures and the packages:
+
+```sh
+make MCU=ra8p1 TIKU_APPLICATION_MANIFEST=tikuSurface/product/ra8p1-native.mk \
+    DESKTOP_ASSETS=/path/to/TikuDesktop BUILD_DIR=build/ra8p1-native \
+    TARGET=build/ra8p1-native/native.elf ra8p1-candidate
+```
+
+`CANDIDATE_PARENT=/path/to/candidate.json` records the regions of a parent
+candidate for the board.
 
 D/AVE 2D executes display lists for large fills, copies and RGB565
 conversion. The desktop checks each operation on the back buffer during

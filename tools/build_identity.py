@@ -10,7 +10,7 @@
 #
 # Writes the label a desktop shows; the record /surface/build prints, made
 # before linking from a canonical manifest of the build's inputs; and the
-# manifest of a P4X candidate, made after linking.
+# manifest of a candidate, made after linking.
 #
 # SPDX-License-Identifier: Apache-2.0
 
@@ -236,14 +236,16 @@ def load_size():
     return size
 
 
-def regions(size, directory, installer):
-    """Return each region's used and remaining bytes in the candidate at directory."""
+def regions(size, board, directory, installer):
+    """Return each region's used and remaining bytes in the candidate for
+    board at directory."""
     return {row['name']: {'used': row['used'], 'remaining': row['remaining']}
-            for row in size.measure_p4x(str(directory), str(installer))}
+            for row in size.measure(board, str(directory), str(installer))}
 
 
 def candidate(args):
-    """Write candidate.json for the linked P4X image in args.build.
+    """Write candidate.json for the linked image in args.build, of the board
+    its input manifest names.
 
     The packages are the .tsp files in the build's packages directory; each
     must carry the image's SDK fingerprint.  With a parent manifest, the
@@ -268,8 +270,8 @@ def candidate(args):
         'profile': inputs['profile'],
         'input_id': inputs['input_id'],
         'sdk_abi': sdk,
-        'files': size.file_digests(str(args.build), size.P4X_FILES),
-        'regions': regions(size, args.build, args.installer),
+        'files': size.file_digests(str(args.build), size.files(inputs['board'])),
+        'regions': regions(size, inputs['board'], args.build, args.installer),
         'repositories': {name: state and {'revision': state['revision'],
                                           'modified': state['changes'] is not None}
                          for name, state in inputs['repositories'].items()},
@@ -281,7 +283,8 @@ def candidate(args):
             raise SystemExit(f'build_identity: the parent is for board {parent["board"]}')
         manifest['parent'] = hashlib.sha256(Path(args.parent).read_bytes()).hexdigest()
         manifest['parent_regions'] = {name: {'remaining': row['remaining']} for name, row in
-                                      regions(size, parent['directory'], args.installer).items()}
+                                      regions(size, parent['board'], parent['directory'],
+                                              args.installer).items()}
     text = json.dumps(manifest, indent=1, sort_keys=True) + '\n'
     write_text(args.output, text)
     print(f'{args.output}: candidate_id {hashlib.sha256(text.encode()).hexdigest()} '
@@ -312,7 +315,7 @@ def main():
     p.add_argument('--output', type=Path, required=True, help='the header to write')
     p.add_argument('--inputs', type=Path, required=True, help='the input manifest to write')
     p.set_defaults(run=record)
-    p = commands.add_parser('candidate', help='write candidate.json for a linked P4X image')
+    p = commands.add_parser('candidate', help='write candidate.json for a linked image')
     p.add_argument('--build', type=Path, required=True, help='the build directory')
     p.add_argument('--inputs', type=Path, required=True, help='the input manifest the record wrote')
     p.add_argument('--parent', type=Path, help="the parent candidate's manifest")

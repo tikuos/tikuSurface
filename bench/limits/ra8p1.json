@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "board": "ra8p1",
+  "regions": {
+    "MRAM code": {
+      "min_remaining": 0,
+      "reason": "The code and its initialised data fit the code window of TikuOS arch/ra8p1/devices/r7ka8p1kf.ld, which ends at __tiku_code_limit."
+    },
+    ".persistent": {
+      "min_remaining": 0,
+      "reason": "The durable cells fit the persist partition at the top of code MRAM."
+    },
+    ".surface_image": {
+      "min_remaining": 0,
+      "reason": "The desktop image fits the SURFACE_NOR region of tools/ra8p1_linker.py."
+    },
+    "SDRAM": {
+      "min_remaining": 0,
+      "reason": "tools/ra8p1_linker.py sets no floor for the SDRAM the image attaches at boot for its heap, stacks and display buffers."
+    },
+    "SRAM tier": {
+      "min_remaining": 262144,
+      "reason": "The floor the link asserts for the tier: __tiku_tier_floor_default in TikuOS arch/ra8p1/devices/r7ka8p1kf.ld."
+    }
+  }
+}
