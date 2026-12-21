@@ -596,6 +596,20 @@ class TextTests(unittest.TestCase):
         self.assertEqual(['it reaches the top of 60 x 20 at 10,10'],
                          self.judged((25, 10, 30, 10), 'clear', sides='tb')[1])
 
+    def test_label_keeps_its_gap_from_the_named_sides(self):
+        self.assertEqual([], self.judged((25, 15, 42, 10), 'clear', sides='r', gap=3)[1])
+        self.assertEqual(['it keeps 2 px from the right of 60 x 20 at 10,10, under 3'],
+                         self.judged((25, 15, 43, 10), 'clear', sides='r', gap=3)[1])
+        self.assertEqual(['it keeps 1 px from the right of 60 x 20 at 10,10, under 3'],
+                         self.judged((25, 15, 44, 10), 'clear', sides='r', gap=3)[1])
+        self.assertEqual([], self.judged((25, 15, 44, 10), 'clear', sides='r')[1])
+        self.assertEqual(['it reaches the right of 60 x 20 at 10,10'],
+                         self.judged((25, 15, 45, 10), 'clear', sides='r', gap=3)[1])
+        self.assertEqual([], self.judged((12, 15, 30, 10), 'clear', sides='r', gap=3)[1])
+        self.assertEqual(['it keeps 2 px from the left of 60 x 20 at 10,10, under 3',
+                          'it keeps 2 px from the top of 60 x 20 at 10,10, under 3'],
+                         self.judged((12, 12, 30, 10), 'clear', gap=3)[1])
+
     def test_text_under_the_contrast_of_text_is_faint(self):
         shown = self.text((25, 15, 30, 10), UNDER)
         self.assertEqual(('30 x 10 at 25,15, contrast 4.49',
@@ -686,6 +700,7 @@ def reference(directory, state, grid, masks=()):
 
 TEXT = look.Text('the line', (10, 10, 60, 20), ('contrast',))
 STATES = [key for key, _label in look.CATEGORIES[1:]]
+SIX = STATES[:6]
 
 
 class JudgeTests(unittest.TestCase):
@@ -738,30 +753,32 @@ class RunTests(unittest.TestCase):
         self.held = tempfile.TemporaryDirectory()
         self.addCleanup(self.held.cleanup)
         self.directory = Path(self.held.name) / 'board'
-        figures = mock.patch.dict(look.FIGURES, {'board': {state: (TEXT,) for state in STATES}})
-        figures.start()
-        self.addCleanup(figures.stop)
+        # A board with the first six states alone.
+        for patch in (mock.patch.dict(look.FIGURES, {'board': {state: (TEXT,) for state in SIX}}),
+                      mock.patch.object(look, 'CATEGORIES', look.CATEGORIES[:7])):
+            patch.start()
+            self.addCleanup(patch.stop)
 
     def grid(self, ink=INK):
         return paint(paint(canvas(), (10, 10, 60, 20), KEY), (25, 15, 30, 10), ink)
 
     def write(self, faint=(), without=()):
-        for state in STATES:
+        for state in SIX:
             if state not in without:
                 reference(self.directory, state, self.grid(GREY if state in faint else INK),
                           [(90, 80, 5, 5)])
 
     def run_look(self, selected=None, **more):
-        return look.run('board', ['references', *STATES] if selected is None else selected,
+        return look.run('board', ['references', *SIX] if selected is None else selected,
                         self.held.name, **more)
 
     def test_states_are_judged_in_their_order_after_the_references(self):
         self.write(faint=('menu',))
         results = self.run_look()
-        self.assertEqual(['references', *STATES], [result['key'] for result in results])
+        self.assertEqual(['references', *SIX], [result['key'] for result in results])
         self.assertEqual({'key': 'references', 'status': 'passed',
                           'detail': f'6 pictures in {self.directory}'}, results[0])
-        self.assertEqual(['failed' if state == 'menu' else 'passed' for state in STATES],
+        self.assertEqual(['failed' if state == 'menu' else 'passed' for state in SIX],
                          [result['status'] for result in results[1:]])
         self.assertEqual([{'name': 'the line', 'measured': '30 x 10 at 25,15, contrast 21.00',
                            'broken': []}], results[1]['detail'])
@@ -838,7 +855,7 @@ class RunTests(unittest.TestCase):
 
 class RefusalTests(unittest.TestCase):
     def test_states_of_a_board_with_figures_are_accepted(self):
-        self.assertIsNone(look.refusal(['references', *STATES], 'p4x_function_ev'))
+        self.assertIsNone(look.refusal(['references', *SIX], 'p4x_function_ev'))
         self.assertIsNone(look.refusal([], 'p4x_function_ev'))
 
     def test_unknown_state_is_named(self):
@@ -892,7 +909,7 @@ class DeclaredTests(unittest.TestCase):
                   for state, declared in look.FIGURES['p4x_function_ev'].items()}
         with mock.patch.dict(states.LAYOUTS, {'p4x_function_ev': moved}):
             after = {state: {figure.name: figure.box for figure in declared}
-                     for state, declared in look._p4x().items()}
+                     for state, declared in look._themes(look._p4x).items()}
 
         def shift(state, name):
             one, other = before[state][name], after[state][name]
@@ -906,6 +923,66 @@ class DeclaredTests(unittest.TestCase):
         self.assertEqual((4, 1, 0, 0), shift('keyboard', 'the name of the document'))
         self.assertEqual((0, 0, 9, 0), shift('keyboard', 'the keys'))
         self.assertEqual((9, 6, 0, 0), shift('menu', 'the rows of the menu'))
+        self.assertEqual((7, 3, 0, 0), shift('dark-forecast', 'the day cards'))
+        self.assertEqual((9, 6, 0, 0), shift('dark-menu', 'the rows of the menu'))
+
+    def test_p4x_program_and_widget_figures_move_with_their_corners(self):
+        layout = states.LAYOUTS['p4x_function_ev']
+        apps = {name: ((corner[0] + at, corner[1] + 2 * at), out)
+                for at, (name, (corner, out)) in enumerate(layout['apps'].items(), 1)}
+        moved = {**layout, 'apps': apps, 'widget': (layout['widget'][0] + 30,
+                                                    layout['widget'][1] + 40)}
+        before = look.FIGURES['p4x_function_ev']
+        with mock.patch.dict(states.LAYOUTS, {'p4x_function_ev': moved}):
+            after = look._themes(look._p4x)
+        for at, name in enumerate(layout['apps'], 1):
+            for state in (f'app-{name}', f'dark-app-{name}'):
+                with self.subTest(state=state):
+                    self.assertEqual([(x + at, y + 2 * at, w, h)
+                                      for x, y, w, h in (f.box for f in before[state])],
+                                     [figure.box for figure in after[state]])
+        for state in (key for key in before if 'widget-' in key):
+            with self.subTest(state=state):
+                self.assertEqual([(x + 30, y + 40, w, h)
+                                  for x, y, w, h in (f.box for f in before[state])],
+                                 [figure.box for figure in after[state]])
+
+    def test_dark_twin_has_the_figures_of_its_state_on_the_dark_grounds(self):
+        figures = look.FIGURES['p4x_function_ev']
+        captured = [key for key, _label in states.CATEGORIES]
+        for state in (key for key in figures if not key.startswith('dark-')):
+            with self.subTest(state=state):
+                self.assertEqual('dark-' + state in captured, 'dark-' + state in figures)
+                if 'dark-' + state not in figures:
+                    continue
+                light, dark = figures[state], figures['dark-' + state]
+                self.assertEqual([(type(f), f.name, f.box, f.rules) for f in light],
+                                 [(type(f), f.name, f.box, f.rules) for f in dark])
+                for one, other in zip(light, dark):
+                    if hasattr(one, 'ground'):
+                        self.assertTrue(one.ground <= set(look.P4X_GROUNDS['light']), one.name)
+                        self.assertEqual({look.P4X_GROUNDS['dark'][
+                            look.P4X_GROUNDS['light'].index(value)] for value in one.ground},
+                            set(other.ground), one.name)
+        self.assertNotIn('dark-drag', figures)
+        self.assertEqual(('The Calculator, in the dark theme',
+                          'The program orbit, in the dark theme', 'The widget clock',
+                          'Forecast in Hourly, and the desktop around it',
+                          'The touch keyboard under the editor, in the dark theme',
+                          'The news reader'),
+                         tuple(dict(look.CATEGORIES)[key]
+                               for key in ('dark-window', 'dark-app-orbit', 'widget-clock',
+                                           'forecast', 'dark-keyboard', 'news')))
+
+    def test_labels_beside_a_control_keep_three_pixels_from_it(self):
+        figures = look.FIGURES['p4x_function_ev']
+        for state in ('app-datetime-prefs', 'app-widgets-prefs', 'dark-app-widgets-prefs'):
+            with self.subTest(state=state):
+                labels = [f for f in figures[state] if f.name.startswith('the label of ')]
+                self.assertTrue(labels)
+                self.assertEqual([('r', 3)] * len(labels), [(f.sides, f.gap) for f in labels])
+        self.assertEqual([1], sorted({f.gap for state in ('forecast', 'app-magnify', 'widget-clock')
+                                      for f in figures[state] if isinstance(f, look.Text)}))
 
 
 if __name__ == '__main__':

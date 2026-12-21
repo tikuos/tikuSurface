@@ -582,9 +582,11 @@ TIKUBENCH_SUITES=/path/to/tikuOS/tikuSurface/bench python3 -m tikubench run tiku
 ```
 
 `references` comes first and passes when the picture of each state hashes as
-the record beside it says. Then come `forecast`, `radar`, `window`, `menu`,
-`keyboard` and `news`, and `--only` names a subset. A state whose picture is
-missing or is not its record's is reported as blocked.
+the record beside it says. Then come the states that have figures, in the
+order `tikusurface-screens` captures them: `forecast`, `radar`, `window`,
+`menu`, `keyboard` and `news`, the eleven `app-` states, the six `widget-`
+states and the `dark-` twin of each. `--only` names a subset. A state whose
+picture is missing or is not its record's is reported as blocked.
 
 `bench/look.py` declares the figures of each state: a part of the picture
 with its place, counted from the corners `bench/states.py` gives the board's
@@ -592,9 +594,9 @@ layout, and the rules it is judged by. A figure is one of four kinds:
 
 | Kind | Found as | On the P4X |
 |---|---|---|
-| grid | cells in rows, which lines of one ground colour separate | the keys of the Calculator and its mode buttons, the keys of the touch keyboard, the hours and the day cards of Forecast |
+| grid | cells in rows, which lines of one ground colour separate | the keys of the Calculator and its mode buttons, the keys of the touch keyboard, the hours and the day cards of Forecast, the bookmarks of the browser, the cursor sizes of Mouse, the modes of Pomodoro |
 | list | rows on one ground colour, each an icon and then a label, in groups that a separator ends | the rows of the Deskbar menu |
-| text | what is drawn on the fill of a box | buttons, titles, dates, the status lines of the editor and of News, the lines of Weather |
+| text | what is drawn on the fill of a box | buttons, headings, hints, dates, the status lines of the editor, News, the browser and the image viewer, the lines of Weather, the labels beside the fields of Date & Time and of Widgets |
 | stack | parts one above the other on one fill | the Disks icon over its label |
 
 The rules, with lengths in pixels of the panel:
@@ -607,7 +609,7 @@ The rules, with lengths in pixels of the panel:
 | `margins` | grid | the space of the box to the left of the rows and the space to their right differ by more than 1 |
 | `labels` | grid | a cell has nothing drawn in it, or a cell declared blank has something |
 | `centred` | grid, text, stack | the space to the left of what is drawn and the space to its right differ by more than 2 |
-| `clear` | grid, text | what is drawn reaches the border of its cell, or an edge of its box that the figure names |
+| `clear` | grid, text | what is drawn reaches the border of its cell, or an edge of its box that the figure names; a label beside a control keeps under 3 from the control, which has then cut the label short |
 | `contrast` | grid, list, text | the contrast of the text against the colour it is drawn on is under 4.5, computed as WCAG 2.2 does for success criterion 1.4.3 |
 | `size` | text | a line is under 10 high: the cap height of `tiku_font_small()` at the text size 16 of the scene |
 | `pitch` | list | the tops of the labels of a group are not one distance apart, each within 1 of its place |
@@ -625,10 +627,14 @@ fails its state with what was found there: its place in `bench/look.py` is
 then declared again with the new reference. A figure whose place meets a
 rectangle the reference leaves out is not measured and fails its state.
 
-The suite judges the six pictures, which show the light theme at text size
-16. `rest` and `drag` have no figures: they show Forecast on the wallpaper
-and held in a drag. It does not judge the pixels a reference leaves out, a
-program that has no reference, or the shapes of the glyphs.
+The suite judges 46 pictures at text size 16: 23 states in the light theme
+and the dark twin of each, whose figures are those of its state on the dark
+theme's ground colours. `rest` and `drag` have no figures: they show
+Forecast on the wallpaper and held in a drag. A row of buttons that holds a
+latched one is not judged by `centred`: `tiku_ui_button()` draws a latched
+label one pixel right and down. The suite does not judge the pixels a
+reference leaves out, a program or widget that has no reference, or the
+shapes of the glyphs.
 
 Each entry under `bench/limits/` carries the reason for its figure. Run records
 and logs stay in the TikuBench checkout. `bench/driver.py` drives a board

@@ -199,13 +199,17 @@ def _uncentred(found, what):
     return []
 
 
-def _unclear(found, what, sides='ltrb'):
+def _unclear(found, what, sides='ltrb', gap=CLEAR):
     kept = dict(zip('ltrb', margins(found['box'], found['within'])))
     names = {'l': 'left', 't': 'top', 'r': 'right', 'b': 'bottom'}
     near = [names[side] for side in sides if kept[side] < CLEAR]
+    broken = []
     if near:
-        return [f'{what} reaches the {" and ".join(near)} of {_at(found["within"])}']
-    return []
+        broken.append(f'{what} reaches the {" and ".join(near)} of {_at(found["within"])}')
+    broken += [f'{what} keeps {kept[side]} px from the {names[side]} of '
+               f'{_at(found["within"])}, under {gap}'
+               for side in sides if CLEAR <= kept[side] < gap]
+    return broken
 
 
 def _faint(found, what):
@@ -416,17 +420,18 @@ class Text:
 
     - ``centred``: as much of ``box`` to its left as to its right, within
       CENTRED
-    - ``clear``: it keeps CLEAR from the edges of ``box`` that ``sides``
-      names, of ``l``, ``t``, ``r`` and ``b``
+    - ``clear``: it keeps ``gap`` pixels, CLEAR where none is given, from
+      the edges of ``box`` that ``sides`` names, of ``l``, ``t``, ``r`` and
+      ``b``
     - ``contrast``: TEXT_CONTRAST against the fill
     - ``size``: it is SMALL_CAPS high or more
     """
 
     RULES = ('centred', 'clear', 'contrast', 'size')
 
-    def __init__(self, name, box, rules, inset=0, flat=False, sides='ltrb'):
+    def __init__(self, name, box, rules, inset=0, flat=False, sides='ltrb', gap=CLEAR):
         self.name, self.box, self.rules = name, tuple(box), _known(name, rules, self.RULES)
-        self.inset, self.flat, self.sides = inset, flat, sides
+        self.inset, self.flat, self.sides, self.gap = inset, flat, sides, gap
 
     def judge(self, picture):
         """As Grid.judge()."""
@@ -437,7 +442,7 @@ class Text:
         if 'centred' in self.rules:
             broken += _uncentred(found, 'it')
         if 'clear' in self.rules:
-            broken += _unclear(found, 'it', self.sides)
+            broken += _unclear(found, 'it', self.sides, self.gap)
         if 'contrast' in self.rules:
             broken += _faint(found, 'it')
         if 'size' in self.rules and found['box'][3] < SMALL_CAPS:
@@ -503,11 +508,21 @@ def _from(corner, box):
     return (corner[0] + box[0], corner[1] + box[1], box[2], box[3])
 
 
-def _p4x():
-    """The figures of the P4X's states under the light theme, placed from
-    the corners states.LAYOUTS gives the board."""
+# The pixels a label keeps from the control it names, whose left edge ends
+# the label's box: nearer than that, the control has cut the label short.
+APART = 3
+
+# The ground colours of the P4X's figures in each theme: the panel of a
+# window, the lines between the hours of Forecast and the board of the touch
+# keyboard.
+P4X_GROUNDS = {'light': (0xdedb, 0xe73c, 0xbdf7), 'dark': (0x39c7, 0x2945, 0x3186)}
+
+
+def _p4x(theme):
+    """The figures of the P4X's states under ``theme``, placed from the
+    corners states.LAYOUTS gives the board."""
     layout = states.LAYOUTS['p4x_function_ev']
-    panel, paper = 0xdedb, 0xffff
+    panel, hours, board = P4X_GROUNDS[theme]
     weather, program, editor = layout['weather'], layout['program'], layout['editor'][:2]
     deskbar, strip = layout['deskbar'][:2], layout['strip']
     # The first column every state leaves out at the right.  It cuts the
@@ -527,7 +542,7 @@ def _p4x():
         Text('the highs and lows of the day', _from(weather, (91, 130, 180, 14)), ('contrast',)),
         Text('the heading of the hours', _from(weather, (18, 181, 251, 15)),
              ('clear', 'contrast'), sides='tb'),
-        Grid('the hours', _from(weather, (14, 202, 258, 59)), {0xe73c}, (4,),
+        Grid('the hours', _from(weather, (14, 202, 258, 59)), {hours}, (4,),
              ('level', 'widths')),
         Grid('the day cards', _from(weather, (1, 271, 284, 66)), {panel}, (3,),
              ('gaps', 'level', 'widths', 'heights', 'margins')),
@@ -572,7 +587,7 @@ def _p4x():
                  ('pitch', 'icons', 'labels', 'beside', 'contrast')),
         ),
         'keyboard': (
-            Grid('the keys', (0, 400, edge, 200), {0xbdf7}, (11, 11, 10, 10, 4),
+            Grid('the keys', (0, 400, edge, 200), {board}, (11, 11, 10, 10, 4),
                  ('gaps', 'level', 'labels', 'centred', 'clear', 'contrast'), inset=3, cut=True,
                  blank={(5, 4)}),
             Text('the name of the document', _from(editor, (180, 35, 200, 22)),
@@ -594,19 +609,181 @@ def _p4x():
             Text('the story count in the status line', (600, 527, 222, 23),
                  ('clear', 'contrast', 'size'), sides='tb'),
         ),
+        **_p4x_programs(layout, panel),
+        **_p4x_widgets(layout, panel),
     }
 
 
-FIGURES = {'p4x_function_ev': _p4x()}
+def _p4x_programs(layout, panel):
+    """The figures of the P4X's program states: each box is counted from
+    the corner the layout puts the program's window at."""
+    button, label, text = ('centred', 'clear', 'contrast'), ('clear', 'contrast', 'size'), \
+        ('contrast', 'size')
+    row = ('level', 'heights', 'labels', 'centred', 'clear', 'contrast')
+    # A latched button draws its label a pixel right and down, so the rows
+    # that hold one are not judged by ``centred``.
+    lit = ('level', 'heights', 'labels', 'clear', 'contrast')
 
+    def of(name, *figures):
+        corner = layout['apps'][name][0]
+        return {'app-' + name: tuple(kind(what, _from(corner, box), *rest, **more)
+                                     for kind, what, box, rest, more in figures)}
+
+    def one(kind, what, box, *rest, **more):
+        return kind, what, box, rest, more
+    return {
+        **of('basic-launcher',
+             one(Text, 'the heading', (17, 40, 200, 24), text),
+             one(Grid, 'the buttons', (16, 263, 400, 34), {panel}, (3,), row, inset=4)),
+        **of('browser',
+             one(Text, 'the address', (143, 37, 528, 26), label, inset=2),
+             one(Text, 'the Go button', (677, 36, 60, 28), button, inset=4),
+             one(Grid, 'the bookmarks', (12, 67, 556, 26), {panel}, (8,), ('gaps', *row),
+                 inset=3),
+             one(Text, 'the heading of the page', (18, 104, 300, 20), text),
+             one(Text, 'the first link of the page', (56, 250, 204, 20), ('contrast',)),
+             one(Text, 'the title in the status line', (6, 452, 300, 20), label, sides='tb'),
+             one(Text, 'the load in the status line', (638, 452, 104, 20), ('contrast',))),
+        **of('datetime-prefs',
+             one(Text, 'the label of the zone', (17, 362, 74, 30), label, sides='r', gap=APART),
+             one(Text, 'the zone', (96, 363, 290, 28), text),
+             one(Text, 'the hint', (17, 410, 470, 22), text)),
+        **of('widgets-prefs',
+             one(Text, 'the heading', (49, 44, 200, 20), text),
+             one(Text, 'the label of the location', (241, 253, 59, 24), label, sides='r',
+                 gap=APART),
+             one(Text, 'the label of the unit', (241, 285, 64, 24), label, sides='r', gap=APART),
+             one(Text, 'the label of the forecast', (241, 317, 64, 24), label, sides='r',
+                 gap=APART),
+             one(Text, 'the Apply button', (505, 252, 66, 26), button, inset=4),
+             one(Text, 'the Sync Now button', (241, 352, 88, 26), button, inset=4),
+             one(Text, 'the line of help', (15, 449, 580, 20), label, sides='tb')),
+        **of('mouse-prefs',
+             one(Text, 'the heading of the speed', (17, 42, 200, 20), text),
+             one(Text, 'the heading of the cursor size', (17, 113, 250, 20), text),
+             one(Grid, 'the cursor sizes', (17, 136, 346, 67), {panel}, (5,),
+                 ('gaps', 'level', 'widths', 'heights', 'labels', 'centred', 'clear'),
+                 inset=4)),
+        **of('touch-prefs',
+             one(Text, 'the heading', (17, 42, 200, 20), text),
+             one(Grid, 'the choices', (17, 65, 326, 73), {panel}, (2,),
+                 ('level', 'widths', 'heights', 'labels', 'centred', 'clear'), inset=4)),
+        **of('image',
+             one(Text, 'the heading of the empty view', (95, 223, 400, 18), text),
+             one(Text, 'the first line of the hint', (95, 251, 700, 18), text),
+             # The Widgets button of the desktop lies over the start of the line.
+             one(Text, 'the status line', (138, 517, 380, 21), text)),
+        **of('task-manager',
+             one(Text, 'the Pause button', (535, 36, 70, 26), button, inset=4),
+             one(Text, 'the heading of the processes', (50, 70, 80, 18), text),
+             one(Text, 'the second process', (50, 121, 115, 18), text)),
+        **of('vfs-explorer',
+             one(Grid, 'the buttons of the path', (537, 40, 200, 28), {panel}, (3,), row,
+                 inset=4),
+             one(Text, 'the Expand Folder button', (302, 269, 132, 24), button, inset=4),
+             one(Text, 'the path of the node', (328, 79, 200, 20), text),
+             one(Text, 'the count of entries', (308, 136, 300, 20), text)),
+        **of('orbit',
+             one(Text, 'the label of the frame rate', (13, 166, 130, 22), label)),
+        **of('magnify',
+             one(Text, 'the button of less', (13, 38, 26, 28), button, inset=4),
+             one(Text, 'the button of more', (79, 38, 26, 28), button, inset=4),
+             one(Grid, 'the switches', (197, 38, 164, 28), {panel}, (3,), lit, inset=4),
+             one(Text, 'the Copy button', (305, 331, 56, 26), button, inset=4),
+             one(Text, 'the colour under the cross', (51, 326, 254, 20), text),
+             one(Text, 'the place under the cross', (51, 348, 254, 18), text)),
+    }
+
+
+def _p4x_widgets(layout, panel):
+    """The figures of the P4X's widget states, counted from the corner the
+    layout puts a widget at."""
+    corner = layout['widget']
+    button = ('centred', 'clear', 'contrast')
+    row = ('gaps', 'level', 'heights', 'labels', 'centred', 'clear', 'contrast')
+    # A latched button draws its label a pixel right and down, so the rows
+    # that hold one are not judged by ``centred``.
+    lit = ('gaps', 'level', 'heights', 'labels', 'clear', 'contrast')
+
+    def at(box):
+        return _from(corner, box)
+    return {
+        'widget-clock': (
+            Text('the Analog button', at((15, 107, 78, 26)), button, inset=4),
+            Text('the Sec button', at((155, 107, 58, 26)), button, inset=4),
+        ),
+        'widget-calendar': (
+            Text('the button of the month before', at((13, 38, 30, 26)), button, inset=4),
+            Text('the button of the month after', at((203, 38, 30, 26)), button, inset=4),
+            Text('the month', at((50, 38, 146, 22)), ('contrast', 'size')),
+            Text('the days of the week', at((14, 64, 218, 18)), ('contrast',)),
+            Text('the selected date', at((12, 206, 146, 24)), ('contrast', 'size')),
+            Text('the Today button', at((161, 205, 72, 26)), ('contrast',), inset=4),
+        ),
+        'widget-pomodoro': (
+            Grid('the modes', at((14, 38, 238, 30)), {panel}, (3,), lit, inset=4),
+            Text('the time left', at((100, 114, 68, 20)), ('contrast', 'size'), flat=True),
+            Text('the mode under the time', at((105, 136, 60, 16)), ('contrast',), flat=True),
+            Text('the count of sessions', at((170, 194, 84, 20)), ('contrast', 'size')),
+            Grid('the buttons', at((14, 228, 238, 28)), {panel}, (3,), row, inset=4),
+        ),
+        'widget-timer': (
+            Text('the heading', at((14, 34, 120, 20)), ('contrast', 'size')),
+            Text('the hint of the heading', at((170, 34, 104, 20)), ('contrast',)),
+            Text('the label of the first timer', at((22, 68, 120, 14)), ('contrast',)),
+            Text('the time of the first timer', at((22, 82, 120, 18)), ('contrast', 'size')),
+            Grid('the presets', at((14, 260, 258, 30)), {panel}, (5,), ('widths', *lit),
+                 inset=4),
+        ),
+        'widget-stopwatch': (
+            Text('the heading', at((14, 34, 130, 20)), ('contrast', 'size')),
+            Text('the state', at((190, 34, 64, 20)), ('contrast',)),
+            Text('the time', at((15, 62, 236, 60)), ('centred', 'contrast', 'size'), inset=3),
+            Grid('the buttons', at((14, 128, 238, 34)), {panel}, (3,), row, inset=4),
+            Text('the hint of the laps', at((15, 170, 236, 90)), ('centred', 'contrast'),
+                 inset=3),
+        ),
+        'widget-sketch': (
+            Text('the button of the brush', at((191, 36, 46, 26)), button, inset=4),
+            Text('the Clr button', at((243, 36, 44, 26)), button, inset=4),
+            Text('the hint of the canvas', at((15, 68, 272, 200)), ('centred', 'contrast'),
+                 inset=2),
+        ),
+    }
+
+
+def _themes(board_figures):
+    """The figures of a board's states in both themes: ``board_figures``
+    gives those of a theme, and a state has a dark twin where
+    tikusurface-screens captures one."""
+    light, dark = board_figures('light'), board_figures('dark')
+    captured = {key for key, _label in states.CATEGORIES}
+    return {**light, **{states.DARK + key: figures for key, figures in dark.items()
+                        if states.DARK + key in captured}}
+
+
+FIGURES = {'p4x_function_ev': _themes(_p4x)}
+
+_LABELS = {'forecast': 'Forecast in Hourly, and the desktop around it',
+           'window': 'The Calculator', 'keyboard': 'The touch keyboard under the editor',
+           'news': 'The news reader'}
+
+
+def _label(key, label):
+    """What the suite calls the state ``key`` that tikusurface-screens
+    labels ``label``: a dark twin has the words of its state and those of
+    the dark theme."""
+    if key.startswith(states.DARK):
+        return _label(key[len(states.DARK):], label[:-len(states.DARK_LABEL)]) + states.DARK_LABEL
+    return _LABELS.get(key, label)
+
+
+# The check of the pictures, then the states a board has figures for, in the
+# order tikusurface-screens captures them.
 CATEGORIES = (
     ('references', 'The pictures are those of their records'),
-    ('forecast', 'Forecast in Hourly, and the desktop around it'),
-    ('radar', 'Radar with its tile'),
-    ('window', 'The Calculator'),
-    ('menu', 'The Deskbar menu'),
-    ('keyboard', 'The touch keyboard under the editor'),
-    ('news', 'The news reader'),
+    *((key, _label(key, label)) for key, label in states.CATEGORIES
+      if any(key in figures for figures in FIGURES.values())),
 )
 
 
