@@ -97,6 +97,64 @@ class RefusalTests(unittest.TestCase):
         self.assertIsNotNone(install.refusal(rows(SDK), {'sdk_abi': '0' + SDK[1:]}))
 
 
+class Ra8p1Tests(Case):
+    def setUp(self):
+        super().setUp()
+        data = b'elf' * 5
+        (Path(self.directory) / 'native.elf').write_bytes(data)
+        self.candidate = {'board': 'ra8p1', 'sdk_abi': SDK,
+                          'files': {'native.elf': hashlib.sha256(data).hexdigest(),
+                                    'main.map': '0' * 64}}
+
+    def test_elf_is_the_file_checked_and_named(self):
+        steps = Steps()
+        statuses, clean, results = self.run_it(steps)
+        self.assertEqual((['passed'] * 4, True, 'native.elf'),
+                         (statuses, clean, results[0]['detail']))
+        (Path(self.directory) / 'native.elf').write_bytes(b'relinked')
+        steps = Steps()
+        statuses, clean, results = self.run_it(steps)
+        self.assertEqual((['failed', 'blocked', 'blocked', 'blocked'], True, []),
+                         (statuses, clean, steps.calls))
+        self.assertIn('native.elf is not the native.elf its manifest names', results[0]['detail'])
+
+    def test_board_without_image_files_is_refused(self):
+        with self.assertRaisesRegex(seeded.SeededError, 'no image files are named for board s31'):
+            seeded.image(self.directory, {**self.candidate, 'board': 's31'})
+
+    def test_script_resets_loads_and_starts(self):
+        self.assertEqual(['device R7KA8P1KF', 'if SWD', 'speed 4000', 'connect', 'r', 'h',
+                          'loadfile /build/native.elf', 'r', 'go', 'qc', ''],
+                         install.jlink_script('/build/native.elf').split('\n'))
+        self.assertEqual(['JLinkExe', '-nogui', '1', '-SelectEmuBySN', '000123456789',
+                          '-CommanderScript', '/logs/install-1.jlink'],
+                         install.jlink_command('000123456789', '/logs/install-1.jlink'))
+
+    def test_log_must_show_a_download_and_no_failure(self):
+        wrote = ('Downloading file [native.elf]...\nJ-Link: Flash download: Total: 3.595s '
+                 '(Prepare: 0.151s)\nO.K.\n')
+        self.assertIsNone(install.jlink_refusal(wrote))
+        self.assertIsNone(install.jlink_refusal('Flash download: Program & Verify speed: 143 KB/s\n'))
+        self.assertIsNone(install.jlink_refusal('Download of 2 files complete\n'))
+        self.assertEqual('the J-Link log shows no download',
+                         install.jlink_refusal('Connecting to J-Link ...\nScript processing completed.\n'))
+        for line in ('Verification failed @ address 0x02000000', 'Failed to prepare for programming',
+                     'Could not connect to target.', 'Cannot connect to J-Link.', 'Failed to halt CPU.',
+                     'ERROR while programming flash', 'error while programming'):
+            with self.subTest(line=line):
+                self.assertRegex(install.jlink_refusal(wrote + line + '\n'),
+                                 '^the J-Link log reads "' + line.split(' @')[0].rstrip('.')[:12])
+
+    def test_serial_is_masked_as_given_and_without_its_leading_zeros(self):
+        text = 'S/N: 123456789\n-SelectEmuBySN 000123456789\n'
+        self.assertEqual('S/N: <serial>\n-SelectEmuBySN <serial>\n',
+                         install.masked(text, '000123456789'))
+        self.assertEqual('S/N: <serial>\n-SelectEmuBySN 000<serial>\n',
+                         install.masked(text, '123456789'))
+        self.assertEqual(text, install.masked(text, ''))
+        self.assertEqual('a0b', install.masked('a0b', '000'))
+
+
 class OrderTests(Case):
     def test_board_is_read_then_written_then_read_against_the_candidate(self):
         steps = Steps()

@@ -30,8 +30,10 @@ ORIGINS = ('tikusurface-run', 'tikusurface-bench', 'tikusurface-screens')
 # Where the image with the defect is built, under the copied TikuOS tree.
 BUILD = 'build/esp32p4/p4x/seeded'
 TARGETS = ('surface-p4x-candidate', 'surface-p4x-fixtures')
-# The files the installer writes, each named with its digest in a manifest.
-IMAGE = ('worker.bin', 'assets.bin')
+# The files written to a board, by board, each named with its digest in a
+# manifest; IMAGE is the P4X's, which its installer writes.
+IMAGES = {'p4x_function_ev': ('worker.bin', 'assets.bin'), 'ra8p1': ('native.elf',)}
+IMAGE = IMAGES['p4x_function_ev']
 # What a failure without a named check is reported as: samples over a limit,
 # and a screen that differs from its reference.
 LIMIT = 'a sample within its limit'
@@ -62,10 +64,14 @@ def split(selected):
 
 
 def image(directory, candidate):
-    """Check that each file of IMAGE in ``directory`` is the one the manifest
-    ``candidate`` names.  Raises SeededError for a file that is absent, cannot
-    be read or has another digest."""
-    for name in IMAGE:
+    """Check that each file of the board's entry in IMAGES in ``directory`` is
+    the one the manifest ``candidate`` names; a manifest without a board is
+    the P4X's.  Raises SeededError for a board without an entry and for a
+    file that is absent, cannot be read or has another digest."""
+    board = candidate.get('board', 'p4x_function_ev')
+    if board not in IMAGES:
+        raise SeededError(f'no image files are named for board {board}')
+    for name in IMAGES[board]:
         path = os.path.join(directory, name)
         try:
             with open(path, 'rb') as fh:

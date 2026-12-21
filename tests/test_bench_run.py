@@ -599,6 +599,29 @@ class Ra8p1InventoryTests(unittest.TestCase):
         results, _clean = run.run(self.d.drv, self.d, ['inventory'])
         self.assertEqual('failed', results[0]['status'])
 
+    def test_boot_is_waited_for_through_the_first_heap_scan(self):
+        d = self.d
+        nodes = d.board.nodes
+        memory, reads = nodes['/surface/memory'], []
+
+        def scanning():
+            reads.append(d.clock.now)
+            return memory().replace('heap_live=400000', 'heap_live=0') if len(reads) < 4 else memory()
+        nodes['/surface/memory'] = scanning
+        d.board.out += b'88/10:\xe0E\x17h up_ms=1049437 camera=0/0/0\r\n'
+        self.assertEqual(400000, run.booted(d.drv, 'ra8p1'))
+        self.assertEqual(4, len(reads))
+        nodes['/surface/memory'] = lambda: memory().replace('heap_live=400000', 'heap_live=0')
+        with self.assertRaisesRegex(run.CheckFailed, '/surface/memory heap_live: not seen in 30 s'):
+            run.booted(d.drv, 'ra8p1')
+        nodes['/surface/memory'] = memory
+        nodes['/surface/status'] = RA8P1_STATUS.replace('frames=14', 'frames=0')
+        with self.assertRaisesRegex(run.CheckFailed, '/surface/status: not seen in 5 s'):
+            run.booted(d.drv, 'ra8p1', deadline=5.0)
+        d.board.silent = True
+        with self.assertRaisesRegex(driver.LinkLost, 'resync'):
+            run.booted(d.drv, 'ra8p1', deadline=5.0)
+
     def test_port_must_be_the_console_of_the_named_probe(self):
         ports = [('/dev/ttyACM0', run.SEGGER, '000123456789'), ('/dev/ttyACM1', 0x303a, 'AA:BB'),
                  ('/dev/ttyACM2', run.SEGGER, '000987654321'), ('/dev/ttyACM3', run.SEGGER, 'E2A1')]

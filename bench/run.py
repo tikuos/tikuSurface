@@ -173,6 +173,17 @@ def desktop_ready(drv, deadline=10.0, board=P4X):
     return _poll(drv, read, up, deadline, path)
 
 
+def booted(drv, board, deadline=30.0):
+    """Wait, after a reset of ``board``, for its shell, for its desktop to be
+    up and for the first scan of the desktop's heap: until that scan
+    /surface/memory reads heap_live=0.  Each wait takes up to ``deadline``
+    seconds; returns the bytes the heap then holds."""
+    drv.resync(timeout=deadline)
+    desktop_ready(drv, deadline, board)
+    return _poll(drv, lambda: drv.read_record(MEMORY, MEMORY_RECORD)['heap_live'],
+                 lambda live: live > 0, deadline, MEMORY + ' heap_live')
+
+
 def _pairs(drv, path):
     """Return the ``key=value`` fields of a one-line record as a dict of strings."""
     line = drv.read_text(path).strip()

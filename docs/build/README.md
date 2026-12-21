@@ -140,7 +140,7 @@ against the complete PSRAM reservation.
 `tikusurface-gate` run on the host and open no board port; `tikusurface-run`, `tikusurface-bench` and
 `tikusurface-screens` drive the image installed on a P4X,
 `tikusurface-run` also reads the identity of an EK-RA8P1,
-`tikusurface-install` writes a candidate's image to a P4X, and
+`tikusurface-install` writes a candidate's image to either board, and
 `tikusurface-seeded` installs one built with a defect and puts the first
 back. Run them from the
 TikuBench checkout of the TikuOS checkout that holds this one:
@@ -738,6 +738,28 @@ The installer's output is kept under `results/tikusurface-install/`. A run
 that passes removes the mark an expect-fail run left on the board. A board
 that does not answer its shell takes its image from `tools/install_p4x.py`
 run by hand.
+
+For an EK-RA8P1 the suite takes `--board ra8p1`, no `--serial`, and the
+board's J-Link in `TIKUBENCH_JLINK_SN`; it refuses a port that is not a port
+of that probe:
+
+```sh
+TIKUBENCH_JLINK_SN="$JLINK_SN" TIKUBENCH_SUITES=/path/to/tikuOS/tikuSurface/bench \
+    python3 -m tikubench run tikusurface-install --flash --board ra8p1 --port "$PORT" \
+    --target-manifest /path/to/candidate/candidate.json
+```
+
+`files` checks `native.elf` beside the manifest. `write` runs `JLinkExe` on
+the named probe with the commands of TikuOS's `flash` target: reset and halt,
+`loadfile` of that ELF, reset and go. The tool exits 0 whatever happens, so
+the step fails when its log names a failure or shows no download. It then
+waits for the shell, for `/surface/status` to read a running desktop with a
+frame presented and for `/surface/memory` to read a `heap_live` above 0,
+which it does after the desktop's first heap scan. The write leaves the
+package volume and `/data` in NOR as they are. The suite does not run `make
+flash`: that target links the ELF again when a source has changed since the
+manifest was written. The log kept under `results/tikusurface-install/`
+holds `<serial>` in place of the probe's serial.
 
 ### Proofs on the board
 

@@ -157,6 +157,13 @@ def _driver(ctx, session):
     return driver.Driver(link)
 
 
+def _settle(ctx, drv):
+    """Resync ``drv`` on a console that carries the status line: a port
+    opened while a line is sent holds its end, which is not a reply."""
+    if ctx.board.key in run.STATUS_CONSOLES:
+        drv.resync()
+
+
 def _probe(ctx):
     """Return why the port of ``ctx`` is not the console of the J-Link
     TIKUBENCH_JLINK_SN names, for a board whose console is its probe's; None
@@ -186,7 +193,9 @@ def _restored(ctx, mark):
         return False, refused
     wire, session = ctx.open_text(reconnect=False, expect_shell=False)
     try:
-        run.inventory(_driver(ctx, session), candidate)
+        drv = _driver(ctx, session)
+        _settle(ctx, drv)
+        run.inventory(drv, candidate)
     except driver.DriverError as e:
         return False, str(e)
     finally:
@@ -448,7 +457,7 @@ class _Steps:
             wire, session = self.ctx.open_text(reconnect=False, expect_shell=False)
         except (OSError, RuntimeError, ValueError) as e:
             raise seeded.SeededError(f'{self.ctx.port}: {e}') from e
-        return wire, driver.Driver(driver.SessionLink(session))
+        return wire, _driver(self.ctx, session)
 
     def _command(self, name, command, timeout):
         log = os.path.join(self.logs, name + '.log')
@@ -466,6 +475,7 @@ class _Steps:
     def holds(self, candidate):
         wire, drv = self._open()
         try:
+            _settle(self.ctx, drv)
             run.inventory(drv, candidate)
         except driver.DriverError as e:
             raise seeded.SeededError(str(e)) from e
@@ -475,6 +485,7 @@ class _Steps:
     def packages(self):
         wire, drv = self._open()
         try:
+            _settle(self.ctx, drv)
             return drv.read_list('/surface/packages', 4)
         except driver.DriverError as e:
             raise seeded.SeededError(f'the board\'s package list could not be read: {e}') from e
@@ -490,11 +501,45 @@ class _Steps:
             raise seeded.SeededError(str(e)) from e
         return candidate, bundle, directory
 
+    def _jlink(self, name, elf):
+        """Write ``elf`` through the J-Link TIKUBENCH_JLINK_SN names; the
+        log file holds the tool's output without the probe's serial."""
+        serial = os.environ.get('TIKUBENCH_JLINK_SN', '')
+        os.makedirs(self.logs, exist_ok=True)
+        script, log = (os.path.join(self.logs, name + kind) for kind in ('.jlink', '.log'))
+        with open(script, 'w', encoding='utf-8') as out:
+            out.write(install.jlink_script(elf))
+        try:
+            output = subprocess.run(
+                install.jlink_command(serial, script), cwd=board.PROJ_DIR, text=True,
+                errors='replace', stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                timeout=600).stdout
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise seeded.SeededError(f'{install.JLINK}: {install.masked(str(e), serial)}') from e
+        with open(log, 'w', encoding='utf-8') as out:
+            out.write(install.masked(output, serial))
+        reason = install.jlink_refusal(output)
+        if reason:
+            _print_tail(log)
+            raise seeded.SeededError(f'{reason}; log {log}')
+
     def install(self, directory, candidate):
         seeded.image(directory, candidate)
+        self.installs += 1
+        if candidate['board'] in run.PROBE_CONSOLES:
+            self._jlink(f'install-{self.installs}',
+                        os.path.join(os.path.abspath(directory), 'native.elf'))
+            wire, drv = self._open()
+            try:
+                run.booted(drv, candidate['board'])
+            except driver.DriverError as e:
+                raise seeded.SeededError(f'the image was written and its desktop did not '
+                                         f'come up: {e}') from e
+            finally:
+                wire.close()
+            return
         python = next((var.partition('=')[2] for var in self.ctx.make_vars
                        if var.startswith('PYTHON=')), sys.executable)
-        self.installs += 1
         self._command(f'install-{self.installs}', seeded.install_command(
             python, _HERE, directory, self.ctx.port, self.ctx.serial), 600)
 
@@ -585,14 +630,16 @@ def run_seeded(ctx):
     return int(bool(meta['failed_categories'] or meta['blocked_categories']))
 
 
-@suite(install.SUITE, 'TikuSurface image installation', GROUP, boards=('p4x_function_ev',),
+@suite(install.SUITE, 'TikuSurface image installation', GROUP,
+       boards=('p4x_function_ev', 'ra8p1'),
        firmware='none', explicit_only=True, allows_flash=True, explicit_port=True,
        journaled=True, repos=_repos(),
        description='Writes the image of --target-manifest to a board that answers its '
                    'shell: the files are checked against the manifest and the board\'s '
                    'packages against the candidate\'s SDK before the write, and the booted '
                    'image is read against the manifest after it. Needs --flash, --port and '
-                   '--serial; PYTHON as --make-var names the installer\'s interpreter.')
+                   '--serial; PYTHON as --make-var names the installer\'s interpreter. The '
+                   'EK-RA8P1 is written through the J-Link TIKUBENCH_JLINK_SN names.')
 def run_install(ctx):
     meta = ctx.run_metadata
     # As in run_board(): until the port opens nothing has been sent.
@@ -606,6 +653,9 @@ def run_install(ctx):
         if candidate['board'] != ctx.board.key:
             raise seeded.SeededError(f'the manifest is for {candidate["board"]}, and --board '
                                      f'names {ctx.board.key}')
+        refused = _probe(ctx)
+        if refused:
+            raise seeded.SeededError(refused)
     except (seeded.SeededError, run.CheckFailed) as e:
         ctx.report.fail('inputs', str(e))
         return 1
