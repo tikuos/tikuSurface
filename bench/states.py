@@ -33,6 +33,13 @@ DESKBAR_EDGE = '/surface/deskbar/edge'
 WALLPAPER = '/surface/wallpaper'
 MOTION = '/surface/prefs/reduce_motion'
 TIMEZONE = '/surface/settings/timezone'
+MOUSE_SPEED = '/surface/mouse/speed'
+CURSOR_SIZE = '/surface/mouse/cursor_size'
+TOUCH_MAGNIFIER = '/surface/touch_magnifier'
+GLOBAL_MENU = '/surface/prefs/global_menubar'
+ICON_SIZE = '/surface/prefs/icon_size'
+CALENDAR_OPEN = '/surface/widgets/calendar/open'
+CALENDAR_DATE = '/surface/widgets/calendar/date'
 KEYBOARD = '/surface/keyboard'
 PAIRED = '/sys/keyboard-paired'
 TIMING = '/surface/timing'
@@ -41,11 +48,15 @@ TIMING = '/surface/timing'
 # The wallpaper is restored last: the settings before it repaint the desktop.
 SETTINGS = (run.WEATHER_LOCATION, run.WEATHER_OPEN, run.HOURLY_OPEN, run.FONT_SIZE,
             run.AUTO_SNAP, run.SNAP_ON_RELEASE, run.THEME, DESKBAR_EDGE, DESKBAR_CLOCK,
-            MOTION, TIMEZONE, WALLPAPER)
+            MOTION, TIMEZONE, run.WEATHER_UNIT, MOUSE_SPEED, CURSOR_SIZE, TOUCH_MAGNIFIER,
+            GLOBAL_MENU, ICON_SIZE, programs.CLOCK_MODE, programs.CLOCK_SECONDS,
+            programs.CLOCK_OPEN, CALENDAR_DATE, CALENDAR_OPEN, WALLPAPER)
 PRIVATE = (*run.PRIVATE, TIMEZONE)
 FIXED = ((run.THEME, 'light'), (run.FONT_SIZE, '16'), (run.HOURLY_OPEN, '1'),
          (run.AUTO_SNAP, '0'), (run.SNAP_ON_RELEASE, '0'), (DESKBAR_EDGE, 'right'),
-         (DESKBAR_CLOCK, '0'), (MOTION, '1'), (TIMEZONE, 'UTC'))
+         (DESKBAR_CLOCK, '0'), (MOTION, '1'), (TIMEZONE, 'UTC'), (run.WEATHER_UNIT, 'C'),
+         (MOUSE_SPEED, '100'), (CURSOR_SIZE, '16'), (TOUCH_MAGNIFIER, '1'),
+         (GLOBAL_MENU, '1'), (ICON_SIZE, '32'))
 # The wallpaper value that leaves the desktop one colour.
 PLAIN = 'none'
 WALLPAPER_DEADLINE = 10.0
@@ -73,6 +84,8 @@ BLANK = 0xf81f
 #   strip      left out of every state: the Deskbar's tray and window list,
 #              which show the network and the programs of the board's user,
 #              and the parked widgets
+#   shadow     the columns left of the strip the shadow of a parked widget
+#              reaches; left out with the strip
 #   trash      left out of every state: the Trash icon, which shows whether
 #              the Trash holds files
 #   empty      a point of the desktop no window of a state covers; a tap
@@ -84,11 +97,17 @@ BLANK = 0xf81f
 #   editor     the frame the desktop fits the editor to above the touch
 #              keyboard, from a window put at its corner
 #   caret      the caret of the editor, from the corner of its window
+#   apps       for each program of APPS, the corner its window is put at and
+#              the rectangles its state leaves out, from that corner
+#   widget     the corner a widget of WIDGETS is put at
+#   widgets    for each of them, the rectangles its state leaves out, from
+#              that corner
 LAYOUTS = {
     'p4x_function_ev': {
         'wallpaper': '/system/wallpapers/dune.jpg',
         'deskbar': (856, 21, 168),
         'strip': (834, 62, 190, 538),
+        'shadow': 10,
         'trash': (147, 21, 49, 54),
         'empty': (700, 560),
         'weather': (159, 96),
@@ -97,7 +116,54 @@ LAYOUTS = {
         'reader': (2, 40),
         'editor': (240, 21, 570, 379),
         'caret': (36, 56, 12, 30),
+        'apps': {
+            # The list of programs, which holds the files of the board's
+            # user, and its count.
+            'basic-launcher': ((200, 30), ((16, 67, 400, 166), (296, 40, 122, 24))),
+            'browser': ((2, 78), ()),
+            # The time and the date, the map with its day and night, the
+            # time in the zone's row.
+            'datetime-prefs': ((200, 30), ((18, 43, 576, 27), (18, 70, 470, 36),
+                                          (16, 118, 580, 231), (396, 364, 92, 24))),
+            # The count and the list of the widgets its user has open.
+            'widgets-prefs': ((200, 30), ((498, 42, 96, 24), (16, 174, 196, 268))),
+            'mouse-prefs': ((200, 30), ()),
+            'touch-prefs': ((200, 30), ()),
+            'image': ((2, 23), ()),
+            # The counts of the heading, the state of each process, the
+            # figures of the selected one.
+            'task-manager': ((200, 30), ((12, 36, 300, 24), (170, 92, 75, 254),
+                                        (254, 66, 360, 250))),
+            # The ID of the node and the counts of the tree.
+            'vfs-explorer': ((2, 78), ((306, 183, 430, 22), (8, 448, 300, 20))),
+            # The moving bodies and the frame rate.
+            'orbit': ((200, 30), ((12, 37, 292, 123), (144, 166, 80, 22))),
+            'magnify': ((200, 30), ()),
+        },
+        'widget': (300, 120),
+        'widgets': {
+            # The time and the date.
+            'clock': ((12, 37, 206, 66),),
+            'calendar': (),
+            'pomodoro': (),
+            'timer': (),
+            'stopwatch': (),
+            'sketch': (),
+        },
     },
+}
+# The programs with a state of their own, ``app-<name>``, in the order of
+# the states.
+APPS = ('basic-launcher', 'browser', 'datetime-prefs', 'widgets-prefs', 'mouse-prefs',
+        'touch-prefs', 'image', 'task-manager', 'vfs-explorer', 'orbit', 'magnify')
+# The other programs of programs.PROGRAMS, and why each has none.
+UNPICTURED = {
+    'calculator': 'the state window shows it',
+    'org.tikuos.edit': 'the state keyboard shows it',
+    'news': 'the state news shows it',
+    'network-prefs': 'it lists the Wi-Fi networks in range of the board',
+    'bluetooth-prefs': 'it lists the devices in range of the board',
+    'data-sources-prefs': 'it shows the place of the weather of the board\'s user',
 }
 # The Deskbar's menu button, from the Deskbar's corner.
 MENU_BUTTON = (84, 22)
@@ -116,7 +182,9 @@ class Scene:
 
     def masks(self, *more):
         """The rectangles every state leaves out, then ``more``."""
-        return [list(self.layout['strip']), list(self.layout['trash']), *more]
+        x, y, w, h = self.layout['strip']
+        shadow = self.layout['shadow']
+        return [[x - shadow, y, w + shadow, h], list(self.layout['trash']), *more]
 
     def updated(self, frame=None):
         """The time of the last fetch in Weather at ``frame``, or where the
@@ -211,20 +279,20 @@ def _clear(drv, guard, layout, screen):
               'the other widgets parked under the Deskbar and the program windows minimized')
 
 
-def scene(drv, guard, bundle, layout, screen, profile, wallpaper=PLAIN):
+def scene(drv, guard, bundle, layout, screen, profile, wallpaper=PLAIN, theme='light'):
     """Put the desktop in the state every capture starts from and return
     its Scene.
 
     ``guard`` saves SETTINGS with PRIVATE private and has the package
-    channel.  Fills Forecast from the fixture, writes FIXED and
-    ``wallpaper``, clears the desktop as _clear() does, puts Weather at the
+    channel.  Fills Forecast from the fixture, writes FIXED with ``theme``
+    as the theme, writes ``wallpaper``, clears the desktop as _clear() does, puts Weather at the
     layout's corner in its hourly size, taps the layout's empty point and
     waits for no focus.  Raises CheckFailed when
     the Deskbar is not where the layout has it.
     """
     run._fixture_weather(drv, guard, bundle)
     for path, value in FIXED:
-        run._set(drv, path, value, run.THEME_DEADLINE)
+        run._set(drv, path, theme if path == run.THEME else value, run.THEME_DEADLINE)
     run._set(drv, WALLPAPER, wallpaper, WALLPAPER_DEADLINE)
     deskbar = run._deskbar(drv)
     if deskbar[:3] != layout['deskbar']:
@@ -359,6 +427,83 @@ def _news(drv, guard, made):
     return made.masks()
 
 
+def _inside(frame, box, screen):
+    """``box``, counted from the corner of ``frame``, as the part of it on
+    a ``screen``."""
+    left, top = max(frame[0] + box[0], 0), max(frame[1] + box[1], 0)
+    right = min(frame[0] + box[0] + box[2], screen[0])
+    bottom = min(frame[1] + box[1] + box[3], screen[1])
+    return [left, top, right - left, bottom - top]
+
+
+def _aside(drv, made):
+    """Park Weather under the Deskbar with the other widgets."""
+    wid = made.weather['id']
+    _x, y, w, h = made.weather['frame']
+    drv.write(f'/surface/windows/{wid}/frame', f'{made.screen[0]},{y},{w},{h}')
+    run._poll(drv, lambda: _frame(drv, wid),
+              lambda now: now is not None and now[0] >= made.layout['strip'][0],
+              run.LIST_DEADLINE, 'Weather parked under the Deskbar')
+
+
+def _app(name):
+    """The state of the program ``name``: its window at the corner the
+    layout gives it, on a desktop that shows no widget."""
+    def state(drv, guard, made):
+        corner, out = made.layout['apps'][name]
+        _aside(drv, made)
+        title = {entry[0]: entry[1] for entry in programs.PROGRAMS[made.profile]}[name]
+        frame = _place(drv, _open(drv, name, title)['id'], corner, title)
+        return made.masks(*(_inside(frame, box, made.screen) for box in out))
+    return state
+
+
+# The widgets with a state of their own, ``widget-<name>``: the title of
+# its window, the node that opens it or the /surface/launch ID of its
+# package, and the settings the state writes once it is open.  A widget
+# from a package starts as its package draws it first and keeps what its
+# user does with it in memory alone.
+WIDGETS = {
+    'clock': ('Clock', programs.CLOCK_OPEN,
+              ((programs.CLOCK_MODE, 'digital'), (programs.CLOCK_SECONDS, '1'))),
+    'calendar': ('Calendar', CALENDAR_OPEN, ((CALENDAR_DATE, '2000-01-15'),)),
+    'pomodoro': ('Pomodoro', 'org.tikuos.widget.pomodoro', ()),
+    'timer': ('Timers', 'org.tikuos.widget.timer', ()),
+    'stopwatch': ('Stopwatch', 'org.tikuos.widget.stopwatch', ()),
+    'sketch': ('Sketchpad', 'org.tikuos.widget.sketch', ()),
+}
+
+
+def _titled(drv, title):
+    return [row for row in windows(drv) if row['title'] == title and not row['hidden']]
+
+
+def _widget(name):
+    """The state of the widget ``name``: alone on the desktop at the
+    layout's corner, without the focus.  NotTaken when the widget is one
+    from a package and its user has it open."""
+    def state(drv, guard, made):
+        title, opener, written = WIDGETS[name]
+        _aside(drv, made)
+        if opener.startswith('/'):
+            run._set(drv, opener, '1', run.LIST_DEADLINE)
+        elif _titled(drv, title):
+            raise NotTaken(f'{title} is open: it holds what its user did with it, and no '
+                           'node puts that back')
+        else:
+            drv.write(programs.LAUNCH, opener)
+        row = run._poll(drv, lambda: _titled(drv, title), lambda rows: len(rows) == 1,
+                        programs.LAUNCH_DEADLINE, f'one window titled {title!r}')[0]
+        for path, value in written:
+            run._set(drv, path, value, run.LIST_DEADLINE)
+        frame = _place(drv, row['id'], made.layout['widget'], title)
+        guard.pointer('tap', *made.layout['empty'])
+        _unfocused(drv)
+        return made.masks(*(_inside(frame, box, made.screen)
+                            for box in made.layout['widgets'][name]))
+    return state
+
+
 STATES = (
     ('inventory', 'The board is the candidate', None),
     ('rest', 'The desktop at rest on its wallpaper', _rest),
@@ -369,7 +514,21 @@ STATES = (
     ('menu', 'The Deskbar menu', _menu),
     ('keyboard', 'The touch keyboard', _keyboard),
     ('news', 'News after the delayed photo', _news),
+    *((f'app-{name}', f'The program {name}', _app(name)) for name in APPS),
+    *((f'widget-{name}', f'The widget {name}', _widget(name)) for name in WIDGETS),
 )
+# The states captured a second time in the dark theme, as ``dark-<state>``:
+# every one but the wallpaper picture and the held drag.
+DARK, DARK_LABEL = 'dark-', ', in the dark theme'
+STATES += tuple((DARK + key, label + DARK_LABEL, state)
+                for key, label, state in STATES[1:] if key not in ('rest', 'drag'))
+
+
+def theme_of(key):
+    """The theme the state ``key`` is captured in."""
+    return 'dark' if key.startswith(DARK) else 'light'
+
+
 CATEGORIES = tuple((key, label) for key, label, _state in STATES)
 # The state captured on the layout's wallpaper; the others are on PLAIN.
 PICTURED = 'rest'
@@ -559,7 +718,8 @@ def run_screens(drv, installer, selected, candidate, bundle, out, references=REF
             with guard as entered:
                 touches = drv.read_text(programs.TOUCHLOG)
                 made = scene(drv, entered, bundle, layout, screen, candidate['profile'],
-                             layout['wallpaper'] if key == PICTURED else PLAIN)
+                             layout['wallpaper'] if key == PICTURED else PLAIN,
+                             theme_of(key))
                 masks = states[key](drv, entered, made)
                 settle(drv)
                 frame = screens.capture(drv, entered)

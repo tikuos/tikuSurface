@@ -12,7 +12,7 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""Tests of bench/states.py: the scene, the eight states and their comparison."""
+"""Tests of bench/states.py: the scene, the states and their comparison."""
 import contextlib
 import hashlib
 import importlib
@@ -43,7 +43,21 @@ CANDIDATE = {**base.CANDIDATE, 'repositories': {'foundation': {'revision': 'f0' 
 NAMES = {'foundation': 'f0' * 20, 'assets': base.ASSETS,
          'fixture': hashlib.sha256(base.BUNDLE).hexdigest()}
 KEYS = [key for key, _label in states.CATEGORIES][1:]
-STRIP, TRASH = [834, 62, 190, 538], [147, 21, 49, 54]
+# The states of the desktop and of Weather, of the programs, of the widgets,
+# and those captured in the dark theme.
+FIRST = ['rest', 'forecast', 'radar', 'window', 'drag', 'menu', 'keyboard', 'news']
+APP_KEYS = [f'app-{name}' for name in states.APPS]
+WIDGET_KEYS = [f'widget-{name}' for name in states.WIDGETS]
+DARK_KEYS = [key for key in KEYS if key.startswith('dark-')]
+# The sizes the P4X opens the windows at.
+APP_SIZES = {'basic-launcher': (432, 312), 'browser': (750, 475), 'datetime-prefs': (612, 455),
+             'widgets-prefs': (606, 475), 'mouse-prefs': (380, 238), 'touch-prefs': (360, 173),
+             'image': (1020, 575), 'task-manager': (620, 368), 'vfs-explorer': (750, 475),
+             'orbit': (316, 200), 'magnify': (374, 379)}
+WIDGET_SIZES = {'clock': (228, 146), 'calendar': (246, 244), 'pomodoro': (270, 268),
+                'timer': (290, 296), 'stopwatch': (270, 268), 'sketch': (306, 282)}
+STRIP, TRASH = [824, 62, 200, 538], [147, 21, 49, 54]
+SHADOW = 10
 UPDATED = [306, 180, 120, 14]
 BUTTON, HIDE = (992, 576), (979, 581)
 MENU = (940, 43)
@@ -51,10 +65,17 @@ FIXED = {'/surface/theme': 'light', '/surface/font/size': '16',
          '/surface/widgets/weather/hourly_open': '1', '/surface/widgets/auto_snap': '0',
          '/surface/widgets/snap_on_release': '0', '/surface/deskbar/edge': 'right',
          '/surface/deskbar/clock': '0', '/surface/prefs/reduce_motion': '1',
-         '/surface/settings/timezone': 'UTC'}
+         '/surface/settings/timezone': 'UTC', '/surface/widgets/weather/unit': 'C',
+         '/surface/mouse/speed': '100', '/surface/mouse/cursor_size': '16',
+         '/surface/touch_magnifier': '1', '/surface/prefs/global_menubar': '1',
+         '/surface/prefs/icon_size': '32'}
 USER = {run.THEME: 'dark', run.FONT_SIZE: '14', run.HOURLY_OPEN: '0',
         states.DESKBAR_EDGE: 'right', states.DESKBAR_CLOCK: '1', states.MOTION: '0',
-        states.TIMEZONE: 'Pacific/Honolulu', states.WALLPAPER: '/system/wallpapers/grove.jpg'}
+        states.TIMEZONE: 'Pacific/Honolulu', states.WALLPAPER: '/system/wallpapers/grove.jpg',
+        run.WEATHER_UNIT: 'F', states.MOUSE_SPEED: '140', states.CURSOR_SIZE: '24',
+        states.TOUCH_MAGNIFIER: '0', states.GLOBAL_MENU: '0', states.ICON_SIZE: '48',
+        programs.CLOCK_MODE: 'analog', programs.CLOCK_SECONDS: '0', programs.CLOCK_OPEN: '0',
+        states.CALENDAR_DATE: '2026-12-21', states.CALENDAR_OPEN: '0'}
 
 
 def colour(*key):
@@ -81,10 +102,16 @@ class ScreenDesk(news.NewsDesk):
     keyboard shows; a frame write shows ``place_lag`` seconds later; a tap
     on Weather gives it the focus for 3 s; the reader's photo reads as not
     laid out for ``flat_reads`` reads after it is ready.
-    ``capture=hold`` paints the panel from the windows and the settings,
-    keeps what was painted in ``shots`` and serves it in pages; the pixels
-    under each mask of a state change from one capture to the next, and
-    ``spot`` adds one pixel elsewhere.  The attributes named after a fault
+    A launch of a program of states.APPS or of the package of a widget of
+    states.WIDGETS opens its window, of the size in APP_SIZES or
+    WIDGET_SIZES, with the focus, which a widget keeps for 3 s; a second
+    launch gives the window the focus.  The Clock and the Calendar open and
+    close with their ``open`` setting, without the focus.
+    ``capture=hold`` paints the panel from the windows, the theme and the
+    other settings, keeps what was painted in ``shots`` and serves it in
+    pages; each widget has a shadow in the SHADOW columns left of its frame;
+    the pixels under each mask of a state change from one capture to the
+    next, and ``spot`` adds one pixel elsewhere.  The attributes named after a fault
     switch one behaviour to a faulty one.
     """
 
@@ -118,9 +145,21 @@ class ScreenDesk(news.NewsDesk):
         nodes[states.TIMING] = self.timing
         nodes[programs.TOUCHLOG] = lambda: self.touchlog
         nodes[screens.CAPTURE] = self.page
-        nodes[driver.DesktopGuard.LENS] = '0\n'
         nodes['/surface/launch'] += 'org.tikuos.edit\tdevelopment\tEdit\n'
-        for wid in ('4', '5', '7', '9', '30', *map(str, range(20, 26))):
+        # What opens each window of the program and widget states: its id,
+        # its title, its size, whether it is a widget and what changes in it.
+        titles = {entry[0]: entry[1] for entry in programs.PROGRAMS[CANDIDATE['profile']]}
+        ids = map(str, range(40, 80))
+        self.opens = {name: (next(ids), titles[name], APP_SIZES[name], False,
+                             LAYOUT['apps'][name][1]) for name in states.APPS}
+        self.opens.update({opener: (next(ids), title, WIDGET_SIZES[name], True,
+                                    LAYOUT['widgets'][name])
+                           for name, (title, opener, _written) in states.WIDGETS.items()})
+        self.opened = {entry[0]: opener for opener, entry in self.opens.items()}
+        for wid in self.opened:
+            self.board.on_write[f'/surface/windows/{wid}/close'] = (
+                lambda value, wid=wid: self.close(wid))
+        for wid in ('4', '5', '7', '9', '30', *map(str, range(20, 26)), *self.opened):
             self.board.on_write[f'/surface/windows/{wid}/frame'] = (
                 lambda value, wid=wid: self.put(wid, value))
             self.board.on_write[f'/surface/windows/{wid}/minimized'] = (
@@ -176,6 +215,21 @@ class ScreenDesk(news.NewsDesk):
             return
         self.dirty()
         super().apply(path, value)
+        if path in self.opens and value == '1':
+            self.present(path, focus=False)
+        elif path in self.opens:
+            self.close(self.opens[path][0])
+
+    def present(self, opener, focus=True):
+        """Open the window of ``opener``, or give the open one the focus."""
+        wid, title, size, widget, _changing = self.opens[opener]
+        if wid not in self.frames:
+            self.frames[wid], self.titles[wid] = (120, 80, *size), title
+            self.order.append(wid)
+            if widget:
+                self.widgets.add(wid)
+        if focus:
+            self.focus, self.focus_until = wid, self.clock() + 3.0
 
     def windows(self):
         while self.pending and self.clock() >= self.pending[0][0]:
@@ -225,6 +279,8 @@ class ScreenDesk(news.NewsDesk):
 
     def on_launch(self, value):
         self.dirty()
+        if value in self.opens and not value.startswith('/'):
+            return self.present(value)
         if value != states.EDITOR:
             return super().on_launch(value)
         self.frames['30'], self.titles['30'] = (227, 55, 570, 435), 'Edit'
@@ -234,9 +290,15 @@ class ScreenDesk(news.NewsDesk):
 
     def close(self, wid):
         self.dirty()
-        if wid == '30' and wid in self.frames:
+        if wid in ('9', '30', *self.opened) and wid in self.frames:
             self.order.remove(wid)
-        return super().close(wid)
+        result = super().close(wid)
+        if wid in self.opened:
+            self.widgets.discard(wid)
+            self.minimized.discard(wid)
+            if self.opened[wid].startswith('/'):
+                self.settings[self.opened[wid]] = '0'
+        return result
 
     # The panel
     def paint(self):
@@ -251,30 +313,45 @@ class ScreenDesk(news.NewsDesk):
                 rows[row][2 * x:2 * (x + w)] = value.to_bytes(2, 'big') * w
         self.noise += 1
         self.fit()
-        fill((0, 0, W, 21), colour('menu bar', self.titles.get(self.focus)))
+        theme = self.settings[run.THEME]
+        fill((0, 0, W, 21), colour('menu bar', self.titles.get(self.focus), theme))
         fill(TRASH, colour('trash', self.noise))
         for wid in self.stack():
             if wid in self.minimized or wid in self.hidden:
                 continue
             x, y, w, h = self.frames[wid]
-            fill((x, y + 24, w, h - 24), colour(self.titles[wid], wid == self.focus,
+            if wid in self.widgets:
+                fill((x - SHADOW, y + 8, SHADOW, h), colour('shadow', wid))
+            fill((x, y + 24, w, h - 24), colour(self.titles[wid], wid == self.focus, theme,
                                                 self.view if wid == '4' else self.photo,
-                                                self.state, self.images, self.photo_h))
+                                                self.state, self.images, self.photo_h,
+                                                self.written(wid)))
+            for box in self.opens[self.opened[wid]][4] if wid in self.opened else ():
+                fill((x + box[0], y + box[1], *box[2:]), colour('changing', self.noise))
             if wid == '4' and self.view == 'forecast':
                 fill((x + 147, y + 84, 120, 14), colour('updated', self.noise))
             if wid == '4' and self.drag and self.settings[run.SNAP_ON_RELEASE] == '1':
                 fill((12, y, 1, 10), colour('guide'))
             if wid == '30':
                 fill((x + 36, y + 56, 12, 30), colour('caret', self.noise))
-        fill((856, 21, 168, 41), colour('button', self.menu))
-        fill(STRIP, colour('strip', self.noise))
+        fill((856, 21, 168, 41), colour('button', self.menu, theme))
         if self.menu:
-            fill((648, 62, 186, 450), colour('menu'))
+            fill((648, 62, 186, 450), colour('menu', theme))
         if self.keyboard():
-            fill((0, 400, 834, 200), colour('keys'))
+            fill((0, 400, 834, 200), colour('keys', theme))
+        fill((834, 62, 190, 538), colour('strip', self.noise))
         if self.spot:
             fill((*self.spot, 1, 1), colour('spot'))
         return [bytes(row) for row in rows]
+
+    def written(self, wid):
+        """The settings the window ``wid`` draws from."""
+        paths = {programs.CLOCK_OPEN: (programs.CLOCK_MODE, programs.CLOCK_SECONDS),
+                 states.CALENDAR_OPEN: (states.CALENDAR_DATE,),
+                 'mouse-prefs': (states.MOUSE_SPEED, states.CURSOR_SIZE),
+                 'touch-prefs': (states.TOUCH_MAGNIFIER,),
+                 'widgets-prefs': (run.WEATHER_UNIT,)}.get(self.opened.get(wid), ())
+        return tuple(self.settings[path] for path in paths)
 
     def shot(self):
         """What the panel showed at a hold."""
@@ -415,55 +492,124 @@ class Case(unittest.TestCase):
         return result
 
 
-class RunTests(Case):
+def plain(key):
+    """The state ``key`` names, or the one its dark twin repeats."""
+    return key.removeprefix(states.DARK)
+
+
+# What each state leaves out besides the strip and the Trash.
+CARET, DRAGGED = [240 + 36, 21 + 56, 12, 30], [19 + 147, 96 + 84, 120, 14]
+LEFT_OUT = {
+    'rest': [UPDATED], 'forecast': [UPDATED], 'radar': [], 'window': [], 'drag': [DRAGGED],
+    'menu': [UPDATED], 'keyboard': [CARET], 'news': [],
+    'app-basic-launcher': [[216, 97, 400, 166], [496, 70, 122, 24]],
+    'app-browser': [],
+    'app-datetime-prefs': [[218, 73, 576, 27], [218, 100, 470, 36], [216, 148, 580, 231],
+                           [596, 394, 92, 24]],
+    'app-widgets-prefs': [[698, 72, 96, 24], [216, 204, 196, 268]],
+    'app-mouse-prefs': [], 'app-touch-prefs': [], 'app-image': [],
+    'app-task-manager': [[212, 66, 300, 24], [370, 122, 75, 254], [454, 96, 360, 250]],
+    'app-vfs-explorer': [[308, 261, 430, 22], [10, 526, 300, 20]],
+    'app-orbit': [[212, 67, 292, 123], [344, 196, 80, 22]],
+    'app-magnify': [],
+    'widget-clock': [[312, 157, 206, 66]], 'widget-calendar': [], 'widget-pomodoro': [],
+    'widget-timer': [], 'widget-stopwatch': [], 'widget-sketch': [],
+}
+PARKED = (834, 96, 286, 344)
+# The states whose pictures the tests of every state decode.
+DECODED = [*FIRST, 'app-datetime-prefs', 'app-image', 'app-vfs-explorer', 'widget-clock',
+           'dark-forecast', 'dark-app-orbit']
+
+
+class EveryStateTests(unittest.TestCase):
+    """One run of every state on a desk with no reference, and one on a
+    second desk against the references the first proposed."""
+
+    @classmethod
+    def setUpClass(cls):
+        folder = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(folder.cleanup)
+        cls.out, cls.refs = Path(folder.name) / 'first', Path(folder.name) / 'references'
+        cls.first, cls.second = ScreenDesk(), ScreenDesk()
+        cls.results, cls.ok = states.run_screens(cls.first.drv, cls.first, KEYS, CANDIDATE,
+                                                 base.BUNDLE, cls.out, cls.refs)
+        cls.by = {result['key']: result for result in cls.results}
+        cls.shots = dict(zip(KEYS, cls.first.shots))
+        states.promote(cls.out, cls.refs / BOARD)
+        cls.second.noise = 50
+        cls.again, cls.ok_again = states.run_screens(
+            cls.second.drv, cls.second, KEYS, CANDIDATE, base.BUNDLE,
+            Path(folder.name) / 'second', cls.refs)
+
+    def test_states_are_the_first_eight_the_programs_the_widgets_and_the_dark_twins(self):
+        light = [*FIRST, *APP_KEYS, *WIDGET_KEYS]
+        self.assertEqual([*light, *(states.DARK + key for key in light
+                                    if key not in ('rest', 'drag'))], KEYS)
+        self.assertEqual(sorted(LEFT_OUT), sorted(light))
+        for key in KEYS:
+            self.assertEqual('dark' if key in DARK_KEYS else 'light', states.theme_of(key), key)
+
     def test_first_run_proposes_a_reference_for_every_state_and_restores_the_desktop(self):
-        by = self.go()
         self.assertEqual(['inventory', *KEYS], [result['key'] for result in self.results])
-        self.assertEqual('passed', by['inventory']['status'])
+        self.assertEqual('passed', self.by['inventory']['status'])
         for key in KEYS:
             with self.subTest(key=key):
-                detail = by[key]['detail']
-                self.assertEqual('failed', by[key]['status'])
+                detail = self.by[key]['detail']
+                self.assertEqual('failed', self.by[key]['status'])
                 self.assertEqual(f'no reference at {self.refs / BOARD / (key + ".json")}',
                                  detail['reason'])
                 self.assertEqual(str(self.out / f'{key}.reference.json'), detail['proposed'])
                 record = screens.load_reference(self.out / f'{key}.reference.json')
-                picture = screens.unpng((self.out / f'{key}.reference.png').read_bytes())
-                self.assertEqual(record['sha256'], screens.digest(picture, record['masks']))
+                if key in DECODED:
+                    picture = screens.unpng((self.out / f'{key}.reference.png').read_bytes())
+                    self.assertEqual(record['sha256'], screens.digest(picture, record['masks']))
                 self.assertEqual(detail['sha256'], record['sha256'])
                 self.assertEqual(NAMES, {name: record[name] for name in NAMES})
                 self.assertEqual({'proven': False, 'refused': 0, 'network': 'ready'},
                                  {name: detail['offline'][name]
                                   for name in ('proven', 'refused', 'network')})
         self.assertTrue(self.ok)
-        self.assertEqual(8, len(self.d.shots))
-        self.restored()
+        self.assertEqual(len(KEYS), len(self.first.shots))
+        self.assertEqual(self.first.entry, self.first.saved())
+        self.assertIsNone(self.first.panel)
 
     def test_second_board_matches_the_references_of_the_first(self):
-        first = self.accept()
-        self.d.noise = 50
         self.assertEqual(sorted(f'{key}.{kind}' for key in KEYS for kind in ('json', 'png')),
                          sorted(path.name for path in (self.refs / BOARD).iterdir()))
-        by = self.go()
+        by = {result['key']: result for result in self.again}
         for key in KEYS:
             with self.subTest(key=key):
                 self.assertEqual('passed', by[key]['status'], by[key]['detail'])
                 self.assertEqual({'state', 'match', 'sha256', 'offline'}, set(by[key]['detail']))
         # The two boards painted other pixels under every mask.
-        self.assertNotEqual(first.last, self.d.last)
-        self.assertFalse(self.out.exists())
-        self.restored()
+        self.assertNotEqual(self.first.last, self.second.last)
+        self.assertTrue(self.ok_again)
+        self.assertEqual(self.second.entry, self.second.saved())
+
+    def test_dark_twin_is_another_picture_of_the_same_state(self):
+        for key in DARK_KEYS:
+            with self.subTest(key=key):
+                dark, light = self.shots[key], self.shots[plain(key)]
+                self.assertNotEqual(self.by[key]['detail']['sha256'],
+                                    self.by[plain(key)]['detail']['sha256'])
+                self.assertEqual(('dark', 'light'), (dark['settings'][run.THEME],
+                                                     light['settings'][run.THEME]))
+                # The reader of each launch is another window.
+                for name in ('menu', 'keyboard', 'held', 'radar',
+                             *(() if plain(key) == 'news' else ('focus',))):
+                    self.assertEqual(light[name], dark[name], name)
+                self.assertEqual(sorted(light['frames'].values()), sorted(dark['frames'].values()))
 
     def test_each_state_is_captured_as_it_is_meant_to_show(self):
-        self.go()
-        shots = dict(zip(KEYS, self.d.shots))
+        shots = self.shots
         weather = (159, 96, 286, 344)
         for key in KEYS:
             with self.subTest(key=key):
-                shot = shots[key]
+                shot, state = shots[key], plain(key)
                 for path, value in FIXED.items():
-                    if (key, path) != ('drag', run.SNAP_ON_RELEASE):
-                        self.assertEqual(value, shot['settings'][path], path)
+                    if (state, path) != ('drag', run.SNAP_ON_RELEASE):
+                        self.assertEqual(states.theme_of(key) if path == run.THEME else value,
+                                         shot['settings'][path], path)
                 self.assertFalse(shot['drawing'])
                 self.assertEqual(LAYOUT['wallpaper'] if key == 'rest' else 'none',
                                  shot['settings'][states.WALLPAPER])
@@ -472,44 +618,192 @@ class RunTests(Case):
                 # The News widget is parked and Notes is off the panel.
                 self.assertEqual((834, 96, 362, 537), shot['frames']['5'])
                 self.assertNotIn('7', shot['frames'])
-                self.assertEqual(key == 'menu', shot['menu'])
-                self.assertEqual(key == 'keyboard', shot['keyboard'])
-                self.assertEqual(key == 'drag', shot['held'])
-        for key in ('rest', 'forecast', 'menu'):
+                self.assertEqual(state == 'menu', shot['menu'])
+                self.assertEqual(state == 'keyboard', shot['keyboard'])
+                self.assertEqual(state == 'drag', shot['held'])
+                self.assertEqual(PARKED if key[:len(states.DARK) + 4].endswith(('app-', 'dget'))
+                                 or state.startswith(('app-', 'widget-')) else None,
+                                 shot['frames']['4'] if shot['frames']['4'] == PARKED else None)
+        for key in ('rest', 'forecast', 'menu', 'dark-forecast', 'dark-menu'):
             self.assertEqual((weather, None, ('forecast', 'idle', 0)),
                              (shots[key]['frames']['4'], shots[key]['focus'],
                               shots[key]['radar']), key)
-        self.assertEqual(((159, 84, 429, 516), None, ('radar', 'ready', 1)),
-                         (shots['radar']['frames']['4'], shots['radar']['focus'],
-                          shots['radar']['radar']))
-        self.assertEqual(((290, 140, 420, 320), '9', weather),
-                         (shots['window']['frames']['9'], shots['window']['focus'],
-                          shots['window']['frames']['4']))
+        for key in ('radar', 'dark-radar'):
+            self.assertEqual(((159, 84, 429, 516), None, ('radar', 'ready', 1)),
+                             (shots[key]['frames']['4'], shots[key]['focus'],
+                              shots[key]['radar']), key)
+        for key in ('window', 'dark-window'):
+            self.assertEqual(((290, 140, 420, 320), '9', weather),
+                             (shots[key]['frames']['9'], shots[key]['focus'],
+                              shots[key]['frames']['4']), key)
         self.assertEqual(((19, 96, 286, 344), '1'),
                          (shots['drag']['frames']['4'],
                           shots['drag']['settings'][run.SNAP_ON_RELEASE]))
-        self.assertEqual(((240, 21, 570, 379), '30'),
-                         (shots['keyboard']['frames']['30'], shots['keyboard']['focus']))
-        reader = next(frame for wid, frame in shots['news']['frames'].items() if wid == '20')
-        self.assertEqual(((2, 40, 830, 511), ('ready', 225)), (reader, shots['news']['photo']))
+        for key in ('keyboard', 'dark-keyboard'):
+            self.assertEqual(((240, 21, 570, 379), '30'),
+                             (shots[key]['frames']['30'], shots[key]['focus']), key)
+        for key in ('news', 'dark-news'):
+            self.assertIn((2, 40, 830, 511), shots[key]['frames'].values(), key)
+            self.assertEqual(('ready', 225), shots[key]['photo'], key)
+
+    def test_program_state_shows_its_program_alone_with_the_focus(self):
+        for key in (key for key in KEYS if plain(key) in APP_KEYS):
+            with self.subTest(key=key):
+                name = plain(key)[len('app-'):]
+                wid = self.first.opens[name][0]
+                shot = self.shots[key]
+                self.assertEqual((*LAYOUT['apps'][name][0], *APP_SIZES[name]), shot['frames'][wid])
+                self.assertEqual(wid, shot['focus'])
+                # Weather and News are parked and nothing else is shown.
+                self.assertEqual({'4': PARKED, '5': (834, 96, 362, 537)},
+                                 {other: frame for other, frame in shot['frames'].items()
+                                  if other != wid})
+
+    def test_widget_state_shows_its_widget_alone_without_the_focus(self):
+        written = {'widget-clock': {programs.CLOCK_MODE: 'digital', programs.CLOCK_SECONDS: '1',
+                                    programs.CLOCK_OPEN: '1'},
+                   'widget-calendar': {states.CALENDAR_DATE: '2000-01-15',
+                                       states.CALENDAR_OPEN: '1'}}
+        for key in (key for key in KEYS if plain(key) in WIDGET_KEYS):
+            with self.subTest(key=key):
+                name = plain(key)[len('widget-'):]
+                wid = self.first.opens[states.WIDGETS[name][1]][0]
+                shot = self.shots[key]
+                self.assertEqual((300, 120, *WIDGET_SIZES[name]), shot['frames'][wid])
+                self.assertIsNone(shot['focus'])
+                self.assertEqual({'4': PARKED, '5': (834, 96, 362, 537)},
+                                 {other: frame for other, frame in shot['frames'].items()
+                                  if other != wid})
+                for path, value in written.get(plain(key), {}).items():
+                    self.assertEqual(value, shot['settings'][path], path)
+        # The Clock and the Calendar are open in their own states alone.
+        for key in KEYS:
+            self.assertEqual(('1' if plain(key) == 'widget-clock' else '0',
+                              '1' if plain(key) == 'widget-calendar' else '0'),
+                             (self.shots[key]['settings'][programs.CLOCK_OPEN],
+                              self.shots[key]['settings'][states.CALENDAR_OPEN]), key)
 
     def test_states_leave_out_the_rectangles_of_what_changes(self):
-        self.go()
-        caret = [240 + 36, 21 + 56, 12, 30]
-        dragged = [19 + 147, 96 + 84, 120, 14]
-        want = {'rest': [STRIP, TRASH, UPDATED], 'forecast': [STRIP, TRASH, UPDATED],
-                'radar': [STRIP, TRASH], 'window': [STRIP, TRASH],
-                'drag': [STRIP, TRASH, dragged], 'menu': [STRIP, TRASH, UPDATED],
-                'keyboard': [STRIP, TRASH, caret], 'news': [STRIP, TRASH]}
         for key in KEYS:
             with self.subTest(key=key):
+                want = [STRIP, TRASH, *LEFT_OUT[plain(key)]]
                 record = json.loads((self.out / f'{key}.reference.json').read_text())
-                self.assertEqual(want[key], record['masks'])
+                self.assertEqual(want, record['masks'])
+                if key not in DECODED:
+                    continue
                 picture = screens.unpng((self.out / f'{key}.reference.png').read_bytes())
-                for x, y, w, h in want[key]:
+                for x, y, w, h in want:
                     self.assertEqual(states.BLANK.to_bytes(2, 'big') * w,
                                      picture.row(y + h - 1)[2 * x:2 * (x + w)])
-        self.assertEqual((STRIP, TRASH), (list(LAYOUT['strip']), list(LAYOUT['trash'])))
+        strip = LAYOUT['strip']
+        self.assertEqual((STRIP, TRASH),
+                         ([strip[0] - SHADOW, strip[1], strip[2] + SHADOW, strip[3]],
+                          list(LAYOUT['trash'])))
+        self.assertEqual(SHADOW, LAYOUT['shadow'])
+
+    def test_rectangle_of_a_window_is_cut_to_the_screen(self):
+        inside = states._inside
+        self.assertEqual([210, 130, 30, 40], inside((200, 100, 400, 300), (10, 30, 30, 40),
+                                                    (W, H)))
+        self.assertEqual([1010, 590, 14, 10], inside((1000, 580, 400, 300), (10, 10, 30, 40),
+                                                     (W, H)))
+        self.assertEqual([0, 0, 15, 35], inside((-20, -10, 400, 300), (5, 5, 30, 40), (W, H)))
+
+
+class RunTests(Case):
+    def user_opens(self, opener, frame, d=None):
+        """Open the window of ``opener`` at ``frame`` as the desk's user had."""
+        d = d or self.d
+        d.present(opener, focus=False)
+        if opener.startswith('/'):
+            d.settings[opener] = '1'
+        d.frames[d.opens[opener][0]] = frame
+        d.entry = d.saved()
+        return d.opens[opener][0]
+
+    def test_references_do_not_depend_on_the_widgets_of_the_user(self):
+        selected = ('forecast', 'app-orbit', 'widget-calendar', 'dark-menu')
+        first = self.accept(*selected)
+        self.assertNotIn(first.opens[programs.CLOCK_OPEN][0], first.frames)
+        # This user has the Clock and a Pomodoro open as well, and News closed.
+        clock = self.user_opens(programs.CLOCK_OPEN, (40, 300, 228, 146))
+        pomodoro = self.user_opens('org.tikuos.widget.pomodoro', (500, 60, 270, 268))
+        by = self.go(*selected)
+        for key in selected:
+            self.assertEqual('passed', by[key]['status'], by[key]['detail'])
+        for shot in self.d.shots:
+            self.assertEqual(((834, 96, 228, 146), (834, 96, 270, 268)),
+                             (shot['frames'][clock], shot['frames'][pomodoro]))
+        self.restored()
+
+    def test_widget_state_taps_the_desktop_after_its_widget_is_placed(self):
+        self.go('forecast')
+        taps = len(self.d.taps)
+        self.go('widget-timer')
+        self.assertEqual([LAYOUT['empty']] * (2 * taps + 1), self.d.taps)
+
+    def test_weather_is_parked_once_its_frame_reads_under_the_deskbar(self):
+        class Drv:
+            now, wrote = 0.0, []
+
+            def write(self, path, value):
+                self.wrote.append((path, value))
+
+            def clock(self):
+                return self.now
+
+            def sleep(self, seconds):
+                self.now += seconds
+        made = mock.Mock(weather={'id': '2', 'frame': (168, 96, 286, 344)}, screen=(1024, 600),
+                         layout=LAYOUT)
+        read = [None, (168, 96, 286, 344), (LAYOUT['strip'][0] - 1, 96, 286, 344),
+                (LAYOUT['strip'][0], 96, 286, 344), (LAYOUT['strip'][0] + 10, 96, 286, 344)]
+        drv = Drv()
+        with mock.patch.object(states, '_frame', side_effect=read) as frame:
+            states._aside(drv, made)
+        self.assertEqual(4, frame.call_count)
+        self.assertEqual([('/surface/windows/2/frame', '1024,96,286,344')], drv.wrote)
+
+    def test_widget_of_a_package_its_user_has_open_is_not_touched(self):
+        wid = self.user_opens('org.tikuos.widget.pomodoro', (500, 60, 270, 268))
+        by = self.go('widget-pomodoro', 'widget-timer')
+        self.assertEqual(('blocked', 'Pomodoro is open: it holds what its user did with it, and '
+                          'no node puts that back'),
+                         (by['widget-pomodoro']['status'], by['widget-pomodoro']['detail']))
+        self.assertEqual('no reference at', by['widget-timer']['detail']['reason'][:15])
+        self.assertEqual(1, len(self.d.shots))
+        self.assertEqual((500, 60, 270, 268), self.d.frames[wid])
+        self.assertTrue(self.ok)
+        self.restored()
+
+    def test_clock_and_calendar_of_the_user_are_put_back_as_they_were(self):
+        clock = self.user_opens(programs.CLOCK_OPEN, (40, 300, 228, 146))
+        calendar = self.user_opens(states.CALENDAR_OPEN, (500, 60, 246, 244))
+        self.go('widget-clock', 'widget-calendar')
+        shown = dict(zip(('widget-clock', 'widget-calendar'), self.d.shots))
+        self.assertEqual(((300, 120, 228, 146), 'digital', '1'),
+                         (shown['widget-clock']['frames'][clock],
+                          shown['widget-clock']['settings'][programs.CLOCK_MODE],
+                          shown['widget-clock']['settings'][programs.CLOCK_SECONDS]))
+        self.assertEqual(((300, 120, 246, 244), '2000-01-15'),
+                         (shown['widget-calendar']['frames'][calendar],
+                          shown['widget-calendar']['settings'][states.CALENDAR_DATE]))
+        # The other of the two is parked with the widgets.
+        self.assertEqual(((834, 96, 246, 244), (834, 96, 228, 146)),
+                         (shown['widget-clock']['frames'][calendar],
+                          shown['widget-calendar']['frames'][clock]))
+        self.assertEqual(('analog', '0', '1', '2026-12-21', '1'),
+                         tuple(self.d.settings[path] for path in (
+                             programs.CLOCK_MODE, programs.CLOCK_SECONDS, programs.CLOCK_OPEN,
+                             states.CALENDAR_DATE, states.CALENDAR_OPEN)))
+        self.restored()
+
+    def test_widget_that_does_not_open_fails_its_state(self):
+        self.d.opens['org.tikuos.widget.timer'] = None
+        self.d.on_launch = lambda value: None
+        self.d.board.on_write[programs.LAUNCH] = self.d.on_launch
+        self.failed('widget-timer', r"^one window titled 'Timers'")
+        self.restored()
 
     def test_one_pixel_outside_the_masks_fails_its_state_with_its_box(self):
         self.accept('forecast', 'radar')
@@ -533,12 +827,12 @@ class RunTests(Case):
 
     def test_pixel_under_a_mask_passes(self):
         self.accept('forecast')
-        for point in ((834, 62), (1023, 599), (147, 21), (195, 74), (306, 180), (425, 193)):
+        for point in ((824, 62), (1023, 599), (147, 21), (195, 74), (306, 180), (425, 193)):
             with self.subTest(point=point):
                 self.d = ScreenDesk()
                 self.d.spot = point
                 self.assertEqual('passed', self.go('forecast')['forecast']['status'])
-        for point in ((833, 62), (834, 61), (146, 21), (196, 74), (305, 180), (426, 193),
+        for point in ((823, 62), (824, 61), (146, 21), (196, 74), (305, 180), (426, 193),
                       (306, 194)):
             with self.subTest(point=point):
                 self.d = ScreenDesk()
@@ -1061,19 +1355,44 @@ class CompareTests(unittest.TestCase):
         self.assertEqual('the candidate manifest names no foundation revision',
                          refusal(['rest'], base.CANDIDATE, base.BUNDLE))
         self.assertEqual(['inventory', 'rest', 'forecast', 'radar', 'window', 'drag', 'menu',
-                          'keyboard', 'news'], [key for key, _label in states.CATEGORIES])
+                          'keyboard', 'news'], [key for key, _label in states.CATEGORIES][:9])
         self.assertEqual(('tikusurface-screens', 'rest'), (states.SUITE, states.PICTURED))
         self.assertEqual(
             ['The board is the candidate', 'The desktop at rest on its wallpaper',
              'Forecast in Hourly', 'Radar with its tile', 'A program window over Weather',
              'Weather held mid-drag with a snap guide', 'The Deskbar menu', 'The touch keyboard',
-             'News after the delayed photo'], [label for _key, label in states.CATEGORIES])
+             'News after the delayed photo'],
+            [label for _key, label in states.CATEGORIES][:9])
+        labels = dict(states.CATEGORIES)
+        self.assertEqual(('The program orbit', 'The widget clock',
+                          'The program orbit, in the dark theme',
+                          'The Deskbar menu, in the dark theme'),
+                         (labels['app-orbit'], labels['widget-clock'], labels['dark-app-orbit'],
+                          labels['dark-menu']))
+        layout = states.LAYOUTS['p4x_function_ev']
         self.assertEqual(
             {'wallpaper': '/system/wallpapers/dune.jpg', 'deskbar': (856, 21, 168),
-             'strip': (834, 62, 190, 538), 'trash': (147, 21, 49, 54), 'empty': (700, 560),
-             'weather': (159, 96), 'updated': (147, 84, 120, 14), 'program': (290, 140),
-             'reader': (2, 40), 'editor': (240, 21, 570, 379), 'caret': (36, 56, 12, 30)},
-            states.LAYOUTS['p4x_function_ev'])
+             'strip': (834, 62, 190, 538), 'shadow': 10, 'trash': (147, 21, 49, 54),
+             'empty': (700, 560), 'weather': (159, 96), 'updated': (147, 84, 120, 14),
+             'program': (290, 140), 'reader': (2, 40), 'editor': (240, 21, 570, 379),
+             'caret': (36, 56, 12, 30), 'widget': (300, 120)},
+            {name: value for name, value in layout.items() if name not in ('apps', 'widgets')})
+        self.assertEqual((list(states.APPS), list(states.WIDGETS)),
+                         (list(layout['apps']), list(layout['widgets'])))
+
+    def test_every_program_has_a_state_or_a_reason_for_none(self):
+        for profile, entries in programs.PROGRAMS.items():
+            named = [entry[0] for entry in entries]
+            told = [*states.APPS, *states.UNPICTURED, *programs.EXCLUDED]
+            with self.subTest(profile=profile):
+                self.assertEqual(sorted(named), sorted(name for name in told if name in named))
+        self.assertEqual(len(set(told)), len(told))
+        # The three with a reason of their own are shown by one of the first states.
+        self.assertEqual({'calculator': 'the state window shows it',
+                          'org.tikuos.edit': 'the state keyboard shows it',
+                          'news': 'the state news shows it'},
+                         {name: why for name, why in states.UNPICTURED.items()
+                          if why.startswith('the state')})
 
     def test_record_text_has_a_field_a_line(self):
         record = screens.reference(self.frame, [[0, 0, 1, 1], [2, 1, 2, 1]], NAMES)

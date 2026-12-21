@@ -680,7 +680,13 @@ class FileTests(unittest.TestCase):
                          'no sha256')
         self.refused(lambda: gate.load_references(str(references / 'rest.png')), 'references')
         shipped = gate.load_references(str(ROOT / 'bench/references' / BOARD))
-        self.assertEqual(sorted(STATES), sorted(shipped))
+        # The screens row asks for the inventory and then for each state
+        # that has a reference.
+        asked = row(policy()['rows'], SCREENS)['categories']
+        self.assertEqual('inventory', asked[0])
+        self.assertEqual(sorted(asked[1:]), sorted(shipped))
+        self.assertEqual(48, len(shipped))
+        self.assertLessEqual(set(STATES), set(shipped))
         self.assertTrue(all(len(digest) == 64 for digest in shipped.values()))
 
 

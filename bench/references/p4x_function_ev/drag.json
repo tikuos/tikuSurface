@@ -2,9 +2,9 @@
   "version": 1,
   "width": 1024,
   "height": 600,
-  "masks": [[834, 62, 190, 538], [147, 21, 49, 54], [166, 180, 120, 14]],
-  "sha256": "c9fb7e500fc67f1f25401b9b89c31e33b6c3695c96955f2874b77af6b9ed372b",
+  "masks": [[824, 62, 200, 538], [147, 21, 49, 54], [166, 180, 120, 14]],
+  "sha256": "4b489d4f4d95ee258b27795390ff2b2c8bec53ebe0375d8caa0342c55d28534c",
   "foundation": "07b87b41e0f551adbcf701b2acafd209de25906d",
-  "assets": "60ee3b35ca72a8419889038cff0ab7d9e79c4c99afb175f33088c39d4d171ef3",
+  "assets": "ab2488f769c1d08bdba195c56b46e58ca840ae4e1ab0788d8fe0d1847b7ca3b0",
   "fixture": "720ab5c882b8757d18a54ad15a4ee83ea410e614028355e42f1e47215acd7259"
 }

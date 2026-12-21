@@ -467,8 +467,9 @@ TIKUBENCH_SUITES=/path/to/tikuOS/tikuSurface/bench python3 -m tikubench run tiku
     --target-manifest /path/to/candidate/candidate.json
 ```
 
-After `inventory` it captures eight states in this order, and `--only` names a
-subset:
+After `inventory` it captures 48 states in this order, and `--only` names a
+subset. A run of them all takes about 40 minutes on the P4X. The first eight
+show the desktop and Weather:
 
 - `rest`: the desktop on the wallpaper `/system/wallpapers/dune.jpg`.
 - `forecast`: Forecast with Hourly open.
@@ -481,10 +482,52 @@ subset:
 - `news`: the News reader on the fixture's first article with its delayed
   photo laid out.
 
+Eleven states `app-<launch ID>` each show one program as it opens, with
+Weather moved under the Deskbar as well:
+
+| State | Leaves out |
+|---|---|
+| `app-basic-launcher` | the list of programs, which holds the files of the board's user, and its count |
+| `app-browser` | nothing: the start page |
+| `app-datetime-prefs` | the time and the date, the map with its day and night, the time in the zone's row |
+| `app-widgets-prefs` | the list of widgets with those its user has open, and their count |
+| `app-mouse-prefs`, `app-touch-prefs`, `app-image`, `app-magnify` | nothing |
+| `app-task-manager` | the counts of the heading, the state of each process, the figures of the selected one |
+| `app-vfs-explorer` | the ID of the node and the counts of the tree |
+| `app-orbit` | the moving bodies and the frame rate |
+
+The other programs have none. `window` shows Calculator, `keyboard` the editor
+and `news` the News reader. Network, Bluetooth and Data Sources list the Wi-Fi
+networks and the devices in range of the board and the place of its user's
+weather. Terminal, Camera and Sound Recorder are the programs
+`tikusurface-run` leaves out as well.
+
+Six states `widget-<name>` each show one widget alone and without the focus:
+
+- `widget-clock`: the Clock in its digital face with seconds; its time and
+  date are left out.
+- `widget-calendar`: the Calendar on 15 January 2000.
+- `widget-pomodoro`, `widget-timer`, `widget-stopwatch`, `widget-sketch`: the
+  widget as its package draws it first. These four keep what their user does
+  with them in memory, and no node reads it or puts it back: where the user
+  has one open, its state is reported as blocked.
+
+The other widgets have none. Sticky Notes, Stocks, Web Page and News show
+what their user entered or what the network sent. Slideshow, Checklist, Tally,
+Smart Home, World Clock, Telemetry and Dengue draw what their package stored
+under `/data/ts`, which no node sets. Now Playing plays from the moment it
+opens.
+
+Every state but `rest` and `drag` is then captured again in the dark theme,
+as `dark-<state>`.
+
 Each state starts from one scene, under a guard that puts the desktop back:
-the light theme, text size 16, Hourly open, auto-snap and snap on release off,
+the light theme, or the dark one in a `dark-` state, text size 16, Hourly open,
+auto-snap and snap on release off,
 the Deskbar at the right edge with its clock off, reduced motion on, the
-timezone `UTC`, no wallpaper in every state but `rest`, Forecast filled from
+timezone `UTC`, degrees Celsius, the mouse speed 100, the cursor size 16, the
+touch magnifier on, the global menu bar on, icons of 32 pixels,
+no wallpaper in every state but `rest`, Forecast filled from
 the fixture package, Weather at a fixed place, the other widgets moved under
 the Deskbar and the program windows minimized. The suite waits until
 `/surface/timing` counts no new frame for 0.5 s, or for 4 s, then holds a
@@ -499,7 +542,8 @@ pixels, and the foundation revision, the digest of `assets.bin` and the digest
 of the fixture package the capture was made with. `<state>.png` holds the
 pixels, with the left-out rectangles in one colour. Every state leaves out the
 Deskbar below its button, where the tray, the list of the user's windows and
-the moved widgets show, and the Trash icon; the states that show Forecast leave
+the moved widgets show, the 10 columns left of it, which the shadows of the
+moved widgets reach, and the Trash icon; the states that show Forecast leave
 out the time of its last fetch, and `keyboard` the editor's caret. Icons the
 user has put on the desktop are not left out: a capture that shows one does
 not match.

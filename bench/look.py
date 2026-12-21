@@ -510,6 +510,9 @@ def _p4x():
     panel, paper = 0xdedb, 0xffff
     weather, program, editor = layout['weather'], layout['program'], layout['editor'][:2]
     deskbar, strip = layout['deskbar'][:2], layout['strip']
+    # The first column every state leaves out at the right.  It cuts the
+    # menu short of its right edge, so the rows are not judged by ``clear``.
+    edge = strip[0] - layout['shadow']
     button = ('centred', 'clear', 'contrast')
     forecast = [
         Text('the title in the menu bar', (0, 0, 120, 20), ('clear', 'contrast', 'size'),
@@ -564,11 +567,12 @@ def _p4x():
                  Grid.RULES, inset=5),
         ),
         'menu': (
-            Rows('the rows of the menu', (strip[0] - 183, deskbar[1] + 43, 183, 446), {panel},
-                 13, Rows.RULES),
+            Rows('the rows of the menu',
+                 (strip[0] - 183, deskbar[1] + 43, edge - strip[0] + 183, 446), {panel}, 13,
+                 ('pitch', 'icons', 'labels', 'beside', 'contrast')),
         ),
         'keyboard': (
-            Grid('the keys', (0, 400, strip[0], 200), {0xbdf7}, (11, 11, 11, 10, 4),
+            Grid('the keys', (0, 400, edge, 200), {0xbdf7}, (11, 11, 10, 10, 4),
                  ('gaps', 'level', 'labels', 'centred', 'clear', 'contrast'), inset=3, cut=True,
                  blank={(5, 4)}),
             Text('the name of the document', _from(editor, (180, 35, 200, 22)),
