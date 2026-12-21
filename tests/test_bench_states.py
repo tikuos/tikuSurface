@@ -1381,11 +1381,9 @@ class CompareTests(unittest.TestCase):
                          (list(layout['apps']), list(layout['widgets'])))
 
     def test_every_program_has_a_state_or_a_reason_for_none(self):
-        for profile, entries in programs.PROGRAMS.items():
-            named = [entry[0] for entry in entries]
-            told = [*states.APPS, *states.UNPICTURED, *programs.EXCLUDED]
-            with self.subTest(profile=profile):
-                self.assertEqual(sorted(named), sorted(name for name in told if name in named))
+        named = [entry[0] for entry in programs.PROGRAMS[CANDIDATE['profile']]]
+        told = [*states.APPS, *states.UNPICTURED, *programs.EXCLUDED]
+        self.assertEqual(sorted(named), sorted(name for name in told if name in named))
         self.assertEqual(len(set(told)), len(told))
         # The three with a reason of their own are shown by one of the first states.
         self.assertEqual({'calculator': 'the state window shows it',

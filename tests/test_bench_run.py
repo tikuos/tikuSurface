@@ -505,10 +505,11 @@ RA8P1_STATUS = ('running=1 stopping=0 turns=3090 frames=14 allocations=0 live_by
                 'peak_bytes=6774784 last_us=155 max_us=4340 overruns=0 failures=0 app=0\n')
 
 
-def ra8p1_desktop():
-    """A Desktop whose nodes are the EK-RA8P1's: no /sys/desktop, a status
-    record that counts frames and a build record without an assets digest."""
-    d = Desktop()
+def ra8p1_desktop(made=None):
+    """A Desktop, or what ``made()`` returns, whose nodes are the EK-RA8P1's:
+    no /sys/desktop, a status record that counts frames and a build record
+    without an assets digest."""
+    d = (made or Desktop)()
     nodes = d.board.nodes
     del nodes['/sys/desktop']
     nodes['/surface/status'] = RA8P1_STATUS
@@ -575,17 +576,20 @@ class Ra8p1InventoryTests(unittest.TestCase):
             run.inventory(self.d.drv)
 
     def test_suite_has_the_inventory_check_for_the_board(self):
-        self.assertEqual(['inventory'], run.checks('ra8p1'))
+        self.assertEqual(['inventory', 'apps'], run.checks('ra8p1'))
         self.assertEqual([key for key, _label in run.CATEGORIES], run.checks('p4x_function_ev'))
         self.assertEqual(run.checks('p4x_function_ev'), run.checks(None))
         self.assertIsNone(run.refusal(['inventory'], RA8P1, None, 'ra8p1'))
         self.assertIsNone(run.refusal(['inventory'], None, None, 'ra8p1'))
+        self.assertIsNone(run.refusal(['apps'], RA8P1, None, 'ra8p1'))
+        self.assertEqual('apps: a check that changes the desktop needs --target-manifest',
+                         run.refusal(['apps'], None, None, 'ra8p1'))
         self.assertEqual('input, drag: not among the checks of board ra8p1',
                          run.refusal(['drag', 'input', 'inventory'], RA8P1, None, 'ra8p1'))
-        self.assertEqual('apps: not among the checks of board ra8p1',
-                         run.refusal(['apps'], RA8P1, None))
-        self.assertEqual('apps: not among the checks of board ra8p1',
-                         run.refusal(['apps'], None, None, 'ra8p1'))
+        self.assertEqual('radar: not among the checks of board ra8p1',
+                         run.refusal(['radar'], RA8P1, None))
+        self.assertEqual('restore: not among the checks of board ra8p1',
+                         run.refusal(['restore'], None, None, 'ra8p1'))
         self.assertEqual('the manifest is for board ra8p1, and the run is for p4x_function_ev',
                          run.refusal(['inventory'], RA8P1, None, 'p4x_function_ev'))
         self.assertEqual('the manifest is for board p4x_function_ev, and the run is for ra8p1',

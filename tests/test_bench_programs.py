@@ -31,6 +31,32 @@ TABLE = programs.PROGRAMS[PROFILE]
 DESKBAR = (856, 21, 168, 203)
 CLOCK_HOME = (772, 41, 228, 146)
 SIZES = {'calculator': 500000}
+RA8P1_PROFILE = 'desktop-net-packages-processes'
+RA8P1_LAUNCH = {
+    **{name: 'widgets' for name in (
+        'notes', 'clock', 'calendar', 'weather', 'stocks', 'web', 'news-widget', 'slideshow',
+        'dengue', 'pomodoro', 'worldclock', 'timer', 'stopwatch', 'todo', 'counter', 'sketch',
+        'media', 'smarthome', 'telemetry')},
+    'basic-launcher': 'development', 'browser': 'applications', 'news': 'applications',
+    'network-prefs': 'settings', 'data-sources-prefs': 'settings', 'datetime-prefs': 'settings',
+    'widgets-prefs': 'settings', 'mouse-prefs': 'settings', 'touch-prefs': 'settings',
+    'image': 'graphics', 'camera': 'graphics', 'recorder': 'audio', 'task-manager': 'utilities',
+    'terminal': 'utilities', 'orbit': 'demos', 'org.tikuos.swatches': 'demos',
+    'org.tikuos.calculator': 'utilities', 'org.tikuos.magnify': 'demos',
+    'org.tikuos.vfs-explorer': 'utilities',
+}
+# The title of the window each opened there, and whether a second launch
+# left that window the only one.
+RA8P1_WINDOWS = {
+    'basic-launcher': ('Basic Launcher', True), 'browser': ('TikuBrowser', False),
+    'news': ('TikuNews', False), 'network-prefs': ('Network', False),
+    'data-sources-prefs': ('Data Sources', False), 'datetime-prefs': ('Date & Time', False),
+    'widgets-prefs': ('Widgets', False), 'mouse-prefs': ('Mouse Preferences', True),
+    'touch-prefs': ('Touch Preferences', True), 'image': ('TikuImage', True),
+    'task-manager': ('Task Manager', True), 'orbit': ('Orbit', True),
+    'org.tikuos.swatches': ('Swatches', True), 'org.tikuos.calculator': ('Calculator', True),
+    'org.tikuos.magnify': ('Magnify', True), 'org.tikuos.vfs-explorer': ('VFS Explorer', True),
+}
 
 
 def progs_clock_home():
@@ -417,9 +443,45 @@ class ProgramsTests(unittest.TestCase):
                          sorted(self.d.launched))
 
     def test_table_has_no_program_twice_and_none_that_is_excluded(self):
-        names = [name for name, _title, _single in TABLE]
-        self.assertEqual(len(names), len(set(names)))
-        self.assertEqual(set(), set(names) & set(programs.EXCLUDED))
+        self.assertEqual(['desktop-net-packages', 'desktop-net-packages-processes'],
+                         list(programs.PROGRAMS))
+        for profile, table in programs.PROGRAMS.items():
+            names = [name for name, _title, _single in table]
+            with self.subTest(profile=profile):
+                self.assertEqual(len(names), len(set(names)))
+                self.assertEqual(set(), set(names) & set(programs.EXCLUDED))
+
+    def test_ek_ra8p1_table_is_its_launch_list(self):
+        """The launch list an EK-RA8P1 printed at tikuSurface 32c7d03, with
+        the window each program opened and whether a second launch opened
+        another."""
+        listed = RA8P1_LAUNCH
+        table = programs.PROGRAMS[RA8P1_PROFILE]
+        self.assertEqual([], programs.coverage(listed, table))
+        self.assertEqual(sorted(name for name, category in listed.items()
+                                if category != programs.WIDGETS and name not in programs.EXCLUDED),
+                         sorted(entry[0] for entry in table))
+        self.assertEqual(RA8P1_WINDOWS, {name: (title, single) for name, title, single in table})
+        self.assertEqual(['org.tikuos.bogus: in the launch list, with no entry in the table of programs',
+                          'orbit: not in the launch list'],
+                         programs.coverage({**{k: v for k, v in listed.items() if k != 'orbit'},
+                                            'org.tikuos.bogus': 'demos'}, table))
+
+    def test_ek_ra8p1_programs_run_from_its_table(self):
+        d = self.d
+        table = programs.PROGRAMS[RA8P1_PROFILE]
+        titles = {name: title for name, title, _single in table}
+        d.listed = [(name, category, titles.get(name, name))
+                    for name, category in RA8P1_LAUNCH.items()]
+        d.one = {name for name, _title, single in table if single}
+        result = self.go(RA8P1_PROFILE)
+        self.assertEqual([name for name, _title, _single in table], list(result['programs']))
+        self.assertEqual({'windows': 1, 'kept': 0}, result['programs']['org.tikuos.calculator'])
+        self.assertEqual({'windows': 2, 'kept': 0}, result['programs']['browser'])
+        d.one.discard('org.tikuos.calculator')
+        with self.assertRaisesRegex(programs.CheckFailed, '^1 of the programs failed: '
+                                    'org.tikuos.calculator: a second launch is to focus'):
+            self.go(RA8P1_PROFILE)
 
     def test_launch_list_and_table_must_agree(self):
         d = self.d
@@ -701,6 +763,24 @@ class SuiteTests(unittest.TestCase):
     def run_it(self, selected):
         results, clean = run.run(self.d.drv, self.d, selected, base.CANDIDATE, base.BUNDLE)
         return [(r['key'], r['status']) for r in results], clean, results
+
+    def test_ek_ra8p1_runs_apps_after_its_inventory(self):
+        d = base.ra8p1_desktop(Desk)
+        table = programs.PROGRAMS[RA8P1_PROFILE]
+        titles = {name: title for name, title, _single in table}
+        d.listed = [(name, category, titles.get(name, name))
+                    for name, category in RA8P1_LAUNCH.items()]
+        d.one = {name for name, _title, single in table if single}
+        results, clean = run.run(d.drv, d, ['apps'], base.RA8P1, None, board='ra8p1')
+        self.assertEqual(([('inventory', 'passed'), ('apps', 'passed')], True),
+                         ([(r['key'], r['status']) for r in results], clean))
+        self.assertEqual([name for name, _title, _single in table],
+                         list(results[1]['detail']['programs']))
+        self.assertNotIn('offline', results[1]['detail'])
+        d.listed.append(('paint', 'graphics', 'Paint'))
+        results, clean = run.run(d.drv, d, ['apps'], base.RA8P1, None, board='ra8p1')
+        self.assertEqual(([('inventory', 'passed'), ('apps', 'failed')], True),
+                         ([(r['key'], r['status']) for r in results], clean))
 
     def test_input_and_apps_run_after_inventory_and_before_the_weather_checks(self):
         self.assertEqual(['inventory', 'input', 'apps', 'radar', 'drag'],

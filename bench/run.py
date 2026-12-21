@@ -1479,7 +1479,8 @@ def state(drv, settings):
 NET_STATE = '/sys/net/state'
 NET_GENERATION = '/sys/net/generation'
 # The nodes that count the frames an image has sent to the network, by
-# board.  The P4X image has none.
+# board.  The P4X image has none.  A board without an entry has no check
+# that arms a fixture, so offline() is not asked about it.
 SENT_FRAMES = {'p4x_function_ev': ()}
 
 
@@ -1564,9 +1565,9 @@ DRAG_PROGRAM = 'calculator'
 # The checks that arm the fixture package.
 FIXTURE_CHECKS = ('radar', 'workload-weather', 'workload-news', 'restore')
 # The checks of a board other than the P4X, which has each of CATEGORIES.
-# The EK-RA8P1 image has no fixture source, whose record a check that
-# changes the desktop reads before and after.
-BOARD_CHECKS = {'ra8p1': ('inventory',)}
+# The EK-RA8P1 has the two whose steps arm no fixture and post no touch: its
+# image has no fixture source.
+BOARD_CHECKS = {'ra8p1': ('inventory', 'apps')}
 
 
 def checks(board):
@@ -1737,7 +1738,7 @@ def run(drv, installer, selected, candidate=None, bundle=None, finished=None, bo
                                               private=PRIVATE, watch=watch))
             return guards[-1]
         screen = SCREENS[candidate['board']]
-        counters = SENT_FRAMES[candidate['board']]
+        counters = SENT_FRAMES.get(candidate['board'], ())
         watch = (NET_STATE, NET_GENERATION, *counters)
         named = None
         try:

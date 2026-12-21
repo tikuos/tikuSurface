@@ -57,6 +57,26 @@ PROGRAMS = {
         ('magnify', 'Magnify', False),
         ('org.tikuos.edit', 'Edit', True),
     ),
+    # The EK-RA8P1's native desktop, whose launch list names the program of
+    # a package by the package's ID.
+    'desktop-net-packages-processes': (
+        ('basic-launcher', 'Basic Launcher', True),
+        ('browser', 'TikuBrowser', False),
+        ('news', 'TikuNews', False),
+        ('network-prefs', 'Network', False),
+        ('data-sources-prefs', 'Data Sources', False),
+        ('datetime-prefs', 'Date & Time', False),
+        ('widgets-prefs', 'Widgets', False),
+        ('mouse-prefs', 'Mouse Preferences', True),
+        ('touch-prefs', 'Touch Preferences', True),
+        ('image', 'TikuImage', True),
+        ('task-manager', 'Task Manager', True),
+        ('orbit', 'Orbit', True),
+        ('org.tikuos.swatches', 'Swatches', True),
+        ('org.tikuos.calculator', 'Calculator', True),
+        ('org.tikuos.magnify', 'Magnify', True),
+        ('org.tikuos.vfs-explorer', 'VFS Explorer', True),
+    ),
 }
 # Programs of the launch list this check does not start, and why.
 EXCLUDED = {
