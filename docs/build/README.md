@@ -727,6 +727,17 @@ figures that lie in the pane of Widgets preferences and in the process rows
 of the Task Manager are not declared, since the board's references leave
 those out. A state of the other board is refused by name.
 
+For an S31 Korvo-1 candidate the suite judges the 24 states
+`tikusurface-screens` captures on that board. Their figures are the P4X's for
+the same programs and widgets, counted from the corners the board's layout
+gives, less each figure that is not whole on the panel of 800 by 480 or meets
+what the state leaves out, the Deskbar with the strip under it, the Trash or
+the Widgets button. The heading of the Widgets settings has a box that ends
+before the Trash. The board's Deskbar menu has rows of 25 pixels, and after
+the row of its board the form the board publishes, which the Deskbar lists
+without an icon: the menu is judged as the list above the form, the form as a
+line of text, and the list under it.
+
 `bench/look.py` declares the figures of each state: a part of the picture
 with its place, counted from the corners `bench/states.py` gives the board's
 layout, and the rules it is judged by. A figure is one of four kinds:

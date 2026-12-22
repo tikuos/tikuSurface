@@ -703,9 +703,11 @@ TEXT = look.Text('the line', (10, 10, 60, 20), ('contrast',))
 STATES = [key for key, _label in look.CATEGORIES[1:]]
 SIX = STATES[:6]
 # The states each board has figures for: the P4X every one, the EK-RA8P1
-# those tikusurface-screens captures there.
+# and the S31 Korvo-1 those tikusurface-screens captures there.
+S31 = 'esp32s31_korvo1'
 BOARD_STATES = {'p4x_function_ev': STATES,
-                'ra8p1': [state for state in STATES if state in states.checks('ra8p1')]}
+                'ra8p1': [state for state in STATES if state in states.checks('ra8p1')],
+                S31: [state for state in STATES if state in states.checks(S31)]}
 
 
 class JudgeTests(unittest.TestCase):
@@ -908,6 +910,7 @@ class DeclaredTests(unittest.TestCase):
         captured = [key for key, _label in states.CATEGORIES]
         self.assertEqual(sorted(BOARD_STATES), sorted(look.FIGURES))
         self.assertEqual(28, len(BOARD_STATES['ra8p1']))
+        self.assertEqual(24, len(BOARD_STATES[S31]))
         for board, figures in look.FIGURES.items():
             with self.subTest(board=board):
                 has = BOARD_STATES[board]
@@ -1078,6 +1081,120 @@ class DeclaredTests(unittest.TestCase):
                     self.assertGreater(len(p4x[state]), len(board[state]))
                 else:
                     self.assertEqual(shape(p4x[state]), shape(board[state]))
+
+    def test_s31_has_the_p4x_figures_its_panel_shows(self):
+        p4x, board = look.FIGURES['p4x_function_ev'], look.FIGURES[S31]
+        theirs, layout = states.LAYOUTS['p4x_function_ev'], states.LAYOUTS[S31]
+
+        def shape(figures, by=(0, 0)):
+            return [(type(f), f.name, (f.box[0] + by[0], f.box[1] + by[1], *f.box[2:]), f.rules,
+                     getattr(f, 'ground', None), getattr(f, 'inset', None),
+                     getattr(f, 'sides', None)) for f in figures]
+        # The figures of the P4X that are not whole on the panel, or meet
+        # what a state leaves out or the desktop draws over the window.
+        less = {'app-datetime-prefs': ['the hint'],
+                'app-image': ['the first line of the hint', 'the status line'],
+                'app-vfs-explorer': ['the buttons of the path']}
+        for state in BOARD_STATES[S31]:
+            plain = state.removeprefix('dark-')
+            if plain in ('menu', 'app-widgets-prefs'):
+                continue
+            with self.subTest(state=state):
+                if plain.startswith('app-'):
+                    name = plain.removeprefix('app-')
+                    one, other = theirs['apps'][name][0], layout['apps'][name][0]
+                else:
+                    one, other = theirs['widget'], layout['widget']
+                kept = [f for f in p4x[state] if f.name not in less.get(plain, ())]
+                self.assertEqual(len(p4x[state]) - len(less.get(plain, ())), len(kept))
+                self.assertEqual(shape(kept, (other[0] - one[0], other[1] - one[1])),
+                                 shape(board[state]))
+        # Each figure is whole on the panel and clear of what covers it.
+        covered = [(666, 21, 134, 41), (634, 62, 166, 418), (147, 21, 49, 54),
+                   (12, 440, 124, 30)]
+        for state, declared in board.items():
+            for figure in declared:
+                with self.subTest(state=state, figure=figure.name):
+                    x, y, w, h = figure.box
+                    self.assertTrue(0 <= x and 0 <= y and x + w <= 800 and y + h <= 480)
+                    self.assertEqual([], [box for box in covered if look._overlap(figure.box, box)])
+
+    def test_s31_keeps_the_figures_whole_on_its_panel_and_clear_of_what_covers_them(self):
+        # TikuImage is at 2,23 and Orbit at 200,30, where the layout leaves
+        # out 80 by 22 at 144,166 of the window.
+        def text(name, box):
+            return look.Text(name, box, ('contrast',))
+        image = {'kept': (10, 100, 50, 20), 'kept at the bottom': (300, 437, 50, 20),
+                 'kept in the menu bar': (748, -23, 50, 20),
+                 'kept beside the strip': (582, 100, 50, 20),
+                 'kept under the trash': (150, 52, 40, 20),
+                 'kept above the widgets button': (120, 397, 20, 20),
+                 'kept beside the widgets button': (134, 420, 20, 22),
+                 'past the right': (758, -23, 50, 20), 'past the bottom': (300, 438, 50, 20),
+                 'left of the panel': (-3, 100, 50, 20), 'above the panel': (10, -24, 50, 20),
+                 'under the deskbar': (698, 7, 50, 20), 'in the strip': (583, 100, 50, 20),
+                 'on the trash': (150, 51, 40, 20), 'on the widgets button': (120, 398, 20, 20),
+                 'on the right of the widgets button': (133, 420, 20, 22)}
+        orbit = {'kept': (93, 166, 50, 22), 'left out': (95, 166, 50, 22),
+                 'on the trash': (-10, 20, 20, 20)}
+        layout = states.LAYOUTS[S31]
+        made = {'app-image': tuple(text(name, look._from(layout['apps']['image'][0], box))
+                                   for name, box in image.items()),
+                'app-orbit': tuple(text(name, look._from(layout['apps']['orbit'][0], box))
+                                   for name, box in orbit.items()),
+                'app-browser': (text('another board\'s', (10, 100, 50, 20)),)}
+        with mock.patch.object(look, '_p4x_programs', return_value=made) as programs:
+            figures = look._s31('light')
+        programs.assert_called_once_with(layout, look.P4X_GROUNDS['light'][0])
+        self.assertEqual(['kept', 'kept at the bottom', 'kept in the menu bar',
+                          'kept beside the strip', 'kept under the trash',
+                          'kept above the widgets button', 'kept beside the widgets button'],
+                         [f.name for f in figures['app-image']])
+        self.assertEqual(['kept'], [f.name for f in figures['app-orbit']])
+        self.assertNotIn('app-browser', figures)
+        self.assertEqual(sorted(BOARD_STATES[S31][:12]), sorted(look._s31('dark')))
+
+    def test_s31_menu_is_two_lists_around_the_form_of_its_board(self):
+        for theme, state in (('light', 'menu'), ('dark', 'dark-menu')):
+            with self.subTest(state=state):
+                above, form, under = look.FIGURES[S31][state]
+                (theirs,) = look.FIGURES['p4x_function_ev'][state]
+                self.assertEqual(
+                    [(look.Rows, 'the rows of the menu', (469, 64, 165, 275), 10, theirs.rules),
+                     (look.Rows, 'the rows under the form', (469, 364, 165, 100), 2, theirs.rules)],
+                    [(type(f), f.name, f.box, f.count, f.rules) for f in (above, under)])
+                self.assertEqual([theirs.ground, theirs.ground], [above.ground, under.ground])
+                self.assertEqual((look.Text, 'the form of the board', (469, 339, 165, 25),
+                                  ('contrast', 'size')),
+                                 (type(form), form.name, form.box, form.rules))
+                shown, masks = look.held(states.REFERENCES / S31, state)
+                self.assertEqual([('10 rows in 2 groups', []), ('2 rows in 2 groups', [])],
+                                 [figure.judge(shown) for figure in (above, under)])
+                # The form has no icon: as a row of a list it is a label alone.
+                whole = look._menu(states.LAYOUTS[S31], look.P4X_GROUNDS[theme][0], 13, 175, 25)
+                self.assertEqual((469, 64, 165, 398), whole.box)
+                self.assertIn('the icons are centred on columns 480 to 500.5',
+                              whole.judge(shown)[1])
+
+    def test_s31_heading_of_the_widgets_settings_ends_before_the_trash(self):
+        trash = states.LAYOUTS[S31]['trash']
+        for state in ('app-widgets-prefs', 'dark-app-widgets-prefs'):
+            with self.subTest(state=state):
+                (heading,) = look.FIGURES[S31][state]
+                (theirs,) = [f for f in look.FIGURES['p4x_function_ev'][state]
+                             if f.name == 'the heading']
+                self.assertEqual((look.Text, 'the heading', (69, 65, 76, 20), theirs.rules),
+                                 (type(heading), heading.name, heading.box, heading.rules))
+                self.assertEqual(trash[0] - 2, heading.box[0] + heading.box[2])
+                shown, _masks = look.held(states.REFERENCES / S31, state)
+                measured, broken = heading.judge(shown)
+                self.assertEqual(('73 x 15 at 69,68', []),
+                                 (measured.rsplit(', contrast', 1)[0], broken))
+
+    def test_menu_of_the_other_boards_is_one_list_to_its_end(self):
+        self.assertEqual([(651, 64, 173, 446), (651, 64, 173, 418)],
+                         [look.FIGURES[board]['menu'][0].box
+                          for board in ('p4x_function_ev', 'ra8p1')])
 
     def test_labels_beside_a_control_keep_three_pixels_from_it(self):
         figures = look.FIGURES['p4x_function_ev']

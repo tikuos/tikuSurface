@@ -523,15 +523,20 @@ APART = 3
 P4X_GROUNDS = {'light': (0xdedb, 0xe73c, 0xbdf7), 'dark': (0x39c7, 0x2945, 0x3186)}
 
 
-def _menu(layout, panel, rows):
-    """The Deskbar menu of ``rows`` rows under the layout's Deskbar, as far
-    as the first column every state leaves out at the right.  That column
-    cuts the menu short of its right edge, so the rows are not judged by
-    ``clear``."""
+def _menu(layout, panel, rows, reach=183, pitch=28, above=0, slots=None,
+          name='the rows of the menu'):
+    """``rows`` rows of the Deskbar menu under the layout's Deskbar, from
+    ``reach`` pixels left of the strip as far as the first column every
+    state leaves out at the right.  That column cuts the menu short of its
+    right edge, so the rows are not judged by ``clear``.  A row and a
+    separator each take a slot of ``pitch`` pixels, and the menu has three
+    separators.  The figure starts ``above`` slots down the menu and is
+    ``slots`` slots tall, to the menu's end when ``slots`` is None."""
     deskbar, strip = layout['deskbar'][:2], layout['strip']
     edge = strip[0] - layout['shadow']
-    return Rows('the rows of the menu',
-                (strip[0] - 183, deskbar[1] + 43, edge - strip[0] + 183, 82 + 28 * rows),
+    tall = (rows + 3) * pitch - 2 if slots is None else slots * pitch
+    return Rows(name,
+                (strip[0] - reach, deskbar[1] + 43 + above * pitch, edge - strip[0] + reach, tall),
                 {panel}, rows, ('pitch', 'icons', 'labels', 'beside', 'contrast'))
 
 
@@ -627,8 +632,9 @@ def _p4x(theme):
 
 
 def _p4x_programs(layout, panel):
-    """The figures of the P4X's program states: each box is counted from
-    the corner the layout puts the program's window at."""
+    """The figures of the P4X's program states, for the programs
+    ``layout`` places: each box is counted from the corner the layout puts
+    the program's window at."""
     button, label, text = ('centred', 'clear', 'contrast'), ('clear', 'contrast', 'size'), \
         ('contrast', 'size')
     row = ('level', 'heights', 'labels', 'centred', 'clear', 'contrast')
@@ -637,6 +643,8 @@ def _p4x_programs(layout, panel):
     lit = ('level', 'heights', 'labels', 'clear', 'contrast')
 
     def of(name, *figures):
+        if name not in layout['apps']:
+            return {}
         corner = layout['apps'][name][0]
         return {'app-' + name: tuple(kind(what, _from(corner, box), *rest, **more)
                                      for kind, what, box, rest, more in figures)}
@@ -782,6 +790,59 @@ def _ra8p1(theme):
     return figures
 
 
+# The S31 Korvo-1's panel, and the Widgets button the desktop draws with
+# its shadow over the windows at the panel's bottom left.
+S31_PANEL = (800, 480)
+S31_WIDGETS_BUTTON = (12, 440, 124, 30)
+
+
+def _s31(theme):
+    """The figures of the S31 Korvo-1's states under ``theme``: those the
+    P4X has for the same programs and widgets, counted from the corners the
+    board's layout gives, less each figure that is not whole on the panel
+    or meets a rectangle the layout leaves out of its state, the Deskbar
+    with the strip under it, the Trash or the Widgets button.  The Trash is
+    left out beside the heading of the Widgets settings, whose box ends
+    before it here.
+
+    The board's menu has slots of 25 pixels.  The row of its board is
+    followed by the form the board publishes, which the Deskbar lists
+    without an icon: the rows above the form and those under it are two
+    lists, and the form a line of text between them."""
+    layout, has = states.LAYOUTS['esp32s31_korvo1'], states.checks('esp32s31_korvo1')
+    panel = P4X_GROUNDS[theme][0]
+    deskbar, strip = layout['deskbar'], layout['strip']
+    edge = strip[0] - layout['shadow']
+    covered = [(deskbar[0], deskbar[1], deskbar[2], strip[1] - deskbar[1]),
+               (edge, strip[1], S31_PANEL[0] - edge, strip[3]), layout['trash'],
+               S31_WIDGETS_BUTTON]
+
+    def shown(figure, masks):
+        x, y, w, h = figure.box
+        return (0 <= x and 0 <= y and x + w <= S31_PANEL[0] and y + h <= S31_PANEL[1]
+                and not any(_overlap(figure.box, mask) for mask in (*covered, *masks)))
+    reach, slot = 175, 25
+    figures = {'menu': (
+        _menu(layout, panel, 10, reach, slot, slots=11),
+        Text('the form of the board',
+             (strip[0] - reach, deskbar[1] + 43 + 11 * slot, edge - strip[0] + reach, slot),
+             ('contrast', 'size')),
+        # A separator, Recent folders, a separator and Shut down.
+        _menu(layout, panel, 2, reach, slot, above=12, slots=4, name='the rows under the form'),
+    )}
+    for state, declared in {**_p4x_programs(layout, panel),
+                            **_p4x_widgets(layout, panel)}.items():
+        if state not in has:
+            continue
+        corner, masks = layout['apps'].get(state.removeprefix('app-'), ((0, 0), ()))
+        left_out = [_from(corner, mask) for mask in masks]
+        figures[state] = tuple(figure for figure in declared if shown(figure, left_out))
+    corner = layout['apps']['widgets-prefs'][0]
+    figures['app-widgets-prefs'] = (
+        Text('the heading', _from(corner, (49, 44, 76, 20)), ('contrast', 'size')),)
+    return figures
+
+
 def _themes(board_figures):
     """The figures of a board's states in both themes: ``board_figures``
     gives those of a theme, and a state has a dark twin where
@@ -792,7 +853,8 @@ def _themes(board_figures):
                         if states.DARK + key in captured}}
 
 
-FIGURES = {'p4x_function_ev': _themes(_p4x), 'ra8p1': _themes(_ra8p1)}
+FIGURES = {'p4x_function_ev': _themes(_p4x), 'ra8p1': _themes(_ra8p1),
+           'esp32s31_korvo1': _themes(_s31)}
 
 _LABELS = {'forecast': 'Forecast in Hourly, and the desktop around it',
            'window': 'The Calculator', 'keyboard': 'The touch keyboard under the editor',
