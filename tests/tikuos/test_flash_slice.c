@@ -44,6 +44,8 @@ static unsigned erases,programs,bytes,meter_ends,watchdogs,fatals,cache_reads;
 static uint32_t operation,program_data[16],finish_data[16];
 static jmp_buf fatal_jump;
 static const char *fatal_reason;
+/* The other core: held by a pause, and the register accesses made without one. */
+static unsigned held,pauses,unheld;
 
 /*---------------------------------------------------------------------------*/
 /* TEST SUPPORT                                                              */
@@ -113,6 +115,7 @@ static void advance(void)
 static volatile uint32_t *reg(uintptr_t at)
 {
     execute();
+    if(!held)++unheld;
     if(at==0x20587064u)return &clock_root;
     if(at==0x20500010u)return &spi0_ctrl;
     if(at==0x20500054u)return &spi0_fsm;
@@ -123,7 +126,26 @@ static volatile uint32_t *reg(uintptr_t at)
 }
 #define TIKU_S31_STORAGE_ASYNC_ENABLE 1
 #define TIKU_S31_FLASH_REG(a) (*reg(a))
+/* A two-core image: the slice pauses the other core. */
+#define TIKU_CPU_CORES 2
 #include <arch/esp32s31/tiku_storage_async_io.c>
+
+/** @brief Hold the other core; a pause outside the kernel's context is fatal on the board. */
+void tiku_cpu_cores_pause(void){assert(context);++held;++pauses;}
+/** @brief Let the other core go on. */
+void tiku_cpu_cores_resume(void){assert(held);--held;}
+/** @brief Run a slice and require the other core held at each of its register
+ *         accesses, let go at its return and not paused outside the kernel's context. */
+static int held_slice(tiku_s31_flash_t *op,unsigned kind,uint32_t address,
+                      void *buffer,size_t length,int resume)
+{
+    unsigned before=unheld,paused=pauses;
+    int rc=tiku_s31_storage_slice(op,kind,address,buffer,length,resume);
+    assert(unheld==before && !held);
+    assert(context ? pauses==paused+1 : pauses==paused);
+    return rc;
+}
+#define tiku_s31_storage_slice held_slice
 
 /** @brief Model cached execution while the controller arbitrates a pending write:
  *  a read waiting on the suspend outlasts the core's bus timeout at 160 MHz, so
@@ -161,6 +183,7 @@ static void reset(void)
     sfdp[0]=0x50444653;sfdp[1]=0xff000106;sfdp[2]=0x10010600;sfdp[3]=0xff000030;
     sfdp[(0x30+44)/4]=0x3576a1cc;sfdp[(0x30+48)/4]=0x757a757a;
     ident=0x184046;context=1;busy=wel=0;active_flash=NULL;profile_valid=0;
+    held=0;                         /* a fatal stop leaves the other core held */
     duration=2400;remaining=0;hold_suspended=ignore_write=stuck=protected=write_enable_fail=0;
     commands=erases=programs=bytes=meter_ends=watchdogs=cache_reads=software_resumes=0;
     cache_misses=1;clock_root=0;spi0_ctrl=0x1234;spi0_fsm=0x5678;
