@@ -405,9 +405,7 @@ def run_screens(ctx):
                    'the rows of the Deskbar menu, the cards and the text of Weather, News and '
                    'the editor. No device needed.')
 def run_look(ctx):
-    keys = [key for key, _label in look.CATEGORIES]
     labels = dict(look.CATEGORIES)
-    selected = list(ctx.select) if ctx.select else keys
     if not ctx.target_manifest:
         ctx.report.fail('inputs', f'{look.SUITE} needs --target-manifest')
         return 1
@@ -416,6 +414,8 @@ def run_look(ctx):
     except size.SizeError as e:
         ctx.report.fail('inputs', str(e))
         return 1
+    keys = look.checks(name)
+    selected = list(ctx.select) if ctx.select else keys
     refused = look.refusal(selected, name)
     if refused:
         ctx.report.fail('inputs', refused)

@@ -508,6 +508,11 @@ def _from(corner, box):
     return (corner[0] + box[0], corner[1] + box[1], box[2], box[3])
 
 
+def _overlap(box, mask):
+    return (box[0] < mask[0] + mask[2] and mask[0] < box[0] + box[2]
+            and box[1] < mask[1] + mask[3] and mask[1] < box[1] + box[3])
+
+
 # The pixels a label keeps from the control it names, whose left edge ends
 # the label's box: nearer than that, the control has cut the label short.
 APART = 3
@@ -518,6 +523,18 @@ APART = 3
 P4X_GROUNDS = {'light': (0xdedb, 0xe73c, 0xbdf7), 'dark': (0x39c7, 0x2945, 0x3186)}
 
 
+def _menu(layout, panel, rows):
+    """The Deskbar menu of ``rows`` rows under the layout's Deskbar, as far
+    as the first column every state leaves out at the right.  That column
+    cuts the menu short of its right edge, so the rows are not judged by
+    ``clear``."""
+    deskbar, strip = layout['deskbar'][:2], layout['strip']
+    edge = strip[0] - layout['shadow']
+    return Rows('the rows of the menu',
+                (strip[0] - 183, deskbar[1] + 43, edge - strip[0] + 183, 82 + 28 * rows),
+                {panel}, rows, ('pitch', 'icons', 'labels', 'beside', 'contrast'))
+
+
 def _p4x(theme):
     """The figures of the P4X's states under ``theme``, placed from the
     corners states.LAYOUTS gives the board."""
@@ -525,8 +542,7 @@ def _p4x(theme):
     panel, hours, board = P4X_GROUNDS[theme]
     weather, program, editor = layout['weather'], layout['program'], layout['editor'][:2]
     deskbar, strip = layout['deskbar'][:2], layout['strip']
-    # The first column every state leaves out at the right.  It cuts the
-    # menu short of its right edge, so the rows are not judged by ``clear``.
+    # The first column every state leaves out at the right.
     edge = strip[0] - layout['shadow']
     button = ('centred', 'clear', 'contrast')
     forecast = [
@@ -581,11 +597,7 @@ def _p4x(theme):
             Grid('the keys', _from(program, (1, 146, 332, 290)), {panel}, (4, 4, 4, 4, 4),
                  Grid.RULES, inset=5),
         ),
-        'menu': (
-            Rows('the rows of the menu',
-                 (strip[0] - 183, deskbar[1] + 43, edge - strip[0] + 183, 446), {panel}, 13,
-                 ('pitch', 'icons', 'labels', 'beside', 'contrast')),
-        ),
+        'menu': (_menu(layout, panel, 13),),
         'keyboard': (
             Grid('the keys', (0, 400, edge, 200), {board}, (11, 11, 10, 10, 4),
                  ('gaps', 'level', 'labels', 'centred', 'clear', 'contrast'), inset=3, cut=True,
@@ -752,6 +764,24 @@ def _p4x_widgets(layout, panel):
     }
 
 
+def _ra8p1(theme):
+    """The figures of the EK-RA8P1's states under ``theme``: those the P4X
+    has for the same states, whose windows the board's layout puts at the
+    P4X's corners, less each figure of a program that meets a rectangle the
+    board's layout leaves out of the program's state.  The board's menu
+    has 12 rows."""
+    layout, has = states.LAYOUTS['ra8p1'], states.checks('ra8p1')
+    figures = {'menu': (_menu(layout, P4X_GROUNDS[theme][0], 12),)}
+    for state, declared in _p4x(theme).items():
+        if state not in has or state in figures:
+            continue
+        corner, masks = layout['apps'].get(state.removeprefix('app-'), ((0, 0), ()))
+        left_out = [_from(corner, mask) for mask in masks]
+        figures[state] = tuple(figure for figure in declared
+                               if not any(_overlap(figure.box, mask) for mask in left_out))
+    return figures
+
+
 def _themes(board_figures):
     """The figures of a board's states in both themes: ``board_figures``
     gives those of a theme, and a state has a dark twin where
@@ -762,7 +792,7 @@ def _themes(board_figures):
                         if states.DARK + key in captured}}
 
 
-FIGURES = {'p4x_function_ev': _themes(_p4x)}
+FIGURES = {'p4x_function_ev': _themes(_p4x), 'ra8p1': _themes(_ra8p1)}
 
 _LABELS = {'forecast': 'Forecast in Hourly, and the desktop around it',
            'window': 'The Calculator', 'keyboard': 'The touch keyboard under the editor',
@@ -785,11 +815,6 @@ CATEGORIES = (
     *((key, _label(key, label)) for key, label in states.CATEGORIES
       if any(key in figures for figures in FIGURES.values())),
 )
-
-
-def _overlap(box, mask):
-    return (box[0] < mask[0] + mask[2] and mask[0] < box[0] + box[2]
-            and box[1] < mask[1] + mask[3] and mask[1] < box[1] + box[3])
 
 
 def held(directory, state):
@@ -828,6 +853,13 @@ def judge(figures, picture, masks):
     return rows
 
 
+def checks(board):
+    """Return the keys of CATEGORIES ``board`` has: ``references``, then
+    the states it has figures for."""
+    return [key for key, _label in CATEGORIES
+            if key == 'references' or key in FIGURES.get(board, ())]
+
+
 def refusal(selected, board):
     """Return why ``selected`` cannot be judged for ``board``, or None."""
     keys = [key for key, _label in CATEGORIES]
@@ -836,6 +868,9 @@ def refusal(selected, board):
         return 'unknown state: ' + ', '.join(unknown)
     if board not in FIGURES:
         return f'no figures are declared for board {board}'
+    absent = [key for key in keys if key in selected and key not in checks(board)]
+    if absent:
+        return ', '.join(absent) + f': no figures are declared for board {board}'
     return None
 
 
@@ -868,7 +903,7 @@ def run(board, selected, references=states.REFERENCES, finished=None):
         done('references', 'failed', '; '.join(missing[state] for state in sorted(missing)))
     else:
         done('references', 'passed', f'{len(loaded)} pictures in {directory}')
-    for key, _label in CATEGORIES[1:]:
+    for key in checks(board)[1:]:
         if key not in selected:
             continue
         if key in missing:

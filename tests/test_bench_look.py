@@ -702,6 +702,10 @@ def reference(directory, state, grid, masks=()):
 TEXT = look.Text('the line', (10, 10, 60, 20), ('contrast',))
 STATES = [key for key, _label in look.CATEGORIES[1:]]
 SIX = STATES[:6]
+# The states each board has figures for: the P4X every one, the EK-RA8P1
+# those tikusurface-screens captures there.
+BOARD_STATES = {'p4x_function_ev': STATES,
+                'ra8p1': [state for state in STATES if state in states.checks('ra8p1')]}
 
 
 class JudgeTests(unittest.TestCase):
@@ -799,6 +803,14 @@ class RunTests(unittest.TestCase):
         (self.directory / 'radar.png').unlink()
         self.assertNotIn('sha256', self.run_look(['radar'])[1])
 
+    def test_states_another_board_has_figures_for_are_passed_by(self):
+        few = [SIX[1], SIX[4]]
+        with mock.patch.dict(look.FIGURES, {'board': {state: (TEXT,) for state in few}}):
+            self.write()
+            self.assertEqual(['references', *few],
+                             [result['key'] for result in self.run_look()])
+            self.assertEqual(f'2 pictures in {self.directory}', self.run_look()[0]['detail'])
+
     def test_only_the_selected_states_are_judged(self):
         self.write()
         self.assertEqual(['references', 'radar', 'news'],
@@ -880,17 +892,30 @@ class RefusalTests(unittest.TestCase):
         self.assertEqual('no figures are declared for board ek_ra8p1',
                          look.refusal(['menu'], 'ek_ra8p1'))
 
+    def test_state_the_board_has_no_figures_for_is_named(self):
+        self.assertIsNone(look.refusal(look.checks('ra8p1'), 'ra8p1'))
+        self.assertIsNone(look.refusal(['references'], 'ra8p1'))
+        self.assertEqual('forecast, dark-news: no figures are declared for board ra8p1',
+                         look.refusal(['dark-news', 'menu', 'forecast'], 'ra8p1'))
+        self.assertEqual('unknown state: rest',
+                         look.refusal(['rest', 'forecast'], 'ra8p1'))
+
 
 class DeclaredTests(unittest.TestCase):
     """The figures of each board against its committed references."""
 
     def test_each_board_declares_the_states_of_the_categories(self):
         captured = [key for key, _label in states.CATEGORIES]
+        self.assertEqual(sorted(BOARD_STATES), sorted(look.FIGURES))
+        self.assertEqual(28, len(BOARD_STATES['ra8p1']))
         for board, figures in look.FIGURES.items():
             with self.subTest(board=board):
-                self.assertEqual(STATES, [state for state in STATES if state in figures])
-                self.assertEqual(sorted(STATES), sorted(figures))
+                has = BOARD_STATES[board]
+                self.assertEqual(has, [state for state in STATES if state in figures])
+                self.assertEqual(sorted(has), sorted(figures))
+                self.assertEqual(['references', *has], look.checks(board))
                 self.assertIn(board, states.LAYOUTS)
+        self.assertEqual(['references'], look.checks('another'))
         self.assertEqual([], [state for state in STATES if state not in captured])
         self.assertEqual('references', look.CATEGORIES[0][0])
 
@@ -995,6 +1020,38 @@ class DeclaredTests(unittest.TestCase):
                          tuple(dict(look.CATEGORIES)[key]
                                for key in ('dark-window', 'dark-app-orbit', 'widget-clock',
                                            'forecast', 'dark-keyboard', 'news')))
+
+    def test_ek_ra8p1_has_the_p4x_figures_outside_what_it_leaves_out(self):
+        p4x, board = look.FIGURES['p4x_function_ev'], look.FIGURES['ra8p1']
+        layouts = states.LAYOUTS
+
+        def shape(figures):
+            return [(type(f), f.name, f.box, f.rules, getattr(f, 'ground', None))
+                    for f in figures]
+        # The corners the P4X's figures are counted from.
+        self.assertEqual(
+            ({name: corner for name, (corner, _masks) in layouts['p4x_function_ev']['apps'].items()},
+             layouts['p4x_function_ev']['widget'], layouts['p4x_function_ev']['deskbar']),
+            ({name: corner for name, (corner, _masks) in layouts['ra8p1']['apps'].items()},
+             layouts['ra8p1']['widget'], layouts['ra8p1']['deskbar']))
+        less = {'app-widgets-prefs': ['the heading', 'the line of help'],
+                'app-task-manager': ['the Pause button', 'the heading of the processes']}
+        for state in BOARD_STATES['ra8p1']:
+            with self.subTest(state=state):
+                plain = state.removeprefix('dark-')
+                if plain == 'menu':
+                    (rows,), (theirs,) = board[state], p4x[state]
+                    self.assertEqual((12, (651, 64, 173, 418), 13, (651, 64, 173, 446)),
+                                     (rows.count, rows.box, theirs.count, theirs.box))
+                    self.assertEqual((theirs.name, theirs.rules, theirs.ground),
+                                     (rows.name, rows.rules, rows.ground))
+                elif plain in less:
+                    self.assertEqual(less[plain], [f.name for f in board[state]])
+                    self.assertEqual(shape(f for f in p4x[state] if f.name in less[plain]),
+                                     shape(board[state]))
+                    self.assertGreater(len(p4x[state]), len(board[state]))
+                else:
+                    self.assertEqual(shape(p4x[state]), shape(board[state]))
 
     def test_labels_beside_a_control_keep_three_pixels_from_it(self):
         figures = look.FIGURES['p4x_function_ev']

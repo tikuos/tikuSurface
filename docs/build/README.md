@@ -652,6 +652,14 @@ picture is missing or is not its record's is reported as blocked. The run's
 record holds, for each state judged, the digest of the picture it was judged
 in; `tikusurface-gate` compares it with the reference in force.
 
+For an EK-RA8P1 candidate the suite judges the 28 states
+`tikusurface-screens` captures on that board. Their figures are the P4X's,
+whose windows the board's layout puts at the same corners, with two
+differences. The board's Deskbar menu has 12 rows where the P4X's has 13. The
+figures that lie in the pane of Widgets preferences and in the process rows
+of the Task Manager are not declared, since the board's references leave
+those out. A state of the other board is refused by name.
+
 `bench/look.py` declares the figures of each state: a part of the picture
 with its place, counted from the corners `bench/states.py` gives the board's
 layout, and the rules it is judged by. A figure is one of four kinds:
