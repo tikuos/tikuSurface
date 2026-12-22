@@ -233,13 +233,24 @@ class Driver:
     """Send shell commands over ``link`` and parse their replies.
 
     ``clock`` and ``sleep`` measure and pass time; ``timeout`` is the default
-    number of seconds a command waits for its prompt.
+    number of seconds a command waits for its prompt.  ``save`` is the
+    seconds the board's store may take to save one setting.
     """
 
-    def __init__(self, link, clock=time.monotonic, sleep=time.sleep, timeout=2.0):
+    def __init__(self, link, clock=time.monotonic, sleep=time.sleep, timeout=2.0, save=0.0):
         self.link, self.clock, self.sleep, self.timeout = link, clock, sleep, timeout
+        self.save = save
+        self._saved_by = 0.0
         self._raw = ''
         self._text = ''
+
+    def saving(self):
+        """Count one more setting written and return the seconds its save
+        may still take: the store saves one after the other, ``save``
+        seconds each."""
+        now = self.clock()
+        self._saved_by = max(self._saved_by, now) + self.save
+        return self._saved_by - now
 
     # Bytes
 
@@ -571,7 +582,8 @@ class DesktopGuard:
     back, waiting up to ``settle`` seconds in all for them to read as
     saved, and runs the actions deferred until then.  The wait covers a
     write the desktop has queued and a focus it drops by itself: a widget
-    keeps a focus for 3 s.
+    keeps a focus for 3 s.  It is longer by the driver's ``saving()`` for
+    each setting written back.
 
     The tree has no write that leaves no window focused.  When none was
     focused on entry and a program is on exit, the guard focuses the top
@@ -841,14 +853,16 @@ class DesktopGuard:
                     drv.write(f'/surface/windows/{wid}/frame', frame)
             self._reorder(frames, focus)
         self._step('restore windows', windows)
+        saves = []
         for path, value in self.saved.items():
             def setting(path=path, value=value):
                 if drv.read_text(path).rstrip('\n') != value:
                     drv.write(path, value)
+                    saves.append(drv.saving())
             self._step(f'restore {path}', setting, path in self.private)
 
         def read_back():
-            end = drv.clock() + self.settle
+            end = drv.clock() + self.settle + max(saves, default=0.0)
             for path, value in self.saved.items():
                 # A queued write shows in a read once the desktop has taken it.
                 while True:

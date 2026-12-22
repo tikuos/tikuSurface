@@ -43,6 +43,11 @@ P4X = 'p4x_function_ev'
 ASSETS = {'p4x_function_ev': 'assets.bin', 'ra8p1': None, 'esp32s31_korvo1': None}
 # The boards whose desktop prints its status line on the shell's console.
 STATUS_CONSOLES = ('ra8p1', 'esp32s31_korvo1')
+# Seconds a board's store may take to save one setting, for the boards
+# where a write's deadline does not cover it.  The S31 shows a preference
+# once its file is replaced, and its store erases seven sectors for each
+# one it writes.
+SAVE_SECONDS = {'esp32s31_korvo1': 4.0}
 # The boards whose console is a port of their J-Link, and SEGGER's USB
 # vendor ID.
 PROBE_CONSOLES = ('ra8p1',)
@@ -467,16 +472,27 @@ def _weather(drv):
     return row
 
 
+def driver_for(board, link):
+    """Return a driver on ``link`` for ``board``: the desktop's status line
+    is taken out of a console that carries it, and the driver has the
+    board's save time."""
+    if board in STATUS_CONSOLES:
+        link = driver.QuietLink(link)
+    return driver.Driver(link, save=SAVE_SECONDS.get(board, 0.0))
+
+
 def _set(drv, path, value, deadline=2.0):
     """Write ``value`` to ``path`` unless it reads so, and return once it
-    does: the desktop queues the write.  The failure names the path alone."""
+    does: the desktop queues the write.  The wait is ``deadline`` seconds
+    and the driver's ``saving()``.  The failure names the path alone."""
     if drv.read_text(path).rstrip('\n') == value:
         return
     drv.write(path, value)
-    end = drv.clock() + deadline
+    wait = deadline + drv.saving()
+    end = drv.clock() + wait
     while drv.read_text(path).rstrip('\n') != value:
         if drv.clock() >= end:
-            raise CheckFailed(f'{path} does not read the value written {deadline:g} s after '
+            raise CheckFailed(f'{path} does not read the value written {wait:g} s after '
                               'the write')
         drv.sleep(0.1)
 

@@ -394,6 +394,20 @@ class WriteTests(unittest.TestCase):
                 drv.write(path, value)
         self.assertEqual([], board.executed)
 
+    def test_driver_without_a_save_time_adds_no_wait(self):
+        _board, drv = make()
+        self.assertEqual([0.0, 0.0], [drv.saving(), drv.saving()])
+
+    def test_saves_are_counted_one_after_the_other_from_now(self):
+        board, _drv = make()
+        clock = board.clock
+        drv = driver.Driver(board, clock=clock, sleep=clock.sleep, save=4.0)
+        self.assertEqual([4.0, 8.0], [drv.saving(), drv.saving()])
+        clock.sleep(5.0)
+        self.assertEqual(7.0, drv.saving())
+        clock.sleep(20.0)
+        self.assertEqual(4.0, drv.saving())
+
     def test_wait_returns_the_value_that_satisfied_the_predicate(self):
         state = {'polls': 0}
         board, drv = make()
@@ -1140,6 +1154,71 @@ class GuardTests(unittest.TestCase):
             self.assertEqual('dark\n', read())
         self.assertTrue(guard.cleanup_ok)
         self.assertEqual('light', shown['value'])
+
+    def late(self, save):
+        """Change two settings under a guard on a board that shows the first
+        restored 3.5 s and the second 7 s after its write, with a driver
+        that has ``save``; return the guard and the board."""
+        board, drv, _log, _frames = desktop()
+        drv.save = save
+        clock = drv.clock
+        shown = {'/surface/theme': ['light', None, 0.0], '/surface/reduce_motion': ['0', None, 0.0]}
+        for late_by, path in ((3.5, '/surface/theme'), (7.0, '/surface/reduce_motion')):
+            def read(path=path):
+                now = shown[path]
+                if now[1] is not None and clock() >= now[2]:
+                    now[0], now[1] = now[1], None
+                return now[0] + '\n'
+
+            def queue(value, path=path, late_by=late_by):
+                shown[path][1], shown[path][2] = value, clock() + late_by
+            board.nodes[path], board.on_write[path] = read, queue
+        guard = driver.DesktopGuard(drv, settings=tuple(shown))
+        try:
+            with guard:
+                for path, value in (('/surface/theme', 'dark'), ('/surface/reduce_motion', '1')):
+                    drv.write(path, value)
+                drv.sleep(8.0)
+        except driver.CleanupError:
+            pass
+        return guard, shown
+
+    def test_restores_are_given_the_save_time_of_the_board_one_after_the_other(self):
+        guard, shown = self.late(4.0)
+        self.assertTrue(guard.cleanup_ok, guard.problems)
+        self.assertEqual(['light', '0'], [now[0] for now in shown.values()])
+
+    def test_restore_later_than_the_settle_time_fails_without_a_save_time(self):
+        guard, _shown = self.late(0.0)
+        self.assertEqual(["/surface/reduce_motion reads '1' after restoring '0'"], guard.problems)
+
+    def test_two_restores_get_two_save_times(self):
+        guard, _shown = self.late(1.5)
+        self.assertTrue(guard.cleanup_ok, guard.problems)
+        guard, _shown = self.late(0.5)
+        self.assertEqual(["/surface/reduce_motion reads '1' after restoring '0'"], guard.problems)
+
+    def test_setting_that_needs_no_restore_adds_no_save_time(self):
+        board, drv, _log, _frames = desktop()
+        drv.save = 0.5
+        clock = drv.clock
+        shown = {'value': 'light', 'next': None, 'at': 0.0}
+
+        def read():
+            if shown['next'] is not None and clock() >= shown['at']:
+                shown['value'], shown['next'] = shown['next'], None
+            return shown['value'] + '\n'
+
+        def queue(value):
+            shown['next'], shown['at'] = value, clock() + 6.2
+        board.nodes['/surface/theme'], board.on_write['/surface/theme'] = read, queue
+        guard = driver.DesktopGuard(drv, settings=('/surface/theme', '/surface/reduce_motion',
+                                                   '/surface/touch_magnifier'))
+        with self.assertRaises(driver.CleanupError):
+            with guard:
+                drv.write('/surface/theme', 'dark')
+                drv.sleep(7.0)
+        self.assertEqual(["/surface/theme reads 'dark' after restoring 'light'"], guard.problems)
 
     def test_focus_the_desktop_drops_by_itself_is_waited_for(self):
         board, drv, log, frames = desktop()

@@ -149,12 +149,8 @@ def run_size(ctx):
 
 
 def _driver(ctx, session):
-    """Return a driver on ``session`` for the board of ``ctx``, with the
-    desktop's status line taken out of a console that carries it."""
-    link = driver.SessionLink(session)
-    if ctx.board.key in run.STATUS_CONSOLES:
-        link = driver.QuietLink(link)
-    return driver.Driver(link)
+    """Return run.driver_for() the board of ``ctx`` on ``session``."""
+    return run.driver_for(ctx.board.key, driver.SessionLink(session))
 
 
 def _settle(ctx, drv):

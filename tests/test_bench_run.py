@@ -54,6 +54,27 @@ CANDIDATE = {
 WEATHER_MODE = '/surface/sync/weather/mode'
 
 
+class DriverForTests(unittest.TestCase):
+    """run.driver_for(): the driver of each board."""
+
+    def test_s31_has_its_save_time_and_a_console_without_the_status_line(self):
+        link = object()
+        drv = run.driver_for('esp32s31_korvo1', link)
+        self.assertIsInstance(drv.link, driver.QuietLink)
+        self.assertEqual(4.0, drv.save)
+
+    def test_ek_ra8p1_has_a_console_without_the_status_line_and_no_save_time(self):
+        drv = run.driver_for('ra8p1', object())
+        self.assertIsInstance(drv.link, driver.QuietLink)
+        self.assertEqual(0.0, drv.save)
+
+    def test_p4x_has_the_link_as_given_and_no_save_time(self):
+        link = object()
+        drv = run.driver_for('p4x_function_ev', link)
+        self.assertIs(link, drv.link)
+        self.assertEqual(0.0, drv.save)
+
+
 class Desktop:
     """The nodes bench/run.py reads and writes, behind a scripted shell.
 
@@ -1030,6 +1051,32 @@ class RadarTests(unittest.TestCase):
                                 for line in d.board.executed))
         d.setting_lag = 0
         self.trip()
+
+    def test_setting_gets_the_save_time_of_the_board_past_its_deadline(self):
+        d = self.d
+        d.drv.save = 4.0
+        d.setting_lag = 5.0
+        run._set(d.drv, run.AUTO_SNAP, '0')
+        self.assertEqual('0', d.settings[run.AUTO_SNAP])
+        d.setting_lag = 7.0
+        with self.assertRaisesRegex(run.CheckFailed, f'^{run.AUTO_SNAP} does not read the value '
+                                    'written 6 s after the write$'):
+            run._set(d.drv, run.AUTO_SNAP, '1')
+
+    def test_setting_written_after_another_waits_for_both_saves(self):
+        d = self.d
+        d.drv.save = 4.0
+        d.setting_lag = 0.2
+        run._set(d.drv, run.AUTO_SNAP, '0')
+        d.setting_lag = 9.0
+        run._set(d.drv, run.SNAP_ON_RELEASE, '0')
+        self.assertEqual('0', d.settings[run.SNAP_ON_RELEASE])
+
+    def test_setting_later_than_its_deadline_fails_without_a_save_time(self):
+        d = self.d
+        d.setting_lag = 2.5
+        with self.assertRaisesRegex(run.CheckFailed, 'written 2 s after the write'):
+            run._set(d.drv, run.AUTO_SNAP, '0')
 
     def test_radar_error_fails_at_once_with_the_fixture_record(self):
         self.d.break_tile = True

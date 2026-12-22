@@ -440,6 +440,12 @@ and `workload-modes` open the Calculator as `calculator`. The four categories
 that arm the fixture package are refused for the board: its image has no
 fixture source.
 
+The S31 shows a preference once the file that holds it is saved, about 3
+seconds after the write, and saves one setting after the other. `SAVE_SECONDS`
+in `bench/run.py` gives the board 4 seconds a setting: the wait for a setting
+to read back, and the guard's wait for the settings it restored, are longer by
+that much for each setting written.
+
 `tikusurface-bench` times the installed image. It takes what `tikusurface-run`
 takes, with the manifest required, and records its figures as benchmark
 metrics:
