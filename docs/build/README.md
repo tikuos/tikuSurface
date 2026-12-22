@@ -138,8 +138,8 @@ against the complete PSRAM reservation.
 `TIKUBENCH_SUITES` names the directory and runs each only when it is named.
 `tikusurface-host`, `tikusurface-size`, `tikusurface-look` and
 `tikusurface-gate` run on the host and open no board port; `tikusurface-run`, `tikusurface-bench` and
-`tikusurface-screens` drive the image installed on a P4X,
-`tikusurface-run` also reads the identity of an EK-RA8P1,
+`tikusurface-screens` drive the image installed on a P4X or, with the checks
+that arm no fixture, on an EK-RA8P1,
 `tikusurface-install` writes a candidate's image to either board, and
 `tikusurface-seeded` installs one built with a defect and puts the first
 back. Run them from the
@@ -613,6 +613,24 @@ the state captures it as it is. Where the board's user has hidden it, the
 state shows it by a tap on its button and hides it again by its Hide key.
 With a keyboard paired the touch keyboard stays closed and `keyboard` is
 reported as blocked.
+
+On the EK-RA8P1 the suite takes `--board ra8p1`, no `--serial` and the
+board's J-Link in `TIKUBENCH_JLINK_SN`, and needs no fixture package beside
+the candidate: the image has no fixture source. After `inventory` it captures
+28 states: `menu`, the eleven `app-` states, `widget-clock` and
+`widget-calendar`, and each of them again in the dark theme. A run of them
+all takes about 19 minutes over the board's 115,200-baud console. Every state
+has Weather under the Deskbar with the other widgets. The states that show
+Weather, News or the editor are not among them, and neither are
+`widget-pomodoro`, `widget-timer`, `widget-stopwatch` and `widget-sketch`:
+the board's image builds those four in, and no node puts back what their user
+did with them. Two states leave out more than on the P4X. `app-widgets-prefs`
+leaves out the pane of the selected widget as well, as far as the window's
+edge: its fields hold the settings of the board's user. `app-task-manager`
+leaves out the row of each process, since the last row names the package
+program that ran last. A reference of this board names `none` for the assets
+and for the fixture. A widget state allows a setting written to the widget
+3 seconds to read back; on this board one took between 0.3 and 1.0 seconds.
 
 A reference holds what the panel showed when it was promoted, and
 `tikusurface-screens` passes while the panel shows the same. Neither says

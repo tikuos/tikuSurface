@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "width": 1024,
+  "height": 600,
+  "masks": [[824, 62, 200, 538], [147, 21, 49, 54], [312, 157, 206, 66]],
+  "sha256": "484614d6fc65002d5ddbeae838a2f148f282b6d270302e0ec822984519bea1ee",
+  "foundation": "07b87b41e0f551adbcf701b2acafd209de25906d",
+  "assets": "none",
+  "fixture": "none"
+}

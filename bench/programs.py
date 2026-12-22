@@ -338,6 +338,18 @@ def calculator(profile):
     return CALCULATOR[profile]
 
 
+def launch_id(name, profile):
+    """Return the launch ID in ``profile`` of the program the P4X's table
+    lists as ``name``: ``name`` itself, or ``org.tikuos.<name>`` where the
+    profile lists a package's program by the package's ID.  Raises
+    CheckFailed when the profile's table has neither."""
+    listed = {entry[0] for entry in PROGRAMS.get(profile, ())}
+    for candidate in (name, 'org.tikuos.' + name):
+        if candidate in listed:
+            return candidate
+    raise CheckFailed(f'the profile {profile} has no program {name}')
+
+
 def input_paths(drv, guard, screen, program='calculator'):
     """Send a tap, a finger and typed keys, and read what each reached.
     ``program`` is the launch ID of the Calculator.

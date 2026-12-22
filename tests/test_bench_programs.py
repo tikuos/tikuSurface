@@ -544,6 +544,27 @@ class ProgramsTests(unittest.TestCase):
         self.assertEqual([], self.d.launched)
 
 
+class LaunchIdTests(unittest.TestCase):
+    def test_program_is_launched_by_its_name_or_by_its_package_id(self):
+        for name, _title, _single in TABLE:
+            self.assertEqual(name, programs.launch_id(name, PROFILE))
+        self.assertEqual(
+            ['orbit', 'org.tikuos.magnify', 'org.tikuos.vfs-explorer', 'org.tikuos.calculator',
+             'org.tikuos.calculator'],
+            [programs.launch_id(name, RA8P1_PROFILE)
+             for name in ('orbit', 'magnify', 'vfs-explorer', 'calculator',
+                          'org.tikuos.calculator')])
+
+    def test_program_the_profile_does_not_list_is_refused(self):
+        for name, profile in (('bluetooth-prefs', RA8P1_PROFILE), ('tikuos.magnify', RA8P1_PROFILE),
+                              ('org.tikuos.magnify', PROFILE), ('magnify', 'desktop'),
+                              ('', RA8P1_PROFILE)):
+            with self.subTest(name=name, profile=profile):
+                with self.assertRaisesRegex(
+                        run.CheckFailed, f"^the profile {profile} has no program {name}$"):
+                    programs.launch_id(name, profile)
+
+
 class PlaceTests(unittest.TestCase):
     def test_first_free_place_on_the_grid(self):
         self.assertEqual((8, 32), programs.free_place((228, 146), (1024, 600), []))

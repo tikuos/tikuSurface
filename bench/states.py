@@ -61,6 +61,9 @@ FIXED = ((run.THEME, 'light'), (run.FONT_SIZE, '16'), (run.HOURLY_OPEN, '1'),
 PLAIN = 'none'
 WALLPAPER_DEADLINE = 10.0
 
+# Seconds a widget may take to show, in the node, a setting written to it.
+WIDGET_DEADLINE = 3.0
+
 # Seconds without a new frame before a capture, and the longest wait for
 # them: a caret that blinks never leaves the desktop that long without one.
 QUIET, SETTLE = 0.5, 4.0
@@ -152,6 +155,24 @@ LAYOUTS = {
         },
     },
 }
+# The EK-RA8P1 has the P4X's panel size, Deskbar and program windows.  Its
+# image has no fixture source to fill Weather from and no wallpaper file:
+# ``weather`` and ``wallpaper`` are None, and a scene parks Weather with the
+# other widgets.
+LAYOUTS['ra8p1'] = {
+    **LAYOUTS['p4x_function_ev'], 'wallpaper': None, 'weather': None,
+    'apps': {
+        **LAYOUTS['p4x_function_ev']['apps'],
+        # The count, and the list of the widgets with the pane of the
+        # selected one, whose fields hold the settings of the board's user:
+        # as far as the window's edge, which a line of the pane reaches.
+        'widgets-prefs': ((200, 30), ((498, 42, 96, 24), (16, 174, 586, 268))),
+        # The counts of the heading, the rows of the processes, which name
+        # the package program that ran last, the figures of the selected one.
+        'task-manager': ((200, 30), ((12, 36, 300, 24), (16, 92, 229, 254),
+                                    (254, 66, 360, 250))),
+    },
+}
 # The programs with a state of their own, ``app-<name>``, in the order of
 # the states.
 APPS = ('basic-launcher', 'browser', 'datetime-prefs', 'widgets-prefs', 'mouse-prefs',
@@ -175,20 +196,25 @@ class NotTaken(CheckFailed):
 
 class Scene:
     """What a state starts from: the board's layout, its screen size, its
-    profile and the Weather widget's row."""
+    profile and the Weather widget's row, None where the layout has no
+    Weather."""
 
     def __init__(self, layout, screen, profile, weather):
         self.layout, self.screen, self.profile, self.weather = layout, screen, profile, weather
 
     def masks(self, *more):
-        """The rectangles every state leaves out, then ``more``."""
+        """The rectangles every state leaves out, then those of ``more``
+        that are not None."""
         x, y, w, h = self.layout['strip']
         shadow = self.layout['shadow']
-        return [[x - shadow, y, w + shadow, h], list(self.layout['trash']), *more]
+        return [[x - shadow, y, w + shadow, h], list(self.layout['trash']),
+                *(mask for mask in more if mask is not None)]
 
     def updated(self, frame=None):
         """The time of the last fetch in Weather at ``frame``, or where the
-        scene put it."""
+        scene put it; None in a scene without Weather."""
+        if self.weather is None:
+            return None
         x, y = (frame or self.weather['frame'])[:2]
         dx, dy, w, h = self.layout['updated']
         return [x + dx, y + dy, w, h]
@@ -261,9 +287,10 @@ def _clear(drv, guard, layout, screen):
         wid = row['id']
         if row['hidden'] or not shown[wid]:
             continue
-        if row['widget'] and row['title'] != 'Weather':
+        if row['widget'] and (layout['weather'] is None or row['title'] != 'Weather'):
             _x, _y, w, h = row['frame']
-            drv.write(f'/surface/windows/{wid}/frame', f'{screen[0]},{layout["weather"][1]},{w},{h}')
+            top = (layout['weather'] or layout['widget'])[1]
+            drv.write(f'/surface/windows/{wid}/frame', f'{screen[0]},{top},{w},{h}')
             parked.append(wid)
         elif not row['widget']:
             guard.defer(f'show window {wid} again',
@@ -290,7 +317,8 @@ def scene(drv, guard, bundle, layout, screen, profile, wallpaper=PLAIN, theme='l
     waits for no focus.  Raises CheckFailed when
     the Deskbar is not where the layout has it.
     """
-    run._fixture_weather(drv, guard, bundle)
+    if layout['weather'] is not None:
+        run._fixture_weather(drv, guard, bundle)
     for path, value in FIXED:
         run._set(drv, path, theme if path == run.THEME else value, run.THEME_DEADLINE)
     run._set(drv, WALLPAPER, wallpaper, WALLPAPER_DEADLINE)
@@ -299,12 +327,14 @@ def scene(drv, guard, bundle, layout, screen, profile, wallpaper=PLAIN, theme='l
         raise CheckFailed(f'the Deskbar is at {deskbar}; the states are laid out for one at '
                           f'{layout["deskbar"][:2]}, {layout["deskbar"][2]} wide')
     _clear(drv, guard, layout, screen)
-    weather = run._weather(drv)
-    target = (*layout['weather'], *run.FORECAST_SIZES['1'])
-    drv.write(f'/surface/windows/{weather["id"]}/frame', ','.join(str(v) for v in target))
-    weather = run._poll(drv, lambda: run._widget(windows(drv), 'Weather'),
-                        lambda row: bool(row) and row['frame'] == target, run.SNAP_SETTLE,
-                        f'the Weather widget at {target}')
+    weather = None
+    if layout['weather'] is not None:
+        weather = run._weather(drv)
+        target = (*layout['weather'], *run.FORECAST_SIZES['1'])
+        drv.write(f'/surface/windows/{weather["id"]}/frame', ','.join(str(v) for v in target))
+        weather = run._poll(drv, lambda: run._widget(windows(drv), 'Weather'),
+                            lambda row: bool(row) and row['frame'] == target, run.SNAP_SETTLE,
+                            f'the Weather widget at {target}')
     guard.pointer('tap', *layout['empty'])
     _unfocused(drv)
     return Scene(layout, screen, profile, weather)
@@ -437,7 +467,10 @@ def _inside(frame, box, screen):
 
 
 def _aside(drv, made):
-    """Park Weather under the Deskbar with the other widgets."""
+    """Park Weather under the Deskbar with the other widgets; the scene of
+    a layout without Weather has parked it."""
+    if made.weather is None:
+        return
     wid = made.weather['id']
     _x, y, w, h = made.weather['frame']
     drv.write(f'/surface/windows/{wid}/frame', f'{made.screen[0]},{y},{w},{h}')
@@ -452,8 +485,9 @@ def _app(name):
     def state(drv, guard, made):
         corner, out = made.layout['apps'][name]
         _aside(drv, made)
-        title = {entry[0]: entry[1] for entry in programs.PROGRAMS[made.profile]}[name]
-        frame = _place(drv, _open(drv, name, title)['id'], corner, title)
+        program = programs.launch_id(name, made.profile)
+        title = {entry[0]: entry[1] for entry in programs.PROGRAMS[made.profile]}[program]
+        frame = _place(drv, _open(drv, program, title)['id'], corner, title)
         return made.masks(*(_inside(frame, box, made.screen) for box in out))
     return state
 
@@ -486,7 +520,7 @@ def _widget(name):
         title, opener, written = WIDGETS[name]
         _aside(drv, made)
         if opener.startswith('/'):
-            run._set(drv, opener, '1', run.LIST_DEADLINE)
+            run._set(drv, opener, '1', WIDGET_DEADLINE)
         elif _titled(drv, title):
             raise NotTaken(f'{title} is open: it holds what its user did with it, and no '
                            'node puts that back')
@@ -495,7 +529,7 @@ def _widget(name):
         row = run._poll(drv, lambda: _titled(drv, title), lambda rows: len(rows) == 1,
                         programs.LAUNCH_DEADLINE, f'one window titled {title!r}')[0]
         for path, value in written:
-            run._set(drv, path, value, run.LIST_DEADLINE)
+            run._set(drv, path, value, WIDGET_DEADLINE)
         frame = _place(drv, row['id'], made.layout['widget'], title)
         guard.pointer('tap', *made.layout['empty'])
         _unfocused(drv)
@@ -530,6 +564,20 @@ def theme_of(key):
 
 
 CATEGORIES = tuple((key, label) for key, label, _state in STATES)
+# The states of a board other than the P4X, which has each of STATES.  The
+# EK-RA8P1 has those that show neither Weather nor News, which its image
+# has no fixture for, nor the editor, which it does not list, nor a widget
+# that keeps what its user did with it: the menu, the programs, the Clock
+# and the Calendar, each in both themes.
+_PLAIN_STATES = ('menu', *(f'app-{name}' for name in APPS), 'widget-clock', 'widget-calendar')
+BOARD_STATES = {'ra8p1': ('inventory', *_PLAIN_STATES, *(DARK + key for key in _PLAIN_STATES))}
+
+
+def checks(board):
+    """Return the keys of CATEGORIES the desktop of ``board`` has, in run order."""
+    return [key for key, _label in CATEGORIES if key in BOARD_STATES.get(board, (key,))]
+
+
 # The state captured on the layout's wallpaper; the others are on PLAIN.
 PICTURED = 'rest'
 
@@ -539,12 +587,14 @@ PICTURED = 'rest'
 def identity(candidate, bundle):
     """What a reference of this candidate names beside its pixels: the
     foundation revision, the digest of assets.bin and of the fixture
-    package.  Raises CheckFailed when the manifest names no revision."""
+    package, each ``none`` for a candidate without the file.  Raises
+    CheckFailed when the manifest names no revision."""
     entry = (candidate.get('repositories') or {}).get('foundation') or {}
     if not isinstance(entry.get('revision'), str) or not entry['revision']:
         raise CheckFailed('the candidate manifest names no foundation revision')
-    return {'foundation': entry['revision'], 'assets': candidate['files']['assets.bin'],
-            'fixture': hashlib.sha256(bundle).hexdigest()}
+    return {'foundation': entry['revision'],
+            'assets': candidate['files'].get('assets.bin', 'none'),
+            'fixture': hashlib.sha256(bundle).hexdigest() if bundle is not None else 'none'}
 
 
 def record_text(record):
@@ -649,17 +699,25 @@ def sentence(result):
     return text
 
 
-def refusal(selected, candidate, bundle):
-    """Return why ``selected`` cannot start with these inputs, or None."""
+def refusal(selected, candidate, bundle, board=None):
+    """Return why ``selected`` cannot start with these inputs, or None.
+    ``board`` names the board the run is for; the candidate must be for it,
+    and each selected state must be among checks() of the candidate's
+    board.  A board whose layout has Weather needs the fixture package."""
     keys = [key for key, _label in CATEGORIES]
     unknown = sorted(key for key in selected if key not in keys)
     if unknown:
         return 'unknown state: ' + ', '.join(unknown)
     if candidate is None:
         return 'a screen comparison needs --target-manifest'
+    if board is not None and candidate['board'] != board:
+        return f'the manifest is for board {candidate["board"]}, and the run is for {board}'
     if candidate['board'] not in LAYOUTS:
         return f'no states are laid out for board {candidate["board"]}'
-    if bundle is None:
+    absent = [key for key in keys if key in selected and key not in checks(candidate['board'])]
+    if absent:
+        return ', '.join(absent) + f': not among the states of board {candidate["board"]}'
+    if bundle is None and LAYOUTS[candidate['board']]['weather'] is not None:
         return 'a screen comparison needs the fixture package beside the candidate'
     try:
         identity(candidate, bundle)
@@ -703,7 +761,8 @@ def run_screens(drv, installer, selected, candidate, bundle, out, references=REF
             done(key, 'blocked', 'the board did not pass inventory')
         return results, True
     board = candidate['board']
-    layout, screen, counters = LAYOUTS[board], run.SCREENS[board], run.SENT_FRAMES[board]
+    layout, screen = LAYOUTS[board], run.SCREENS[board]
+    counters = run.SENT_FRAMES.get(board, ())
     names = identity(candidate, bundle)
     stopped = None
     for key in order:
@@ -726,7 +785,8 @@ def run_screens(drv, installer, selected, candidate, bundle, out, references=REF
                 if drv.read_text(programs.TOUCHLOG) != touches:
                     raise CheckFailed(f'the panel was touched during {key}: its capture is void')
             detail = compare(key, frame, masks, names, Path(references) / board, Path(out))
-            detail['offline'] = run.offline([guard], counters)
+            if guard.refused is not None:
+                detail['offline'] = run.offline([guard], counters)
             status = 'passed' if detail['match'] else 'failed'
         except NotTaken as e:
             status, detail = 'blocked', '; '.join([str(e), *getattr(e, '__notes__', [])])

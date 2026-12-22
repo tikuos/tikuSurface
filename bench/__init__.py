@@ -339,7 +339,8 @@ def run_timed(ctx):
     return int(bool(meta['failed_categories'] or meta['blocked_categories']))
 
 
-@suite(states.SUITE, 'TikuSurface screen comparisons', GROUP, boards=('p4x_function_ev',),
+@suite(states.SUITE, 'TikuSurface screen comparisons', GROUP,
+       boards=('p4x_function_ev', 'ra8p1'),
        firmware='none', explicit_only=True, allows_flash=False, explicit_port=True,
        journaled=True, repos=_repos(), clears_mark=_restored,
        description='Captures of the panel of the image installed on a board, each against its '
@@ -347,7 +348,7 @@ def run_timed(ctx):
                    'program over Weather, a held drag, the Deskbar menu, the touch keyboard '
                    'and News with its photo. Needs --target-manifest, --port and --serial.')
 def run_screens(ctx):
-    keys = [key for key, _label in states.CATEGORIES]
+    keys = states.checks(ctx.board.key)
     labels = dict(states.CATEGORIES)
     selected = list(ctx.select) if ctx.select else keys
     candidate = bundle = None
@@ -360,7 +361,7 @@ def run_screens(ctx):
     except run.CheckFailed as e:
         ctx.report.fail('inputs', str(e))
         return 1
-    refused = states.refusal(selected, candidate, bundle)
+    refused = states.refusal(selected, candidate, bundle, ctx.board.key) or _probe(ctx)
     if refused:
         ctx.report.fail('inputs', refused)
         return 1
@@ -388,7 +389,7 @@ def run_screens(ctx):
     wire, session = ctx.open_text(reconnect=False, expect_shell=False)
     meta['cleanup_ok'] = False
     try:
-        drv = driver.Driver(driver.SessionLink(session))
+        drv = _driver(ctx, session)
         _results, meta['cleanup_ok'] = states.run_screens(
             drv, run.PackageChannel(wire), selected, candidate, bundle, out, finished=finished)
     finally:

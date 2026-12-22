@@ -113,7 +113,11 @@ class ScreenDesk(news.NewsDesk):
     the pixels under each mask of a state change from one capture to the
     next, and ``spot`` adds one pixel elsewhere.  The attributes named after a fault
     switch one behaviour to a faulty one.
+    ``profile`` names the table the titles of the programs come from,
+    ``launched`` the programs of states.APPS it lists under another ID, and
+    ``layout`` the layout whose rectangles change in the windows.
     """
+    profile, launched, layout = CANDIDATE['profile'], {}, LAYOUT
 
     def __init__(self):
         super().__init__()
@@ -148,12 +152,14 @@ class ScreenDesk(news.NewsDesk):
         nodes['/surface/launch'] += 'org.tikuos.edit\tdevelopment\tEdit\n'
         # What opens each window of the program and widget states: its id,
         # its title, its size, whether it is a widget and what changes in it.
-        titles = {entry[0]: entry[1] for entry in programs.PROGRAMS[CANDIDATE['profile']]}
+        titles = {entry[0]: entry[1] for entry in programs.PROGRAMS[self.profile]}
         ids = map(str, range(40, 80))
-        self.opens = {name: (next(ids), titles[name], APP_SIZES[name], False,
-                             LAYOUT['apps'][name][1]) for name in states.APPS}
+        self.opens = {program: (next(ids), titles[program], APP_SIZES[name], False,
+                                self.layout['apps'][name][1])
+                      for name in states.APPS
+                      for program in [self.launched.get(name, name)]}
         self.opens.update({opener: (next(ids), title, WIDGET_SIZES[name], True,
-                                    LAYOUT['widgets'][name])
+                                    self.layout['widgets'][name])
                            for name, (title, opener, _written) in states.WIDGETS.items()})
         self.opened = {entry[0]: opener for opener, entry in self.opens.items()}
         for wid in self.opened:
@@ -805,6 +811,29 @@ class RunTests(Case):
         self.failed('widget-timer', r"^one window titled 'Timers'")
         self.restored()
 
+    def late(self, seconds, *paths):
+        """Have the desktop take a write to each of ``paths`` ``seconds`` late."""
+        d, at_once = self.d, self.d.set
+
+        def take(path, value):
+            if path in paths:
+                d.queued.append((d.clock() + seconds, path, value))
+            else:
+                at_once(path, value)
+        d.set = take
+
+    def test_widget_may_take_its_deadline_to_show_a_setting_written_to_it(self):
+        self.assertEqual(3.0, states.WIDGET_DEADLINE)
+        for path in (programs.CLOCK_OPEN, programs.CLOCK_MODE, programs.CLOCK_SECONDS):
+            with self.subTest(path=path):
+                self.d = ScreenDesk()
+                self.late(2.8, path)
+                self.failed('widget-clock', '^no reference at ')
+                self.restored()
+                self.d = ScreenDesk()
+                self.late(3.3, path)
+                self.failed('widget-clock', f'^{path} does not read the value written 3 s after')
+
     def test_one_pixel_outside_the_masks_fails_its_state_with_its_box(self):
         self.accept('forecast', 'radar')
         self.d.spot = (600, 300)
@@ -976,6 +1005,135 @@ class RunTests(Case):
             detail = self.go('window')['window']['detail']
         self.assertRegex(detail, r'^Calculator at .* is not over Weather at .*; windows 9 stayed '
                          r'open .* and were closed by the close box$')
+
+
+# The EK-RA8P1's candidate, the two programs of states.APPS its profile
+# lists as packages, and its states.
+RA8P1 = {**base.RA8P1, 'repositories': {'foundation': {'revision': 'f0' * 20}}}
+RA8P1_IDS = {'vfs-explorer': 'org.tikuos.vfs-explorer', 'magnify': 'org.tikuos.magnify'}
+RA8P1_LIGHT = ['menu', *APP_KEYS, 'widget-clock', 'widget-calendar']
+RA8P1_KEYS = [*RA8P1_LIGHT, *(states.DARK + key for key in RA8P1_LIGHT)]
+RA8P1_LAYOUT = states.LAYOUTS['ra8p1']
+
+
+class Ra8p1Desk(ScreenDesk):
+    """The scripted desktop of the EK-RA8P1's profile: VFS Explorer and
+    Magnify open under their package IDs, and ``launch_log`` lists what was
+    written to /surface/launch.  The fixture package cannot be installed."""
+    profile, launched, layout = RA8P1['profile'], RA8P1_IDS, RA8P1_LAYOUT
+
+    def __init__(self):
+        self.launch_log = []
+        super().__init__()
+
+    def on_launch(self, value):
+        self.launch_log.append(value)
+        return super().on_launch(value)
+
+    def install(self, data):
+        raise AssertionError('a package was installed on a board without a fixture source')
+
+
+def ra8p1_desk():
+    return base.ra8p1_desktop(Ra8p1Desk)
+
+
+class Ra8p1Tests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.refs = Path(self.dir.name) / 'references'
+
+    def go(self, d, out, *selected):
+        results, ok = states.run_screens(d.drv, d, list(selected or RA8P1_KEYS), RA8P1, None,
+                                         Path(self.dir.name) / out, self.refs)
+        return {result['key']: result for result in results}, ok
+
+    def test_board_has_the_states_that_show_neither_weather_news_nor_the_editor(self):
+        self.assertEqual(['inventory', *RA8P1_KEYS], states.checks('ra8p1'))
+        self.assertEqual(['inventory', *KEYS], states.checks(BOARD))
+        self.assertEqual(['inventory', *KEYS], states.checks('another'))
+        # The list of Widgets preferences with the pane beside it, and the
+        # rows of the Task Manager with the names of the processes.
+        apps = {**LAYOUT['apps'],
+                'widgets-prefs': ((200, 30), ((498, 42, 96, 24), (16, 174, 586, 268))),
+                'task-manager': ((200, 30), ((12, 36, 300, 24), (16, 92, 229, 254),
+                                            (254, 66, 360, 250)))}
+        self.assertEqual({**LAYOUT, 'wallpaper': None, 'weather': None, 'apps': apps},
+                         RA8P1_LAYOUT)
+        self.assertEqual(LAYOUT, states.LAYOUTS[BOARD])
+
+    def test_reference_of_a_candidate_without_the_files_names_none(self):
+        self.assertEqual({'foundation': 'f0' * 20, 'assets': 'none', 'fixture': 'none'},
+                         states.identity(RA8P1, None))
+        self.assertEqual({**NAMES, 'fixture': 'none'}, states.identity(CANDIDATE, None))
+        self.assertEqual({**NAMES, 'assets': 'none'}, states.identity(RA8P1, base.BUNDLE))
+
+    def test_selection_of_the_board_needs_no_fixture_package(self):
+        refusal = states.refusal
+        self.assertIsNone(refusal(RA8P1_KEYS, RA8P1, None, 'ra8p1'))
+        self.assertIsNone(refusal(['inventory', 'menu'], RA8P1, None))
+        self.assertEqual('rest, news, dark-forecast: not among the states of board ra8p1',
+                         refusal(['dark-forecast', 'menu', 'news', 'rest'], RA8P1, None, 'ra8p1'))
+        self.assertEqual('widget-sketch: not among the states of board ra8p1',
+                         refusal(['widget-sketch'], RA8P1, None))
+        self.assertEqual('the manifest is for board ra8p1, and the run is for p4x_function_ev',
+                         refusal(['menu'], RA8P1, None, BOARD))
+        self.assertEqual('the manifest is for board p4x_function_ev, and the run is for ra8p1',
+                         refusal(['menu'], CANDIDATE, base.BUNDLE, 'ra8p1'))
+        self.assertIsNone(refusal(['menu'], CANDIDATE, base.BUNDLE, BOARD))
+        self.assertEqual('unknown state: zoom', refusal(['zoom', 'rest'], RA8P1, None, 'ra8p1'))
+
+    def test_scene_parks_weather_and_arms_no_fixture(self):
+        d = ra8p1_desk()
+        guard = d.guard()
+        guard.__enter__()
+        self.addCleanup(lambda: guard._restore())
+        made = states.scene(d.drv, guard, None, RA8P1_LAYOUT, (W, H), RA8P1['profile'])
+        self.assertEqual(((834, 120, 286, 344), (834, 120, 362, 537), {'7'}, None),
+                         (d.frames['4'], d.frames['5'], d.minimized, d.focus))
+        self.assertEqual((None, None, [STRIP, TRASH, [1, 2, 3, 4]]),
+                         (made.weather, made.updated(), made.masks(made.updated(), [1, 2, 3, 4])))
+        self.assertEqual((None, [RA8P1_LAYOUT['empty']]), (d.armed, d.taps))
+        states._aside(d.drv, made)
+        self.assertEqual((834, 120, 286, 344), d.frames['4'])
+        guard._restore()
+        self.assertEqual(([], None), (guard.problems, guard.refused))
+        self.assertEqual(d.entry, d.saved())
+
+    def test_every_state_of_the_board_is_proposed_then_matched_and_the_desktop_restored(self):
+        first, second = ra8p1_desk(), ra8p1_desk()
+        by, ok = self.go(first, 'first')
+        self.assertEqual((['inventory', *RA8P1_KEYS], True), (list(by), ok))
+        for key in RA8P1_KEYS:
+            with self.subTest(key=key):
+                detail = by[key]['detail']
+                self.assertEqual(('failed', f'no reference at {self.refs / "ra8p1" / (key + ".json")}'),
+                                 (by[key]['status'], detail['reason']))
+                self.assertNotIn('offline', detail)
+                record = screens.load_reference(
+                    Path(self.dir.name) / 'first' / f'{key}.reference.json')
+                self.assertEqual(('none', 'none'), (record['assets'], record['fixture']))
+        programs_launched = [RA8P1_IDS.get(name, name) for name in states.APPS]
+        self.assertEqual(programs_launched * 2, first.launch_log)
+        self.assertEqual((first.entry, None, None), (first.saved(), first.panel, first.armed))
+        states.promote(Path(self.dir.name) / 'first', self.refs / 'ra8p1')
+        by, ok = self.go(second, 'second')
+        self.assertEqual(({'passed'}, True), ({result['status'] for result in by.values()}, ok))
+        self.assertEqual({'state', 'match', 'sha256'}, set(by['dark-app-magnify']['detail']))
+        self.assertEqual(second.entry, second.saved())
+
+    def test_program_the_profile_does_not_list_fails_its_state(self):
+        d = ra8p1_desk()
+        with mock.patch.dict(programs.PROGRAMS, {RA8P1['profile']: tuple(
+                entry for entry in programs.PROGRAMS[RA8P1['profile']]
+                if entry[0] != 'org.tikuos.magnify')}):
+            by, ok = self.go(d, 'out', 'app-magnify', 'app-orbit')
+        self.assertEqual(('failed', f'the profile {RA8P1["profile"]} has no program magnify'),
+                         (by['app-magnify']['status'], by['app-magnify']['detail']))
+        self.assertEqual(('failed', True, ['orbit']),
+                         (by['app-orbit']['status'], ok, d.launch_log))
+        self.assertEqual(d.entry, d.saved())
 
 
 class SceneTests(Case):
