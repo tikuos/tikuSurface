@@ -880,6 +880,10 @@ that board) and the categories that need a seen-failing record.
 `p4x_qualification` has six rows: `tikusurface-host`, `tikusurface-size` and
 `tikusurface-look` on the host, and `tikusurface-run`, `tikusurface-bench` and
 `tikusurface-screens` on the P4X.
+`ra8p1_qualification` has the same six rows for an EK-RA8P1 candidate, each
+with the categories the suite has on that board, and the P4X policy's age and
+count of attempts in a row. Its board rows name no seen-failing record:
+`tikusurface-seeded` builds no image of this board.
 
 For each row the gate takes the attempt that started last among those
 recorded in `results/runs.jsonl` for the candidate on that board, run with

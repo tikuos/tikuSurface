@@ -1,0 +1,153 @@
+{
+  "schema": 1,
+  "name": "ra8p1_qualification",
+  "description": "What a candidate for the EK-RA8P1 needs before it is called qualified: the host checks at the candidate's revisions, the image inside its regions, and on the board the desktop checks, timed measurements and screen comparisons that arm no fixture, with the look of the pictures those comparisons use, each from an unmodified checkout. The board has no fixture source and no image built with a defect, so the checks of Weather, News and Radar are not among the rows and no board row names a proof.",
+  "max_age_hours": 168,
+  "max_age_reason": "A week: evidence older than the last week of changes to the bench is run again.",
+  "rows": [
+    {
+      "board": "host",
+      "profile": null,
+      "suite": "tikusurface-host",
+      "scope": "full",
+      "match": "revisions",
+      "categories": [
+        "check",
+        "sdk",
+        "host",
+        "tikuos",
+        "asan"
+      ],
+      "proofs": [
+        "tikusurface-host:check",
+        "tikusurface-host:host",
+        "tikusurface-host:tikuos"
+      ]
+    },
+    {
+      "board": "host",
+      "profile": "desktop-net-packages-processes",
+      "suite": "tikusurface-size",
+      "scope": "full",
+      "match": "files",
+      "categories": [
+        "MRAM code",
+        ".persistent",
+        ".surface_image",
+        "SDRAM",
+        "SRAM tier"
+      ]
+    },
+    {
+      "board": "ra8p1",
+      "profile": "desktop-net-packages-processes",
+      "suite": "tikusurface-run",
+      "scope": "full",
+      "match": "candidate",
+      "categories": [
+        "inventory",
+        "input",
+        "apps",
+        "drag",
+        "workload-drag",
+        "workload-modes"
+      ]
+    },
+    {
+      "board": "ra8p1",
+      "profile": "desktop-net-packages-processes",
+      "suite": "tikusurface-bench",
+      "scope": "full",
+      "match": "candidate",
+      "judge": "budgets",
+      "consecutive": 3,
+      "consecutive_reason": "A pause seen in one run of presses and not in the next is evidence about that run; three attempts in a row without a breach are needed.",
+      "categories": [
+        "inventory",
+        "keys",
+        "motion",
+        "window-drag",
+        "drag-soak",
+        "stacks"
+      ]
+    },
+    {
+      "board": "ra8p1",
+      "profile": "desktop-net-packages-processes",
+      "suite": "tikusurface-screens",
+      "scope": "full",
+      "match": "candidate",
+      "judge": "references",
+      "categories": [
+        "inventory",
+        "menu",
+        "app-basic-launcher",
+        "app-browser",
+        "app-datetime-prefs",
+        "app-widgets-prefs",
+        "app-mouse-prefs",
+        "app-touch-prefs",
+        "app-image",
+        "app-task-manager",
+        "app-vfs-explorer",
+        "app-orbit",
+        "app-magnify",
+        "widget-clock",
+        "widget-calendar",
+        "dark-menu",
+        "dark-app-basic-launcher",
+        "dark-app-browser",
+        "dark-app-datetime-prefs",
+        "dark-app-widgets-prefs",
+        "dark-app-mouse-prefs",
+        "dark-app-touch-prefs",
+        "dark-app-image",
+        "dark-app-task-manager",
+        "dark-app-vfs-explorer",
+        "dark-app-orbit",
+        "dark-app-magnify",
+        "dark-widget-clock",
+        "dark-widget-calendar"
+      ]
+    },
+    {
+      "board": "host",
+      "profile": null,
+      "suite": "tikusurface-look",
+      "scope": "full",
+      "match": "board",
+      "judge": "pictures",
+      "categories": [
+        "references",
+        "menu",
+        "app-basic-launcher",
+        "app-browser",
+        "app-datetime-prefs",
+        "app-widgets-prefs",
+        "app-mouse-prefs",
+        "app-touch-prefs",
+        "app-image",
+        "app-task-manager",
+        "app-vfs-explorer",
+        "app-orbit",
+        "app-magnify",
+        "widget-clock",
+        "widget-calendar",
+        "dark-menu",
+        "dark-app-basic-launcher",
+        "dark-app-browser",
+        "dark-app-datetime-prefs",
+        "dark-app-widgets-prefs",
+        "dark-app-mouse-prefs",
+        "dark-app-touch-prefs",
+        "dark-app-image",
+        "dark-app-task-manager",
+        "dark-app-vfs-explorer",
+        "dark-app-orbit",
+        "dark-app-magnify",
+        "dark-widget-clock",
+        "dark-widget-calendar"
+      ]
+    }
+  ]
+}

@@ -927,6 +927,32 @@ class DeclaredTests(unittest.TestCase):
         self.assertEqual([('host', 'board', 'pictures')],
                          [(row['board'], row['match'], row['judge']) for row in rows])
 
+    def test_ek_ra8p1_policy_asks_for_the_checks_the_board_has(self):
+        gate, run, timing, size = (importlib.import_module(f'{package.__name__}.{name}')
+                                   for name in ('gate', 'run', 'timing', 'size'))
+        policy = gate.load_policy(str(ROOT / 'bench/policy/ra8p1_qualification.json'))
+        p4x = gate.load_policy(str(ROOT / 'bench/policy/p4x_qualification.json'))
+        board, profile = 'ra8p1', 'desktop-net-packages-processes'
+        self.assertEqual(
+            [('host', None, 'tikusurface-host', 'revisions', None, p4x['rows'][0]['categories']),
+             ('host', profile, 'tikusurface-size', 'files', None, list(size.REGIONS[board])),
+             (board, profile, 'tikusurface-run', 'candidate', None, run.checks(board)),
+             (board, profile, 'tikusurface-bench', 'candidate', 'budgets', timing.checks(board)),
+             (board, profile, 'tikusurface-screens', 'candidate', 'references',
+              states.checks(board)),
+             ('host', None, look.SUITE, 'board', 'pictures', look.checks(board))],
+            [(row['board'], row['profile'], row['suite'], row['match'], row.get('judge'),
+              row['categories']) for row in policy['rows']])
+        self.assertEqual([5, 5, 6, 6, 29, 29], [len(row['categories']) for row in policy['rows']])
+        # The numbers are the P4X policy's, and the host row its host row.
+        self.assertEqual((p4x['max_age_hours'], p4x['max_age_reason'], p4x['rows'][0]),
+                         (policy['max_age_hours'], policy['max_age_reason'], policy['rows'][0]))
+        timed, theirs = policy['rows'][3], p4x['rows'][3]
+        self.assertEqual((3, theirs['consecutive_reason']),
+                         (timed['consecutive'], timed['consecutive_reason']))
+        # No image of this board is built with a defect.
+        self.assertEqual([], [row['suite'] for row in policy['rows'][1:] if 'proofs' in row])
+
     def test_figures_of_a_state_have_their_own_names(self):
         for board, figures in look.FIGURES.items():
             for state, declared in figures.items():
