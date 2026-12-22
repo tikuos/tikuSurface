@@ -1351,6 +1351,12 @@ class StackTests(Case):
         with self.assertRaises(KeyError):
             self.go('ek_ra8p1')
 
+    def test_ek_ra8p1_has_one_worker_stack_of_the_p4x_size(self):
+        self.assertEqual({'p4x_function_ev': 393216, 'ra8p1': 393216}, timing.JOB_STACK)
+        self.d.job_use = '17012/393216'
+        self.assertEqual([376204],
+                         self.named(self.go('ra8p1'))['stack.jobs.headroom_bytes']['samples'])
+
 
 class RunTests(unittest.TestCase):
     KEYS = [key for key, _label in timing.CATEGORIES]
@@ -1536,6 +1542,42 @@ class RunTests(unittest.TestCase):
             for kwargs in made])
         self.assertEqual({run.WEATHER_LOCATION, run.WEATHER_OPEN, run.HOURLY_OPEN, run.FONT_SIZE,
                           run.AUTO_SNAP, run.SNAP_ON_RELEASE, run.THEME}, set(timing.SETTINGS))
+
+    def test_ek_ra8p1_has_the_measurements_that_arm_no_fixture(self):
+        mine = ['inventory', 'keys', 'motion', 'window-drag', 'drag-soak', 'stacks']
+        self.assertEqual(mine, timing.checks('ra8p1'))
+        self.assertEqual([key for key in self.KEYS
+                          if key == 'inventory' or key not in timing.FIXTURE_CHECKS], mine)
+        self.assertEqual((self.KEYS, self.KEYS), (timing.checks('p4x_function_ev'), timing.checks(None)))
+        self.assertIsNone(timing.refusal(mine, base.RA8P1, None, 'ra8p1'))
+        self.assertIsNone(timing.refusal(mine, base.RA8P1, None))
+        self.assertEqual('press, switch, transitions, scroll, loaded, memory, soak: not among the '
+                         'measurements of board ra8p1',
+                         timing.refusal(self.KEYS, base.RA8P1, base.BUNDLE, 'ra8p1'))
+        self.assertEqual('soak: not among the measurements of board ra8p1',
+                         timing.refusal(['stacks', 'soak'], base.RA8P1, base.BUNDLE))
+        self.assertEqual('the manifest is for board ra8p1, and the run is for p4x_function_ev',
+                         timing.refusal(['stacks'], base.RA8P1, None, 'p4x_function_ev'))
+        self.assertEqual('the manifest is for board p4x_function_ev, and the run is for ra8p1',
+                         timing.refusal(['stacks'], base.CANDIDATE, None, 'ra8p1'))
+        self.assertIsNone(timing.refusal(self.KEYS, base.CANDIDATE, base.BUNDLE, 'p4x_function_ev'))
+
+    def test_ek_ra8p1_stacks_run_after_its_inventory(self):
+        self.d = base.ra8p1_desktop(TimingDesk)
+        statuses, clean, results, metrics = self.run_it(['stacks'], base.RA8P1, None)
+        self.assertEqual(([('inventory', 'passed'), ('stacks', 'passed')], True), (statuses, clean))
+        self.assertEqual(['stack.desktop.headroom_bytes', 'stack.jobs.headroom_bytes'],
+                         [record['name'] for record in metrics])
+        self.assertNotIn('offline', results[1]['detail'])
+
+    def test_calculator_is_launched_under_the_id_of_the_profile(self):
+        self.assertEqual(('calculator', 'org.tikuos.calculator', 'task-manager', 'task-manager'),
+                         (timing._launch_id('calculator', base.CANDIDATE['profile']),
+                          timing._launch_id('calculator', base.RA8P1['profile']),
+                          timing._launch_id('task-manager', base.CANDIDATE['profile']),
+                          timing._launch_id('task-manager', base.RA8P1['profile'])))
+        with self.assertRaisesRegex(run.CheckFailed, 'no Calculator is named for the profile desktop'):
+            timing._launch_id('calculator', 'desktop')
 
     def test_inputs_that_cannot_start_are_refused(self):
         self.assertIsNone(timing.refusal(self.KEYS, base.CANDIDATE, base.BUNDLE))

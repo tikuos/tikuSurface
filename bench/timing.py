@@ -89,7 +89,7 @@ MEMORY_TRIPS = (1, 10, 100)
 # Seconds two rounds of stack scans may take.
 SCAN_DEADLINE = 30.0
 # The bytes of one worker's stack, by board.
-JOB_STACK = {'p4x_function_ev': 384 * 1024}
+JOB_STACK = {'p4x_function_ev': 384 * 1024, 'ra8p1': 384 * 1024}
 
 _F = driver.Field
 TRACE_RECORD = driver.Schema('surface.trace', 1, (
@@ -465,7 +465,8 @@ def transitions(drv, guard, bundle, screen, profile):
     records = [metric(f'weather.radar.{name}_us', times[name], clock='host',
                       resolution=steps[name]) for name in times]
     titles = {entry[0]: entry[1] for entry in programs.PROGRAMS[profile]}
-    for program in LAUNCHES:
+    for name in LAUNCHES:
+        program = _launch_id(name, profile)
         took, step = [], 0
         for _launch in range(TRANSITIONS):
             known = {row['id'] for row in windows(drv)}
@@ -486,7 +487,7 @@ def transitions(drv, guard, bundle, screen, profile):
             drv.write(f'/surface/windows/{rows[0]["id"]}/close', '1')
             run._poll(drv, opened, lambda rows: not rows, programs.CLOSE_DEADLINE,
                       f'the window of {program} closed')
-        records.append(metric(f'app.launch.{program.replace("-", "_")}_us', took, clock='host',
+        records.append(metric(f'app.launch.{name.replace("-", "_")}_us', took, clock='host',
                               resolution=step))
     sentinel.check('the transitions')
     after = conditions(drv)
@@ -698,12 +699,20 @@ def drag_soak(drv, guard, screen):
 
 # A program window: its drag, its keys, and presses that leave and enter it
 
+def _launch_id(name, profile):
+    """Return the launch ID in ``profile`` of the program this module calls
+    ``name``: PROGRAM is the Calculator, which programs.calculator() names,
+    and each other name is the ID."""
+    return programs.calculator(profile) if name == PROGRAM else name
+
+
 def _launch(drv, profile, deadline=programs.LAUNCH_DEADLINE):
     """Launch PROGRAM, wait for its one focused window and return its row
     after WINDOW_SETTLE.  The guard closes the window."""
-    title = {entry[0]: entry[1] for entry in programs.PROGRAMS[profile]}[PROGRAM]
+    program = _launch_id(PROGRAM, profile)
+    title = {entry[0]: entry[1] for entry in programs.PROGRAMS[profile]}[program]
     known = {row['id'] for row in windows(drv)}
-    drv.write(programs.LAUNCH, PROGRAM)
+    drv.write(programs.LAUNCH, program)
 
     def opened():
         return [row for row in windows(drv) if row['id'] not in known and not row['widget']]
@@ -928,7 +937,8 @@ def loaded(drv, guard, bundle, screen, profile, deadline=15.0):
                 restored=True)
     window = _prepare(drv, guard, bundle)
     _wid, frame, start, end = _widget_drag(drv, guard, screen)
-    title = {entry[0]: entry[1] for entry in programs.PROGRAMS[profile]}[PROGRAM]
+    program = _launch_id(PROGRAM, profile)
+    title = {entry[0]: entry[1] for entry in programs.PROGRAMS[profile]}[program]
     known = {row['id'] for row in windows(drv)}
     reader, _point, _opened = run._open_reader(drv, known, 'loading', deadline)
     aside = _aside(drv, reader, frame, screen)
@@ -956,7 +966,7 @@ def loaded(drv, guard, bundle, screen, profile, deadline=15.0):
     inside, outside = _points(drv, window, frame)
     samples = []
     for _press in range(LOAD_PRESSES):
-        drv.write(programs.LAUNCH, PROGRAM)
+        drv.write(programs.LAUNCH, program)
         samples.append(press(drv, guard, inside, outside))
         run._poll(drv, opened, lambda rows: len(rows) == 1 and rows[0]['title'] == title,
                   programs.LAUNCH_DEADLINE, f'one window titled {title!r} for {PROGRAM}')
@@ -1071,14 +1081,33 @@ CATEGORIES = (
 FIXTURE_CHECKS = ('press', 'switch', 'transitions', 'scroll', 'loaded', 'memory', 'soak')
 
 
-def refusal(selected, candidate, bundle):
-    """Return why ``selected`` cannot start with these inputs, or None."""
+# The measurements of a board other than the P4X, which has each of
+# CATEGORIES.  The EK-RA8P1 has those outside FIXTURE_CHECKS: its image has
+# no fixture source.
+BOARD_CHECKS = {'ra8p1': ('inventory', 'keys', 'motion', 'window-drag', 'drag-soak', 'stacks')}
+
+
+def checks(board):
+    """Return the keys of CATEGORIES the desktop of ``board`` has, in run order."""
+    return [key for key, _label in CATEGORIES if key in BOARD_CHECKS.get(board, (key,))]
+
+
+def refusal(selected, candidate, bundle, board=None):
+    """Return why ``selected`` cannot start with these inputs, or None.
+    ``board`` names the board the run is for; the candidate must be for it,
+    and each selected measurement must be among checks() of the
+    candidate's board."""
     keys = [key for key, _label in CATEGORIES]
     unknown = sorted(set(selected) - set(keys))
     if unknown:
         return 'unknown category: ' + ', '.join(unknown)
     if candidate is None:
         return 'a timed measurement needs --target-manifest'
+    if board is not None and candidate['board'] != board:
+        return f'the manifest is for board {candidate["board"]}, and the run is for {board}'
+    absent = [key for key in keys if key in selected and key not in checks(candidate['board'])]
+    if absent:
+        return ', '.join(absent) + f': not among the measurements of board {candidate["board"]}'
     armed = [key for key in keys if key in selected and key in FIXTURE_CHECKS]
     if armed and bundle is None:
         return ', '.join(armed) + ': a measurement on the fixture needs its package beside the candidate'
@@ -1116,7 +1145,7 @@ def run_timed(drv, installer, selected, candidate, bundle, budgets, finished=Non
             done(key, 'blocked', 'the board did not pass inventory')
         return results, True, metrics
     screen = run.SCREENS[candidate['board']]
-    counters = run.SENT_FRAMES[candidate['board']]
+    counters = run.SENT_FRAMES.get(candidate['board'], ())
     stopped = None
     for key in order:
         if stopped:

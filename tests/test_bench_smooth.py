@@ -157,6 +157,18 @@ class WindowDragTests(Case):
         return self.measure(lambda drv, guard: timing.window_drag(drv, guard, base.SCREEN,
                                                                   PROFILE))
 
+    def test_window_of_the_ek_ra8p1_profile_opens_under_its_package_id(self):
+        d = self.d
+        d.OPENS = {'org.tikuos.calculator': d.OPENS['calculator']}
+        result = self.measure(lambda drv, guard: timing.window_drag(
+            drv, guard, base.SCREEN, base.RA8P1['profile']))
+        self.assertEqual((PROGRAM, ['org.tikuos.calculator']), (result['frame'], d.launched))
+        self.setUp()
+        self.d.OPENS = {'org.tikuos.calculator': self.d.OPENS['calculator']}
+        with self.assertRaisesRegex(driver.ShellError, 'EINVAL'):
+            self.measure(lambda drv, guard: timing.window_drag(drv, guard, base.SCREEN, PROFILE))
+        self.assertEqual([], self.d.launched)
+
     def test_window_is_dragged_by_its_tab_each_way(self):
         d = self.d
         result = self.go()

@@ -274,7 +274,8 @@ def _checked(record):
     return metric
 
 
-@suite(timing.SUITE, 'TikuSurface timed measurements', GROUP, boards=('p4x_function_ev',),
+@suite(timing.SUITE, 'TikuSurface timed measurements', GROUP,
+       boards=('p4x_function_ev', 'ra8p1'),
        firmware='none', explicit_only=True, allows_flash=False, explicit_port=True,
        journaled=True, repos=_repos(), clears_mark=_restored,
        description='Timing of the image installed on a board, through its shell: a press by '
@@ -283,7 +284,7 @@ def _checked(record):
                    'the stacks\' headroom, against bench/baselines/surface_benchmarks.json. '
                    'Needs --target-manifest, --port and --serial.')
 def run_timed(ctx):
-    keys = [key for key, _label in timing.CATEGORIES]
+    keys = timing.checks(ctx.board.key)
     labels = dict(timing.CATEGORIES)
     selected = list(ctx.select) if ctx.select else keys
     candidate = bundle = None
@@ -297,7 +298,7 @@ def run_timed(ctx):
     except run.CheckFailed as e:
         ctx.report.fail('inputs', str(e))
         return 1
-    refused = timing.refusal(selected, candidate, bundle)
+    refused = timing.refusal(selected, candidate, bundle, ctx.board.key) or _probe(ctx)
     if refused:
         ctx.report.fail('inputs', refused)
         return 1
@@ -323,7 +324,7 @@ def run_timed(ctx):
     wire, session = ctx.open_text(reconnect=False, expect_shell=False)
     meta['cleanup_ok'] = False
     try:
-        drv = driver.Driver(driver.SessionLink(session))
+        drv = _driver(ctx, session)
         _results, meta['cleanup_ok'], metrics = timing.run_timed(
             drv, run.PackageChannel(wire), selected, candidate, bundle, budgets,
             finished=finished)

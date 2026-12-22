@@ -477,6 +477,12 @@ record is not a benchmark run:
   one worker's 393,216-byte stack less the deepest uses of all the workers,
   which the record adds up.
 
+On the EK-RA8P1 the suite takes `--board ra8p1`, no `--serial` and the
+board's J-Link in `TIKUBENCH_JLINK_SN`, as `tikusurface-run` does there. It
+has `inventory` and the five measurements that arm no fixture: `keys`,
+`motion`, `window-drag`, `drag-soak` and `stacks`. The policy's ceilings and
+floors are the same on both boards.
+
 `bench/baselines/surface_benchmarks.json` is the suite's policy. A `ceiling`
 is a bound no sample of its metric may exceed, warm-up samples included, and
 a `floor` one no sample may fall under; a `p50_ceiling` bounds the median of
