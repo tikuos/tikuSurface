@@ -35,9 +35,10 @@ make MCU=ra8p1 TIKU_APPLICATION_MANIFEST=tikuSurface/product/ra8p1-native.mk \
     TARGET=build/ra8p1-native/native.elf flash
 
 # Espressif ESP32-S31-Korvo-1 (800 x 480 LCD, GT1151 touch, PPA)
-make MCU=esp32s31 S31_PROFILE=s31-local S31_SURFACE_LCD=1 S31_CPU_MHZ=320 \
-    S31_APPLICATION_MANIFEST=tikuSurface/product/tikuos.mk \
-    SURFACE_NATIVE_DESKTOP=1 DESKTOP_ASSETS=/path/to/TikuDesktop
+make MCU=esp32s31 BOARD=esp32s31_korvo1 \
+    TIKU_APPLICATION_MANIFEST=tikuSurface/product/tikuos.mk \
+    SURFACE_NATIVE_DESKTOP=1 S31_SURFACE_LCD=1 S31_CPU_MHZ=320 \
+    DESKTOP_ASSETS=/path/to/TikuDesktop ESP_PYTHON=/path/to/venv/bin/python
 ```
 
 ## 🔌 Supported boards

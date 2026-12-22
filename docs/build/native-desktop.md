@@ -10,31 +10,23 @@ implementation from the firmware checkout at `tikukits/crypto/sha256/`.
 From the matching TikuOS root, with TikuSurface at `tikuSurface/`:
 
 ```sh
-make MCU=esp32s31 S31_PROFILE=s31-local S31_SURFACE_LCD=1 S31_CPU_MHZ=320 \
-    S31_APPLICATION_MANIFEST=tikuSurface/product/tikuos.mk \
-    SURFACE_NATIVE_DESKTOP=1 S31_DIR=build/desktop-native-local \
-    DESKTOP_ASSETS=/path/to/TikuDesktop \
-    CROSS_COMPILE=/path/to/riscv32-esp-elf- PYTHON=/path/to/venv/bin/python all
-```
-
-TikuOS's standard build takes the same desktop as an application manifest
-and writes `main.bin` and the TikuOS layout's `partition-table.bin` under
-`build/esp32s31/main/<board>/`. Its image answers `cat /surface/build` with
-the record of its inputs: the board key, the profile (`desktop` for the
-defaults), the input ID and the Stomme revision. The image has no package SDK
-and no assets file, and the record's `sdk_abi` and `assets` fields read
-`none`. The target `s31-candidate` builds the image and writes
-`candidate.json` beside it, with the digests of `main.bin`,
-`partition-table.bin`, `main.elf` and `main.map` and the regions
-`tikusurface-size` measures:
-
-```sh
 make MCU=esp32s31 BOARD=esp32s31_korvo1 \
     TIKU_APPLICATION_MANIFEST=tikuSurface/product/tikuos.mk \
     SURFACE_NATIVE_DESKTOP=1 S31_SURFACE_LCD=1 S31_CPU_MHZ=320 \
     DESKTOP_ASSETS=/path/to/TikuDesktop \
-    ESP_PYTHON=/path/to/venv/bin/python s31-candidate
+    ESP_PYTHON=/path/to/venv/bin/python
 ```
+
+This is TikuOS's standard build with the desktop as its application
+manifest. It writes `main.bin` and the TikuOS layout's `partition-table.bin`
+under `build/esp32s31/main/<board>/`. Its image answers `cat /surface/build`
+with the record of its inputs: the board key, the profile (`desktop` for the
+defaults), the input ID and the Stomme revision. The image has no package SDK
+and no assets file, and the record's `sdk_abi` and `assets` fields read
+`none`. With `s31-candidate` as its goal the command builds the image and
+writes `candidate.json` beside it, with the digests of `main.bin`,
+`partition-table.bin`, `main.elf` and `main.map` and the regions
+`tikusurface-size` measures.
 
 TikuOS finds the RISC-V compiler on `PATH`, or under `TOOLCHAIN_PREFIX` when
 that is set, and `ESP_PYTHON` names an interpreter with esptool 5.6 or later.
