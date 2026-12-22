@@ -1576,8 +1576,10 @@ class RunTests(unittest.TestCase):
                           timing._launch_id('calculator', base.RA8P1['profile']),
                           timing._launch_id('task-manager', base.CANDIDATE['profile']),
                           timing._launch_id('task-manager', base.RA8P1['profile'])))
-        with self.assertRaisesRegex(run.CheckFailed, 'no Calculator is named for the profile desktop'):
-            timing._launch_id('calculator', 'desktop')
+        self.assertEqual('calculator', timing._launch_id('calculator', base.S31['profile']))
+        with self.assertRaisesRegex(run.CheckFailed,
+                                    'no Calculator is named for the profile desktop-net$'):
+            timing._launch_id('calculator', 'desktop-net')
 
     def test_inputs_that_cannot_start_are_refused(self):
         self.assertIsNone(timing.refusal(self.KEYS, base.CANDIDATE, base.BUNDLE))

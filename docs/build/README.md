@@ -419,9 +419,9 @@ names the program of a package by the package's ID; `input`, `drag` and
 arm the fixture package are refused for the board: its image has no fixture
 source.
 
-On the S31 Korvo-1 the suite has the categories `inventory` and `apps`. The
-board is `esp32s31_korvo1`, its console is the port of its USB bridge, and the suite
-takes no `--serial`:
+On the S31 Korvo-1 the suite has the categories `inventory`, `input`, `apps`,
+`drag` and `workload-drag`. The board is `esp32s31_korvo1`, its console is the
+port of its USB bridge, and the suite takes no `--serial`:
 
 ```sh
 TIKUBENCH_SUITES=/path/to/tikuOS/tikuSurface/bench python3 -m tikubench run tikusurface-run \
@@ -435,7 +435,11 @@ has a null `sdk_abi` and no package, `/surface/build` reads `sdk_abi=none`
 and `assets=none`, and `/surface/packages`, which the image lacks, is not
 read. The screen is 800 by 480. `apps` goes by the table of programs of the
 profile `desktop`: ten programs, with no network program, no Task Manager and
-no program of a package. Its guard compares no package list.
+no program of a package. Its guard compares no package list. `input` and
+`drag` open the Calculator as `calculator`. `workload-modes` is refused for
+the board: the check changes the theme, each change saves the desktop's
+settings, and a save can stop the board's two-core image in an exception
+(tikuOS #105).
 
 `tikusurface-bench` times the installed image. It takes what `tikusurface-run`
 takes, with the manifest required, and records its figures as benchmark

@@ -95,7 +95,8 @@ PROGRAMS = {
 # The launch ID of the Calculator by profile: the program the input check
 # types into, and the one the drag and mode checks open.
 CALCULATOR = {'desktop-net-packages': 'calculator',
-              'desktop-net-packages-processes': 'org.tikuos.calculator'}
+              'desktop-net-packages-processes': 'org.tikuos.calculator',
+              'desktop': 'calculator'}
 # Programs of the launch list this check does not start, and why.
 EXCLUDED = {
     'terminal': 'its keys enter the shell the checks use',

@@ -899,9 +899,37 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual([name for name, _title, _single in table],
                          list(results[1]['detail']['programs']))
         self.assertNotIn('read /surface/packages', d.board.executed)
-        self.assertEqual(['inventory', 'apps'], run.checks('esp32s31_korvo1'))
+        self.assertEqual(['inventory', 'input', 'apps', 'drag', 'workload-drag'],
+                         run.checks('esp32s31_korvo1'))
         self.assertIsNone(run.package_list(base.S31))
         self.assertEqual('/surface/packages', run.package_list(base.RA8P1))
+
+    def test_s31_checks_open_the_calculator_of_the_profile_desktop(self):
+        d = base.s31_desktop(Desk)
+        for path in run.MODE_SETTINGS:
+            d.board.nodes.setdefault(path, '0\n')
+        got = {}
+
+        def took(name, at):
+            def stub(*args, **kwargs):
+                got[name] = args[at]
+                return {}
+            return stub
+        saved = (run.programs.input_paths, run.held_drag)
+        run.programs.input_paths, run.held_drag = took('input', 3), took('drag', 2)
+        try:
+            results, clean = run.run(d.drv, None, ['input', 'drag'], base.S31, None,
+                                     board='esp32s31_korvo1')
+            self.assertEqual((['passed'] * 3, True), ([r['status'] for r in results], clean), results)
+            self.assertEqual({'input': 'calculator', 'drag': 'calculator'}, got)
+        finally:
+            run.programs.input_paths, run.held_drag = saved
+
+    def test_s31_has_no_widgets_mode_check(self):
+        self.assertEqual('workload-modes: not among the checks of board esp32s31_korvo1',
+                         run.refusal(['workload-modes'], base.S31, None, 'esp32s31_korvo1'))
+        for key in ('input', 'drag', 'workload-drag'):
+            self.assertIsNone(run.refusal([key], base.S31, None, 'esp32s31_korvo1'))
 
     def test_checks_open_the_calculator_of_the_candidates_profile(self):
         def desk(made=None):
