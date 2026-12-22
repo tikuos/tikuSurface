@@ -64,6 +64,7 @@ DESKTOP = '/sys/desktop'
 BUILD = '/surface/build'
 MEMORY = '/surface/memory'
 WINDOWS = '/surface/windows/list'
+PACKAGES = '/surface/packages'
 RADAR = '/surface/widgets/weather/radar'
 FIXTURE = '/surface/fixture'
 WEATHER_OPEN = '/surface/widgets/weather/open'
@@ -199,6 +200,13 @@ def _pairs(drv, path):
     return fields
 
 
+def package_list(candidate):
+    """Return the node that lists the packages of the image of ``candidate``,
+    for a guard to compare, or None for an image without a package SDK,
+    which has no such node."""
+    return None if candidate['sdk_abi'] is None else PACKAGES
+
+
 # Identity
 
 def inventory(drv, candidate=None, extra=(), board=None):
@@ -255,7 +263,7 @@ def inventory(drv, candidate=None, extra=(), board=None):
     facts['memory'] = read(lambda: drv.read_record(MEMORY, MEMORY_RECORD))
     launch = read(lambda: drv.read_list('/surface/launch', 3))
     facts['launch'] = None if launch is None else [row[0] for row in launch]
-    packages = [] if bare else read(lambda: drv.read_list('/surface/packages', 4))
+    packages = [] if bare else read(lambda: drv.read_list(PACKAGES, 4))
     facts['packages'] = None if packages is None else {row[0]: row[2] for row in packages}
     facts['identity'] = 'unknown'
     if not strict:
@@ -1496,7 +1504,7 @@ def state(drv, settings):
         'windows': sorted((r['id'], r['focused'], r['frame'], r['hidden']) for r in windows(drv)),
         'settings': {path: hashlib.sha256(drv.read_text(path).encode()).hexdigest()[:16]
                      for path in settings},
-        'packages': sorted(row[0] for row in drv.read_list('/surface/packages', 4)),
+        'packages': sorted(row[0] for row in drv.read_list(PACKAGES, 4)),
         'fixture': [drv.read_record(FIXTURE, FIXTURE_RECORD)[key] for key in ('state', 'package')],
         'radar': drv.read_record(RADAR, RADAR_RECORD),
     }
@@ -1594,7 +1602,7 @@ FIXTURE_CHECKS = ('radar', 'workload-weather', 'workload-news', 'restore')
 # The EK-RA8P1 has those outside FIXTURE_CHECKS: its image has no fixture
 # source.
 BOARD_CHECKS = {'ra8p1': ('inventory', 'input', 'apps', 'drag', 'workload-drag', 'workload-modes'),
-                'esp32s31_korvo1': ('inventory',)}
+                'esp32s31_korvo1': ('inventory', 'apps')}
 
 
 def checks(board):
@@ -1764,6 +1772,7 @@ def run(drv, installer, selected, candidate=None, bundle=None, finished=None, bo
 
         def guard(settings):
             guards.append(driver.DesktopGuard(drv, settings=settings, installer=installer,
+                                              packages=package_list(candidate),
                                               private=PRIVATE, watch=watch))
             return guards[-1]
         screen = SCREENS[candidate['board']]

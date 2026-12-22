@@ -139,8 +139,8 @@ against the complete PSRAM reservation.
 `tikusurface-host`, `tikusurface-size`, `tikusurface-look` and
 `tikusurface-gate` run on the host and open no board port; `tikusurface-run`, `tikusurface-bench` and
 `tikusurface-screens` drive the image installed on a P4X or, with the checks
-that arm no fixture, on an EK-RA8P1; `tikusurface-run` reads the identity of
-an S31 Korvo-1;
+that arm no fixture, on an EK-RA8P1; `tikusurface-run` has its first checks
+for an S31 Korvo-1;
 `tikusurface-install` writes a candidate's image to any of the three, and
 `tikusurface-seeded` installs one built with a defect and puts the first
 back. Run them from the
@@ -266,7 +266,9 @@ It runs ten categories in this order, and `--only` names a subset:
 - `apps` launches each program of the profile's table in `bench/programs.py`
   twice. The first launch opens one window with the program's title; the
   second focuses it where the table says so, and may open one more window
-  elsewhere. Each window leaves the list within 3 s of
+  elsewhere. The windows are counted 1 s after the second launch, or after
+  twice the time the first window took to show when that is longer. Each
+  window leaves the list within 3 s of
   `write /surface/windows/<id>/close 1`, and `heap_live` returns to within
   65,536 bytes of its reading before the launch. A program of the launch list
   that is in neither the table nor its exclusions fails the category; Terminal,
@@ -417,8 +419,8 @@ names the program of a package by the package's ID; `input`, `drag` and
 arm the fixture package are refused for the board: its image has no fixture
 source.
 
-On the S31 Korvo-1 the suite has the category `inventory`. The board is
-`esp32s31_korvo1`, its console is the port of its USB bridge, and the suite
+On the S31 Korvo-1 the suite has the categories `inventory` and `apps`. The
+board is `esp32s31_korvo1`, its console is the port of its USB bridge, and the suite
 takes no `--serial`:
 
 ```sh
@@ -431,7 +433,9 @@ TIKUBENCH_SUITES=/path/to/tikuOS/tikuSurface/bench python3 -m tikubench run tiku
 status line out of what it reads. The image has no package SDK: its candidate
 has a null `sdk_abi` and no package, `/surface/build` reads `sdk_abi=none`
 and `assets=none`, and `/surface/packages`, which the image lacks, is not
-read. The screen is 800 by 480.
+read. The screen is 800 by 480. `apps` goes by the table of programs of the
+profile `desktop`: ten programs, with no network program, no Task Manager and
+no program of a package. Its guard compares no package list.
 
 `tikusurface-bench` times the installed image. It takes what `tikusurface-run`
 takes, with the manifest required, and records its figures as benchmark

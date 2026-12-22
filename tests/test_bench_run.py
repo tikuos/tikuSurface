@@ -743,11 +743,11 @@ class S31InventoryTests(unittest.TestCase):
         self.assertEqual(SDK, run.inventory(ra8p1.drv, board='ra8p1')['build']['sdk_abi'])
 
     def test_suite_has_the_inventory_check_for_the_board(self):
-        self.assertEqual(['inventory'], run.checks('esp32s31_korvo1'))
+        self.assertEqual('inventory', run.checks('esp32s31_korvo1')[0])
         self.assertIsNone(run.refusal(['inventory'], S31, None, 'esp32s31_korvo1'))
         self.assertIsNone(run.refusal(['inventory'], None, None, 'esp32s31_korvo1'))
-        self.assertEqual('apps: not among the checks of board esp32s31_korvo1',
-                         run.refusal(['apps'], S31, None, 'esp32s31_korvo1'))
+        self.assertEqual('radar: not among the checks of board esp32s31_korvo1',
+                         run.refusal(['radar'], S31, None, 'esp32s31_korvo1'))
         self.assertEqual('the manifest is for board esp32s31_korvo1, and the run is for ra8p1',
                          run.refusal(['inventory'], S31, None, 'ra8p1'))
         results, clean = run.run(self.d.drv, self.d, ['inventory'], S31)

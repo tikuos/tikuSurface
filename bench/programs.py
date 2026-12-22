@@ -77,6 +77,20 @@ PROGRAMS = {
         ('org.tikuos.magnify', 'Magnify', True),
         ('org.tikuos.vfs-explorer', 'VFS Explorer', True),
     ),
+    # The S31 Korvo-1's native desktop: no network programs, no Task Manager
+    # and no packages.
+    'desktop': (
+        ('basic-launcher', 'Basic Launcher', True),
+        ('datetime-prefs', 'Date & Time', False),
+        ('widgets-prefs', 'Widgets', False),
+        ('mouse-prefs', 'Mouse Preferences', True),
+        ('touch-prefs', 'Touch Preferences', True),
+        ('image', 'TikuImage', True),
+        ('calculator', 'Calculator', False),
+        ('vfs-explorer', 'VFS Explorer', False),
+        ('orbit', 'Orbit', True),
+        ('magnify', 'Magnify', False),
+    ),
 }
 # The launch ID of the Calculator by profile: the program the input check
 # types into, and the one the drag and mode checks open.
@@ -94,7 +108,7 @@ WIDGETS = 'widgets'
 
 LAUNCH_DEADLINE = 5.0
 CLOSE_DEADLINE = 3.0
-# The wait after a second launch before its windows are counted.
+# The shortest wait after a second launch before its windows are counted.
 SECOND_LAUNCH = 1.0
 # heap_live may stay this much above its reading before a launch, in bytes.
 PROGRAM_RETAINED_MAX = 65536
@@ -193,7 +207,8 @@ def launch_and_close(drv, program, title, single):
     """Launch ``program`` twice, close its windows and compare heap_live.
 
     Within LAUNCH_DEADLINE of the first launch the list has one new window,
-    titled ``title`` and not a widget.  SECOND_LAUNCH after the second, that
+    titled ``title`` and not a widget.  SECOND_LAUNCH after the second, or
+    twice the time the first window took to show when that is longer, that
     window is the only new one and focused when ``single``; otherwise one
     more is allowed.  Every new window leaves the list within CLOSE_DEADLINE
     of its close request, and within HEAP_SETTLE heap_live reads no more
@@ -206,16 +221,18 @@ def launch_and_close(drv, program, title, single):
 
     def opened():
         return [row for row in windows(drv) if row['id'] not in known]
+    started = drv.clock()
     drv.write(LAUNCH, program)
     rows, seen = _until(drv, opened, bool, LAUNCH_DEADLINE)
     if not seen:
         raise CheckFailed(f'no window {LAUNCH_DEADLINE:g} s after the launch')
+    took = drv.clock() - started
     first = rows[0]
     if len(rows) != 1 or first['widget'] or first['title'] != title:
         raise CheckFailed(f'one program window titled {title!r} expected, the launch opened '
                           + ', '.join(f'{row["id"]} {row["title"]!r}' for row in rows))
     drv.write(LAUNCH, program)
-    drv.sleep(SECOND_LAUNCH)
+    drv.sleep(max(SECOND_LAUNCH, 2 * took))
     rows = opened()
     if first['id'] not in [row['id'] for row in rows]:
         raise CheckFailed(f'window {first["id"]} left the list at the second launch')

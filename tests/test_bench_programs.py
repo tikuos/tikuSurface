@@ -59,6 +59,28 @@ RA8P1_WINDOWS = {
 }
 
 
+# The launch list an S31 Korvo-1 printed for the candidate of tikuSurface
+# af3f2f0 with the build record, and the window each program opened there.
+S31_PROFILE = 'desktop'
+S31_LAUNCH = {
+    **{name: 'widgets' for name in (
+        'notes', 'clock', 'calendar', 'weather', 'stocks', 'slideshow', 'dengue', 'pomodoro',
+        'worldclock', 'timer', 'stopwatch', 'todo', 'counter', 'sketch', 'media', 'smarthome',
+        'telemetry')},
+    'basic-launcher': 'development', 'datetime-prefs': 'settings', 'widgets-prefs': 'settings',
+    'mouse-prefs': 'settings', 'touch-prefs': 'settings', 'image': 'graphics',
+    'camera': 'graphics', 'recorder': 'audio', 'terminal': 'utilities',
+    'calculator': 'utilities', 'vfs-explorer': 'utilities', 'orbit': 'demos', 'magnify': 'demos',
+}
+S31_WINDOWS = {
+    'basic-launcher': ('Basic Launcher', True), 'datetime-prefs': ('Date & Time', False),
+    'widgets-prefs': ('Widgets', False), 'mouse-prefs': ('Mouse Preferences', True),
+    'touch-prefs': ('Touch Preferences', True), 'image': ('TikuImage', True),
+    'calculator': ('Calculator', False), 'vfs-explorer': ('VFS Explorer', False),
+    'orbit': ('Orbit', True), 'magnify': ('Magnify', False),
+}
+
+
 def progs_clock_home():
     return CLOCK_HOME
 
@@ -69,7 +91,9 @@ class Desk(base.Desktop):
     ``/surface/launch`` lists the Clock and Weather widgets, the programs of
     the table and the excluded ones.  A launch opens a window with a new ID
     from 20, focused, and adds the program's size to heap_live; a program in
-    ``one`` focuses its open window instead.  A close request removes the
+    ``one`` focuses its open window instead.  The window of a program in
+    ``slow`` shows that many seconds after its launch, or after the next of
+    a list of delays.  A close request removes the
     window unless its program is in ``deaf``; a tap on a tab's close box
     removes it while the touch lens is off, and while it is on the lens
     takes the tap.  The Clock widget is window 12, opened under the Deskbar.
@@ -88,6 +112,8 @@ class Desk(base.Desktop):
                        + [(name, 'utilities', name.title()) for name in programs.EXCLUDED])
         self.one = {name for name, _title, single in TABLE if single}
         self.deaf = set()
+        self.slow = {}
+        self.pending = []
         self.kept = {}
         self.owner = {}
         self.next_id = 20
@@ -106,6 +132,14 @@ class Desk(base.Desktop):
             setattr(self, 'break_' + name, False)
         nodes, board = self.board.nodes, self.board
         nodes['/surface/launch'] = lambda: ''.join('\t'.join(row) + '\n' for row in self.listed)
+        listing = nodes['/surface/windows/list']
+
+        def listed():
+            for entry in [entry for entry in self.pending if entry[0] <= self.clock.now]:
+                self.pending.remove(entry)
+                entry[1]()
+            return listing()
+        nodes['/surface/windows/list'] = listed
         nodes[programs.TOUCHLOG] = lambda: ''.join(
             f'{kind} {x},{y} +{n * 7} n=1\n' for n, (kind, x, y) in enumerate(self.log)) or '\n'
         nodes[programs.DESKBAR_FRAME] = ','.join(map(str, DESKBAR)) + '\n'
@@ -180,16 +214,25 @@ class Desk(base.Desktop):
         if len(mine) >= 2 and not self.break_third:
             return None
         title = 'Other' if self.break_title or (mine and self.break_other) else row[0][2]
-        for _ in range(2 if self.break_twins and not mine else 1):
-            wid = str(self.next_id)
-            self.next_id += 1
-            self.owner[wid] = value
-            if self.break_widget:
-                self.widgets.add(wid)
-            self.open(wid, title, (345 + 4 * len(mine), 49, 334, 451),
-                      focus=not (self.break_unfocused and value == 'calculator')
-                      and not (self.break_behind and mine))
-            self.heap += SIZES.get(value, 300000)
+
+        def show():
+            for _ in range(2 if self.break_twins and not mine else 1):
+                wid = str(self.next_id)
+                self.next_id += 1
+                self.owner[wid] = value
+                if self.break_widget:
+                    self.widgets.add(wid)
+                self.open(wid, title, (345 + 4 * len(mine), 49, 334, 451),
+                          focus=not (self.break_unfocused and value == 'calculator')
+                          and not (self.break_behind and mine))
+                self.heap += SIZES.get(value, 300000)
+        delay = self.slow.get(value, 0)
+        if isinstance(delay, list):
+            delay = delay.pop(0) if delay else 0
+        if delay:
+            self.pending.append((self.clock.now + delay, show))
+        else:
+            show()
         return None
 
     # Input
@@ -331,6 +374,25 @@ class ProgramTests(unittest.TestCase):
         self.d.one.add('calculator')
         self.assertEqual({'windows': 1, 'kept': 0}, self.go('calculator', 'Calculator', False))
 
+    def test_second_window_is_given_twice_the_time_the_first_took_to_show(self):
+        """A second launch is read SECOND_LAUNCH later, and later still
+        after a first window that took more than half of it to show."""
+        self.d.slow['calculator'] = 0.4
+        self.assertEqual({'windows': 2, 'kept': 0}, self.go('calculator', 'Calculator', False))
+        self.setUp()
+        self.d.slow['calculator'] = 1.5
+        started = self.d.clock.now
+        self.assertEqual({'windows': 2, 'kept': 0}, self.go('calculator', 'Calculator', False))
+        self.assertEqual(self.rest, (self.d.frames, self.d.focus, self.d.heap))
+        self.assertGreater(self.d.clock.now - started, 4.5)
+        self.setUp()
+        self.d.slow['calculator'] = 1.5
+        self.d.one.add('calculator')
+        self.assertEqual({'windows': 1, 'kept': 0}, self.go('calculator', 'Calculator', True))
+        self.setUp()
+        self.d.slow['calculator'] = [0, 0.8]
+        self.assertEqual({'windows': 2, 'kept': 0}, self.go('calculator', 'Calculator', False))
+
     def test_launch_without_a_window_fails(self):
         self.d.break_window = True
         self.fails('^no window 5 s after the launch$')
@@ -443,7 +505,7 @@ class ProgramsTests(unittest.TestCase):
                          sorted(self.d.launched))
 
     def test_table_has_no_program_twice_and_none_that_is_excluded(self):
-        self.assertEqual(['desktop-net-packages', 'desktop-net-packages-processes'],
+        self.assertEqual(['desktop-net-packages', 'desktop-net-packages-processes', 'desktop'],
                          list(programs.PROGRAMS))
         for profile, table in programs.PROGRAMS.items():
             names = [name for name, _title, _single in table]
@@ -482,6 +544,27 @@ class ProgramsTests(unittest.TestCase):
         with self.assertRaisesRegex(programs.CheckFailed, '^1 of the programs failed: '
                                     'org.tikuos.calculator: a second launch is to focus'):
             self.go(RA8P1_PROFILE)
+
+    def test_s31_table_is_its_launch_list(self):
+        listed = S31_LAUNCH
+        table = programs.PROGRAMS[S31_PROFILE]
+        self.assertEqual([], programs.coverage(listed, table))
+        self.assertEqual(sorted(name for name, category in listed.items()
+                                if category != programs.WIDGETS and name not in programs.EXCLUDED),
+                         sorted(entry[0] for entry in table))
+        self.assertEqual(S31_WINDOWS, {name: (title, single) for name, title, single in table})
+
+    def test_s31_programs_run_from_its_table(self):
+        d = self.d
+        table = programs.PROGRAMS[S31_PROFILE]
+        titles = {name: title for name, title, _single in table}
+        d.listed = [(name, category, titles.get(name, name)) for name, category in S31_LAUNCH.items()]
+        d.one = {name for name, _title, single in table if single}
+        d.slow['vfs-explorer'] = 0.97
+        result = self.go(S31_PROFILE)
+        self.assertEqual([name for name, _title, _single in table], list(result['programs']))
+        self.assertEqual({'windows': 2, 'kept': 0}, result['programs']['vfs-explorer'])
+        self.assertEqual({'windows': 1, 'kept': 0}, result['programs']['orbit'])
 
     def test_launch_list_and_table_must_agree(self):
         d = self.d
@@ -539,8 +622,8 @@ class ProgramsTests(unittest.TestCase):
 
     def test_profile_without_a_table_fails(self):
         with self.assertRaisesRegex(programs.CheckFailed, '^no table of programs for the profile '
-                                    'desktop$'):
-            self.go('desktop')
+                                    'desktop-net$'):
+            self.go('desktop-net')
         self.assertEqual([], self.d.launched)
 
 
@@ -557,7 +640,8 @@ class LaunchIdTests(unittest.TestCase):
 
     def test_program_the_profile_does_not_list_is_refused(self):
         for name, profile in (('bluetooth-prefs', RA8P1_PROFILE), ('tikuos.magnify', RA8P1_PROFILE),
-                              ('org.tikuos.magnify', PROFILE), ('magnify', 'desktop'),
+                              ('org.tikuos.magnify', PROFILE), ('magnify', 'desktop-net'),
+                              ('org.tikuos.magnify', S31_PROFILE), ('browser', S31_PROFILE),
                               ('', RA8P1_PROFILE)):
             with self.subTest(name=name, profile=profile):
                 with self.assertRaisesRegex(
@@ -803,6 +887,22 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual(([('inventory', 'passed'), ('apps', 'failed')], True),
                          ([(r['key'], r['status']) for r in results], clean))
 
+    def test_s31_runs_apps_without_a_package_list(self):
+        d = base.s31_desktop(Desk)
+        table = programs.PROGRAMS[S31_PROFILE]
+        titles = {name: title for name, title, _single in table}
+        d.listed = [(name, category, titles.get(name, name)) for name, category in S31_LAUNCH.items()]
+        d.one = {name for name, _title, single in table if single}
+        results, clean = run.run(d.drv, d, ['apps'], base.S31, None, board='esp32s31_korvo1')
+        self.assertEqual(([('inventory', 'passed'), ('apps', 'passed')], True),
+                         ([(r['key'], r['status']) for r in results], clean), results)
+        self.assertEqual([name for name, _title, _single in table],
+                         list(results[1]['detail']['programs']))
+        self.assertNotIn('read /surface/packages', d.board.executed)
+        self.assertEqual(['inventory', 'apps'], run.checks('esp32s31_korvo1'))
+        self.assertIsNone(run.package_list(base.S31))
+        self.assertEqual('/surface/packages', run.package_list(base.RA8P1))
+
     def test_checks_open_the_calculator_of_the_candidates_profile(self):
         def desk(made=None):
             made = base.ra8p1_desktop(Desk) if made is None else made
@@ -828,15 +928,15 @@ class SuiteTests(unittest.TestCase):
             results, _clean = run.run(desk(Desk()).drv, None, selected, base.CANDIDATE, None)
             self.assertEqual({key: 'calculator' for key in selected}, got)
             got.clear()
-            other = {**base.RA8P1, 'profile': 'desktop'}
+            other = {**base.RA8P1, 'profile': 'desktop-net'}
             d.board.nodes['/surface/build'] = d.board.nodes['/surface/build'].replace(
-                'profile=' + base.RA8P1['profile'], 'profile=desktop')
+                'profile=' + base.RA8P1['profile'], 'profile=desktop-net')
             results, clean = run.run(d.drv, None, selected, other, None, board='ra8p1')
             self.assertEqual(({}, True), (got, clean))
             self.assertEqual([('inventory', 'passed')]
                              + [(key, 'failed') for key in selected],
                              [(r['key'], r['status']) for r in results])
-            self.assertEqual({'no Calculator is named for the profile desktop'},
+            self.assertEqual({'no Calculator is named for the profile desktop-net'},
                              {r['detail'] for r in results[1:]})
         finally:
             run.programs.input_paths, run.held_drag, run.mode_round_trips = saved
