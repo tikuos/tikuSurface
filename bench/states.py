@@ -173,6 +173,35 @@ LAYOUTS['ra8p1'] = {
                                     (254, 66, 360, 250))),
     },
 }
+# The S31 Korvo-1's panel is 800 by 480 and its Deskbar 134 wide.  Its image
+# has no fixture source and no wallpaper file, and lists neither TikuBrowser
+# nor the Task Manager.  A program whose window fits between the Trash and
+# the Deskbar is at the P4X's corner.  Date & Time and the Widgets settings
+# are too wide for that and start left of the Trash, whose rectangle is left
+# out of their title bars.  TikuImage and the VFS Explorer are wider than the
+# room left of the Deskbar, and the Widgets settings and the VFS Explorer
+# taller than the panel below the menu bar: the capture has the part of each
+# the panel shows.  The Deskbar's menu opens from 466,62, 188 wide: the
+# empty point is left of it and of each window that is open when the point
+# is tapped.
+_S31_CORNERS = {'datetime-prefs': (20, 21), 'widgets-prefs': (20, 21), 'image': (2, 23),
+                'vfs-explorer': (2, 21)}
+LAYOUTS['esp32s31_korvo1'] = {
+    'wallpaper': None, 'weather': None,
+    'deskbar': (666, 21, 134),
+    'strip': (644, 62, 156, 418),
+    'shadow': 10,
+    'trash': (147, 21, 49, 54),
+    'empty': (100, 300),
+    'apps': {
+        name: (_S31_CORNERS.get(name, (200, 30)),
+               LAYOUTS['ra8p1' if name == 'widgets-prefs' else 'p4x_function_ev']['apps'][name][1])
+        for name in ('basic-launcher', 'datetime-prefs', 'widgets-prefs', 'mouse-prefs',
+                     'touch-prefs', 'image', 'vfs-explorer', 'orbit', 'magnify')},
+    'widget': (200, 100),
+    'widgets': {name: LAYOUTS['p4x_function_ev']['widgets'][name]
+                for name in ('clock', 'calendar')},
+}
 # The programs with a state of their own, ``app-<name>``, in the order of
 # the states.
 APPS = ('basic-launcher', 'browser', 'datetime-prefs', 'widgets-prefs', 'mouse-prefs',
@@ -571,6 +600,11 @@ CATEGORIES = tuple((key, label) for key, label, _state in STATES)
 # and the Calendar, each in both themes.
 _PLAIN_STATES = ('menu', *(f'app-{name}' for name in APPS), 'widget-clock', 'widget-calendar')
 BOARD_STATES = {'ra8p1': ('inventory', *_PLAIN_STATES, *(DARK + key for key in _PLAIN_STATES))}
+# The S31 Korvo-1 has those of the EK-RA8P1 whose program its layout places.
+_S31_STATES = tuple(key for key in _PLAIN_STATES if not key.startswith('app-')
+                    or key[len('app-'):] in LAYOUTS['esp32s31_korvo1']['apps'])
+BOARD_STATES['esp32s31_korvo1'] = ('inventory', *_S31_STATES,
+                                   *(DARK + key for key in _S31_STATES))
 
 
 def checks(board):
@@ -740,6 +774,13 @@ def run_screens(drv, installer, selected, candidate, bundle, out, references=REF
     show it.  A touch on the panel between the scene and the capture fails
     the state.  Captures, difference pictures and proposed references go
     under ``out``.
+
+    On a board of run.SAVE_SECONDS the settings of FIXED are saved once,
+    before the first state, and written back after the last one run: a
+    state's guard there saves the other settings, so the values the scenes
+    write stay from one state to the next and each is saved to the board's
+    store once.  The state after which they are written back fails with the
+    cleanup text when they do not read as saved.
     Returns ``(results, cleanup_ok)``: one dict per state with ``key``,
     ``status`` and ``detail``.
     """
@@ -764,13 +805,53 @@ def run_screens(drv, installer, selected, candidate, bundle, out, references=REF
     layout, screen = LAYOUTS[board], run.SCREENS[board]
     counters = run.SENT_FRAMES.get(board, ())
     names = identity(candidate, bundle)
+    settings = run.saved(SETTINGS, candidate)
+    hold = None
+    if board in run.SAVE_SECONDS and order:
+        fixed = tuple(path for path, _value in FIXED)
+        settings = tuple(path for path in settings if path not in fixed)
+        hold = driver.DesktopGuard(drv, settings=fixed, packages=None, private=PRIVATE)
+        try:
+            hold.__enter__()
+        except driver.DriverError as e:
+            done(order[0], 'failed', str(e))
+            for key in order[1:]:
+                done(key, 'blocked', f'the settings of the board were not read for {order[0]}')
+            return results, True
+    stopped = None
+    try:
+        stopped = _states(drv, installer, order, states, settings, hold, candidate, bundle,
+                          layout, screen, counters, names, Path(references) / board, Path(out),
+                          done)
+        hold = None
+    finally:
+        if hold is not None:
+            _release(hold)
+    return results, stopped is None
+
+
+def _release(hold):
+    """Leave the guard ``hold`` and return its cleanup text, None when it
+    restored what it saved."""
+    try:
+        hold.__exit__(None, None, None)
+    except driver.CleanupError as e:
+        return str(e)
+    return None
+
+
+def _states(drv, installer, order, states, settings, hold, candidate, bundle, layout, screen,
+            counters, names, references, out, done):
+    """Run the states of ``order`` for run_screens(), each under a guard
+    that saves ``settings``, and return the state the desktop was not
+    restored after, or None.  ``hold`` is left after the last state run."""
     stopped = None
     for key in order:
         if stopped:
             done(key, 'blocked', f'the desktop was not restored after {stopped}')
             continue
-        guard = driver.DesktopGuard(drv, settings=SETTINGS, installer=installer,
-                                    private=PRIVATE,
+        guard = driver.DesktopGuard(drv, settings=settings, installer=installer,
+                                    packages=run.package_list(candidate), private=PRIVATE,
                                     watch=(run.NET_STATE, run.NET_GENERATION, *counters))
         named = None
         try:
@@ -784,7 +865,7 @@ def run_screens(drv, installer, selected, candidate, bundle, out, references=REF
                 frame = screens.capture(drv, entered)
                 if drv.read_text(programs.TOUCHLOG) != touches:
                     raise CheckFailed(f'the panel was touched during {key}: its capture is void')
-            detail = compare(key, frame, masks, names, Path(references) / board, Path(out))
+            detail = compare(key, frame, masks, names, references, out)
             if guard.refused is not None:
                 detail['offline'] = run.offline([guard], counters)
             status = 'passed' if detail['match'] else 'failed'
@@ -797,7 +878,15 @@ def run_screens(drv, installer, selected, candidate, bundle, out, references=REF
             detail = {**detail, 'cleanup_notes': list(guard.notes)}
         elif guard.notes:
             detail = '; '.join([str(detail), *guard.notes])
+        kept = guard.cleanup_ok is True
+        if hold is not None and (key == order[-1] or not kept):
+            problem, hold = _release(hold), None
+            if problem and status == 'passed':
+                status, detail, kept = 'failed', problem, False
+            elif problem:
+                said = sentence(detail) if isinstance(detail, dict) else str(detail)
+                status, detail, kept = 'failed', f'{said}; {problem}', False
         done(key, status, detail, named)
-        if guard.cleanup_ok is not True:
+        if not kept:
             stopped = key
-    return results, stopped is None
+    return stopped

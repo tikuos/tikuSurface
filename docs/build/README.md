@@ -139,8 +139,7 @@ against the complete PSRAM reservation.
 `tikusurface-host`, `tikusurface-size`, `tikusurface-look` and
 `tikusurface-gate` run on the host and open no board port; `tikusurface-run`, `tikusurface-bench` and
 `tikusurface-screens` drive the image installed on a P4X or, with the checks
-that arm no fixture, on an EK-RA8P1; `tikusurface-run` and
-`tikusurface-bench` have those checks for an S31 Korvo-1 too;
+that arm no fixture, on an EK-RA8P1 or an S31 Korvo-1;
 `tikusurface-install` writes a candidate's image to any of the three, and
 `tikusurface-seeded` installs one built with a defect and puts the first
 back. Run them from the
@@ -684,6 +683,21 @@ leaves out the row of each process, since the last row names the package
 program that ran last. A reference of this board names `none` for the assets
 and for the fixture. A widget state allows a setting written to the widget
 3 seconds to read back; on this board one took between 0.3 and 1.0 seconds.
+
+On the S31 Korvo-1 the suite takes `--board esp32s31_korvo1` and no
+`--serial`, and needs no fixture package. After `inventory` it captures 24
+states: `menu`, the nine `app-` states of the programs the board's profile
+lists, `widget-clock` and `widget-calendar`, and each of them again in the
+dark theme. A run of them all takes about 9 minutes. The panel is 800 by
+480. A program whose window fits between the Trash and the Deskbar opens at
+the P4X's corner; Date & Time and the Widgets settings start left of the
+Trash, whose rectangle is left out of their title bars; TikuImage and the VFS
+Explorer reach under the Deskbar, and the capture has the part of each the
+panel shows. The board's store erases seven flash sectors for each sector it
+writes, so the suite writes the fixed settings once for the run and puts them
+back after the last state, where on the other boards each state does both. A
+state puts back the other settings it writes. Two runs of the 24 states
+erased 563 and 595 sectors.
 
 A reference holds what the panel showed when it was promoted, and
 `tikusurface-screens` passes while the panel shows the same. Neither says

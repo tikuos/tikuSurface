@@ -338,7 +338,7 @@ def run_timed(ctx):
 
 
 @suite(states.SUITE, 'TikuSurface screen comparisons', GROUP,
-       boards=('p4x_function_ev', 'ra8p1'),
+       boards=('p4x_function_ev', 'ra8p1', 'esp32s31_korvo1'),
        firmware='none', explicit_only=True, allows_flash=False, explicit_port=True,
        journaled=True, repos=_repos(), clears_mark=_restored,
        description='Captures of the panel of the image installed on a board, each against its '

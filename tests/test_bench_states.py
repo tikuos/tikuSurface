@@ -114,10 +114,16 @@ class ScreenDesk(news.NewsDesk):
     next, and ``spot`` adds one pixel elsewhere.  The attributes named after a fault
     switch one behaviour to a faulty one.
     ``profile`` names the table the titles of the programs come from,
-    ``launched`` the programs of states.APPS it lists under another ID, and
-    ``layout`` the layout whose rectangles change in the windows.
+    ``launched`` the programs of states.APPS it lists under another ID,
+    ``layout`` the layout whose rectangles change in the windows and whose
+    Deskbar and strip the panel has, ``width`` and ``height`` the size of
+    the panel and ``sizes`` the sizes of the program windows.  The programs
+    and the widgets the layout places are the ones that open.
     """
     profile, launched, layout = CANDIDATE['profile'], {}, LAYOUT
+    width, height, sizes = W, H, APP_SIZES
+    # Where the Deskbar's menu opens.  A tap inside it leaves it open.
+    menu_box = (648, 62, 186, 450)
 
     def __init__(self):
         super().__init__()
@@ -154,13 +160,14 @@ class ScreenDesk(news.NewsDesk):
         # its title, its size, whether it is a widget and what changes in it.
         titles = {entry[0]: entry[1] for entry in programs.PROGRAMS[self.profile]}
         ids = map(str, range(40, 80))
-        self.opens = {program: (next(ids), titles[program], APP_SIZES[name], False,
+        self.opens = {program: (next(ids), titles[program], self.sizes[name], False,
                                 self.layout['apps'][name][1])
-                      for name in states.APPS
+                      for name in states.APPS if name in self.layout['apps']
                       for program in [self.launched.get(name, name)]}
         self.opens.update({opener: (next(ids), title, WIDGET_SIZES[name], True,
                                     self.layout['widgets'][name])
-                           for name, (title, opener, _written) in states.WIDGETS.items()})
+                           for name, (title, opener, _written) in states.WIDGETS.items()
+                           if name in self.layout['widgets']})
         self.opened = {entry[0]: opener for opener, entry in self.opens.items()}
         for wid in self.opened:
             self.board.on_write[f'/surface/windows/{wid}/close'] = (
@@ -182,8 +189,13 @@ class ScreenDesk(news.NewsDesk):
                 self.focus, self.kb_hidden, self.menu, self.armed, dict(self.installed))
 
     def deskbar(self):
-        return ('856,21,168,203\n' if self.settings[states.DESKBAR_EDGE] == 'right'
-                else '0,560,1024,40\n')
+        x, y, w = self.layout['deskbar']
+        return (f'{x},{y},{w},203\n' if self.settings[states.DESKBAR_EDGE] == 'right'
+                else f'0,{self.height - 40},{self.width},40\n')
+
+    def reach(self, x):
+        """The x a frame write at ``x`` leaves a window at."""
+        return min(x, self.layout['strip'][0])
 
     def keyboard(self):
         return (self.focus == '30' and not self.no_keyboard and not self.kb_hidden
@@ -258,9 +270,9 @@ class ScreenDesk(news.NewsDesk):
         if wid == '30':
             self.fit(now=True)
         if self.place_lag:
-            self.pending.append((self.clock() + self.place_lag, wid, (min(x, W - 190), y, w, h)))
+            self.pending.append((self.clock() + self.place_lag, wid, (self.reach(x), y, w, h)))
         elif not (self.no_park and wid == '5'):
-            self.frames[wid] = (min(x, W - 190), y, w, h)
+            self.frames[wid] = (self.reach(x), y, w, h)
         self.dirty()
         return None
 
@@ -309,18 +321,18 @@ class ScreenDesk(news.NewsDesk):
     # The panel
     def paint(self):
         rows = [bytearray(colour('wallpaper', self.settings[states.WALLPAPER],
-                                 self.settings[run.THEME]).to_bytes(2, 'big') * W)
-                for _ in range(H)]
+                                 self.settings[run.THEME]).to_bytes(2, 'big') * self.width)
+                for _ in range(self.height)]
 
         def fill(rect, value):
             x, y, w, h = rect
-            x, w = max(x, 0), min(x + w, W) - max(x, 0)
-            for row in range(max(y, 0), min(y + h, H)):
+            x, w = max(x, 0), min(x + w, self.width) - max(x, 0)
+            for row in range(max(y, 0), min(y + h, self.height)):
                 rows[row][2 * x:2 * (x + w)] = value.to_bytes(2, 'big') * w
         self.noise += 1
         self.fit()
         theme = self.settings[run.THEME]
-        fill((0, 0, W, 21), colour('menu bar', self.titles.get(self.focus), theme))
+        fill((0, 0, self.width, 21), colour('menu bar', self.titles.get(self.focus), theme))
         fill(TRASH, colour('trash', self.noise))
         for wid in self.stack():
             if wid in self.minimized or wid in self.hidden:
@@ -340,12 +352,13 @@ class ScreenDesk(news.NewsDesk):
                 fill((12, y, 1, 10), colour('guide'))
             if wid == '30':
                 fill((x + 36, y + 56, 12, 30), colour('caret', self.noise))
-        fill((856, 21, 168, 41), colour('button', self.menu, theme))
+        bar, strip = self.layout['deskbar'], self.layout['strip']
+        fill((bar[0], bar[1], bar[2], 41), colour('button', self.menu, theme))
         if self.menu:
-            fill((648, 62, 186, 450), colour('menu', theme))
+            fill(self.menu_box, colour('menu', theme))
         if self.keyboard():
             fill((0, 400, 834, 200), colour('keys', theme))
-        fill((834, 62, 190, 538), colour('strip', self.noise))
+        fill(strip, colour('strip', self.noise))
         if self.spot:
             fill((*self.spot, 1, 1), colour('spot'))
         return [bytes(row) for row in rows]
@@ -374,9 +387,9 @@ class ScreenDesk(news.NewsDesk):
     def encode(self, row, number):
         if row not in self._runs:
             out, x = '', 0
-            while x < W:
+            while x < self.width:
                 n = 1
-                while n < 255 and x + n < W and row[2 * (x + n):2 * (x + n) + 2] == \
+                while n < 255 and x + n < self.width and row[2 * (x + n):2 * (x + n) + 2] == \
                         row[2 * x:2 * x + 2]:
                     n += 1
                 out += f'{n:02x}{row[2 * x:2 * x + 2].hex()}'
@@ -386,9 +399,9 @@ class ScreenDesk(news.NewsDesk):
 
     def page(self):
         if self.panel is None:
-            return f'schema=1 held=0 width={W} height={H} front=0 row=0\n'
-        text = f'schema=1 held=1 width={W} height={H} front=1 row={self.cursor}\n'
-        while self.cursor < H:
+            return f'schema=1 held=0 width={self.width} height={self.height} front=0 row=0\n'
+        text = f'schema=1 held=1 width={self.width} height={self.height} front=1 row={self.cursor}\n'
+        while self.cursor < self.height:
             line = self.encode(self.panel[self.cursor], self.cursor)
             if len(text) + len(line) > 8000:
                 break
@@ -421,13 +434,16 @@ class ScreenDesk(news.NewsDesk):
         if verb == 'tap':
             point = tuple(int(part) for part in rest.split(','))
             self.taps.append(point)
-            if point == MENU:
+            bar = self.layout['deskbar']
+            if point == (bar[0] + states.MENU_BUTTON[0], bar[1] + states.MENU_BUTTON[1]):
                 self.control.append(value)
                 self.menu = not self.menu
                 return None
-            if point == LAYOUT['empty']:
+            if point == self.layout['empty']:
                 self.control.append(value)
-                self.menu = False
+                x, y, w, h = self.menu_box
+                if not (x <= point[0] < x + w and y <= point[1] < y + h):
+                    self.menu = False
                 return None
             if self.focus == '30' and not self.no_keyboard and not self.paired:
                 if self.keyboard() and point[0] >= 935 and point[1] >= 562:
@@ -1134,6 +1150,215 @@ class Ra8p1Tests(unittest.TestCase):
         self.assertEqual(('failed', True, ['orbit']),
                          (by['app-orbit']['status'], ok, d.launch_log))
         self.assertEqual(d.entry, d.saved())
+
+
+# The S31 Korvo-1's candidate, its states and what a run writes.
+S31 = {**base.S31, 'repositories': {'foundation': {'revision': 'f0' * 20}}}
+S31_LAYOUT = states.LAYOUTS['esp32s31_korvo1']
+S31_APPS = ('basic-launcher', 'datetime-prefs', 'widgets-prefs', 'mouse-prefs', 'touch-prefs',
+            'image', 'vfs-explorer', 'orbit', 'magnify')
+S31_LIGHT = ['menu', *(f'app-{name}' for name in S31_APPS), 'widget-clock', 'widget-calendar']
+S31_KEYS = [*S31_LIGHT, *(states.DARK + key for key in S31_LIGHT)]
+# The settings of FIXED the user of the scripted desktop has at another
+# value: every one but the Deskbar's edge.
+CHANGED = sorted(path for path, value in FIXED.items()
+                 if {**USER, run.AUTO_SNAP: '0', run.SNAP_ON_RELEASE: '1'}.get(path) != value)
+
+
+class S31Desk(ScreenDesk):
+    """The scripted desktop of the S31 Korvo-1: a panel of 800 by 480 with
+    the Deskbar and the programs of its layout, no fixture source, no
+    network state, nothing under /surface/sync and no radar record."""
+    profile, launched, layout = S31['profile'], {}, S31_LAYOUT
+    width, height, sizes = 800, 480, {**APP_SIZES, 'image': (796, 455)}
+    menu_box = (466, 62, 188, 402)
+
+    def __init__(self):
+        super().__init__()
+        # The Weather widget of the user, left of where a frame write stops.
+        self.frames['4'] = (340, 40, 286, 344)
+        self.entry = self.saved()
+
+    def install(self, data):
+        raise AssertionError('a package was installed on a board without a fixture source')
+
+
+def s31_desk():
+    d = base.s31_desktop(S31Desk)
+    for path in [path for path in d.board.nodes
+                 if path == run.NET_STATE or path == run.RADAR
+                 or path.startswith(run.WEATHER_SYNC + '/')]:
+        del d.board.nodes[path]
+    d.drv.save = run.SAVE_SECONDS['esp32s31_korvo1']
+    return d
+
+
+def writes(d, path):
+    """The values written to ``path`` on the scripted board, in order."""
+    return [line.split(' ', 2)[2] for line in d.board.executed
+            if line.startswith(f'write {path} ')]
+
+
+class S31Tests(unittest.TestCase):
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.dir.cleanup)
+        self.refs = Path(self.dir.name) / 'references'
+
+    def go(self, d, out, *selected, candidate=S31):
+        results, ok = states.run_screens(d.drv, d, list(selected or S31_KEYS), candidate, None,
+                                         Path(self.dir.name) / out, self.refs)
+        return {result['key']: result for result in results}, ok
+
+    def test_board_has_the_states_of_the_ek_ra8p1_whose_programs_it_places(self):
+        self.assertEqual(['inventory', *S31_KEYS], states.checks('esp32s31_korvo1'))
+        self.assertEqual(set(S31_APPS), set(S31_LAYOUT['apps']))
+        self.assertEqual((None, None, (666, 21, 134), (644, 62, 156, 418)),
+                         (S31_LAYOUT['wallpaper'], S31_LAYOUT['weather'], S31_LAYOUT['deskbar'],
+                          S31_LAYOUT['strip']))
+        self.assertEqual((800, 480), run.SCREENS['esp32s31_korvo1'])
+        for name, (corner, _masks) in S31_LAYOUT['apps'].items():
+            with self.subTest(name=name):
+                self.assertLess(corner[0] + 190, 644)
+        self.assertIsNone(states.refusal(S31_KEYS, S31, None, 'esp32s31_korvo1'))
+        self.assertEqual('app-browser, app-task-manager: not among the states of board '
+                         'esp32s31_korvo1',
+                         states.refusal(['app-task-manager', 'menu', 'app-browser'], S31, None,
+                                        'esp32s31_korvo1'))
+
+    def test_every_state_of_the_board_is_proposed_then_matched_and_the_desktop_restored(self):
+        first, second = s31_desk(), s31_desk()
+        by, ok = self.go(first, 'first')
+        self.assertEqual((['inventory', *S31_KEYS], True), (list(by), ok))
+        for key in S31_KEYS:
+            with self.subTest(key=key):
+                self.assertEqual(('failed', f'no reference at '
+                                  f'{self.refs / "esp32s31_korvo1" / (key + ".json")}'),
+                                 (by[key]['status'], by[key]['detail']['reason']))
+                record = screens.load_reference(
+                    Path(self.dir.name) / 'first' / f'{key}.reference.json')
+                self.assertEqual((800, 480, 'none', 'none'),
+                                 (record['width'], record['height'], record['assets'],
+                                  record['fixture']))
+        self.assertEqual((first.entry, None, None), (first.saved(), first.panel, first.armed))
+        states.promote(Path(self.dir.name) / 'first', self.refs / 'esp32s31_korvo1')
+        by, ok = self.go(second, 'second')
+        self.assertEqual(({'passed'}, True), ({result['status'] for result in by.values()}, ok))
+        self.assertEqual(second.entry, second.saved())
+
+    def test_menu_is_closed_by_the_tap_after_its_state(self):
+        d = s31_desk()
+        _by, ok = self.go(d, 'out', 'menu')
+        self.assertEqual((True, False, d.entry), (ok, d.menu, d.saved()))
+        # The point tapped is clear of the menu, of the Deskbar, of the
+        # Trash, of a widget at its place and of each program's window.
+        x, y = S31_LAYOUT['empty']
+        boxes = [d.menu_box, (*S31_LAYOUT['deskbar'], 480), S31_LAYOUT['trash'],
+                 (*S31_LAYOUT['widget'], 256, 254),
+                 *((*corner, *d.sizes[name]) for name, (corner, _masks)
+                   in S31_LAYOUT['apps'].items() if d.sizes[name][0] < 600)]
+        for bx, by, w, h in boxes:
+            with self.subTest(box=(bx, by, w, h)):
+                self.assertFalse(bx <= x < bx + w and by <= y < by + h)
+
+    def test_fixed_settings_are_written_once_for_the_run_and_put_back_after_it(self):
+        d = s31_desk()
+        _by, ok = self.go(d, 'out')
+        self.assertTrue(ok)
+        # The user has the dark theme, the one of the last states.
+        self.assertEqual(['light', 'dark'], writes(d, run.THEME))
+        for path in CHANGED:
+            if path != run.THEME:
+                with self.subTest(path=path):
+                    self.assertEqual([FIXED[path], d.entry[0][path]], writes(d, path))
+        self.assertEqual([], writes(d, states.DESKBAR_EDGE))
+        # A state still puts back the other settings it writes: the Clock's
+        # mode, in both themes.
+        self.assertEqual(['digital', 'analog'] * 2, writes(d, programs.CLOCK_MODE))
+
+    def test_other_boards_put_the_fixed_settings_back_after_each_state(self):
+        d = ra8p1_desk()
+        results, ok = states.run_screens(d.drv, d, ['menu', 'app-orbit'], RA8P1, None,
+                                         Path(self.dir.name) / 'out', self.refs)
+        self.assertTrue(ok)
+        self.assertEqual(['0', '1', '0', '1'], writes(d, states.DESKBAR_CLOCK))
+        self.assertEqual(['light', 'dark'] * 2, writes(d, run.THEME))
+
+    def test_one_state_run_alone_puts_the_fixed_settings_back(self):
+        d = s31_desk()
+        by, ok = self.go(d, 'out', 'dark-app-orbit')
+        self.assertEqual((['inventory', 'dark-app-orbit'], True), (list(by), ok))
+        self.assertEqual(d.entry, d.saved())
+        self.assertEqual([], writes(d, run.THEME))
+
+    def test_fixed_setting_that_does_not_come_back_fails_the_last_state(self):
+        d = s31_desk()
+        take = d.board.on_write[states.DESKBAR_CLOCK]
+        d.board.on_write[states.DESKBAR_CLOCK] = lambda value: take(value) if value == '0' else None
+        by, ok = self.go(d, 'out', 'menu', 'app-orbit')
+        self.assertFalse(ok)
+        self.assertEqual('failed', by['menu']['status'])
+        self.assertIsInstance(by['menu']['detail'], dict)
+        self.assertEqual('failed', by['app-orbit']['status'])
+        self.assertRegex(by['app-orbit']['detail'],
+                         f"^no reference at {self.refs / 'esp32s31_korvo1' / 'app-orbit.json'}; "
+                         f"record to review .*; cleanup: {states.DESKBAR_CLOCK} reads '0' after "
+                         "restoring '1'$")
+        self.assertEqual({**d.entry[0], states.DESKBAR_CLOCK: '0'}, d.settings)
+
+    def test_timezone_that_does_not_come_back_is_named_without_its_value(self):
+        d = s31_desk()
+        take = d.board.on_write[states.TIMEZONE]
+        d.board.on_write[states.TIMEZONE] = lambda value: take(value) if value == 'UTC' else None
+        by, ok = self.go(d, 'out', 'menu')
+        self.assertFalse(ok)
+        self.assertRegex(by['menu']['detail'], f'; cleanup: {states.TIMEZONE} differs from the '
+                         'value saved on entry$')
+        self.assertNotIn(USER[states.TIMEZONE], by['menu']['detail'])
+
+    def test_fixed_setting_that_does_not_come_back_fails_a_state_that_matched(self):
+        first, d = s31_desk(), s31_desk()
+        self.go(first, 'first', 'menu')
+        states.promote(Path(self.dir.name) / 'first', self.refs / 'esp32s31_korvo1')
+        take = d.board.on_write[states.MOTION]
+        d.board.on_write[states.MOTION] = lambda value: take(value) if value == '1' else None
+        by, ok = self.go(d, 'out', 'menu')
+        self.assertEqual((False, 'failed', f"cleanup: {states.MOTION} reads '1' after "
+                          "restoring '0'"),
+                         (ok, by['menu']['status'], by['menu']['detail']))
+
+    def test_state_that_leaves_the_desktop_changed_gets_the_fixed_settings_back_at_once(self):
+        d = s31_desk()
+        take = d.board.on_write[programs.CLOCK_MODE]
+        d.board.on_write[programs.CLOCK_MODE] = (
+            lambda value: take(value) if value == 'digital' else None)
+        by, ok = self.go(d, 'out', 'menu', 'widget-clock', 'widget-calendar')
+        self.assertFalse(ok)
+        self.assertEqual(('failed', 'blocked', 'the desktop was not restored after widget-clock'),
+                         (by['widget-clock']['status'], by['widget-calendar']['status'],
+                          by['widget-calendar']['detail']))
+        self.assertIn(f"{programs.CLOCK_MODE} reads 'digital' after restoring 'analog'",
+                      by['widget-clock']['detail'])
+        self.assertEqual({path: d.entry[0][path] for path in FIXED},
+                         {path: d.settings[path] for path in FIXED})
+        self.assertEqual([], writes(d, states.CALENDAR_OPEN))
+
+    def test_settings_that_cannot_be_read_fail_the_first_state_and_change_nothing(self):
+        d = s31_desk()
+        d.board.nodes[states.ICON_SIZE] = lambda: (_ for _ in ()).throw(OSError('gone'))
+        by, ok = self.go(d, 'out', 'menu', 'app-orbit')
+        self.assertTrue(ok)
+        self.assertEqual(('failed', 'blocked', 'the settings of the board were not read for menu'),
+                         (by['menu']['status'], by['app-orbit']['status'],
+                          by['app-orbit']['detail']))
+        self.assertEqual([], [line for line in d.board.executed if line.startswith('write ')])
+
+    def test_run_that_ends_by_an_error_of_the_bench_puts_the_fixed_settings_back(self):
+        d = s31_desk()
+        with mock.patch.object(states, 'compare', side_effect=KeyError('bench')):
+            with self.assertRaises(KeyError):
+                self.go(d, 'out', 'menu', 'app-orbit')
+        self.assertEqual(d.entry[0], d.settings)
 
 
 class SceneTests(Case):
