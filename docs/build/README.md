@@ -220,6 +220,21 @@ refuses the pair when the ELF places a section end or the SRAM tier elsewhere:
 
 The reserves are in `bench/limits/ra8p1.json`.
 
+An S31 candidate (`"board": "esp32s31_korvo1"`) is a directory holding
+`main.bin`, `partition-table.bin`, `main.elf` and `main.map` from one link.
+The suite refuses the files when the ELF places a symbol elsewhere than the
+map, or when `main.bin` has no segment of the map's constants and of its code:
+
+| Region | Used | Limit |
+|---|---|---|
+| `main.bin` | The image's bytes | The application partition of `partition-table.bin` |
+| `flash constants` | `.flash.rodata` | The `DROM` region's length |
+| `flash code` | `__tiku_s31_irom_start` to `__tiku_s31_irom_end` | The end of the `IROM` region |
+| `PSRAM statics` | The `PSRAMSTATIC` region up to `__surface_psram_bss_end` | The region's length |
+| `SRAM tier` | | Its size is its remaining bytes |
+
+The reserves are in `bench/limits/esp32s31_korvo1.json`.
+
 `tikusurface-run` builds and installs nothing. It takes the board, its port and
 its USB serial, and for every check but `inventory` the candidate the board
 must match:

@@ -167,6 +167,40 @@ endif
 ifneq ($(S31_STANDARD_BUILD),1)
 S31_LIBS += -lm
 endif
+ifeq ($(S31_STANDARD_BUILD),1)
+# /surface/build starts with the record tools/build_identity.py makes from the
+# build's inputs before diagnostics.o compiles.  The image has no package SDK
+# and no assets file, so the record's sdk_abi and assets fields read "none".
+# SURFACE_PROFILE names what the image offers: its kind and the switches
+# that change its programs.
+SURFACE_BENCH_BOARD := $(BOARD)
+SURFACE_PROFILE ?= desktop$(if $(S31_CONNECTED),-net)$(if $(filter 1,$(SURFACE_PACKAGES)),-packages)$(if $(filter 1,$(SURFACE_APP_PROCESSES)),-processes)
+S31_BUILD_RECORD := $(S31_OUT)/surface_build.h
+S31_BUILD_INPUTS := $(S31_OUT)/build-inputs.json
+S31_BUILD_FLAGS := $(S31_OUT)/surface-flags
+S31_BUILD_RECORD_OBJ := $(S31_OUT)/$(SURFACE_ROOT)/platform/tikuos/diagnostics.o
+$(S31_BUILD_RECORD_OBJ): private CFLAGS += -include $(S31_BUILD_RECORD)
+$(S31_BUILD_RECORD_OBJ): $(S31_BUILD_RECORD)
+# A target without a file: the record is made again at each build and written
+# only when it differs.
+s31-build-inputs:
+$(S31_BUILD_RECORD): s31-build-inputs $(DESKTOP_ARCHIVE) $(SURFACE_ROOT)/tools/build_identity.py
+	$(file >$(S31_BUILD_FLAGS),$(CFLAGS))
+	python3 $(SURFACE_ROOT)/tools/build_identity.py record --board $(SURFACE_BENCH_BOARD) --profile $(SURFACE_PROFILE) \
+	    $(addprefix --repository ,tikuos=. tikukits=tikukits drivers=drivers applications=applications \
+	    tikusurface=$(SURFACE_ROOT) foundation=$(DESKTOP_FOUNDATION) widgets=$(SURFACE_ROOT)/packages/widgets \
+	    apps=$(SURFACE_ROOT)/packages/apps assets=$(DESKTOP_ASSETS)) --compiler "$(CC)" \
+	    --flags $(S31_BUILD_FLAGS) --named '$(DESKTOP_BUILD)/flags-*' --output $@ --inputs $(S31_BUILD_INPUTS)
+
+# A candidate: the image, its partition table and candidate.json, which
+# names main.bin, partition-table.bin, main.elf and main.map in S31_OUT.
+# CANDIDATE_PARENT names the parent candidate's manifest.
+.PHONY: s31-candidate
+s31-candidate: all
+	python3 $(SURFACE_ROOT)/tools/build_identity.py candidate --build $(S31_OUT) --inputs $(S31_BUILD_INPUTS) \
+	    $(if $(CANDIDATE_PARENT),--parent "$(CANDIDATE_PARENT)") --output $(S31_OUT)/candidate.json
+endif
+
 $(APPL_EXTRA_OBJS): $(DESKTOP_ARCHIVE) $(SURFACE_ROOT)/desktop/firmware.mk
 	@mkdir -p $(@D)
 	$(DESKTOP_CC) $(DESKTOP_ARCH) -nostdlib -r -Wl,--build-id=none $(addprefix -Wl$(comma)-u$(comma),$(DESKTOP_ROOTS)) \

@@ -17,6 +17,30 @@ make MCU=esp32s31 S31_PROFILE=s31-local S31_SURFACE_LCD=1 S31_CPU_MHZ=320 \
     CROSS_COMPILE=/path/to/riscv32-esp-elf- PYTHON=/path/to/venv/bin/python all
 ```
 
+TikuOS's standard build takes the same desktop as an application manifest
+and writes `main.bin` and the TikuOS layout's `partition-table.bin` under
+`build/esp32s31/main/<board>/`. Its image answers `cat /surface/build` with
+the record of its inputs: the board key, the profile (`desktop` for the
+defaults), the input ID and the Stomme revision. The image has no package SDK
+and no assets file, and the record's `sdk_abi` and `assets` fields read
+`none`. The target `s31-candidate` builds the image and writes
+`candidate.json` beside it, with the digests of `main.bin`,
+`partition-table.bin`, `main.elf` and `main.map` and the regions
+`tikusurface-size` measures:
+
+```sh
+make MCU=esp32s31 BOARD=esp32s31_korvo1 \
+    TIKU_APPLICATION_MANIFEST=tikuSurface/product/tikuos.mk \
+    SURFACE_NATIVE_DESKTOP=1 S31_SURFACE_LCD=1 S31_CPU_MHZ=320 \
+    DESKTOP_ASSETS=/path/to/TikuDesktop \
+    ESP_PYTHON=/path/to/venv/bin/python s31-candidate
+```
+
+TikuOS finds the RISC-V compiler on `PATH`, or under `TOOLCHAIN_PREFIX` when
+that is set, and `ESP_PYTHON` names an interpreter with esptool 5.6 or later.
+`CANDIDATE_PARENT=/path/to/candidate.json` records the regions of a parent
+candidate for the board.
+
 The build refuses to start without `S31_SURFACE_LCD=1` and `S31_CPU_MHZ` of
 160 or 320. At 320 MHz a tap takes a median 136 ms idle and 158 ms while a
 card copy runs (160 ms and 286 ms at 160 MHz).

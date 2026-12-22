@@ -358,11 +358,35 @@ class CandidateTests(unittest.TestCase):
         self.assertEqual(['org.tiku.clock'], list(manifest['packages']))
         self.assertNotIn('parent', manifest)
 
+    def test_manifest_of_an_s31_image(self):
+        """An S31 image has no SDK and no packages directory: its manifest
+        names main.bin, partition-table.bin, main.elf and main.map, the
+        regions measured from them, a null sdk_abi and no package."""
+        (Path(self.tmp.name) / 's31').mkdir()
+        image = size_fixture.S31Candidate(Path(self.tmp.name) / 's31')
+        data = json.loads(self.inputs.read_text())
+        data.update(board='esp32s31_korvo1', profile='desktop', sdk=None)
+        self.inputs.write_text(json.dumps(data))
+        output = image.dir / 'candidate.json'
+        result = subprocess.run(
+            [sys.executable, str(TOOL), 'candidate', '--build', str(image.dir), '--inputs', str(self.inputs),
+             '--output', str(output)], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        manifest = json.loads(output.read_text())
+        self.assertEqual(('esp32s31_korvo1', 'desktop', None, {}),
+                         (manifest['board'], manifest['profile'], manifest['sdk_abi'], manifest['packages']))
+        self.assertEqual(manifest['files'], {name: hashlib.sha256((image.dir / name).read_bytes()).hexdigest()
+                                             for name in ('main.bin', 'partition-table.bin', 'main.elf',
+                                                          'main.map')})
+        self.assertEqual(manifest['regions'], {row['name']: {'used': row['used'], 'remaining': row['remaining']}
+                                               for row in image.measure()})
+        self.assertIn('0 packages', result.stdout)
+
     def test_board_without_a_size_profile_writes_no_manifest(self):
-        self.inputs_for('esp32s31_korvo1')
+        self.inputs_for('esp32s31_function_coreboard1')
         result = self.candidate()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("no size profile for board 'esp32s31_korvo1'", result.stderr)
+        self.assertIn("no size profile for board 'esp32s31_function_coreboard1'", result.stderr)
         self.assertFalse(self.output.exists())
 
 
@@ -419,3 +443,23 @@ class ImageRuleTests(unittest.TestCase):
         self.assertIn(' record --board $(SURFACE_BENCH_BOARD) ', native)
         self.assertIn(' --output $@ --inputs $(RA8P1_BUILD_INPUTS)\n', native)
         self.assertIn(' candidate --build $(BUILD_DIR) --inputs $(RA8P1_BUILD_INPUTS) ', native)
+
+    def test_s31_record_names_the_trees_of_the_p4x_record(self):
+        """The S31 desktop's record is for the board the build names and
+        names each tree the P4X record names without a condition, under the
+        same name; it is compiled into diagnostics.o, and the candidate is
+        made from the inputs that record wrote, after the image and its
+        partition table."""
+        def trees(text):
+            recipe = re.search(r'build_identity\.py record (?:.*\\\n)*.*\n', text).group(0)
+            return set(re.findall(r'[ ,](\w+)=', re.sub(r'\$\(if .*?\)\)', '', recipe)))
+        firmware = (ROOT / 'desktop/firmware.mk').read_text()
+        self.assertEqual(trees((ROOT / 'platform/tikuos/p4x-image.mk').read_text()), trees(firmware))
+        self.assertIn('\nSURFACE_BENCH_BOARD := $(BOARD)\n', firmware)
+        self.assertIn(' record --board $(SURFACE_BENCH_BOARD) --profile $(SURFACE_PROFILE) ', firmware)
+        self.assertIn('\nS31_BUILD_RECORD_OBJ := $(S31_OUT)/$(SURFACE_ROOT)/platform/tikuos/diagnostics.o\n',
+                      firmware)
+        self.assertIn('\n$(S31_BUILD_RECORD_OBJ): private CFLAGS += -include $(S31_BUILD_RECORD)\n', firmware)
+        self.assertIn(' --output $@ --inputs $(S31_BUILD_INPUTS)\n', firmware)
+        self.assertIn('\ns31-candidate: all\n', firmware)
+        self.assertIn(' candidate --build $(S31_OUT) --inputs $(S31_BUILD_INPUTS) ', firmware)

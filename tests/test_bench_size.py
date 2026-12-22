@@ -8,9 +8,9 @@
 # test_bench_size.py - Candidate region size tests
 #
 # Checks how tikusurface-size reads a P4X candidate's files, boot ELF, link
-# map and installer slots, and an EK-RA8P1 candidate's ELF and link map,
-# refuses inputs from different links and judges each region against its
-# limits.
+# map and installer slots, an EK-RA8P1 candidate's ELF and link map, and an
+# S31 candidate's image, partition table, ELF and link map, refuses inputs
+# from different links and judges each region against its limits.
 #
 # SPDX-License-Identifier: Apache-2.0
 
@@ -177,6 +177,98 @@ def ra8p1_limits(**reserves):
     for name, value in reserves.items():
         regions[name.replace('_', ' ')]['min_remaining'] = value
     return {'schema': 1, 'board': 'ra8p1', 'regions': regions}
+
+
+# The S31 link of tikuSurface af3f2f0 on the Korvo-1: the symbols the link
+# places by what it holds, and the bytes of its constants.
+S31 = {'__tiku_s31_irom_start': 0x40020020, '__tiku_s31_irom_end': 0x401f3b00,
+       '__surface_psram_bss_end': 0x50ff3800,
+       '__tier_sram_start': 0x2f046ec0, '__tier_sram_end': 0x2f05c000}
+S31_RODATA = 0xe18c
+S31_IMAGE = 2150368
+S31_BOARD = 'esp32s31_korvo1'
+
+
+def s31_map(irom_length=0x1fffe0, static_length=0xa0000, rodata=S31_RODATA, **moved):
+    """Return S31 map text laid out as GNU ld writes it; ``moved`` gives
+    other values to symbols of S31."""
+    at = dict(S31, **moved)
+    return f'''Memory Configuration
+
+Name             Origin             Length             Attributes
+SRAM             0x2f000000         0x00060000         xrw
+DROM             0x40000020         0x0001ffe0         r
+IROM             0x40020020         {irom_length:#010x}         xr
+PSRAMSTATIC      0x50f60000         {static_length:#010x}         rw
+*default*        0x00000000         0xffffffff
+
+Linker script and memory map
+
+.flash.rodata   0x40000020     {rodata:#x}
+ *(.app_desc)
+
+.flash.text     0x40020020   0x1d3ae0
+                {at['__tiku_s31_irom_start']:#010x}                        __tiku_s31_irom_start = .
+                {at['__tiku_s31_irom_end']:#010x}                        __tiku_s31_irom_end = .
+
+.surface_psram  0x50f60000    0x93800
+                0x50f60000                        __surface_psram_bss_start = .
+                {at['__surface_psram_bss_end']:#010x}                        __surface_psram_bss_end = .
+                0x2f060000                        __stack = (ORIGIN (SRAM) + LENGTH (SRAM))
+                {at['__tier_sram_start']:#010x}                        __tier_sram_start = ALIGN (__retained_end, 0x40)
+                {at['__tier_sram_end']:#010x}                        __tier_sram_end = (__stack - DEFINED (S31_FIRMWARE)?0x4000:0x1000)
+                0x00010000                        __s31_tier_floor = DEFINED (__tier_sram_floor)?__tier_sram_floor:0x0
+'''
+
+
+def s31_image(segments, length=S31_IMAGE):
+    """Return an application image of ``length`` bytes whose header lists
+    ``segments``, pairs of address and bytes; the segments' data is not written."""
+    head = bytes((0xE9, len(segments))) + bytes(22)
+    listed, at = [], len(head)
+    for address, count in segments:
+        listed.append((at, struct.pack('<II', address, count)))
+        at += 8 + count
+    out = bytearray(max(length, at))
+    out[:len(head)] = head
+    for offset, header in listed:
+        out[offset:offset + 8] = header
+    return bytes(out)
+
+
+def s31_table(parts=((0x01, 0x02, 0x9000, 0x6000, b'nvs'), (0x00, 0x00, 0x10000, 0x3f0000, b'tikuos'),
+                     (0x40, 0x00, 0x400000, 0xbfe000, b'tiku_storage'))):
+    """Return a partition table of ``parts``: type, subtype, offset, size and label."""
+    entries = b''.join(struct.pack('<HBBII16sI', 0x50AA, kind, sub, offset, length, label, 0)
+                       for kind, sub, offset, length, label in parts)
+    return (entries + b'\xeb\xeb' + b'\xff' * 14 + bytes(16)).ljust(4096, b'\xff')
+
+
+S31_SEGMENTS = ((0x40000020, S31_RODATA), (0x2f000000, 7780), (0x40020020, 0x1d3ae0),
+                (0x2f001e64, 146984), (0x2f025c90, 22140))
+
+
+class S31Candidate:
+    """Write an S31 candidate directory into a temporary directory."""
+
+    def __init__(self, tmp, elf=None, segments=S31_SEGMENTS, length=S31_IMAGE, table=None,
+                 **map_args):
+        self.dir = Path(tmp) / 'build'
+        self.dir.mkdir()
+        (self.dir / 'main.bin').write_bytes(s31_image(segments, length))
+        (self.dir / 'partition-table.bin').write_bytes(s31_table() if table is None else table)
+        (self.dir / 'main.elf').write_bytes(elf32(dict(S31, **(elf or {}))))
+        (self.dir / 'main.map').write_text(s31_map(**map_args))
+
+    def measure(self):
+        return size.measure_s31(str(self.dir))
+
+
+def s31_limits(**reserves):
+    regions = {name: {'min_remaining': 0, 'reason': 'test'} for name in size.S31_REGIONS}
+    for name, value in reserves.items():
+        regions[name.replace('_', ' ')]['min_remaining'] = value
+    return {'schema': 1, 'board': S31_BOARD, 'regions': regions}
 
 
 class Candidate:
@@ -414,6 +506,159 @@ class Ra8p1Tests(unittest.TestCase):
         self.assertEqual(size.P4X_FILES, size.files('p4x_function_ev'))
 
 
+class S31Tests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def rows(self, **args):
+        return {r['name']: r for r in S31Candidate(self.tmp.name, **args).measure()}
+
+    def test_recorded_link_reproduces_each_row(self):
+        rows = self.rows()
+        self.assertEqual(list(size.S31_REGIONS), list(rows))
+        figures = {name: tuple(row[k] for k in ('used', 'limit', 'remaining'))
+                   for name, row in rows.items()}
+        self.assertEqual({'main.bin': (2150368, 4128768, 1978400),
+                          'flash constants': (57740, 131040, 73300),
+                          'flash code': (1915616, 2097120, 181504),
+                          'PSRAM statics': (604160, 655360, 51200),
+                          'SRAM tier': (None, None, 86336)}, figures)
+        self.assertEqual({'main.bin': '0x10000 to 0x400000',
+                          'flash constants': 'DROM 0x40000020 + 0x1ffe0',
+                          'flash code': 'IROM 0x40020020 + 0x1fffe0',
+                          'PSRAM statics': 'PSRAMSTATIC 0x50f60000 + 0xa0000',
+                          'SRAM tier': '0x2f05c000 - 0x2f046ec0'},
+                         {name: row['span'] for name, row in rows.items()})
+
+    def test_image_limit_is_the_one_application_partition(self):
+        parts = ((0x00, 0x00, 0x10000, 0x200000, b'tikuos'), (0x40, 0x00, 0x400000, 0x1000, b'x'))
+        row = self.rows(table=s31_table(parts))['main.bin']
+        self.assertEqual((2150368, 0x200000, '0x10000 to 0x210000'),
+                         (row['used'], row['limit'], row['span']))
+        for parts, said in ((((0x01, 0x02, 0x9000, 0x6000, b'nvs'),), 'holds 0 application partitions'),
+                            (((0x00, 0x00, 0x10000, 0x100000, b'a'),
+                              (0x00, 0x10, 0x110000, 0x100000, b'b')),
+                             'holds 2 application partitions')):
+            with self.subTest(parts=parts), tempfile.TemporaryDirectory() as tmp:
+                with self.assertRaisesRegex(size.SizeError, 'partition-table.bin.*' + said):
+                    S31Candidate(tmp, table=s31_table(parts)).measure()
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaisesRegex(size.SizeError, 'partition-table.bin.*no partition table'):
+                S31Candidate(tmp, table=b'\xff' * 4096).measure()
+
+    def test_code_and_statics_limits_are_their_regions(self):
+        rows = self.rows(irom_length=0x1dffe0, static_length=0x94000)
+        self.assertEqual((1915616, 0x1dffe0), (rows['flash code']['used'], rows['flash code']['limit']))
+        self.assertEqual((604160, 0x94000),
+                         (rows['PSRAM statics']['used'], rows['PSRAM statics']['limit']))
+
+    def test_image_of_another_link_is_refused(self):
+        for at, said in ((0, 'constants'), (2, 'code')):
+            for change in (4, -4):
+                segments = list(S31_SEGMENTS)
+                segments[at] = (segments[at][0], segments[at][1] + change)
+                with self.subTest(at=at, change=change), tempfile.TemporaryDirectory() as tmp:
+                    with self.assertRaisesRegex(size.SizeError, said + '.*different links'):
+                        S31Candidate(tmp, segments=segments).measure()
+            with self.subTest(at=at, missing=True), tempfile.TemporaryDirectory() as tmp:
+                segments = [s for i, s in enumerate(S31_SEGMENTS) if i != at]
+                with self.assertRaisesRegex(size.SizeError, said + '.*different links'):
+                    S31Candidate(tmp, segments=segments).measure()
+
+    def test_segment_length_is_the_section_to_a_multiple_of_four(self):
+        segments = list(S31_SEGMENTS)
+        segments[0] = (0x40000020, 0xe190)
+        self.assertEqual(0xe18d, self.rows(segments=segments, rodata=0xe18d)['flash constants']['used'])
+
+    def test_file_that_is_no_application_image_is_refused(self):
+        cand = S31Candidate(self.tmp.name)
+        for data, said in ((b'\x7fELF' + bytes(64), 'not an application image'),
+                           (s31_image(S31_SEGMENTS)[:24 + 8 + S31_RODATA + 4], 'segment 1 lies outside the file'),
+                           (bytes((0xE9, 2)) + bytes(22) + struct.pack('<II', 0x40000020, 1 << 30),
+                            'segment 0 lies outside the file')):
+            with self.subTest(said=said):
+                (cand.dir / 'main.bin').write_bytes(data)
+                with self.assertRaisesRegex(size.SizeError, 'main.bin.*' + said):
+                    cand.measure()
+
+    def test_symbol_that_differs_from_the_map_is_refused(self):
+        for name in size.S31_LINKED:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                cand = S31Candidate(tmp, elf={name: S31[name] + 64})
+                with self.assertRaisesRegex(size.SizeError, name + '.*different links'):
+                    cand.measure()
+
+    def test_symbol_absent_from_the_elf_or_the_map_is_refused(self):
+        for name in size.S31_LINKED:
+            with self.subTest(name=name, where='elf'), tempfile.TemporaryDirectory() as tmp:
+                cand = S31Candidate(tmp)
+                elf = dict(S31)
+                del elf[name]
+                (cand.dir / 'main.elf').write_bytes(elf32(elf))
+                with self.assertRaisesRegex(size.SizeError, name + ' is not in both'):
+                    cand.measure()
+            with self.subTest(name=name, where='map'), tempfile.TemporaryDirectory() as tmp:
+                cand = S31Candidate(tmp)
+                text = (cand.dir / 'main.map').read_text().replace(f' {name} = ', f' {name}_x = ')
+                (cand.dir / 'main.map').write_text(text)
+                with self.assertRaisesRegex(size.SizeError, name + r' is not in both'):
+                    cand.measure()
+
+    def test_map_without_a_region_or_the_constants_is_refused(self):
+        for name in ('DROM', 'IROM', 'PSRAMSTATIC'):
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                cand = S31Candidate(tmp)
+                text = (cand.dir / 'main.map').read_text().replace(name + ' ', 'OTHER_REGN ', 1)
+                (cand.dir / 'main.map').write_text(text)
+                with self.assertRaisesRegex(size.SizeError, f'no {name} memory region'):
+                    cand.measure()
+        cand = S31Candidate(self.tmp.name)
+        text = (cand.dir / 'main.map').read_text().replace('.flash.rodata ', '.other.rodata ')
+        (cand.dir / 'main.map').write_text(text)
+        with self.assertRaisesRegex(size.SizeError, r'no \.flash\.rodata output section'):
+            cand.measure()
+
+    def test_missing_file_is_named(self):
+        for name in size.S31_FILES:
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                cand = S31Candidate(tmp)
+                (cand.dir / name).unlink()
+                with self.assertRaisesRegex(size.SizeError, name + ': missing'):
+                    cand.measure()
+
+    def test_recorded_link_passes_the_committed_limits(self):
+        data = size.load_limits(str(ROOT / 'bench/limits/esp32s31_korvo1.json'), S31_BOARD)
+        self.assertEqual(set(size.S31_REGIONS), set(data['regions']))
+        rows = size.judge(S31Candidate(self.tmp.name).measure(), data)
+        self.assertEqual(['passed'] * 5, [r['status'] for r in rows])
+
+    def test_image_over_its_partition_fails(self):
+        rows = size.judge(S31Candidate(self.tmp.name, length=0x3f0001).measure(), s31_limits())
+        status = {r['name']: r['status'] for r in rows}
+        self.assertEqual('failed', status.pop('main.bin'))
+        self.assertEqual(['passed'] * 4, list(status.values()))
+        image = next(r for r in rows if r['name'] == 'main.bin')
+        self.assertEqual((-1, '1 bytes over its limit'), (image['remaining'], image['reason'][:22]))
+
+    def test_tier_below_the_committed_floor_fails(self):
+        data = size.load_limits(str(ROOT / 'bench/limits/esp32s31_korvo1.json'), S31_BOARD)
+        self.assertEqual(0x10000, data['regions']['SRAM tier']['min_remaining'])
+        cand = S31Candidate(self.tmp.name, elf={'__tier_sram_start': 0x2f05c000 - 65535},
+                            __tier_sram_start=0x2f05c000 - 65535)
+        tier = next(r for r in size.judge(cand.measure(), data) if r['name'] == 'SRAM tier')
+        self.assertEqual(('failed', 65535), (tier['status'], tier['remaining']))
+
+    def test_measure_and_files_go_by_the_board(self):
+        cand = S31Candidate(self.tmp.name)
+        rows = size.measure(S31_BOARD, str(cand.dir), 'unused')
+        self.assertEqual(list(size.S31_REGIONS), [r['name'] for r in rows])
+        self.assertEqual(('main.bin', 'partition-table.bin', 'main.elf', 'main.map'),
+                         size.files(S31_BOARD))
+
+
 class JudgeTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -541,14 +786,14 @@ class CandidateTests(unittest.TestCase):
                 size.read_candidate(self.write(data))
 
     def test_board_without_a_size_profile_is_refused(self):
-        with self.assertRaisesRegex(size.SizeError, 'no size profile.*esp32s31_korvo1'):
-            size.measure('esp32s31_korvo1', self.tmp.name, 'unused')
-        with self.assertRaisesRegex(size.SizeError, 'no size profile.*esp32s31_korvo1'):
-            size.files('esp32s31_korvo1')
+        with self.assertRaisesRegex(size.SizeError, 'no size profile.*esp32s31_function_coreboard1'):
+            size.measure('esp32s31_function_coreboard1', self.tmp.name, 'unused')
+        with self.assertRaisesRegex(size.SizeError, 'no size profile.*esp32s31_function_coreboard1'):
+            size.files('esp32s31_function_coreboard1')
         path = Path(self.tmp.name) / 'limits.json'
-        path.write_text(json.dumps(dict(limits(), board='esp32s31_korvo1')))
-        with self.assertRaisesRegex(size.SizeError, 'no size profile.*esp32s31_korvo1'):
-            size.load_limits(str(path), 'esp32s31_korvo1')
+        path.write_text(json.dumps(dict(limits(), board='esp32s31_function_coreboard1')))
+        with self.assertRaisesRegex(size.SizeError, 'no size profile.*esp32s31_function_coreboard1'):
+            size.load_limits(str(path), 'esp32s31_function_coreboard1')
 
     def test_digests_name_each_candidate_file(self):
         cand = Candidate(self.tmp.name)

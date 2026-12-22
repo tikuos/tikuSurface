@@ -66,6 +66,7 @@ extern const uint8_t __payload_digest[32];
 /*---------------------------------------------------------------------------*/
 
 #ifdef SURFACE_BUILD_RECORD
+#if SURFACE_BUILD_SDK || SURFACE_BUILD_ASSETS
 /** @brief Write the 32 bytes at @p bytes to @p out as 64 lowercase hex digits
  *         and a terminating NUL. */
 static void build_hex(char out[65], const uint8_t *bytes)
@@ -78,6 +79,7 @@ static void build_hex(char out[65], const uint8_t *bytes)
     }
     out[64] = 0;
 }
+#endif
 
 /** @brief /surface/build: the record tools/build_identity.py made from the
  *         build's inputs, then the SDK fingerprint the module loader accepts

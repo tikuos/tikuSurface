@@ -8,8 +8,9 @@
 # size.py - Candidate region sizes
 #
 # Measures the regions of a P4X candidate from its deployable files, boot ELF,
-# link map and the installer's flash slots, and those of an EK-RA8P1
-# candidate from its ELF and link map, and judges each region against the
+# link map and the installer's flash slots, those of an EK-RA8P1 candidate
+# from its ELF and link map, and those of an S31 candidate from its image,
+# partition table, ELF and link map, and judges each region against the
 # committed limits.
 #
 # SPDX-License-Identifier: Apache-2.0
@@ -35,8 +36,15 @@ RA8P1_LINKED = ('__data_end', '__persistent_end', '__surface_image_end',
 RA8P1_LAYOUT = ('__flash_start', '__tiku_code_limit', '__data_load', '__data_start',
                 '__persistent_start', '__tiku_nvm_mram_end', '__surface_image_start',
                 '__surface_nor_start')
-FILES = {'p4x_function_ev': P4X_FILES, 'ra8p1': RA8P1_FILES}
-REGIONS = {'p4x_function_ev': P4X_REGIONS, 'ra8p1': RA8P1_REGIONS}
+S31_FILES = ('main.bin', 'partition-table.bin', 'main.elf', 'main.map')
+S31_REGIONS = ('main.bin', 'flash constants', 'flash code', 'PSRAM statics', 'SRAM tier')
+# The symbols an S31 link places by what it holds: main.elf and main.map
+# must agree on each.
+S31_LINKED = ('__tiku_s31_irom_start', '__tiku_s31_irom_end',
+              '__surface_psram_bss_end') + TIER_SYMBOLS
+FILES = {'p4x_function_ev': P4X_FILES, 'ra8p1': RA8P1_FILES, 'esp32s31_korvo1': S31_FILES}
+REGIONS = {'p4x_function_ev': P4X_REGIONS, 'ra8p1': RA8P1_REGIONS,
+           'esp32s31_korvo1': S31_REGIONS}
 
 _HEX = r'0x[0-9a-fA-F]+'
 _SECTION = re.compile(rf'^(\.[\w.$]+)(?:\s+({_HEX})\s+({_HEX}))?\s*$')
@@ -264,6 +272,114 @@ def measure_ra8p1(directory):
     return rows
 
 
+def _read_bytes(path):
+    try:
+        with open(path, 'rb') as f:
+            return f.read()
+    except OSError as e:
+        raise SizeError(f'{path}: {e.strerror or e}') from e
+
+
+def application_partition(path):
+    """Return the offset and size of the one application partition in the
+    ESP partition table at ``path``.  Raises SizeError for a file with no
+    table entry or with another count of application partitions."""
+    data = _read_bytes(path)
+    entries = []
+    for at in range(0, len(data) - 31, 32):
+        magic, kind, _subtype, offset, length = struct.unpack_from('<HBBII', data, at)
+        if magic != 0x50AA:
+            break
+        entries.append((kind, offset, length))
+    if not entries:
+        raise SizeError(f'{path}: no partition table')
+    apps = [(offset, length) for kind, offset, length in entries if kind == 0]
+    if len(apps) != 1:
+        raise SizeError(f'{path}: holds {len(apps)} application partitions, not one')
+    return apps[0]
+
+
+def image_segments(path):
+    """Return the load address and length of each segment the ESP application
+    image at ``path`` lists, as a dict.  Raises SizeError for a file that does
+    not begin as an application image or whose segments run past its end."""
+    data = _read_bytes(path)
+    if len(data) < 24 or data[0] != 0xE9:
+        raise SizeError(f'{path}: not an application image')
+    segments, at = {}, 24
+    for index in range(data[1]):
+        if at + 8 > len(data):
+            raise SizeError(f'{path}: segment {index} lies outside the file')
+        address, length = struct.unpack_from('<II', data, at)
+        at += 8 + length
+        if at > len(data):
+            raise SizeError(f'{path}: segment {index} lies outside the file')
+        segments[address] = length
+    return segments
+
+
+def measure_s31(directory):
+    """Measure the S31 candidate in ``directory``.
+
+    Returns one dict per name in S31_REGIONS, shaped as measure_p4x()'s:
+    main.bin in the application partition of partition-table.bin; the
+    constants in DROM; the code in IROM from ``__tiku_s31_irom_start``; the
+    desktop's statics in PSRAMSTATIC; and the SRAM tier, which has no used or
+    limit figure.  Raises SizeError when a file is missing or unreadable, when
+    main.elf and main.map disagree on a symbol of S31_LINKED, or when
+    main.bin has no segment at the constants or at the code as long as the
+    map's, to a multiple of 4.
+    """
+    paths = {name: os.path.join(directory, name) for name in S31_FILES}
+    for name, path in paths.items():
+        if not os.path.isfile(path):
+            raise SizeError(f'{path}: missing; an S31 candidate needs {", ".join(S31_FILES)}')
+    link = read_map(paths['main.map'])
+    elf = read_elf_symbols(paths['main.elf'])
+    at = {}
+    for name in S31_LINKED:
+        if name not in link['symbols'] or name not in elf:
+            raise SizeError(f'{name} is not in both main.elf and main.map')
+        if link['symbols'][name] != elf[name]:
+            raise SizeError(f'{name} is {elf[name]:#x} in main.elf and '
+                            f'{link["symbols"][name]:#x} in main.map: '
+                            'the files come from different links')
+        at[name] = elf[name]
+    for name in ('DROM', 'IROM', 'PSRAMSTATIC'):
+        if name not in link['memory']:
+            raise SizeError(f'{paths["main.map"]}: no {name} memory region')
+    if '.flash.rodata' not in link['sections']:
+        raise SizeError(f'{paths["main.map"]}: no .flash.rodata output section')
+    drom, irom, static = (link['memory'][name] for name in ('DROM', 'IROM', 'PSRAMSTATIC'))
+    constants = link['sections']['.flash.rodata'][1]
+    code = at['__tiku_s31_irom_end'] - at['__tiku_s31_irom_start']
+    segments = image_segments(paths['main.bin'])
+    for what, address, length in (('constants', drom[0], constants),
+                                  ('code', at['__tiku_s31_irom_start'], code)):
+        if segments.get(address) != (length + 3) // 4 * 4:
+            raise SizeError(f'main.bin has no segment of {length} bytes of {what} at '
+                            f'{address:#x}: the files come from different links')
+    offset, partition = application_partition(paths['partition-table.bin'])
+
+    rows = [
+        {'name': 'main.bin', 'span': f'{offset:#x} to {offset + partition:#x}',
+         'used': os.path.getsize(paths['main.bin']), 'limit': partition},
+        {'name': 'flash constants', 'span': f'DROM {drom[0]:#x} + {drom[1]:#x}',
+         'used': constants, 'limit': drom[1]},
+        {'name': 'flash code', 'span': f'IROM {irom[0]:#x} + {irom[1]:#x}',
+         'used': code, 'limit': irom[0] + irom[1] - at['__tiku_s31_irom_start']},
+        {'name': 'PSRAM statics', 'span': f'PSRAMSTATIC {static[0]:#x} + {static[1]:#x}',
+         'used': at['__surface_psram_bss_end'] - static[0], 'limit': static[1]},
+    ]
+    for row in rows:
+        row['remaining'] = row['limit'] - row['used']
+    rows.append({'name': 'SRAM tier',
+                 'span': f'{at["__tier_sram_end"]:#x} - {at["__tier_sram_start"]:#x}',
+                 'used': None, 'limit': None,
+                 'remaining': at['__tier_sram_end'] - at['__tier_sram_start']})
+    return rows
+
+
 def files(board):
     """Return the names of the files a candidate for ``board`` holds beside
     its manifest.  Raises SizeError for a board without a size profile."""
@@ -273,14 +389,17 @@ def files(board):
 
 
 def measure(board, directory, installer):
-    """Measure the candidate for ``board`` in ``directory``; see measure_p4x()
-    and measure_ra8p1().  ``installer`` is read for the P4X alone.
+    """Measure the candidate for ``board`` in ``directory``; see measure_p4x(),
+    measure_ra8p1() and measure_s31().  ``installer`` is read for the P4X
+    alone.
 
     Raises SizeError for a board without a size profile.
     """
     files(board)
     if board == 'ra8p1':
         return measure_ra8p1(directory)
+    if board == 'esp32s31_korvo1':
+        return measure_s31(directory)
     return measure_p4x(directory, installer)
 
 

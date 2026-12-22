@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "board": "esp32s31_korvo1",
+  "regions": {
+    "main.bin": {
+      "min_remaining": 0,
+      "reason": "The image fits the application partition of the TikuOS flash layout, which TikuOS tools/esp32s31_install.py installs it in."
+    },
+    "flash constants": {
+      "min_remaining": 0,
+      "reason": "The constants fit the DROM region of TikuOS arch/esp32s31/radio_flash.ld."
+    },
+    "flash code": {
+      "min_remaining": 0,
+      "reason": "The code fits the 2048K window tools/surface_linker.py gives the native desktop."
+    },
+    "PSRAM statics": {
+      "min_remaining": 0,
+      "reason": "The desktop's statics fit the PSRAMSTATIC region of tools/surface_linker.py at the top of PSRAM."
+    },
+    "SRAM tier": {
+      "min_remaining": 65536,
+      "reason": "The floor the link asserts for the tier: __s31_tier_floor, which desktop/firmware.mk sets with TIKU_TIER_SRAM_MIN."
+    }
+  }
+}
