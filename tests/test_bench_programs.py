@@ -899,7 +899,8 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual([name for name, _title, _single in table],
                          list(results[1]['detail']['programs']))
         self.assertNotIn('read /surface/packages', d.board.executed)
-        self.assertEqual(['inventory', 'input', 'apps', 'drag', 'workload-drag'],
+        self.assertEqual(run.checks('ra8p1'), run.checks('esp32s31_korvo1'))
+        self.assertEqual(['inventory', 'input', 'apps', 'drag', 'workload-drag', 'workload-modes'],
                          run.checks('esp32s31_korvo1'))
         self.assertIsNone(run.package_list(base.S31))
         self.assertEqual('/surface/packages', run.package_list(base.RA8P1))
@@ -925,11 +926,12 @@ class SuiteTests(unittest.TestCase):
         finally:
             run.programs.input_paths, run.held_drag = saved
 
-    def test_s31_has_no_widgets_mode_check(self):
-        self.assertEqual('workload-modes: not among the checks of board esp32s31_korvo1',
-                         run.refusal(['workload-modes'], base.S31, None, 'esp32s31_korvo1'))
-        for key in ('input', 'drag', 'workload-drag'):
+    def test_s31_has_the_touch_checks_and_no_fixture_check(self):
+        for key in ('input', 'drag', 'workload-drag', 'workload-modes'):
             self.assertIsNone(run.refusal([key], base.S31, None, 'esp32s31_korvo1'))
+        for key in run.FIXTURE_CHECKS:
+            self.assertEqual(f'{key}: not among the checks of board esp32s31_korvo1',
+                             run.refusal([key], base.S31, None, 'esp32s31_korvo1'))
 
     def test_checks_open_the_calculator_of_the_candidates_profile(self):
         def desk(made=None):

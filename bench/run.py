@@ -1600,11 +1600,10 @@ CATEGORIES = (
 FIXTURE_CHECKS = ('radar', 'workload-weather', 'workload-news', 'restore')
 # The checks of a board other than the P4X, which has each of CATEGORIES.
 # The EK-RA8P1 has those outside FIXTURE_CHECKS: its image has no fixture
-# source.  The S31 Korvo-1 has those of the EK-RA8P1 without workload-modes:
-# a theme change saves the settings, and a save can stop the board's
-# two-core image in an exception (tikuOS #105).
+# source, and neither has the S31 Korvo-1's.
 BOARD_CHECKS = {'ra8p1': ('inventory', 'input', 'apps', 'drag', 'workload-drag', 'workload-modes'),
-                'esp32s31_korvo1': ('inventory', 'input', 'apps', 'drag', 'workload-drag')}
+                'esp32s31_korvo1': ('inventory', 'input', 'apps', 'drag', 'workload-drag',
+                                    'workload-modes')}
 
 
 def checks(board):
