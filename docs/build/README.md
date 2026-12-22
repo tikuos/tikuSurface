@@ -139,8 +139,8 @@ against the complete PSRAM reservation.
 `tikusurface-host`, `tikusurface-size`, `tikusurface-look` and
 `tikusurface-gate` run on the host and open no board port; `tikusurface-run`, `tikusurface-bench` and
 `tikusurface-screens` drive the image installed on a P4X or, with the checks
-that arm no fixture, on an EK-RA8P1; `tikusurface-run` has its first checks
-for an S31 Korvo-1;
+that arm no fixture, on an EK-RA8P1; `tikusurface-run` and
+`tikusurface-bench` have those checks for an S31 Korvo-1 too;
 `tikusurface-install` writes a candidate's image to any of the three, and
 `tikusurface-seeded` installs one built with a defect and puts the first
 back. Run them from the
@@ -521,6 +521,14 @@ board's J-Link in `TIKUBENCH_JLINK_SN`, as `tikusurface-run` does there. It
 has `inventory` and the five measurements that arm no fixture: `keys`,
 `motion`, `window-drag`, `drag-soak` and `stacks`. The policy's ceilings and
 floors are the same on both boards.
+
+On the S31 Korvo-1 the suite takes `--board esp32s31_korvo1` and no
+`--serial`, and has the same six categories under the same policy. The
+board's image has four workers, each with a 393,216-byte stack. Its profile
+`desktop` names no network: the image has no `/sys/net/state`, nothing under
+`/surface/sync` and no radar record, so a measurement's conditions hold the
+theme, the text size and the display's acceleration alone, and the guard
+saves no Weather location and compares no package list.
 
 `bench/baselines/surface_benchmarks.json` is the suite's policy. A `ceiling`
 is a bound no sample of its metric may exceed, warm-up samples included, and

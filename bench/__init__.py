@@ -276,14 +276,15 @@ def _checked(record):
 
 
 @suite(timing.SUITE, 'TikuSurface timed measurements', GROUP,
-       boards=('p4x_function_ev', 'ra8p1'),
+       boards=('p4x_function_ev', 'ra8p1', 'esp32s31_korvo1'),
        firmware='none', explicit_only=True, allows_flash=False, explicit_port=True,
        journaled=True, repos=_repos(), clears_mark=_restored,
        description='Timing of the image installed on a board, through its shell: a press by '
                    'stage, the Radar and launch transitions, a replayed drag with its trace, '
                    'the memory Radar round trips keep, 300 presses under the pause ceiling and '
                    'the stacks\' headroom, against bench/baselines/surface_benchmarks.json. '
-                   'Needs --target-manifest, --port and --serial.')
+                   'Needs --target-manifest, --port and --serial; an EK-RA8P1 and an S31 '
+                   'Korvo-1 take no --serial and have the measurements that arm no fixture.')
 def run_timed(ctx):
     keys = timing.checks(ctx.board.key)
     labels = dict(timing.CATEGORIES)

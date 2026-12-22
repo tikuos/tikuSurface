@@ -207,6 +207,20 @@ def package_list(candidate):
     return None if candidate['sdk_abi'] is None else PACKAGES
 
 
+def net_nodes(candidate):
+    """Return whether the image of ``candidate`` has the nodes of a network:
+    /sys/net/state, /surface/sync and the radar's record.  The images whose
+    profile names ``net`` do."""
+    return 'net' in candidate['profile'].split('-')
+
+
+def saved(settings, candidate):
+    """Return the paths of ``settings`` the image of ``candidate`` has, for a
+    guard to save: the Weather location is under /surface/sync."""
+    return tuple(path for path in settings
+                 if net_nodes(candidate) or path != WEATHER_LOCATION)
+
+
 # Identity
 
 def inventory(drv, candidate=None, extra=(), board=None):

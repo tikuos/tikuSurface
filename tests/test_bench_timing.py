@@ -1352,10 +1352,17 @@ class StackTests(Case):
             self.go('ek_ra8p1')
 
     def test_ek_ra8p1_has_one_worker_stack_of_the_p4x_size(self):
-        self.assertEqual({'p4x_function_ev': 393216, 'ra8p1': 393216}, timing.JOB_STACK)
+        self.assertEqual({'p4x_function_ev': 393216, 'ra8p1': 393216, 'esp32s31_korvo1': 393216},
+                         timing.JOB_STACK)
         self.d.job_use = '17012/393216'
         self.assertEqual([376204],
                          self.named(self.go('ra8p1'))['stack.jobs.headroom_bytes']['samples'])
+
+    def test_s31_has_four_worker_stacks_of_the_p4x_size(self):
+        # What an S31 Korvo-1 read: four workers, and their deepest uses added up.
+        self.d.job_use = '57408/1572864'
+        self.assertEqual([393216 - 57408], self.named(self.go('esp32s31_korvo1'))[
+            'stack.jobs.headroom_bytes']['samples'])
 
 
 class RunTests(unittest.TestCase):
@@ -1561,6 +1568,71 @@ class RunTests(unittest.TestCase):
         self.assertEqual('the manifest is for board p4x_function_ev, and the run is for ra8p1',
                          timing.refusal(['stacks'], base.CANDIDATE, None, 'ra8p1'))
         self.assertIsNone(timing.refusal(self.KEYS, base.CANDIDATE, base.BUNDLE, 'p4x_function_ev'))
+
+    def s31(self):
+        """The scripted desktop of an S31 Korvo-1: no package list, no
+        /sys/net/state, nothing under /surface/sync and no radar record."""
+        d = base.s31_desktop(TimingDesk)
+        for path in [path for path in d.board.nodes
+                     if path == run.NET_STATE or path == run.RADAR
+                     or path.startswith(run.WEATHER_SYNC + '/')]:
+            del d.board.nodes[path]
+        return d
+
+    def test_s31_has_the_measurements_of_the_ek_ra8p1(self):
+        self.assertEqual(timing.checks('ra8p1'), timing.checks('esp32s31_korvo1'))
+        mine = timing.checks('esp32s31_korvo1')
+        self.assertIsNone(timing.refusal(mine, base.S31, None, 'esp32s31_korvo1'))
+        self.assertEqual('press, switch, transitions, scroll, loaded, memory, soak: not among the '
+                         'measurements of board esp32s31_korvo1',
+                         timing.refusal(self.KEYS, base.S31, base.BUNDLE, 'esp32s31_korvo1'))
+
+    def test_s31_measurements_read_no_node_of_a_network_or_a_package_list(self):
+        self.d = self.s31()
+        for path in (run.NET_STATE, run.RADAR, run.WEATHER_LOCATION, f'{run.WEATHER_SYNC}/state'):
+            self.assertNotIn(path, self.d.board.nodes)
+        mine = [key for key in timing.checks('esp32s31_korvo1') if key != 'inventory']
+        statuses, clean, results, _metrics = self.run_it(mine, base.S31, None)
+        self.assertEqual(([('inventory', 'passed')] + [(key, 'passed') for key in mine], True),
+                         (statuses, clean),
+                         [result['detail'] for result in results if result['status'] != 'passed'])
+        for result in results[1:-1]:
+            self.assertEqual({'theme', 'font', 'accel'},
+                             set(result['detail']['conditions']['before']), result['key'])
+        self.assertNotIn('read /surface/packages', self.d.board.executed)
+
+    def test_s31_guard_saves_no_weather_location_and_compares_no_package_list(self):
+        self.assertFalse(run.net_nodes(base.S31))
+        self.assertTrue(run.net_nodes(base.CANDIDATE) and run.net_nodes(base.RA8P1))
+        self.assertEqual(timing.SETTINGS, run.saved(timing.SETTINGS, base.CANDIDATE))
+        mine = run.saved(timing.SETTINGS, base.S31)
+        self.assertEqual([path for path in timing.SETTINGS if path != run.WEATHER_LOCATION],
+                         list(mine))
+        made = []
+        guard = driver.DesktopGuard
+
+        def spy(*args, **kwargs):
+            made.append(kwargs)
+            return guard(*args, **kwargs)
+        self.d = self.s31()
+        with mock.patch.object(driver, 'DesktopGuard', spy):
+            self.run_it(['motion'], base.S31, None)
+        self.assertEqual([(mine, None)], [(kwargs['settings'], kwargs['packages'])
+                                          for kwargs in made])
+        with mock.patch.object(driver, 'DesktopGuard', spy):
+            self.setUp()
+            self.run_it(['motion'])
+        self.assertEqual((timing.SETTINGS, run.PACKAGES),
+                         (made[-1]['settings'], made[-1]['packages']))
+
+    def test_conditions_without_a_network_read_what_is_held(self):
+        self.d = self.s31()
+        self.assertEqual({'theme', 'font', 'accel'}, set(timing.conditions(self.d.drv, net=False)))
+        with self.assertRaises(driver.DriverError):
+            timing.conditions(self.d.drv)
+        self.setUp()
+        self.assertEqual({'theme', 'font', 'accel', 'net', 'sync', 'jobs'},
+                         set(timing.conditions(self.d.drv)))
 
     def test_ek_ra8p1_stacks_run_after_its_inventory(self):
         self.d = base.ra8p1_desktop(TimingDesk)

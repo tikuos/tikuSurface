@@ -89,7 +89,7 @@ MEMORY_TRIPS = (1, 10, 100)
 # Seconds two rounds of stack scans may take.
 SCAN_DEADLINE = 30.0
 # The bytes of one worker's stack, by board.
-JOB_STACK = {'p4x_function_ev': 384 * 1024, 'ra8p1': 384 * 1024}
+JOB_STACK = {'p4x_function_ev': 384 * 1024, 'ra8p1': 384 * 1024, 'esp32s31_korvo1': 384 * 1024}
 
 _F = driver.Field
 TRACE_RECORD = driver.Schema('surface.trace', 1, (
@@ -194,14 +194,18 @@ class Sentinel:
             raise CheckFailed(f'the panel was touched during {what}: its timing is void')
 
 
-def conditions(drv):
+def conditions(drv, net=True):
     """Read what a timed sequence ran under: the theme, the text size and the
-    display's acceleration, which HELD names, and what else the board was
-    doing: the network, the Weather feed and the radar's jobs."""
-    return {'theme': drv.read_text(run.THEME).strip(),
+    display's acceleration, which HELD names, and with ``net`` what else the
+    board was doing: the network, the Weather feed and the radar's jobs.
+    An image without those nodes, by run.net_nodes(), is read without
+    ``net``."""
+    held = {'theme': drv.read_text(run.THEME).strip(),
             'font': drv.read_text(run.FONT_SIZE).strip(),
-            'accel': drv.read_record(SCREEN, run.SCREEN_RECORD)['accel'],
-            'net': drv.read_text(run.NET_STATE).strip(),
+            'accel': drv.read_record(SCREEN, run.SCREEN_RECORD)['accel']}
+    if not net:
+        return held
+    return {**held, 'net': drv.read_text(run.NET_STATE).strip(),
             'sync': drv.read_text(f'{run.WEATHER_SYNC}/state').strip(),
             'jobs': drv.read_record(run.RADAR, run.RADAR_RECORD)['jobs']}
 
@@ -651,7 +655,7 @@ def _widget_drag(drv, guard, screen):
     return window['id'], frame, start, (start[0] + REPLAY_TRAVEL, start[1])
 
 
-def motion(drv, guard, screen):
+def motion(drv, guard, screen, net=True):
     """Drag the Weather widget REPLAY_TRAVEL pixels to the right and back
     with replayed moves and judge their trace.
 
@@ -662,26 +666,26 @@ def motion(drv, guard, screen):
     Returns the metrics, the report and the bytes of the trace.
     """
     _wid, frame, start, end = _widget_drag(drv, guard, screen)
-    sentinel, before = Sentinel(drv), conditions(drv)
+    sentinel, before = Sentinel(drv), conditions(drv, net)
     guard.defer('stop the trace', lambda: drv.write(programs.CONTROL, 'trace=off'))
     report = traced_drag(drv, guard, start, end, _follows(
         drv, lambda: _frame(drv), frame, (REPLAY_TRAVEL, 0), 'Weather'))
     run._poll(drv, lambda: _frame(drv), lambda now: now == frame, run.SNAP_SETTLE,
               f'Weather back at {frame} after the drag')
     sentinel.check('the drag')
-    after = conditions(drv)
+    after = conditions(drv, net)
     _held(before, after, 'the drag')
     return {'metrics': motion_metrics('drag', [report]),
             'conditions': {'before': before, 'after': after}, 'report': _summary(report),
             'trace_bytes': report['trace_bytes']}
 
 
-def drag_soak(drv, guard, screen):
+def drag_soak(drv, guard, screen, net=True):
     """Make SOAK_DRAGS drags of the Weather widget as motion() does and
     return their figures as ``motion.soak.*``: enough frames for a pause
     one drag misses."""
     _wid, frame, start, end = _widget_drag(drv, guard, screen)
-    sentinel, before = Sentinel(drv), conditions(drv)
+    sentinel, before = Sentinel(drv), conditions(drv, net)
     guard.defer('stop the trace', lambda: drv.write(programs.CONTROL, 'trace=off'))
     reports = []
     for _drag in range(SOAK_DRAGS):
@@ -690,7 +694,7 @@ def drag_soak(drv, guard, screen):
         run._poll(drv, lambda: _frame(drv), lambda now: now == frame, run.SNAP_SETTLE,
                   f'Weather back at {frame} after drag {len(reports)}')
     sentinel.check('the drags')
-    after = conditions(drv)
+    after = conditions(drv, net)
     _held(before, after, 'the drags')
     return {'metrics': motion_metrics('soak', reports),
             'conditions': {'before': before, 'after': after}, 'drags': len(reports),
@@ -737,7 +741,7 @@ def _tab(drv, row):
     return point
 
 
-def window_drag(drv, guard, screen, profile):
+def window_drag(drv, guard, screen, profile, net=True):
     """Drag the window of PROGRAM REPLAY_TRAVEL pixels by its tab and back
     with replayed moves and judge their trace, as ``motion.window.*``.
 
@@ -752,7 +756,7 @@ def window_drag(drv, guard, screen, profile):
     travel = REPLAY_TRAVEL if frame[0] + frame[2] + REPLAY_TRAVEL <= screen[0] else -REPLAY_TRAVEL
     if start[0] + travel < 0:
         raise CheckFailed(f'{PROGRAM} at {frame} has no room for a drag of {REPLAY_TRAVEL} px')
-    sentinel, before = Sentinel(drv), conditions(drv)
+    sentinel, before = Sentinel(drv), conditions(drv, net)
     guard.defer('stop the trace', lambda: drv.write(programs.CONTROL, 'trace=off'))
 
     def read():
@@ -762,7 +766,7 @@ def window_drag(drv, guard, screen, profile):
     run._poll(drv, read, lambda now: now == frame, run.SNAP_SETTLE,
               f'{PROGRAM} back at {frame} after the drag')
     sentinel.check('the window drag')
-    after = conditions(drv)
+    after = conditions(drv, net)
     _held(before, after, 'the window drag')
     return {'metrics': motion_metrics('window', [report]),
             'conditions': {'before': before, 'after': after}, 'report': _summary(report),
@@ -775,7 +779,7 @@ def _stage_metrics(name, samples, warmup=()):
                    warmup=_column(warmup, field)) for field in ('input_us', *STAGES)]
 
 
-def key_presses(drv, guard, profile):
+def key_presses(drv, guard, profile, net=True):
     """Time presses on the keys of PROGRAM by stage, as
     ``press.program_key.*``.
 
@@ -792,13 +796,13 @@ def key_presses(drv, guard, profile):
         over = run._covering(drv, row['id'], *point)
         if over:
             raise CheckFailed(f'the key of {PROGRAM} at {point[0]},{point[1]} is under {over}')
-    sentinel, before = Sentinel(drv), conditions(drv)
+    sentinel, before = Sentinel(drv), conditions(drv, net)
     warm = [press(drv, guard, points[0], outside) for _n in range(KEY_WARMUP)]
     samples = [press(drv, guard, point, outside) for point in points for _n in range(KEY_PRESSES)]
     if _window_frame(drv, row['id']) != row['frame']:
         raise CheckFailed(f'{PROGRAM} moved from {row["frame"]} under presses on its keys')
     sentinel.check('the key presses')
-    after = conditions(drv)
+    after = conditions(drv, net)
     _held(before, after, 'the key presses')
     pixels = _column(samples, 'pixels')
     return {'metrics': _stage_metrics('program_key', samples, warm),
@@ -1082,9 +1086,11 @@ FIXTURE_CHECKS = ('press', 'switch', 'transitions', 'scroll', 'loaded', 'memory'
 
 
 # The measurements of a board other than the P4X, which has each of
-# CATEGORIES.  The EK-RA8P1 has those outside FIXTURE_CHECKS: its image has
-# no fixture source.
-BOARD_CHECKS = {'ra8p1': ('inventory', 'keys', 'motion', 'window-drag', 'drag-soak', 'stacks')}
+# CATEGORIES.  The EK-RA8P1 and the S31 Korvo-1 have those outside
+# FIXTURE_CHECKS: their images have no fixture source.
+BOARD_CHECKS = {'ra8p1': ('inventory', 'keys', 'motion', 'window-drag', 'drag-soak', 'stacks'),
+                'esp32s31_korvo1': ('inventory', 'keys', 'motion', 'window-drag', 'drag-soak',
+                                    'stacks')}
 
 
 def checks(board):
@@ -1146,13 +1152,15 @@ def run_timed(drv, installer, selected, candidate, bundle, budgets, finished=Non
         return results, True, metrics
     screen = run.SCREENS[candidate['board']]
     counters = run.SENT_FRAMES.get(candidate['board'], ())
+    net = run.net_nodes(candidate)
     stopped = None
     for key in order:
         if stopped:
             done(key, 'blocked', f'the desktop was not restored after {stopped}')
             continue
-        guard = driver.DesktopGuard(drv, settings=SETTINGS, installer=installer,
-                                    private=run.PRIVATE,
+        guard = driver.DesktopGuard(drv, settings=run.saved(SETTINGS, candidate),
+                                    installer=installer,
+                                    packages=run.package_list(candidate), private=run.PRIVATE,
                                     watch=(run.NET_STATE, run.NET_GENERATION, *counters))
         named = None
         try:
@@ -1161,15 +1169,15 @@ def run_timed(drv, installer, selected, candidate, bundle, budgets, finished=Non
                 if key == 'press':
                     detail = press_timing(drv, entered, bundle, screen)
                 elif key == 'keys':
-                    detail = key_presses(drv, entered, profile)
+                    detail = key_presses(drv, entered, profile, net)
                 elif key == 'switch':
                     detail = switch_presses(drv, entered, bundle, profile)
                 elif key == 'transitions':
                     detail = transitions(drv, entered, bundle, screen, profile)
                 elif key == 'motion':
-                    detail = motion(drv, entered, screen)
+                    detail = motion(drv, entered, screen, net)
                 elif key == 'window-drag':
-                    detail = window_drag(drv, entered, screen, profile)
+                    detail = window_drag(drv, entered, screen, profile, net)
                 elif key == 'scroll':
                     detail = scroll(drv, entered, bundle)
                 elif key == 'loaded':
@@ -1179,7 +1187,7 @@ def run_timed(drv, installer, selected, candidate, bundle, budgets, finished=Non
                 elif key == 'soak':
                     detail = soak(drv, entered, bundle)
                 elif key == 'drag-soak':
-                    detail = drag_soak(drv, entered, screen)
+                    detail = drag_soak(drv, entered, screen, net)
                 else:
                     detail = stacks(drv, candidate['board'])
             if guard.refused is not None:
