@@ -111,6 +111,19 @@ static void advance(void)
         }
     }
 }
+/** @brief Let @p us microseconds pass with the storage owner away: the flash
+ *         works through them unless a cached read has suspended it. */
+static void away(unsigned us)
+{
+    ticks+=16ull*us;
+    if(busy && !(regs[0xa4/4]&1u) && !stuck) {
+        if(remaining>us)remaining-=us;
+        else {
+            busy=wel=0;regs[0]=0;
+            if(operation==2)memcpy(finish_data,program_data,sizeof finish_data);
+        }
+    }
+}
 /** @brief Expose controller and shared-clock registers. */
 static volatile uint32_t *reg(uintptr_t at)
 {
@@ -206,6 +219,66 @@ static int drain(tiku_s31_flash_t *op,unsigned kind,void *data)
 /* TEST CASES                                                                */
 /*---------------------------------------------------------------------------*/
 
+/** @brief The owner away for 700 ms at a time: an operation that ended
+ *         meanwhile retires, and one a cached read suspended is resumed
+ *         and ends. */
+static void owner_away(unsigned kind,unsigned suspended,uint32_t *data)
+{
+    static tiku_s31_flash_t op;
+    reset();memset(&op,0,sizeof op);memset(finish_data,0,sizeof finish_data);
+    if(kind==1)duration=40000;
+    cache_misses=suspended;
+    assert(tiku_s31_storage_slice(&op,kind,0xe40000,data,kind==2?64:0,0)==1);
+    cached_read();
+    assert(busy && !(regs[0xa4/4]&1u)==!suspended);
+    unsigned left=remaining;
+    for(unsigned i=0;i<(kind==1 ? 10u : 1u);i++)away(700000);
+    assert(busy==suspended && (!suspended || remaining==left));
+    if(setjmp(fatal_jump))assert(!"the owner's absence halted a working flash");
+    assert(!drain(&op,kind,data) && !busy && !op.operation);
+    assert(erases==(kind==1) && programs==(kind==2));
+    if(kind==2)assert(!memcmp(data,finish_data,16*sizeof *data));
+}
+/** @brief A flash that stays busy, or stays suspended, under an owner that
+ *         polls it halts by its deadline. */
+static void owner_polling(unsigned kind,unsigned held_down,uint32_t *data)
+{
+    static tiku_s31_flash_t op;
+    static uint64_t issued,limit;
+    static unsigned polls;
+    reset();memset(&op,0,sizeof op);duration=UINT32_MAX;
+    cache_misses=hold_suspended=held_down;
+    limit=kind==1 ? 5000000u : 100000u;polls=0;
+    assert(tiku_s31_storage_slice(&op,kind,0xe40000,data,kind==2?64:0,0)==1);
+    issued=ticks;
+    if(!setjmp(fatal_jump)){
+        for(;;){
+            cached_read();
+            assert(tiku_s31_storage_slice(&op,kind,0xe40000,data,kind==2?64:0,1)==1);
+            assert(++polls<10000000u);
+        }
+    }
+    assert(!strcmp(fatal_reason,"flash progress timeout"));
+    assert((ticks-issued)/16u>limit && (ticks-issued)/16u<limit+limit/10u);
+}
+/** @brief An owner that polls once in 20 ms: a program that stays busy
+ *         halts within the deadline's count of polls. */
+static void owner_slow(uint32_t *data)
+{
+    static tiku_s31_flash_t op;
+    static unsigned polls;
+    reset();memset(&op,0,sizeof op);duration=UINT32_MAX;cache_misses=0;polls=0;
+    assert(tiku_s31_storage_slice(&op,2,0xe40000,data,64,0)==1);
+    if(!setjmp(fatal_jump)){
+        for(;;){
+            away(20000);
+            assert(tiku_s31_storage_slice(&op,2,0xe40000,data,64,1)==1);
+            assert(++polls<1000u);
+        }
+    }
+    assert(!strcmp(fatal_reason,"flash progress timeout") && polls>=90u && polls<=110u);
+}
+
 /** @brief Exercise admitted commands, automatic suspension, ownership, faults and restoration. */
 int main(void)
 {
@@ -277,10 +350,16 @@ int main(void)
     reset();stuck=1;
     if(!setjmp(fatal_jump)){tiku_s31_storage_slice(&op,1,0xe40000,NULL,0,0);assert(!"unsafe return");}
     assert(!strcmp(fatal_reason,"flash command timeout"));
-    reset();memset(&op,0,sizeof op);duration=1000000;
-    assert(tiku_s31_storage_slice(&op,2,0xe40000,data,64,0)==1);ticks+=1600000;
-    if(!setjmp(fatal_jump)){tiku_s31_storage_slice(&op,2,0xe40000,data,64,1);assert(!"unsafe return");}
-    assert(!strcmp(fatal_reason,"flash progress timeout") && fatals==2);
+    for(unsigned kind=1;kind<=2;kind++)for(unsigned flag=0;flag<2;flag++){
+        owner_away(kind,flag,data);
+        assert(fatals==1);
+    }
+    for(unsigned kind=1;kind<=2;kind++)for(unsigned flag=0;flag<2;flag++){
+        owner_polling(kind,flag,data);
+        assert(fatals==2+2*(kind-1)+flag);
+    }
+    owner_slow(data);
+    assert(fatals==6);
     puts("Flash: SFDP, auto suspend, owner resume, ownership, bounded polling and controller restoration pass");
     return 0;
 }
