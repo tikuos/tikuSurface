@@ -985,6 +985,8 @@ that board) and the categories that need a seen-failing record.
 with the categories the suite has on that board, and the P4X policy's age and
 count of attempts in a row. Its board rows name no seen-failing record:
 `tikusurface-seeded` builds no image of this board.
+`s31_qualification` has the six rows for an S31 Korvo-1 candidate in the same
+way, on the profile `desktop`.
 
 For each row the gate takes the attempt that started last among those
 recorded in `results/runs.jsonl` for the candidate on that board, run with
