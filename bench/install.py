@@ -18,6 +18,7 @@ The suite writes the image of a candidate manifest to a board that answers
 its shell.  This module holds the order of the steps and what each failure
 is reported as; the suite supplies the steps that read and write the board.
 """
+import os
 import re
 
 from . import seeded
@@ -40,6 +41,13 @@ JLINK = 'JLinkExe'
 _JLINK_FAILED = re.compile(r'Verification failed|Failed to prepare|Could not connect|'
                            r'Cannot connect|Failed to halt|Error while programming', re.I)
 _JLINK_WROTE = re.compile(r'Flash download: (?:Total|Program)|O\.K\.|Download.*complete', re.I)
+# The boards TikuOS's S31 installer writes, the installer in the TikuOS
+# tree, the project name desktop/firmware.mk gives the image, which the
+# installer requires of it, and the make variable that names the backup.
+S31_BOARDS = ('esp32s31_korvo1',)
+S31_INSTALLER = 'tools/esp32s31_install.py'
+S31_PROJECT = 'tikusurface_s31_lcd'
+S31_BACKUP = 'S31_BACKUP'
 
 
 def refusal(rows, candidate):
@@ -81,6 +89,29 @@ def jlink_refusal(log):
     return None
 
 
+def s31_backup(make_vars):
+    """Return the backup of the board's flash that ``make_vars``, the run's
+    ``NAME=value`` settings, name as S31_BACKUP.  Raises seeded.SeededError
+    when none is named: the installer writes no board without one."""
+    for var in make_vars:
+        name, _sep, value = var.partition('=')
+        if name == S31_BACKUP and value:
+            return value
+    raise seeded.SeededError(f'the S31 installer needs a 16 MiB backup of the board\'s flash: '
+                             f'name it with --make-var {S31_BACKUP}=<file>')
+
+
+def s31_command(python, directory, port, backup, log):
+    """Return the command, run from the TikuOS tree, that installs the S31
+    image in ``directory`` with its partition table through the console port
+    ``port`` and waits for the shell prompt.  ``backup`` is the backup of
+    this board's flash the installer checks the board against, and ``log``
+    the file for the console output after the reset."""
+    return [python, S31_INSTALLER, '--image', os.path.join(directory, 'main.bin'),
+            '--partition-table', os.path.join(directory, 'partition-table.bin'),
+            '--project', S31_PROJECT, '--backup', backup, '--port', port, '--log', log]
+
+
 def masked(text, serial):
     """Return ``text`` with the probe serial ``serial`` replaced by
     ``<serial>``, as given and without its leading zeros."""
@@ -99,7 +130,9 @@ def run(candidate, directory, steps, finished=None):
     raises seeded.SeededError.  The first step that fails is reported as
     failed and the ones after it as blocked.  Nothing is written when a file
     is not the manifest's, when the package list cannot be read or when it
-    names a package built for another SDK.  ``clean`` is False when the
+    names a package built for another SDK.  A candidate whose ``sdk_abi`` is
+    None is of an image without a package SDK: the board's package list,
+    which that image lacks, is not read.  ``clean`` is False when the
     write was asked for and the board was not then read as the candidate.
     ``finished`` is called with each result.
     """
@@ -115,11 +148,14 @@ def run(candidate, directory, steps, finished=None):
         seeded.image(directory, candidate)
         done(key, 'passed', ' and '.join(seeded.IMAGES[candidate['board']]))
         key = 'packages'
-        rows = steps.packages()
-        reason = refusal(rows, candidate)
-        if reason:
-            raise seeded.SeededError(reason)
-        done(key, 'passed', f'{len(rows)} built for SDK {candidate["sdk_abi"][:SDK_DIGITS]}')
+        if candidate['sdk_abi'] is None:
+            done(key, 'passed', 'none: the candidate has no package SDK')
+        else:
+            rows = steps.packages()
+            reason = refusal(rows, candidate)
+            if reason:
+                raise seeded.SeededError(reason)
+            done(key, 'passed', f'{len(rows)} built for SDK {candidate["sdk_abi"][:SDK_DIGITS]}')
         key = 'write'
         clean = False
         steps.install(directory, candidate)

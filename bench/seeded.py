@@ -32,7 +32,8 @@ BUILD = 'build/esp32p4/p4x/seeded'
 TARGETS = ('surface-p4x-candidate', 'surface-p4x-fixtures')
 # The files written to a board, by board, each named with its digest in a
 # manifest; IMAGE is the P4X's, which its installer writes.
-IMAGES = {'p4x_function_ev': ('worker.bin', 'assets.bin'), 'ra8p1': ('native.elf',)}
+IMAGES = {'p4x_function_ev': ('worker.bin', 'assets.bin'), 'ra8p1': ('native.elf',),
+          'esp32s31_korvo1': ('main.bin', 'partition-table.bin')}
 IMAGE = IMAGES['p4x_function_ev']
 # What a failure without a named check is reported as: samples over a limit,
 # and a screen that differs from its reference.

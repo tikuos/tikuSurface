@@ -526,23 +526,35 @@ class _Steps:
             _print_tail(log)
             raise seeded.SeededError(f'{reason}; log {log}')
 
+    def _booted(self, candidate):
+        """Wait for the desktop of the image just written."""
+        wire, drv = self._open()
+        try:
+            run.booted(drv, candidate['board'])
+        except driver.DriverError as e:
+            raise seeded.SeededError(f'the image was written and its desktop did not '
+                                     f'come up: {e}') from e
+        finally:
+            wire.close()
+
     def install(self, directory, candidate):
         seeded.image(directory, candidate)
         self.installs += 1
         if candidate['board'] in run.PROBE_CONSOLES:
             self._jlink(f'install-{self.installs}',
                         os.path.join(os.path.abspath(directory), 'native.elf'))
-            wire, drv = self._open()
-            try:
-                run.booted(drv, candidate['board'])
-            except driver.DriverError as e:
-                raise seeded.SeededError(f'the image was written and its desktop did not '
-                                         f'come up: {e}') from e
-            finally:
-                wire.close()
+            self._booted(candidate)
             return
         python = next((var.partition('=')[2] for var in self.ctx.make_vars
                        if var.startswith('PYTHON=')), sys.executable)
+        if candidate['board'] in install.S31_BOARDS:
+            name = f'install-{self.installs}'
+            self._command(name, install.s31_command(
+                python, os.path.abspath(directory), self.ctx.port,
+                install.s31_backup(self.ctx.make_vars),
+                os.path.join(self.logs, name + '-console.log')), 900)
+            self._booted(candidate)
+            return
         self._command(f'install-{self.installs}', seeded.install_command(
             python, _HERE, directory, self.ctx.port, self.ctx.serial), 600)
 
@@ -634,7 +646,7 @@ def run_seeded(ctx):
 
 
 @suite(install.SUITE, 'TikuSurface image installation', GROUP,
-       boards=('p4x_function_ev', 'ra8p1'),
+       boards=('p4x_function_ev', 'ra8p1', *install.S31_BOARDS),
        firmware='none', explicit_only=True, allows_flash=True, explicit_port=True,
        journaled=True, repos=_repos(),
        description='Writes the image of --target-manifest to a board that answers its '
@@ -642,7 +654,9 @@ def run_seeded(ctx):
                    'packages against the candidate\'s SDK before the write, and the booted '
                    'image is read against the manifest after it. Needs --flash, --port and '
                    '--serial; PYTHON as --make-var names the installer\'s interpreter. The '
-                   'EK-RA8P1 is written through the J-Link TIKUBENCH_JLINK_SN names.')
+                   'EK-RA8P1 is written through the J-Link TIKUBENCH_JLINK_SN names, and '
+                   'the S31 through TikuOS tools/esp32s31_install.py with the backup of '
+                   'the board\'s flash that S31_BACKUP as --make-var names.')
 def run_install(ctx):
     meta = ctx.run_metadata
     # As in run_board(): until the port opens nothing has been sent.
@@ -659,6 +673,8 @@ def run_install(ctx):
         refused = _probe(ctx)
         if refused:
             raise seeded.SeededError(refused)
+        if candidate['board'] in install.S31_BOARDS:
+            install.s31_backup(ctx.make_vars)
     except (seeded.SeededError, run.CheckFailed) as e:
         ctx.report.fail('inputs', str(e))
         return 1

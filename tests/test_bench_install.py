@@ -155,6 +155,66 @@ class Ra8p1Tests(Case):
         self.assertEqual('a0b', install.masked('a0b', '000'))
 
 
+class S31Tests(Case):
+    def setUp(self):
+        super().setUp()
+        files = {}
+        for name in ('main.bin', 'partition-table.bin'):
+            data = name.encode() * 5
+            (Path(self.directory) / name).write_bytes(data)
+            files[name] = hashlib.sha256(data).hexdigest()
+        self.candidate = {'board': 'esp32s31_korvo1', 'sdk_abi': None, 'packages': {},
+                          'files': {**files, 'main.elf': '0' * 64, 'main.map': '1' * 64}}
+
+    def test_image_and_table_are_checked_and_no_package_list_is_read(self):
+        steps = Steps()
+        statuses, clean, results = self.run_it(steps)
+        self.assertEqual((['passed'] * 4, True), (statuses, clean))
+        self.assertEqual(('main.bin and partition-table.bin',
+                          'none: the candidate has no package SDK'),
+                         (results[0]['detail'], results[1]['detail']))
+        self.assertEqual([(self.directory, None), 'install', None, 'holds'], steps.calls)
+
+    def test_file_that_is_not_the_manifests_stops_before_the_write(self):
+        for name in ('main.bin', 'partition-table.bin'):
+            with self.subTest(name=name):
+                path = Path(self.directory) / name
+                kept = path.read_bytes()
+                path.write_bytes(b'relinked')
+                steps = Steps()
+                statuses, clean, results = self.run_it(steps)
+                path.write_bytes(kept)
+                self.assertEqual((['failed', 'blocked', 'blocked', 'blocked'], True, []),
+                                 (statuses, clean, steps.calls))
+                self.assertIn(f'{name} is not the {name} its manifest names', results[0]['detail'])
+
+    def test_failed_write_is_not_a_clean_end(self):
+        statuses, clean, results = self.run_it(Steps(fail={'install': 'esp32s31_install.py exit 1'}))
+        self.assertEqual((['passed', 'passed', 'failed', 'blocked'], False,
+                          'esp32s31_install.py exit 1'), (statuses, clean, results[2]['detail']))
+
+    def test_command_names_the_image_its_table_and_the_backup(self):
+        self.assertEqual(
+            ['py', 'tools/esp32s31_install.py', '--image', '/build/main.bin',
+             '--partition-table', '/build/partition-table.bin', '--project', 'tikusurface_s31_lcd',
+             '--backup', '/kept/flash.bin', '--port', '/dev/ttyUSB7', '--log', '/logs/console.log'],
+            install.s31_command('py', '/build', '/dev/ttyUSB7', '/kept/flash.bin',
+                                '/logs/console.log'))
+
+    def test_backup_is_named_as_a_make_variable(self):
+        self.assertEqual('/kept/flash.bin', install.s31_backup(
+            ['PYTHON=py', 'S31_BACKUP=/kept/flash.bin']))
+        self.assertEqual('/kept/a=b.bin', install.s31_backup(['S31_BACKUP=/kept/a=b.bin']))
+        for make_vars in ([], ['PYTHON=py'], ['S31_BACKUP='], ['XS31_BACKUP=/kept/flash.bin']):
+            with self.subTest(make_vars=make_vars), self.assertRaisesRegex(
+                    seeded.SeededError, '--make-var S31_BACKUP=<file>'):
+                install.s31_backup(make_vars)
+
+    def test_boards_written_through_the_tikuos_installer(self):
+        self.assertEqual(('esp32s31_korvo1',), install.S31_BOARDS)
+        self.assertEqual(('main.bin', 'partition-table.bin'), seeded.IMAGES['esp32s31_korvo1'])
+
+
 class OrderTests(Case):
     def test_board_is_read_then_written_then_read_against_the_candidate(self):
         steps = Steps()

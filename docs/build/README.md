@@ -141,7 +141,7 @@ against the complete PSRAM reservation.
 `tikusurface-screens` drive the image installed on a P4X or, with the checks
 that arm no fixture, on an EK-RA8P1; `tikusurface-run` reads the identity of
 an S31 Korvo-1;
-`tikusurface-install` writes a candidate's image to either board, and
+`tikusurface-install` writes a candidate's image to any of the three, and
 `tikusurface-seeded` installs one built with a defect and puts the first
 back. Run them from the
 TikuBench checkout of the TikuOS checkout that holds this one:
@@ -828,6 +828,29 @@ package volume and `/data` in NOR as they are. The suite does not run `make
 flash`: that target links the ELF again when a source has changed since the
 manifest was written. The log kept under `results/tikusurface-install/`
 holds `<serial>` in place of the probe's serial.
+
+For an S31 Korvo-1 the suite takes `--board esp32s31_korvo1`, no `--serial`,
+and a 16 MiB backup of that board's flash as the make variable `S31_BACKUP`;
+it refuses to start without one. The backup's SHA-256 is read from the file
+of the backup's name with the suffix `.sha256` in place of its own:
+
+```sh
+TIKUBENCH_SUITES=/path/to/tikuOS/tikuSurface/bench python3 -m tikubench run tikusurface-install \
+    --flash --board esp32s31_korvo1 --port "$PORT" \
+    --target-manifest /path/to/candidate/candidate.json \
+    --make-var PYTHON=/path/to/venv/bin/python --make-var S31_BACKUP=/path/to/flash.bin
+```
+
+`files` checks `main.bin` and `partition-table.bin` beside the manifest.
+`packages` reads nothing: the candidate has no package SDK, and its image no
+package list. `write` runs TikuOS's `tools/esp32s31_install.py` with those two
+files, as the `flash` target of TikuOS does: the installer requires the
+board's bootloader to be the backup's, writes the image at `0x10000` on a
+board that has the TikuOS partition table, keeps `/data` and waits for the
+shell prompt. On a board with the factory table it first moves `/data` and
+the table to the TikuOS layout. The step then waits for the desktop as on the
+EK-RA8P1. `PYTHON` names an interpreter with esptool 5.6 or later. The
+console output after the reset is kept beside the installer's log.
 
 ### Proofs on the board
 
