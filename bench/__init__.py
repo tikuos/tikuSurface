@@ -204,14 +204,15 @@ def _restored(ctx, mark):
 
 
 @suite('tikusurface-run', 'TikuSurface desktop checks', GROUP,
-       boards=('p4x_function_ev', 'ra8p1'),
+       boards=('p4x_function_ev', 'ra8p1', 'esp32s31_korvo1'),
        firmware='none', explicit_only=True, allows_flash=False, explicit_port=True,
        journaled=True, repos=_repos(), clears_mark=_restored,
        description='Checks of the image installed on a board, through its shell: identity '
                    'against --target-manifest, the Weather Radar round trip on a fixture '
                    'tile, a held drag and a forced failure with the desktop restored. '
                    'Needs --port and --serial; inventory alone runs without a manifest. '
-                   'The EK-RA8P1 has the inventory check.')
+                   'A board other than the P4X has the checks BOARD_CHECKS of bench/run.py '
+                   'names for it.')
 def run_board(ctx):
     keys = run.checks(ctx.board.key)
     labels = dict(run.CATEGORIES)

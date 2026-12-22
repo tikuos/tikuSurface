@@ -33,16 +33,16 @@ FIXTURE_PACKAGE = 'tsb-fixtures'
 # The Weather location bench/fixtures/fixture.map names its tile for.
 LOCATION = 'Bench,0.5,0.5'
 # Width and height of each board's screen.
-SCREENS = {'p4x_function_ev': (1024, 600), 'ra8p1': (1024, 600)}
+SCREENS = {'p4x_function_ev': (1024, 600), 'ra8p1': (1024, 600), 'esp32s31_korvo1': (800, 480)}
 # The board whose nodes a reading without a candidate and without a named
 # board expects.
 P4X = 'p4x_function_ev'
 # The candidate file whose digest /surface/build holds as ``assets``, by
 # board; None for an image without an assets file, whose record reads
 # ``none``.
-ASSETS = {'p4x_function_ev': 'assets.bin', 'ra8p1': None}
+ASSETS = {'p4x_function_ev': 'assets.bin', 'ra8p1': None, 'esp32s31_korvo1': None}
 # The boards whose desktop prints its status line on the shell's console.
-STATUS_CONSOLES = ('ra8p1',)
+STATUS_CONSOLES = ('ra8p1', 'esp32s31_korvo1')
 # The boards whose console is a port of their J-Link, and SEGGER's USB
 # vendor ID.
 PROBE_CONSOLES = ('ra8p1',)
@@ -87,12 +87,16 @@ PRIVATE = (WEATHER_LOCATION, programs.CLIPBOARD)
 
 _F = driver.Field
 _BUILD = (_F('board', 'text'), _F('profile', 'text'), _F('input_id', 'hex', length=16),
-          _F('foundation', 'text'), _F('sdk_abi', 'hex', length=64))
-BUILD_RECORD = driver.Schema('surface.build', 1, (
-    *_BUILD, _F('assets', 'hex', length=64)), stamped=True)
-# The record of an image without an assets file.
-BUILD_RECORD_BARE = driver.Schema('surface.build', 1, (
-    *_BUILD, _F('assets', 'enum', choices=('none',))), stamped=True)
+          _F('foundation', 'text'))
+# The /surface/build record, by whether the image has a package SDK and
+# whether it has an assets file: each of ``sdk_abi`` and ``assets`` is 64 hex
+# digits in an image that has one and reads ``none`` in an image without.
+BUILD_RECORDS = {
+    (sdk, assets): driver.Schema('surface.build', 1, (
+        *_BUILD,
+        *(_F(name, 'hex', length=64) if held else _F(name, 'enum', choices=('none',))
+          for name, held in (('sdk_abi', sdk), ('assets', assets)))), stamped=True)
+    for sdk in (True, False) for assets in (True, False)}
 SCREEN_RECORD = driver.Schema('surface.screen', 1, (
     _F('width'), _F('height'), _F('bpp'), _F('accel')))
 DISPLAY_RECORD = driver.Schema('surface.display', 1, (
@@ -151,16 +155,18 @@ def _p4x_up(line):
     return 'TikuSurface flash' in line and 'ready=1' in line.split()
 
 
-def _ra8p1_up(line):
+def _status_up(line):
     fields = line.split()
     return ('running=1' in fields and 'stopping=0' in fields
             and any(re.fullmatch(r'frames=[1-9]\d*', field) for field in fields))
 
 
 # The node that says a board's desktop is up, and what its line then holds:
-# /sys/desktop names the P4X's flash desktop with ready=1; the EK-RA8P1 image
-# has no such node, and its /surface/status counts the frames presented.
-READY = {'p4x_function_ev': (DESKTOP, _p4x_up), 'ra8p1': ('/surface/status', _ra8p1_up)}
+# /sys/desktop names the P4X's flash desktop with ready=1; the EK-RA8P1 and
+# S31 images have no such node, and their /surface/status counts the frames
+# presented.
+READY = {'p4x_function_ev': (DESKTOP, _p4x_up), 'ra8p1': ('/surface/status', _status_up),
+         'esp32s31_korvo1': ('/surface/status', _status_up)}
 
 
 def desktop_ready(drv, deadline=10.0, board=P4X):
@@ -205,8 +211,11 @@ def inventory(drv, candidate=None, extra=(), board=None):
     that differs from it: board, profile, ``input_id``, ``sdk_abi``, the
     digest of the board's file in ASSETS, the screen size, the display state,
     and the installed packages with their digests.  The board is compared
-    before a node that only the candidate's board has is read.  ``extra``
-    names packages allowed beside the candidate's.
+    before a node that only the candidate's board has is read.  A candidate
+    whose ``sdk_abi`` is None is of an image without a package SDK: its
+    record reads ``sdk_abi=none`` and /surface/packages, which that image
+    lacks, is not read.  ``extra`` names packages allowed beside the
+    candidate's.
     """
     strict = candidate is not None
     board = candidate['board'] if strict else board or P4X
@@ -216,7 +225,19 @@ def inventory(drv, candidate=None, extra=(), board=None):
             raise Mismatch(f'board: the board reads {named}, the candidate has {board}')
     if board not in READY:
         raise Mismatch(f'board: no checks for board {board}')
-    record = BUILD_RECORD if ASSETS[board] else BUILD_RECORD_BARE
+    bare = strict and candidate['sdk_abi'] is None
+
+    def build():
+        """The build record, as an image with a package SDK prints it or as
+        one without: the form the candidate has, or without a candidate
+        either."""
+        forms = ((not bare,) if strict else (True, False))
+        for index, sdk in enumerate(forms):
+            try:
+                return drv.read_record(BUILD, BUILD_RECORDS[sdk, bool(ASSETS[board])])
+            except driver.RecordError:
+                if index + 1 == len(forms):
+                    raise
 
     def read(action):
         try:
@@ -226,7 +247,7 @@ def inventory(drv, candidate=None, extra=(), board=None):
                 raise
             return None
     facts = {'desktop': desktop_ready(drv, board=board), 'uptime': drv.wait_uptime()}
-    facts['build'] = read(lambda: drv.read_record(BUILD, record))
+    facts['build'] = read(build)
     facts['screen'] = read(lambda: drv.read_record('/surface/screen', SCREEN_RECORD))
     facts['display'] = read(lambda: drv.read_record('/surface/display', DISPLAY_RECORD))
     for name in ('status', 'timing', 'input_timing'):
@@ -234,7 +255,7 @@ def inventory(drv, candidate=None, extra=(), board=None):
     facts['memory'] = read(lambda: drv.read_record(MEMORY, MEMORY_RECORD))
     launch = read(lambda: drv.read_list('/surface/launch', 3))
     facts['launch'] = None if launch is None else [row[0] for row in launch]
-    packages = read(lambda: drv.read_list('/surface/packages', 4))
+    packages = [] if bare else read(lambda: drv.read_list('/surface/packages', 4))
     facts['packages'] = None if packages is None else {row[0]: row[2] for row in packages}
     facts['identity'] = 'unknown'
     if not strict:
@@ -242,8 +263,9 @@ def inventory(drv, candidate=None, extra=(), board=None):
 
     build = facts['build']
     for key in ('profile', 'input_id', 'sdk_abi'):
-        if build[key] != candidate[key]:
-            raise Mismatch(f'{key}: the board reads {build[key]}, the candidate has {candidate[key]}')
+        wanted = 'none' if candidate[key] is None else candidate[key]
+        if build[key] != wanted:
+            raise Mismatch(f'{key}: the board reads {build[key]}, the candidate has {wanted}')
     if ASSETS[board]:
         assets = candidate['files'][ASSETS[board]]
         if build['assets'] != assets:
@@ -1571,7 +1593,8 @@ FIXTURE_CHECKS = ('radar', 'workload-weather', 'workload-news', 'restore')
 # The checks of a board other than the P4X, which has each of CATEGORIES.
 # The EK-RA8P1 has those outside FIXTURE_CHECKS: its image has no fixture
 # source.
-BOARD_CHECKS = {'ra8p1': ('inventory', 'input', 'apps', 'drag', 'workload-drag', 'workload-modes')}
+BOARD_CHECKS = {'ra8p1': ('inventory', 'input', 'apps', 'drag', 'workload-drag', 'workload-modes'),
+                'esp32s31_korvo1': ('inventory',)}
 
 
 def checks(board):
@@ -1586,7 +1609,8 @@ def load(manifest):
     Returns ``(candidate, bundle, provenance)``: the manifest, the package's
     bytes or None when the file is absent, and the SHA-256 of each file read.
     Raises ``CheckFailed`` for a manifest that cannot be read, names a board
-    with no entry in SCREENS, or lacks a field ``inventory`` compares.
+    with no entry in SCREENS, or lacks a field ``inventory`` compares;
+    ``sdk_abi`` is a string, or null for an image without a package SDK.
     """
     manifest = Path(manifest)
     try:
@@ -1597,7 +1621,8 @@ def load(manifest):
     if not isinstance(candidate, dict):
         raise CheckFailed(f'{manifest}: not a candidate manifest')
     for key in ('board', 'profile', 'input_id', 'sdk_abi'):
-        if not isinstance(candidate.get(key), str):
+        if not isinstance(candidate.get(key), str) and not (
+                key == 'sdk_abi' and key in candidate and candidate[key] is None):
             raise CheckFailed(f'{manifest}: no {key}')
     if candidate['board'] not in SCREENS:
         raise CheckFailed(f'{manifest}: no checks for board {candidate["board"]}')

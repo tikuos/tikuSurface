@@ -566,8 +566,8 @@ class Ra8p1InventoryTests(unittest.TestCase):
                                     'the candidate has p4x_function_ev$'):
             run.inventory(self.d.drv, CANDIDATE)
         self.assertEqual(['read /surface/build'], self.d.board.executed)
-        with self.assertRaisesRegex(run.Mismatch, '^board: no checks for board esp32s31_korvo1$'):
-            run.inventory(self.d.drv, board='esp32s31_korvo1')
+        with self.assertRaisesRegex(run.Mismatch, '^board: no checks for board esp32s31_function_coreboard1$'):
+            run.inventory(self.d.drv, board='esp32s31_function_coreboard1')
 
     def test_named_board_without_a_candidate_is_read_as_that_board(self):
         facts = run.inventory(self.d.drv, board='ra8p1')
@@ -654,6 +654,121 @@ class Ra8p1InventoryTests(unittest.TestCase):
     def test_console_of_the_board_carries_the_status_line(self):
         self.assertIn('ra8p1', run.STATUS_CONSOLES)
         self.assertNotIn('p4x_function_ev', run.STATUS_CONSOLES)
+
+
+S31 = {'board': 'esp32s31_korvo1', 'profile': 'desktop', 'input_id': '0123456789abcdef',
+       'sdk_abi': None, 'packages': {},
+       'files': {'main.bin': 'ef' * 32, 'partition-table.bin': '12' * 32,
+                 'main.elf': '34' * 32, 'main.map': '56' * 32}}
+S31_STATUS = ('running=1 stopping=0 turns=2275 frames=9 allocations=0 live_bytes=5755264 '
+              'peak_bytes=5755264 last_us=551 max_us=22962 overruns=46 failures=0 app=0 '
+              'media_unavailable=0\n')
+
+
+def s31_desktop(made=None):
+    """A Desktop, or what ``made()`` returns, whose nodes are the S31
+    Korvo-1's: no /sys/desktop and no package list, a status record that
+    counts frames, a screen of 800 by 480 and a build record without an SDK
+    fingerprint and without an assets digest."""
+    d = (made or Desktop)()
+    nodes = d.board.nodes
+    del nodes['/sys/desktop'], nodes['/surface/packages']
+    nodes['/surface/status'] = S31_STATUS
+    nodes['/surface/screen'] = 'width=800 height=480 bpp=16 accel=1\n'
+    nodes['/surface/build'] = (f'schema=1 board=esp32s31_korvo1 profile=desktop '
+                               f'input_id={S31["input_id"]} foundation=07b87b41e0f5 '
+                               'sdk_abi=none assets=none\n')
+    return d
+
+
+class S31InventoryTests(unittest.TestCase):
+    def setUp(self):
+        self.d = s31_desktop()
+
+    def test_matching_board_is_the_candidate_and_has_no_package_list(self):
+        facts = run.inventory(self.d.drv, S31)
+        self.assertEqual(('candidate', 'none', 'none', {}),
+                         (facts['identity'], facts['build']['sdk_abi'], facts['build']['assets'],
+                          facts['packages']))
+        self.assertEqual(S31_STATUS.strip(), facts['desktop'])
+        self.assertEqual(800, facts['screen']['width'])
+        self.assertNotIn('read /surface/packages', self.d.board.executed)
+
+    def test_desktop_is_up_once_it_runs_with_a_frame_presented(self):
+        self.d.board.nodes['/surface/status'] = S31_STATUS.replace('frames=9', 'frames=0')
+        with self.assertRaisesRegex(run.CheckFailed, '/surface/status: not seen in 10 s'):
+            run.inventory(self.d.drv, S31)
+
+    def test_sdk_of_the_record_is_the_candidates(self):
+        """A candidate without an SDK takes a record that reads none, and a
+        candidate with one a record that holds a fingerprint."""
+        nodes = self.d.board.nodes
+        with self.assertRaisesRegex(driver.RecordError, "sdk_abi='none' is not 64 hex digits"):
+            run.inventory(self.d.drv, {**S31, 'sdk_abi': SDK})
+        nodes['/surface/build'] = nodes['/surface/build'].replace('sdk_abi=none', 'sdk_abi=' + SDK)
+        with self.assertRaisesRegex(driver.RecordError, 'sdk_abi=.* is not one of none'):
+            run.inventory(self.d.drv, S31)
+
+    def test_identity_fields_and_the_screen_are_compared(self):
+        for key, value in (('profile', 'desktop-net'), ('input_id', 'f' * 16)):
+            with self.subTest(key=key), self.assertRaisesRegex(
+                    run.Mismatch, f'^{key}: the board reads .* the candidate has {value}$'):
+                run.inventory(self.d.drv, {**S31, key: value})
+        self.d.board.nodes['/surface/screen'] = 'width=1024 height=600 bpp=16 accel=1\n'
+        with self.assertRaisesRegex(run.Mismatch, '^screen: 1024 x 600, 800 x 480 expected$'):
+            run.inventory(self.d.drv, S31)
+
+    def test_candidate_that_names_a_package_needs_the_package_list(self):
+        named = {**S31, 'sdk_abi': SDK,
+                 'packages': {'org.tikuos.edit': {'file': 'editor.tsp', 'sha256': '11' * 32}}}
+        nodes = self.d.board.nodes
+        nodes['/surface/build'] = nodes['/surface/build'].replace('sdk_abi=none', 'sdk_abi=' + SDK)
+        with self.assertRaises(driver.ShellError):
+            run.inventory(self.d.drv, named)
+        self.assertIn('read /surface/packages', self.d.board.executed)
+
+    def test_board_is_compared_before_a_node_of_one_board_is_read(self):
+        p4x = Desktop()
+        with self.assertRaisesRegex(run.Mismatch, '^board: the board reads p4x_function_ev, '
+                                    'the candidate has esp32s31_korvo1$'):
+            run.inventory(p4x.drv, S31)
+        self.assertEqual(['read /surface/build'], p4x.board.executed)
+
+    def test_named_board_without_a_candidate_is_read_as_that_board(self):
+        facts = run.inventory(self.d.drv, board='esp32s31_korvo1')
+        self.assertEqual(('unknown', 'esp32s31_korvo1', 'none', None),
+                         (facts['identity'], facts['build']['board'], facts['build']['sdk_abi'],
+                          facts['packages']))
+        ra8p1 = ra8p1_desktop()
+        self.assertEqual(SDK, run.inventory(ra8p1.drv, board='ra8p1')['build']['sdk_abi'])
+
+    def test_suite_has_the_inventory_check_for_the_board(self):
+        self.assertEqual(['inventory'], run.checks('esp32s31_korvo1'))
+        self.assertIsNone(run.refusal(['inventory'], S31, None, 'esp32s31_korvo1'))
+        self.assertIsNone(run.refusal(['inventory'], None, None, 'esp32s31_korvo1'))
+        self.assertEqual('apps: not among the checks of board esp32s31_korvo1',
+                         run.refusal(['apps'], S31, None, 'esp32s31_korvo1'))
+        self.assertEqual('the manifest is for board esp32s31_korvo1, and the run is for ra8p1',
+                         run.refusal(['inventory'], S31, None, 'ra8p1'))
+        results, clean = run.run(self.d.drv, self.d, ['inventory'], S31)
+        self.assertEqual([('inventory', 'passed', True)],
+                         [(r['key'], r['status'], clean) for r in results])
+
+    def test_boot_is_waited_for_through_the_first_heap_scan(self):
+        nodes = self.d.board.nodes
+        memory, reads = nodes['/surface/memory'], []
+
+        def scanning():
+            reads.append(1)
+            return memory().replace('heap_live=400000', 'heap_live=0') if len(reads) < 3 else memory()
+        nodes['/surface/memory'] = scanning
+        self.assertEqual(400000, run.booted(self.d.drv, 'esp32s31_korvo1'))
+        self.assertEqual(3, len(reads))
+
+    def test_console_carries_the_status_line_and_is_no_probes(self):
+        self.assertIn('esp32s31_korvo1', run.STATUS_CONSOLES)
+        self.assertNotIn('esp32s31_korvo1', run.PROBE_CONSOLES)
+        self.assertEqual((800, 480), run.SCREENS['esp32s31_korvo1'])
 
 
 class RadarTests(unittest.TestCase):
@@ -1476,6 +1591,11 @@ class LoadTests(unittest.TestCase):
         self.refused({**RA8P1, 'files': []}, 'no file digests')
         self.write(RA8P1)
         self.assertEqual(RA8P1, run.load(self.manifest)[0])
+        self.write(S31)
+        self.assertEqual(S31, run.load(self.manifest)[0])
+        self.refused({**S31, 'sdk_abi': 7}, 'no sdk_abi$')
+        self.refused({**S31, 'profile': None}, 'no profile$')
+        self.refused({k: v for k, v in S31.items() if k != 'sdk_abi'}, 'no sdk_abi$')
         self.refused({**CANDIDATE, 'packages': {'a': {'file': 'a.tsp'}}}, 'no package digests')
         self.refused({**CANDIDATE, 'packages': []}, 'no package digests')
         self.manifest.unlink()
