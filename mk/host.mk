@@ -291,13 +291,14 @@ LCD_TEST_RUNTIME := $(if $(filter 1,$(SURFACE_IMAGE)),tests/runtime_image.c,$(if
 
 $(BUILD)/test-runtime-lcd: platform/tikuos/media.c platform/tikuos/media.h tests/test_runtime_lcd.c tests/heap_trap.c $(PRODUCT) $(LCD_TEST_RUNTIME) platform/tikuos/runtime.c platform/tikuos/runtime.h platform/tikuos/presentation.c platform/tikuos/presentation.h platform/tikuos/display.h $(HEADERS) $(LIBS) mk/host.mk | $(BUILD)
 	$(CC) $(FLAGS) -DSURFACE_LCD_ENABLE=1 -Iplatform/tikuos tests/test_runtime_lcd.c tests/heap_trap.c $(PRODUCT) $(LCD_TEST_RUNTIME) platform/tikuos/presentation.c platform/tikuos/media.c $(SDK_LIBRARIES) -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free,--wrap=strdup -o $@
-test: $(BUILD)/test-settings $(BUILD)/test-touch $(BUILD)/test-gesture $(BUILD)/test-posix-layer $(BUILD)/test-board $(BUILD)/test-sys $(BUILD)/test-sys-ra8p1 $(BUILD)/test-camera $(BUILD)/test-recorder $(BUILD)/test-posix-threads-tsan $(BUILD)/test-posix-threads-asan $(BUILD)/test-surface $(BUILD)/test-runtime $(BUILD)/test-presentation $(BUILD)/test-runtime-lcd
+test: $(BUILD)/test-settings $(BUILD)/test-touch $(BUILD)/test-gesture $(BUILD)/test-sync-roots $(BUILD)/test-posix-layer $(BUILD)/test-board $(BUILD)/test-sys $(BUILD)/test-sys-ra8p1 $(BUILD)/test-camera $(BUILD)/test-recorder $(BUILD)/test-posix-threads-tsan $(BUILD)/test-posix-threads-asan $(BUILD)/test-surface $(BUILD)/test-runtime $(BUILD)/test-presentation $(BUILD)/test-runtime-lcd
 	$(BUILD)/test-product-acceptance theme
 	$(BUILD)/test-product-acceptance reset
 	$(BUILD)/test-product-acceptance states
 	$(BUILD)/test-settings
 	$(BUILD)/test-touch
 	$(BUILD)/test-gesture
+	$(BUILD)/test-sync-roots
 	$(BUILD)/test-posix-layer
 	$(BUILD)/test-posix-layer --store-held
 	$(BUILD)/test-board
@@ -324,6 +325,9 @@ $(BUILD)/test-touch: $(BUILD)/identity.h tests/test_touch.c shell/touch.c shell/
 
 $(BUILD)/test-gesture: tests/test_gesture.c desktop/gesture.c desktop/gesture.h mk/host.mk | $(BUILD)
 	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -Idesktop tests/test_gesture.c desktop/gesture.c -o $@
+
+$(BUILD)/test-sync-roots: tests/test_sync_roots.c platform/tikuos/sync_roots.h mk/host.mk | $(BUILD)
+	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) $(MEDIA_INCLUDES) -Iplatform/tikuos tests/test_sync_roots.c -o $@
 
 # The native desktop's file layer on the host: tests/posix_host/ stands in for
 # newlib's headers, and the sanitizers report what the layer does to memory.
