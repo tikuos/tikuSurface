@@ -67,11 +67,18 @@ extern int      tiku_posix_close(int fd) __attribute__((weak));
 #define NWG_COMPACT_ROWS    3
 #define NWG_LARGE_ROWS_MAX  8
 #define NWG_ROW_H           54
+#define NWG_ROW_H_MIN       50
+#define NWG_ROW_H_MAX       66
 #define NWG_ROW_MARK_W      3
 #define NWG_ROW_INDENT      11
 #define NWG_BASE_H          (2 * NWG_OUTER_PAD + NWG_MAST_H + NWG_HERO_H + 6)
 #define NWG_H               (NWG_BASE_H + NWG_COMPACT_ROWS * NWG_ROW_H)
 #define NWG_HERO_LINES_MAX  4
+#define NWG_LEAD_PAD        10
+#define NWG_LEAD_GAP        6
+#define NWG_LEAD_TITLE_MAX  3
+#define NWG_LEAD_BODY_MAX   3
+#define NWG_LEAD_BODY_MIN   32u
 #define NWG_ROW_LINES_MAX   2
 
 #define NWG_POLL_US         30000
@@ -119,6 +126,7 @@ typedef struct {
     tiku_rect_t size_btn;
     tiku_rect_t size_hit;
     int         mast_sep_y;
+    int         lead_text;    /**< The lead story has no photo box */
     tiku_rect_t hero_card;
     tiku_rect_t photo_box;
     int         hero_sep_y;
@@ -131,9 +139,14 @@ typedef struct {
     uint32_t feed_gen;
     int      featured;
     int      font_h;
-    int      row_cap;
+    int      lead_text;       /**< Wrapped for a lead without a photo */
+    int      lead_h;          /**< Height of that lead story */
     int      hero_lines;
     char     hero_title[NWG_HERO_LINES_MAX][128];
+    int      body_lines;
+    char     body[NWG_LEAD_BODY_MAX][128];
+    int      rows_valid;
+    int      row_cap;
     int      row_count;
     int      row_idx[NWG_LARGE_ROWS_MAX];
     int      row_lines[NWG_LARGE_ROWS_MAX];
@@ -441,6 +454,26 @@ static void nwg_evict_if_full(void)
     }
 }
 
+/** @brief Record that story @p idx gets no photo and repaint the lead. */
+static void nwg_photo_failed(int idx)
+{
+    nwg_img_state[idx] = NWG_IMG_FAILED;
+    if (idx == nwg_featured) nwg_redraw();
+}
+
+/** @brief Whether the lead story has a photo or is waiting for one. */
+static int nwg_lead_has_photo(void)
+{
+    nwg_img_state_t st;
+
+    if (!nwg_has_feed || !nwg_feed || nwg_featured < 0 ||
+        nwg_featured >= nwg_feed->item_count) {
+        return 0;
+    }
+    st = nwg_img_state[nwg_featured];
+    return st != NWG_IMG_NONE && st != NWG_IMG_FAILED;
+}
+
 /** @brief Request the lead photo if it is missing from the cache. */
 static void nwg_start_featured_image_if_needed(void)
 {
@@ -460,7 +493,7 @@ static void nwg_start_featured_image_if_needed(void)
     nwg_evict_if_full();
     id = nwg_http_start(nwg_feed->items[nwg_featured].image_url);
     if (id == 0u) {
-        nwg_img_state[nwg_featured] = NWG_IMG_FAILED;
+        nwg_photo_failed(nwg_featured);
         return;
     }
     nwg_xfer_kind = NWG_XFER_IMG;
@@ -837,8 +870,7 @@ static void nwg_finish_img_xfer(const tiku_app_http_status_t *hs)
         raw == NULL || raw_len <= 32u) {
         free(raw);
         if (nwg_feed && idx >= 0 && idx < nwg_feed->item_count) {
-            nwg_img_state[idx] = NWG_IMG_FAILED;
-            if (idx == nwg_featured) nwg_redraw();
+            nwg_photo_failed(idx);
         }
         return;
     }
@@ -846,7 +878,7 @@ static void nwg_finish_img_xfer(const tiku_app_http_status_t *hs)
     job = calloc(1u, sizeof *job);
     if (!job) {
         free(raw);
-        nwg_img_state[idx] = NWG_IMG_FAILED;
+        nwg_photo_failed(idx);
         return;
     }
     job->session_gen = nwg_session_gen;
@@ -865,7 +897,7 @@ static void nwg_finish_img_xfer(const tiku_app_http_status_t *hs)
 
     if (tiku_work_post_slow(&work) != 0) {
         nwg_img_job_free(job);
-        nwg_img_state[idx] = NWG_IMG_FAILED;
+        nwg_photo_failed(idx);
         return;
     }
     nwg_decode_pending = 1;
@@ -950,8 +982,7 @@ static void nwg_poll_xfer(void)
             int idx = nwg_xfer_item;
             nwg_cancel_xfer();
             if (nwg_feed && idx >= 0 && idx < nwg_feed->item_count) {
-                nwg_img_state[idx] = NWG_IMG_FAILED;
-                if (idx == nwg_featured) nwg_redraw();
+                nwg_photo_failed(idx);
             }
         }
         return;
@@ -993,14 +1024,13 @@ static void nwg_poll_xfer(void)
 /* LAYOUT, TEXT CACHE AND PAINTING                                           */
 /*---------------------------------------------------------------------------*/
 
-/** @brief Place the lead image, headlines and window controls. */
-static void nwg_compute_layout(tiku_rect_t c, nwg_layout_t *L)
+/** @brief Place the card, the masthead and its controls. */
+static void nwg_layout_frame(tiku_rect_t c, nwg_layout_t *L)
 {
     int pad = NWG_CARD_PAD;
     int inner_w;
     int src_max_w;
     int src_w;
-    int y;
 
     memset(L, 0, sizeof *L);
     L->card = (tiku_rect_t){
@@ -1042,45 +1072,23 @@ static void nwg_compute_layout(tiku_rect_t c, nwg_layout_t *L)
         NWG_MAST_H - 12
     };
     L->mast_sep_y = L->card.y + NWG_MAST_H;
-
-    L->hero_card = (tiku_rect_t){
-        L->card.x + 4,
-        L->mast_sep_y + 2,
-        L->card.w - 8,
-        NWG_HERO_H - 4
-    };
-    L->photo_box = (tiku_rect_t){
-        L->card.x + pad,
-        L->mast_sep_y + (NWG_HERO_H - NWG_PHOTO_H) / 2,
-        NWG_PHOTO_W,
-        NWG_PHOTO_H
-    };
-    L->hero_sep_y = L->mast_sep_y + NWG_HERO_H;
-
-    y = L->hero_sep_y + 1;
-    {
-        int avail_rows = (L->card.y + L->card.h - 4 - y) / NWG_ROW_H;
-        if (avail_rows < 1) avail_rows = 1;
-        if (avail_rows > NWG_LARGE_ROWS_MAX) avail_rows = NWG_LARGE_ROWS_MAX;
-        L->visible_rows = avail_rows;
-        for (int i = 0; i < L->visible_rows; i++) {
-            L->rows[i] = (tiku_rect_t){
-                L->card.x + 4,
-                y + i * NWG_ROW_H,
-                L->card.w - 8,
-                NWG_ROW_H - 2
-            };
-        }
-    }
 }
 
-/** @brief Wrap story text to fit the current card layout. */
-static void nwg_ensure_text_cache(const nwg_layout_t *L)
+/**
+ * @brief Wrap the lead story's text for the card of @p L.
+ *
+ * Beside a photo the title has the height of the photo. A lead story
+ * without one has its title and summary across the card, and its height
+ * follows the text up to NWG_HERO_H. A summary shorter than
+ * NWG_LEAD_BODY_MIN bytes, such as the label of a lone link, is left out.
+ */
+static void nwg_ensure_lead_text(const nwg_layout_t *L)
 {
     const tiku_font_t *bold = tiku_font_bold();
     const tiku_font_t *plain = tiku_font_plain();
     const tiku_font_t *sf = wmore_small_font();
-    int hero_tw, row_tw, max_hero;
+    const nwg_item_t *it;
+    int lead_text, date_h;
 
     if (!nwg_has_feed || !nwg_feed || nwg_feed->item_count <= 0) {
         nwg_cache.valid = 0;
@@ -1089,10 +1097,11 @@ static void nwg_ensure_text_cache(const nwg_layout_t *L)
     if (nwg_featured < 0 || nwg_featured >= nwg_feed->item_count) {
         nwg_featured = 0;
     }
+    lead_text = !nwg_lead_has_photo();
     if (nwg_cache.valid && nwg_cache.feed_gen == nwg_feed_gen &&
         nwg_cache.featured == nwg_featured &&
         nwg_cache.font_h == bold->height &&
-        nwg_cache.row_cap == L->visible_rows) {
+        nwg_cache.lead_text == lead_text) {
         return;
     }
 
@@ -1101,23 +1110,105 @@ static void nwg_ensure_text_cache(const nwg_layout_t *L)
     nwg_cache.feed_gen = nwg_feed_gen;
     nwg_cache.featured = nwg_featured;
     nwg_cache.font_h = bold->height;
-    nwg_cache.row_cap = L->visible_rows;
+    nwg_cache.lead_text = lead_text;
 
-    hero_tw = (L->card.x + L->card.w - NWG_CARD_PAD) -
-              (L->photo_box.x + L->photo_box.w + 12);
-    row_tw = L->card.w - 2 * NWG_CARD_PAD - NWG_ROW_INDENT;
+    it = &nwg_feed->items[nwg_featured];
+    date_h = it->published[0] != '\0' ? sf->height + NWG_LEAD_GAP : 0;
+    if (!lead_text) {
+        int tw = L->card.w - 2 * NWG_CARD_PAD - NWG_PHOTO_W - 12;
+        int max_hero = (NWG_PHOTO_H - date_h + 2) / (bold->height + 2);
 
-    {
-        const nwg_item_t *it = &nwg_feed->items[nwg_featured];
-        int avail_h = L->photo_box.h -
-                      (it->published[0] != '\0' ? (sf->height + 6) : 0);
-        max_hero = (avail_h + 2) / (bold->height + 2);
         if (max_hero < 2) max_hero = 2;
         if (max_hero > NWG_HERO_LINES_MAX) max_hero = NWG_HERO_LINES_MAX;
-        nwg_cache.hero_lines = surface_news_wrap_lines(bold, hero_tw, it->title,
+        nwg_cache.hero_lines = surface_news_wrap_lines(bold, tw, it->title,
                                                        max_hero,
                                                        nwg_cache.hero_title);
+    } else {
+        int tw = L->card.w - 2 * NWG_CARD_PAD;
+        int text_h, room, max_body;
+
+        nwg_cache.hero_lines = surface_news_wrap_lines(bold, tw, it->title,
+                                                       NWG_LEAD_TITLE_MAX,
+                                                       nwg_cache.hero_title);
+        text_h = nwg_cache.hero_lines * (bold->height + 2) - 2;
+        room = NWG_HERO_H - 2 * NWG_LEAD_PAD - text_h - date_h - NWG_LEAD_GAP;
+        max_body = (room + 2) / (plain->height + 2);
+        if (max_body > NWG_LEAD_BODY_MAX) max_body = NWG_LEAD_BODY_MAX;
+        if (max_body > 0 && strlen(it->summary) >= NWG_LEAD_BODY_MIN) {
+            nwg_cache.body_lines = surface_news_wrap_lines(plain, tw,
+                                                           it->summary,
+                                                           max_body,
+                                                           nwg_cache.body);
+        }
+        if (nwg_cache.body_lines > 0) {
+            text_h += NWG_LEAD_GAP +
+                      nwg_cache.body_lines * (plain->height + 2) - 2;
+        }
+        nwg_cache.lead_h = 2 * NWG_LEAD_PAD + text_h + date_h;
     }
+}
+
+/**
+ * @brief Place the lead story and the headline rows under the masthead.
+ *
+ * Under a lead story with a photo the rows are NWG_ROW_H high. Under one
+ * without, they share the height its text leaves, between NWG_ROW_H_MIN and
+ * NWG_ROW_H_MAX each.
+ */
+static void nwg_layout_stories(nwg_layout_t *L)
+{
+    int hero_h = NWG_HERO_H;
+    int row_h = NWG_ROW_H;
+    int avail, rows, y;
+
+    L->lead_text = nwg_cache.valid && nwg_cache.lead_text;
+    if (L->lead_text) hero_h = nwg_cache.lead_h;
+    L->hero_card = (tiku_rect_t){
+        L->card.x + 4,
+        L->mast_sep_y + 2,
+        L->card.w - 8,
+        hero_h - 4
+    };
+    L->photo_box = (tiku_rect_t){
+        L->card.x + NWG_CARD_PAD,
+        L->mast_sep_y + (NWG_HERO_H - NWG_PHOTO_H) / 2,
+        NWG_PHOTO_W,
+        NWG_PHOTO_H
+    };
+    L->hero_sep_y = L->mast_sep_y + hero_h;
+
+    y = L->hero_sep_y + 1;
+    avail = L->card.y + L->card.h - 4 - y;
+    rows = avail / (L->lead_text ? NWG_ROW_H_MIN : NWG_ROW_H);
+    if (rows < 1) rows = 1;
+    if (rows > NWG_LARGE_ROWS_MAX) rows = NWG_LARGE_ROWS_MAX;
+    if (L->lead_text) {
+        row_h = avail / rows;
+        if (row_h < NWG_ROW_H_MIN) row_h = NWG_ROW_H_MIN;
+        if (row_h > NWG_ROW_H_MAX) row_h = NWG_ROW_H_MAX;
+    }
+    L->visible_rows = rows;
+    for (int i = 0; i < rows; i++) {
+        L->rows[i] = (tiku_rect_t){
+            L->card.x + 4,
+            y + i * row_h,
+            L->card.w - 8,
+            row_h - 2
+        };
+    }
+}
+
+/** @brief Wrap the headlines of the rows placed in @p L. */
+static void nwg_ensure_row_text(const nwg_layout_t *L)
+{
+    const tiku_font_t *plain = tiku_font_plain();
+    int row_tw = L->card.w - 2 * NWG_CARD_PAD - NWG_ROW_INDENT;
+
+    if (!nwg_cache.valid) return;
+    if (nwg_cache.rows_valid && nwg_cache.row_cap == L->visible_rows) return;
+    nwg_cache.rows_valid = 1;
+    nwg_cache.row_cap = L->visible_rows;
+    nwg_cache.row_count = 0;
 
     /* Keep the most recent stories in feed order up to L->visible_rows. */
     for (int i = 0;
@@ -1134,6 +1225,15 @@ static void nwg_ensure_text_cache(const nwg_layout_t *L)
             nwg_cache.row_count++;
         }
     }
+}
+
+/** @brief Lay out the card in @p c and wrap its text. */
+static void nwg_compute_layout(tiku_rect_t c, nwg_layout_t *L)
+{
+    nwg_layout_frame(c, L);
+    nwg_ensure_lead_text(L);
+    nwg_layout_stories(L);
+    nwg_ensure_row_text(L);
 }
 
 /** @brief Mask the corners of the lead photo with the card background. */
@@ -1203,19 +1303,16 @@ static void nwg_draw_size_toggle(tiku_surface_t *s, tiku_rect_t box,
     }
 }
 
-/** @brief Fill the photo area before the lead image is available. */
+/** @brief Fill the photo area while the lead photo is on its way. */
 static void nwg_draw_photo_placeholder(tiku_surface_t *s, tiku_rect_t box,
-                                       int loading, tiku_rgb_t card_bg,
-                                       tiku_rgb_t border)
+                                       tiku_rgb_t card_bg, tiku_rgb_t border)
 {
     tiku_rgb_t bg = tiku_rgb_mix(card_bg, TIKU_C_PANEL, 120u);
     tiku_rgb_t fg = tiku_dim(TIKU_C_TEXT, bg);
 
     tiku_fill_round(s, box, 4, TIKU_CORNER_ALL, bg);
     tiku_frame_round(s, box, 4, TIKU_CORNER_ALL, border);
-    if (loading) {
-        tiku_text_centered(s, wmore_small_font(), box, "...", fg);
-    }
+    tiku_text_centered(s, wmore_small_font(), box, "...", fg);
 }
 
 /** @brief Draw the featured story and the following headlines. */
@@ -1246,7 +1343,6 @@ static void nwg_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t c,
     (void)ctx;
     nwg_ensure_cfg();
     nwg_compute_layout(c, &L);
-    nwg_ensure_text_cache(&L);
     busy = (nwg_xfer_kind == NWG_XFER_FEED || nwg_parse_pending);
 
     tiku_ui_panel(s, c);
@@ -1312,8 +1408,31 @@ static void nwg_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t c,
         return;
     }
 
-    /* Prominent lead story: edge-to-edge photo on left, headline + date on right. */
-    {
+    /* The lead story: its photo with the headline and date beside it, or
+     * the headline, summary and date across the card when it has none. */
+    if (L.lead_text) {
+        tiku_rgb_t body_fg = tiku_rgb_mix(card_bg, TIKU_C_TEXT, 190u);
+        int tx = L.card.x + NWG_CARD_PAD;
+        int ty = L.mast_sep_y + NWG_LEAD_PAD;
+        const nwg_item_t *it = &nwg_feed->items[nwg_featured];
+
+        if (nwg_press_hit == NWG_HIT_HERO) {
+            tiku_fill_round(s, L.hero_card, 4, TIKU_CORNER_ALL,
+                            tiku_rgb_mix(card_bg, accent, 24u));
+        }
+        for (int i = 0; i < nwg_cache.hero_lines; i++) {
+            wmore_text(s, bold, tx, ty, nwg_cache.hero_title[i], TIKU_C_TEXT);
+            ty += bold->height + 2;
+        }
+        if (nwg_cache.body_lines > 0) ty += NWG_LEAD_GAP - 2;
+        for (int i = 0; i < nwg_cache.body_lines; i++) {
+            wmore_text(s, plain, tx, ty, nwg_cache.body[i], body_fg);
+            ty += plain->height + 2;
+        }
+        if (it->published[0] != '\0') {
+            wmore_text(s, sf, tx, ty + NWG_LEAD_GAP - 2, it->published, quiet);
+        }
+    } else {
         tiku_rgb_t hero_bg = (nwg_press_hit == NWG_HIT_HERO)
                                  ? tiku_rgb_mix(card_bg, accent, 24u)
                                  : card_bg;
@@ -1333,11 +1452,7 @@ static void nwg_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t c,
                                  tiku_rect_intersect(saved, L.photo_box));
             nwg_round_photo_corners(s, L.photo_box, hero_bg, img_border);
         } else {
-            int img_busy = (nwg_img_state[nwg_featured] == NWG_IMG_LOADING ||
-                            nwg_img_state[nwg_featured] == NWG_IMG_DECODING ||
-                            nwg_img_state[nwg_featured] == NWG_IMG_PENDING);
-            nwg_draw_photo_placeholder(s, L.photo_box, img_busy, hero_bg,
-                                       img_border);
+            nwg_draw_photo_placeholder(s, L.photo_box, hero_bg, img_border);
         }
 
         for (int i = 0; i < nwg_cache.hero_lines; i++) {
@@ -1433,7 +1548,6 @@ static int nwg_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
 
     (void)ctx;
     nwg_compute_layout(c, &L);
-    nwg_ensure_text_cache(&L);
 
     if (ev->type == TIKU_EVENT_POINTER_DOWN && ev->button == 1u) {
         nwg_press_hit = nwg_hit_test(&L, ev->x, ev->y);

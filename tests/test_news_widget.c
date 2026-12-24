@@ -322,7 +322,11 @@ static uint32_t mh_start(void *ctx, const char *url)
     m->active_id = ++m->next_id;
     snprintf(m->last_url, sizeof m->last_url, "%s", url);
     m->src_off = 0u;
-    if (strstr(url, "photo_b.png") != NULL) {
+    if (strstr(url, "photo_gone.png") != NULL) {
+        m->img_fetches++;
+        m->src = (const uint8_t *)"not a photo";
+        m->src_len = 11u;
+    } else if (strstr(url, "photo_b.png") != NULL) {
         m->img_fetches++;
         m->src = m->img_b;
         m->src_len = m->img_b_len;
@@ -389,6 +393,63 @@ static uint32_t region_hash(const tiku_surface_t *s, int x0, int y0, int w, int 
         }
     }
     return hash;
+}
+
+/**
+ * @brief Whether a pixel row of the card from @p y0 up to @p y1 holds
+ *        @p run equal pixels in sequence that differ from @p paper.
+ */
+static int has_run(const tiku_surface_t *s, tiku_rect_t c, int y0, int y1,
+                   int run, tiku_rgb_t paper)
+{
+    for (int y = y0; y < y1; y++) {
+        int n = 0;
+
+        for (int x = c.x + 8; x < c.x + c.w - 8; x++) {
+            tiku_rgb_t px = tiku_peek(s, x, y);
+
+            if (px != paper && n > 0 && px == tiku_peek(s, x - 1, y)) n++;
+            else n = (px != paper) ? 1 : 0;
+            if (n >= run) return 1;
+        }
+    }
+    return 0;
+}
+
+/** @brief Height of the lead story: from the masthead rule to the next rule. */
+static int lead_height(const tiku_surface_t *s, tiku_rect_t c, tiku_rgb_t paper)
+{
+    int top = c.y + 40;
+
+    for (int y = top + 8; y < c.y + c.h - 8; y++) {
+        if (has_run(s, c, y, y + 1, 300, paper)) return y - top;
+    }
+    return -1;
+}
+
+/** @brief Number of headline rows: accent marks of @p mark down the card. */
+static int count_marks(const tiku_surface_t *s, tiku_rect_t c, tiku_rgb_t mark)
+{
+    int marks = 0, n = 0;
+
+    for (int y = c.y + 42; y < c.y + c.h - 6; y++) {
+        n = (tiku_peek(s, c.x + 19, y) == mark) ? n + 1 : 0;
+        if (n == 8) marks++;
+    }
+    return marks;
+}
+
+/** @brief Number of pixels of the lead story's first @p h rows that are not @p paper. */
+static int lead_ink(const tiku_surface_t *s, tiku_rect_t c, int h, tiku_rgb_t paper)
+{
+    int ink = 0;
+
+    for (int y = c.y + 42; y < c.y + 40 + h; y++) {
+        for (int x = c.x + 8; x < c.x + c.w - 8; x++) {
+            if (tiku_peek(s, x, y) != paper) ink++;
+        }
+    }
+    return ink;
 }
 
 static void click_in(tiku_window_t *win, int lx, int ly)
@@ -524,6 +585,83 @@ int main(int argc, char **argv)
         "</item>"
         "</channel></rss>";
 
+    /* Stories without a photo whose description is a lone link. */
+    static const char feed_links[] =
+        "<?xml version=\"1.0\"?><rss version=\"2.0\"><channel>"
+        "<title>Links</title>"
+        "<item><title>Show: A pocket weather station that runs a year on one coin cell</title>"
+        "  <pubDate>Thu, 17 Dec 2026 18:10:00 GMT</pubDate>"
+        "  <description><![CDATA[<a href=\"https://example.org/item?id=1\">Comments</a>]]></description>"
+        "</item>"
+        "<item><title>Notes on writing a small file store for a board with very little memory</title>"
+        "  <pubDate>Thu, 17 Dec 2026 17:40:00 GMT</pubDate>"
+        "  <description><![CDATA[<a href=\"https://example.org/item?id=2\">Comments</a>]]></description>"
+        "</item>"
+        "<item><title>The tide tables of 1911</title>"
+        "  <pubDate>Thu, 17 Dec 2026 16:30:00 GMT</pubDate>"
+        "  <description><![CDATA[<a href=\"https://example.org/item?id=3\">Comments</a>]]></description>"
+        "</item>"
+        "<item><title>A slide rule for the classroom</title>"
+        "  <pubDate>Thu, 17 Dec 2026 15:15:00 GMT</pubDate>"
+        "  <description><![CDATA[<a href=\"https://example.org/item?id=4\">Comments</a>]]></description>"
+        "</item>"
+        "<item><title>Why the harbour clock runs slow</title>"
+        "  <pubDate>Thu, 17 Dec 2026 14:00:00 GMT</pubDate>"
+        "  <description><![CDATA[<a href=\"https://example.org/item?id=5\">Comments</a>]]></description>"
+        "</item>"
+        "<item><title>Reading old charts</title>"
+        "  <pubDate>Thu, 17 Dec 2026 13:00:00 GMT</pubDate>"
+        "</item>"
+        "</channel></rss>";
+
+    /* The same lead story with no description, and with a summary. */
+    static const char feed_bare[] =
+        "<?xml version=\"1.0\"?><rss version=\"2.0\"><channel>"
+        "<title>Bare</title>"
+        "<item><title>Show: A pocket weather station that runs a year on one coin cell</title>"
+        "  <pubDate>Thu, 17 Dec 2026 18:10:00 GMT</pubDate>"
+        "</item>"
+        "<item><title>Notes on writing a small file store</title>"
+        "  <pubDate>Thu, 17 Dec 2026 17:40:00 GMT</pubDate>"
+        "</item>"
+        "</channel></rss>";
+
+    static const char feed_text[] =
+        "<?xml version=\"1.0\"?><rss version=\"2.0\"><channel>"
+        "<title>Text</title>"
+        "<item><title>Show: A pocket weather station that runs a year on one coin cell</title>"
+        "  <pubDate>Thu, 17 Dec 2026 18:10:00 GMT</pubDate>"
+        "  <description>It reads pressure, humidity and wind from three small "
+        "sensors and keeps a week of readings on a coin cell.</description>"
+        "</item>"
+        "<item><title>Notes on writing a small file store</title>"
+        "  <pubDate>Thu, 17 Dec 2026 17:40:00 GMT</pubDate>"
+        "</item>"
+        "<item><title>The tide tables of 1911</title>"
+        "  <pubDate>Thu, 17 Dec 2026 16:30:00 GMT</pubDate>"
+        "</item>"
+        "<item><title>A slide rule for the classroom</title>"
+        "  <pubDate>Thu, 17 Dec 2026 15:15:00 GMT</pubDate>"
+        "</item>"
+        "<item><title>Why the harbour clock runs slow</title>"
+        "  <pubDate>Thu, 17 Dec 2026 14:00:00 GMT</pubDate>"
+        "</item>"
+        "</channel></rss>";
+
+    /* A lead story whose photo does not decode. */
+    static const char feed_gone[] =
+        "<?xml version=\"1.0\"?><rss version=\"2.0\" "
+        "xmlns:media=\"http://search.yahoo.com/mrss/\"><channel>"
+        "<title>Gone</title>"
+        "<item><title>Show: A pocket weather station that runs a year on one coin cell</title>"
+        "  <pubDate>Thu, 17 Dec 2026 18:10:00 GMT</pubDate>"
+        "  <media:thumbnail url=\"https://cdn.example.sg/photo_gone.png\"/>"
+        "</item>"
+        "<item><title>Notes on writing a small file store</title>"
+        "  <pubDate>Thu, 17 Dec 2026 17:40:00 GMT</pubDate>"
+        "</item>"
+        "</channel></rss>";
+
     const char *render_dir = NULL;
     tiku_rgb_t *pixels = NULL;
     tiku_surface_t target;
@@ -540,6 +678,7 @@ int main(int argc, char **argv)
     surface_news_http_ops_t ops = { mh_start, mh_poll, mh_read, mh_cancel };
     surface_news_widget_status_t st;
     uint32_t photo_before, photo_after, photo_second, photo_synced;
+    tiku_rgb_t paper, mark;
 
     if (argc >= 3 && strcmp(argv[1], "--render") == 0) {
         render_dir = argv[2];
@@ -601,12 +740,22 @@ int main(int argc, char **argv)
     tiku_workspace_draw(ws);
     photo_before = region_hash(surf, c.x + 18, c.y + 52, 136, 90);
 
+    /* While the photo is on its way its box stands in the lead story,
+     * which has the height of the photo layout. */
+    paper = tiku_peek(surf, c.x + 12, c.y + 46);
+    CHECK(has_run(surf, c, c.y + 42, c.y + 74, 64, paper));
+    CHECK(lead_height(surf, c, paper) == 114);
+
     /* Drain photo transfer -> worker decode & cover-crop updates hero photo. */
     pump(&now, 16);
     CHECK(g_img_jobs == 1);
     tiku_workspace_draw(ws);
     photo_after = region_hash(surf, c.x + 18, c.y + 52, 136, 90);
     CHECK(photo_after != photo_before);
+    CHECK(has_run(surf, c, c.y + 42, c.y + 74, 64, paper));
+    CHECK(lead_height(surf, c, paper) == 114);
+    mark = tiku_peek(surf, c.x + 19, c.y + 155 + 26);
+    CHECK(count_marks(surf, c, mark) == 3);
 
     /* Each of the three headline rows has its accent mark at the left of
      * the card, beside the title and not across the row's top edge. */
@@ -775,6 +924,152 @@ int main(int argc, char **argv)
         }
         (void)work_drain();
         surface_news_app.stop(news_app);
+    }
+
+    /* A feed without photos has no box in its lead story: the headline
+     * runs across the card, and under its two lines a fourth row fits. */
+    {
+        int imgs = mhttp.img_fetches;
+        int links_h, bare_h, text_h, bare_ink;
+
+        mhttp.feed_a = feed_links;
+        surface_news_widget_reload();
+        pump(&now, 16);
+        surface_news_widget_status(&st);
+        CHECK(st.item_count == 6);
+        CHECK(strstr(st.featured_title, "pocket weather") != NULL);
+        CHECK(mhttp.img_fetches == imgs);
+        tiku_workspace_draw(ws);
+        CHECK(!has_run(surf, c, c.y + 42, c.y + 74, 64, paper));
+        links_h = lead_height(surf, c, paper);
+        CHECK(links_h >= 60 && links_h <= 77);
+        CHECK(count_marks(surf, c, mark) == 4);
+        /* The headline starts at the left edge of the card, where the
+         * photo box stands in the other layout. */
+        CHECK(tiku_peek(surf, c.x + 12, c.y + 46) == paper);
+        {
+            int left = 0;
+
+            for (int y = c.y + 48; y < c.y + 68; y++) {
+                for (int x = c.x + 18; x < c.x + 60; x++) {
+                    if (tiku_peek(surf, x, y) != paper) left++;
+                }
+            }
+            CHECK(left > 20);
+        }
+
+        if (render_dir) {
+            char path[256];
+            tiku_rgb_t *cpx = calloc((size_t)c.w * (size_t)c.h, sizeof *cpx);
+            if (cpx) {
+                tiku_surface_t card = {
+                    .px = cpx, .w = c.w, .h = c.h,
+                    .clip = { 0, 0, c.w, c.h }, .scale = 1
+                };
+                win->draw(win, &card, (tiku_rect_t){ 0, 0, c.w, c.h }, NULL);
+                snprintf(path, sizeof path, "%s/news_widget_links_light.png", render_dir);
+                (void)tiku_png_write(path, card.px, card.w, card.h, 0);
+                tiku_theme_set(tiku_theme_dark());
+                win->draw(win, &card, (tiku_rect_t){ 0, 0, c.w, c.h }, NULL);
+                snprintf(path, sizeof path, "%s/news_widget_links_dark.png", render_dir);
+                (void)tiku_png_write(path, card.px, card.w, card.h, 0);
+                tiku_theme_set(NULL);
+                free(cpx);
+            }
+        }
+
+        /* A press just under the lead story lands on the first row. */
+        {
+            tiku_rect_t wc = tiku_window_content(win);
+            tiku_event_t ev;
+
+            memset(&ev, 0, sizeof ev);
+            ev.type = TIKU_EVENT_POINTER_DOWN;
+            ev.button = 1;
+            ev.x = wc.x + 330;
+            ev.y = wc.y + 40 + links_h + 6;
+            (void)tiku_window_send(win, &ev);
+            tiku_workspace_draw(ws);
+            CHECK(tiku_peek(surf, c.x + 330, c.y + 40 + links_h + 6) != paper);
+            CHECK(tiku_peek(surf, c.x + 12, c.y + 46) == paper);
+            ev.type = TIKU_EVENT_DEACTIVATED;
+            (void)tiku_window_send(win, &ev);
+            tiku_workspace_draw(ws);
+            CHECK(tiku_peek(surf, c.x + 330, c.y + 40 + links_h + 6) == paper);
+        }
+
+        /* A tap on the lead and on the fourth row each open a story. */
+        g_launch_calls = 0;
+        click_in(win, 180, 40 + links_h / 2);
+        CHECK(g_launch_calls == 1);
+        click_in(win, 160, 40 + links_h + (328 - 10 - 40 - links_h) * 7 / 8);
+        CHECK(g_launch_calls == 2);
+
+        /* The label of a lone link is no summary: the lead is as tall as
+         * the same story with no description. */
+        mhttp.feed_a = feed_bare;
+        surface_news_widget_reload();
+        pump(&now, 16);
+        tiku_workspace_draw(ws);
+        bare_h = lead_height(surf, c, paper);
+        bare_ink = lead_ink(surf, c, bare_h, paper);
+        CHECK(bare_h == links_h);
+        CHECK(count_marks(surf, c, mark) == 1);
+
+        /* A summary is drawn under the headline; the lead stays no taller
+         * than one with a photo and three rows follow it. */
+        mhttp.feed_a = feed_text;
+        surface_news_widget_reload();
+        pump(&now, 16);
+        tiku_workspace_draw(ws);
+        text_h = lead_height(surf, c, paper);
+        CHECK(!has_run(surf, c, c.y + 42, c.y + 74, 64, paper));
+        CHECK(text_h >= bare_h + 2 * 12 && text_h <= 114);
+        CHECK(lead_ink(surf, c, text_h, paper) > 2 * bare_ink);
+        CHECK(count_marks(surf, c, mark) == 3);
+        CHECK(mhttp.img_fetches == imgs);
+
+        if (render_dir) {
+            char path[256];
+            tiku_rgb_t *cpx = calloc((size_t)c.w * (size_t)c.h, sizeof *cpx);
+            if (cpx) {
+                tiku_surface_t card = {
+                    .px = cpx, .w = c.w, .h = c.h,
+                    .clip = { 0, 0, c.w, c.h }, .scale = 1
+                };
+                win->draw(win, &card, (tiku_rect_t){ 0, 0, c.w, c.h }, NULL);
+                snprintf(path, sizeof path, "%s/news_widget_text_light.png", render_dir);
+                (void)tiku_png_write(path, card.px, card.w, card.h, 0);
+                free(cpx);
+            }
+        }
+
+        /* A photo that does not decode leaves no box behind: the box
+         * stands while the photo is fetched and goes when it fails. */
+        mhttp.feed_a = feed_gone;
+        surface_news_widget_reload();
+        for (int i = 0; i < 12 && mhttp.img_fetches == imgs; i++) {
+            now += 50000;
+            (void)work_drain();
+            surface_news_widget_tick(now);
+        }
+        CHECK(mhttp.img_fetches == imgs + 1);
+        tiku_workspace_draw(ws);
+        CHECK(has_run(surf, c, c.y + 42, c.y + 74, 64, paper));
+        pump(&now, 16);
+        tiku_workspace_draw(ws);
+        CHECK(!has_run(surf, c, c.y + 42, c.y + 74, 64, paper));
+        CHECK(lead_height(surf, c, paper) == bare_h);
+        CHECK(mhttp.img_fetches == imgs + 1);
+
+        /* The photo layout returns with a feed that has photos. */
+        mhttp.feed_a = feed_cna;
+        surface_news_widget_reload();
+        pump(&now, 24);
+        tiku_workspace_draw(ws);
+        CHECK(has_run(surf, c, c.y + 42, c.y + 74, 64, paper));
+        CHECK(lead_height(surf, c, paper) == 114);
+        CHECK(count_marks(surf, c, mark) == 3);
     }
 
     /* Tap masthead source label -> cycles from CNA Singapore to CNA Asia and fetches feed_b. */
