@@ -55,7 +55,8 @@ extern int surface_package_resource_read(const char *id, const char *name,
 #define WP_SB_W       16
 #define WP_ROW_H      24
 #define WP_POLL_US    300000
-#define WP_ITEM_MAX   24
+/* Rows of the widget list: the built-in widgets and one per package slot. */
+#define WP_ITEM_MAX   48
 
 /*---------------------------------------------------------------------------*/
 /* PRIVATE TYPES                                                             */
@@ -617,7 +618,7 @@ static void refresh_snapshot(wp_prefs_t *st)
     wp_snap_t next;
     char path[80];
     char tmp[32];
-    char launch_buf[1536];
+    char launch_buf[4096];
     char win_buf[1024];
 
     memset(&next, 0, sizeof next);

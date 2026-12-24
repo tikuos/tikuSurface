@@ -61,7 +61,7 @@ typedef struct {
     int    used;
     int    writing;
     char   path[80];
-    char   data[1024];
+    char   data[4096];
     size_t len;
     size_t off;
 } mock_fd_t;
@@ -109,6 +109,9 @@ static int  refresh_count;
 /* Mock external .tsp packages discovered via /surface/launch. */
 static int  mock_pkg_dengue_open = 0;
 static int  mock_pkg_pomo_open = 1;
+/* Serve a launch list of 21 programs and 24 widget packages, the number
+ * the package catalog holds. */
+static int  mock_full_catalog = 0;
 static char mock_last_launch[64];
 static int  mock_launch_calls;
 static int  mock_close_calls;
@@ -179,7 +182,19 @@ int tiku_posix_open(const char *path, int flags)
     if (!wr) {
         char *d = fds[slot].data;
         size_t cap = sizeof fds[slot].data;
-        if (strcmp(path, "/surface/launch") == 0) {
+        if (strcmp(path, "/surface/launch") == 0 && mock_full_catalog) {
+            size_t pos = (size_t)snprintf(d, cap, "weather\twidgets\tWeather\n");
+            for (int i = 0; i < 20; i++) {
+                pos += (size_t)snprintf(d + pos, cap - pos,
+                                        "org.tikuos.app.program%02d\tutilities\t"
+                                        "Utility Program Number %02d\n", i, i);
+            }
+            for (int i = 0; i < 24; i++) {
+                pos += (size_t)snprintf(d + pos, cap - pos,
+                                        "org.tikuos.widget.pack%02d\twidgets\t"
+                                        "Pack %02d\n", i, i);
+            }
+        } else if (strcmp(path, "/surface/launch") == 0) {
 #if SURFACE_EXTERNAL_WIDGETS
             snprintf(d, cap,
                      "weather\twidgets\tWeather\n"
@@ -759,6 +774,20 @@ int main(int argc, char **argv)
 
     surface_widgets_prefs_app.stop(state);
     free(hc.px);
+
+    /* With every package slot holding a widget, the last package is listed
+     * after the built-in widgets and can be shown from its row. */
+    mock_full_catalog = 1;
+    memset(&hc, 0, sizeof hc);
+    state = NULL;
+    CHECK(surface_widgets_prefs_app.start(&state, &svcs) == 0);
+    for (int i = 0; i < 64; i++) key_down(state, TIKU_KEY_DOWN);
+    mock_last_launch[0] = '\0';
+    click(state, 216 + 370 - 30, main_y + 24);
+    CHECK(strcmp(mock_last_launch, "org.tikuos.widget.pack23") == 0);
+    surface_widgets_prefs_app.stop(state);
+    free(hc.px);
+    mock_full_catalog = 0;
 
     printf("widgets_preferences (ext=%d): %d checks, %d failed\n",
            SURFACE_EXTERNAL_WIDGETS, checks, fails);
