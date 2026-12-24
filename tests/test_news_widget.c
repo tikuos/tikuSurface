@@ -571,7 +571,7 @@ int main(int argc, char **argv)
     CHECK(win != NULL && win->open);
     CHECK(win->opaque == 1 && win->auto_hide_tab == 1);
     c = tiku_window_content(win);
-    CHECK(c.w == 352 && c.h == 310);
+    CHECK(c.w == 352 && c.h == 328);
 
     int loading_damage = g_damage_calls;
     tiku_workspace_draw(ws);
@@ -607,6 +607,16 @@ int main(int argc, char **argv)
     tiku_workspace_draw(ws);
     photo_after = region_hash(surf, c.x + 18, c.y + 52, 136, 90);
     CHECK(photo_after != photo_before);
+
+    /* Each of the three headline rows has its accent mark at the left of
+     * the card, beside the title and not across the row's top edge. */
+    for (int r = 0; r < 3; r++) {
+        int top = c.y + 155 + r * 54;
+        tiku_rgb_t paper = tiku_peek(surf, c.x + 12, top + 26);
+
+        CHECK(tiku_peek(surf, c.x + 19, top + 26) != paper);
+        CHECK(tiku_peek(surf, c.x + 19, top + 1) == paper);
+    }
 
     if (render_dir) {
         char path[256];
@@ -712,10 +722,10 @@ int main(int argc, char **argv)
         CHECK(mhttp.img_fetches == requests + 1);
     }
 
-    /* Tap the toggle button again -> shrinks cleanly back to Compact (310px). */
+    /* Tap the toggle button again -> shrinks back to Compact (328 px). */
     click_in(win, 324, 22);
     c = tiku_window_content(win);
-    CHECK(c.w == 352 && c.h == 310);
+    CHECK(c.w == 352 && c.h == 328);
     surface_news_widget_status(&st);
     CHECK(st.large == 0u);
     CHECK(strstr(g_store_buf, "large=0") != NULL);

@@ -66,7 +66,9 @@ extern int      tiku_posix_close(int fd) __attribute__((weak));
 #define NWG_PHOTO_H         90
 #define NWG_COMPACT_ROWS    3
 #define NWG_LARGE_ROWS_MAX  8
-#define NWG_ROW_H           48
+#define NWG_ROW_H           54
+#define NWG_ROW_MARK_W      3
+#define NWG_ROW_INDENT      11
 #define NWG_BASE_H          (2 * NWG_OUTER_PAD + NWG_MAST_H + NWG_HERO_H + 6)
 #define NWG_H               (NWG_BASE_H + NWG_COMPACT_ROWS * NWG_ROW_H)
 #define NWG_HERO_LINES_MAX  4
@@ -1103,7 +1105,7 @@ static void nwg_ensure_text_cache(const nwg_layout_t *L)
 
     hero_tw = (L->card.x + L->card.w - NWG_CARD_PAD) -
               (L->photo_box.x + L->photo_box.w + 12);
-    row_tw = L->card.w - 2 * NWG_CARD_PAD;
+    row_tw = L->card.w - 2 * NWG_CARD_PAD - NWG_ROW_INDENT;
 
     {
         const nwg_item_t *it = &nwg_feed->items[nwg_featured];
@@ -1354,15 +1356,23 @@ static void nwg_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t c,
         }
     }
 
-    /* Up to three most recent wrapped headlines beneath the lead story. */
+    /* The headlines beneath the lead story. Each row has an accent mark on
+     * its left and the wrapped title. */
     if (nwg_cache.row_count > 0) {
+        tiku_rgb_t mark = tiku_rgb_mix(card_bg, accent_fg,
+                                       wmore_is_dark() ? 150u : 120u);
+
         tiku_hline(s, L.card.x + NWG_CARD_PAD, L.hero_sep_y,
                    L.card.w - 2 * NWG_CARD_PAD, sep);
         for (int r = 0; r < nwg_cache.row_count; r++) {
             tiku_rect_t row = L.rows[r];
             int lines = nwg_cache.row_lines[r];
-            int block_h = lines * plain->height + (lines > 1 ? 2 : 0);
+            int block_h = lines * plain->height + (lines - 1) * 2;
+            int tx = L.card.x + NWG_CARD_PAD + NWG_ROW_INDENT;
             int ty = row.y + (row.h - block_h) / 2;
+            tiku_rect_t bar = {
+                L.card.x + NWG_CARD_PAD, ty + 1, NWG_ROW_MARK_W, block_h - 2
+            };
 
             if (r > 0) {
                 tiku_hline(s, L.card.x + NWG_CARD_PAD, row.y - 1,
@@ -1372,9 +1382,9 @@ static void nwg_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t c,
                 tiku_fill_round(s, row, 4, TIKU_CORNER_ALL,
                                 tiku_rgb_mix(card_bg, accent, 24u));
             }
+            tiku_fill_round(s, bar, 1, TIKU_CORNER_ALL, mark);
             for (int li = 0; li < lines; li++) {
-                wmore_text(s, plain, L.card.x + NWG_CARD_PAD,
-                           ty + li * (plain->height + 2),
+                wmore_text(s, plain, tx, ty + li * (plain->height + 2),
                            nwg_cache.row_text[r][li], TIKU_C_TEXT);
             }
         }
