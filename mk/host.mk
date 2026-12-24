@@ -676,6 +676,8 @@ test: widgets-preferences-test
 LOADABLE_WIDGET_SRCS := $(foreach manifest,$(wildcard packages/widgets/*/*.manifest),$(wildcard $(dir $(manifest))*.c))
 $(BUILD)/test-loadable-widgets: packages/widgets/tests/test_loadable_widgets.c $(LOADABLE_WIDGET_SRCS) \
         packages/widgets/widget_sdk_util.h packages/widgets/dengue/dengue_sg.h \
+        packages/widgets/widget_net.h packages/widgets/widget_feed.h \
+        packages/widgets/widget_feedlist.h \
         product/include/tiku_app_http.h foundation/kits/translation/tiku_image.c \
         foundation/kits/translation/tiku_inflate.c foundation/kits/translation/tiku_jpeg.c \
         $(LIBS) | $(BUILD)
