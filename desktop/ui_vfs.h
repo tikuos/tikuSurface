@@ -131,6 +131,12 @@ int surface_ui_write_notify(const char *buf, size_t len);
 
 /** @brief Read the list of launchable built-in application and widget ids. */
 int surface_ui_read_launch(char *buf, size_t cap);
+/**
+ * @brief Copy up to @p cap bytes of the launch list from byte @p offset on,
+ *        with no NUL; @p total receives the list's length. Return the bytes
+ *        copied.
+ */
+int surface_ui_read_launch_at(uint32_t offset, char *buf, size_t cap, uint32_t *total);
 /** @brief Queue launching a built-in application or widget by id. */
 int surface_ui_write_launch(const char *buf, size_t len);
 
@@ -195,6 +201,13 @@ int surface_ui_write_windows_focused(const char *buf, size_t len);
 /** @brief Read the open windows, one tab-separated row each: ID, focused,
  *         minimized, frame as x,y,w,h, hidden, widget, and the title last. */
 int surface_ui_read_windows_list(char *buf, size_t cap);
+/**
+ * @brief Copy up to @p cap bytes of the window list from byte @p offset on,
+ *        with no NUL; @p total receives the list's length. Return the bytes
+ *        copied or SURFACE_UI_EIO.
+ */
+int surface_ui_read_windows_list_at(uint32_t offset, char *buf, size_t cap,
+                                    uint32_t *total);
 
 /** @brief Enumerate dynamic children under /surface/windows/@p prefix. */
 void surface_ui_windows_list_dir(const char *prefix, surface_ui_list_cb cb,

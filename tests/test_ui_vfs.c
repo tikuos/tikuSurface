@@ -920,6 +920,32 @@ static void collect_list(const tiku_vfs_node_t *node, void *ctx)
 /* TEST CASES                                                                */
 /*---------------------------------------------------------------------------*/
 
+static char paged_whole[4096];
+
+/**
+ * @brief Read @p path whole, then again @p chunk bytes at a time from the
+ *        offset reached. Return the text's length, or -1 unless the pages
+ *        hold the bytes of the whole read and each names that length.
+ */
+static int paged(const char *path, size_t chunk)
+{
+    static char pages[sizeof paged_whole];
+    int whole = tiku_vfs_read(path, paged_whole, sizeof paged_whole);
+    uint32_t at = 0u, total = 0u;
+
+    if (whole <= 0 || (size_t)whole >= sizeof paged_whole - 1u) return -1;
+    for (;;) {
+        int got = tiku_vfs_read_at(path, at, pages + at, chunk, &total);
+
+        if (got < 0 || total != (uint32_t)whole) return -1;
+        if (got == 0) break;
+        if ((size_t)got > chunk || at + (uint32_t)got > (uint32_t)whole) return -1;
+        at += (uint32_t)got;
+    }
+    if (at != (uint32_t)whole || memcmp(pages, paged_whole, (size_t)whole) != 0) return -1;
+    return whole == (int)strlen(paged_whole) ? whole : -1;
+}
+
 int main(void)
 {
     static const tiku_vfs_node_t root = {.name = "", .type = TIKU_VFS_DIR};
@@ -1140,6 +1166,36 @@ int main(void)
     assert(tiku_vfs_read("/surface/windows/list", buf, sizeof buf) > 0 &&
            strcmp(buf, "4\t0\t0\t564,20,212,136\t0\t1\tClock\n"
                        "7\t1\t0\t100,80,400,280\t1\t0\tSlideshow\n") == 0);
+    /* A reader that takes 256 bytes or fewer at a time, as a POSIX read
+     * does, gets the same bytes of each list as one whole read. */
+    assert(paged("/surface/windows/list", 256u) > 0);
+    assert(paged("/surface/windows/list", 16u) > 0);
+    assert(paged("/surface/windows/list", 1u) > 0);
+    assert(paged("/surface/launch", 256u) > 255);
+    assert(paged("/surface/launch", 255u) > 255);
+    assert(paged("/surface/launch", 7u) > 255);
+    {
+        char one[8];
+        uint32_t total = 0u;
+        int whole = paged("/surface/launch", 64u);
+
+        /* At the end and past it a read gives nothing; one that starts
+         * three bytes before the end gives those three. */
+        assert(tiku_vfs_read_at("/surface/launch", (uint32_t)whole, one, sizeof one, &total) == 0 &&
+               total == (uint32_t)whole);
+        assert(tiku_vfs_read_at("/surface/launch", (uint32_t)whole + 9u, one, sizeof one, &total) == 0);
+        assert(tiku_vfs_read_at("/surface/launch", (uint32_t)whole - 3u, one, sizeof one, &total) == 3 &&
+               memcmp(one, paged_whole + whole - 3, 3u) == 0);
+        /* A whole read into a short buffer gives a terminated start of the
+         * text and the text's length, and writes nothing past the buffer. */
+        memset(list, 'x', sizeof list);
+        assert(surface_ui_read_launch(list, 16u) == whole && strlen(list) == 15u &&
+               memcmp(list, paged_whole, 15u) == 0 && list[16] == 'x');
+        assert(surface_ui_read_launch(NULL, 0u) == whole);
+        memset(list, 'x', sizeof list);
+        assert(surface_ui_read_windows_list(list, 16u) == paged("/surface/windows/list", 64u) &&
+               strlen(list) == 15u && memcmp(list, paged_whole, 15u) == 0 && list[16] == 'x');
+    }
     mock.wins[1].hidden = 0u;
     tiku_trk_builtin_turn_hook();
 

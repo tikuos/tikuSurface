@@ -66,6 +66,8 @@ extern void surface_widget_session_set_auto_snap(int enabled) __attribute__((wea
 #define UI_CMD_TEXT_MAX 224u
 #define UI_CMD_LBL_MAX  16u
 #define UI_PKG_MAX      24u
+/* Room for one row of the launch list or the window list, with its NUL. */
+#define UI_ROW_MAX      192u
 #ifndef SURFACE_PPA_PAINT
 #define SURFACE_PPA_PAINT 0
 #endif
@@ -277,6 +279,15 @@ typedef struct {
     ui_pkg_entry_t pkgs[UI_PKG_MAX];
 } ui_snapshot_t;
 
+/** The part of a list's text that a read asks for. */
+typedef struct {
+    char  *buf;      /**< Receives the part; may be NULL */
+    size_t cap;      /**< Bytes @c buf takes */
+    size_t offset;   /**< First byte of the text that is wanted */
+    size_t total;    /**< Bytes of text rendered so far */
+    size_t kept;     /**< Bytes copied to @c buf */
+} ui_part_t;
+
 /*---------------------------------------------------------------------------*/
 /* PRIVATE STATE                                                             */
 /*---------------------------------------------------------------------------*/
@@ -394,6 +405,43 @@ static void snap_release(int slot)
     if (slot >= 0) {
         __atomic_sub_fetch(&snap_readers[(unsigned)slot], 1u, __ATOMIC_ACQ_REL);
     }
+}
+
+/**
+ * @brief Add a row that snprintf() formatted into @p row of UI_ROW_MAX bytes
+ *        and returned @p wrote for; copy the bytes that lie in the part.
+ */
+static void part_row(ui_part_t *p, const char *row, int wrote)
+{
+    size_t len, from;
+
+    if (wrote <= 0) return;
+    len = (size_t)wrote < UI_ROW_MAX ? (size_t)wrote : UI_ROW_MAX - 1u;
+    from = p->offset > p->total ? p->offset - p->total : 0u;
+    if (p->buf != NULL && from < len && p->kept < p->cap) {
+        size_t n = len - from;
+
+        if (n > p->cap - p->kept) n = p->cap - p->kept;
+        memcpy(p->buf + p->kept, row + from, n);
+        p->kept += n;
+    }
+    p->total += len;
+}
+
+/** @brief The part for a read of the whole text into @p buf as a string. */
+static ui_part_t part_text(char *buf, size_t cap)
+{
+    ui_part_t part = { buf, (buf != NULL && cap > 0u) ? cap - 1u : 0u, 0u, 0u, 0u };
+
+    if (cap == 0u) part.buf = NULL;
+    return part;
+}
+
+/** @brief Terminate the string of a part_text() part; return the text's length. */
+static int part_text_end(ui_part_t *p)
+{
+    if (p->buf != NULL) p->buf[p->kept] = '\0';
+    return (int)p->total;
 }
 
 /** @brief Append @p cmd to the SPSC ring and wake the desktop thread. */
@@ -1353,23 +1401,18 @@ int surface_ui_write_notify(const char *buf, size_t len)
     return cmd_push(&cmd);
 }
 
-int surface_ui_read_launch(char *buf, size_t cap)
+/** @brief Render the rows of the launch list into @p part. */
+static void launch_render(ui_part_t *part)
 {
+    char row[UI_ROW_MAX];
     int count = 0;
     const tiku_trk_builtin_t *list = tiku_trk_builtins(&count);
-    size_t total = 0u;
 
-    if (buf && cap > 0u) buf[0] = '\0';
     for (int i = 0; list && i < count; i++) {
-        int wrote;
-
         if (!list[i].id || !list[i].name) continue;
-        wrote = snprintf((buf && total < cap) ? buf + total : NULL,
-                         (buf && total < cap) ? cap - total : 0u,
-                         "%s\t%s\t%s\n", list[i].id,
-                         list[i].category ? list[i].category : "-",
-                         list[i].name);
-        if (wrote > 0) total += (size_t)wrote;
+        part_row(part, row, snprintf(row, sizeof row, "%s\t%s\t%s\n", list[i].id,
+                                     list[i].category ? list[i].category : "-",
+                                     list[i].name));
     }
 #if TIKU_SHELL_PACKAGE_HOST
     {
@@ -1377,17 +1420,31 @@ int surface_ui_read_launch(char *buf, size_t cap)
         int slot = snap_acquire(&s);
         if (slot >= 0 && s != NULL) {
             for (unsigned i = 0u; i < s->pkg_count; i++) {
-                int wrote = snprintf((buf && total < cap) ? buf + total : NULL,
-                                     (buf && total < cap) ? cap - total : 0u,
-                                     "%s\t%s\t%s\n", s->pkgs[i].id,
-                                     s->pkgs[i].category, s->pkgs[i].name);
-                if (wrote > 0) total += (size_t)wrote;
+                part_row(part, row, snprintf(row, sizeof row, "%s\t%s\t%s\n",
+                                             s->pkgs[i].id, s->pkgs[i].category,
+                                             s->pkgs[i].name));
             }
             snap_release(slot);
         }
     }
 #endif
-    return (int)total;
+}
+
+int surface_ui_read_launch(char *buf, size_t cap)
+{
+    ui_part_t part = part_text(buf, cap);
+
+    launch_render(&part);
+    return part_text_end(&part);
+}
+
+int surface_ui_read_launch_at(uint32_t offset, char *buf, size_t cap, uint32_t *total)
+{
+    ui_part_t part = { buf, cap, offset, 0u, 0u };
+
+    launch_render(&part);
+    *total = (uint32_t)part.total;
+    return (int)part.kept;
 }
 
 int surface_ui_write_launch(const char *buf, size_t len)
@@ -1825,28 +1882,45 @@ int surface_ui_write_windows_focused(const char *buf, size_t len)
     return cmd_push(&cmd);
 }
 
-int surface_ui_read_windows_list(char *buf, size_t cap)
+/** @brief Render the rows of the window list into @p part; 0 or EIO. */
+static int windows_list_render(ui_part_t *part)
 {
+    char row[UI_ROW_MAX];
     const ui_snapshot_t *s;
     int slot = snap_acquire(&s);
-    size_t total = 0u;
 
     if (slot < 0) return SURFACE_UI_EIO;
-    if (buf && cap > 0u) buf[0] = '\0';
     for (int i = 0; i < s->shell.win_count; i++) {
         const tiku_trk_builtin_win_t *w = &s->shell.wins[i];
-        int wrote = snprintf((buf && total < cap) ? buf + total : NULL,
-                             (buf && total < cap) ? cap - total : 0u,
-                             "%lu\t%u\t%u\t%d,%d,%d,%d\t%u\t%u\t%s\n",
-                             (unsigned long)w->id, (unsigned)w->focused,
-                             (unsigned)w->minimized, w->frame.x, w->frame.y,
-                             w->frame.w, w->frame.h, (unsigned)w->hidden,
-                             (unsigned)w->widget, w->title);
 
-        if (wrote > 0) total += (size_t)wrote;
+        part_row(part, row, snprintf(row, sizeof row,
+                                     "%lu\t%u\t%u\t%d,%d,%d,%d\t%u\t%u\t%s\n",
+                                     (unsigned long)w->id, (unsigned)w->focused,
+                                     (unsigned)w->minimized, w->frame.x, w->frame.y,
+                                     w->frame.w, w->frame.h, (unsigned)w->hidden,
+                                     (unsigned)w->widget, w->title));
     }
     snap_release(slot);
-    return (int)total;
+    return 0;
+}
+
+int surface_ui_read_windows_list(char *buf, size_t cap)
+{
+    ui_part_t part = part_text(buf, cap);
+    int rc = windows_list_render(&part);
+
+    return rc < 0 ? rc : part_text_end(&part);
+}
+
+int surface_ui_read_windows_list_at(uint32_t offset, char *buf, size_t cap,
+                                    uint32_t *total)
+{
+    ui_part_t part = { buf, cap, offset, 0u, 0u };
+    int rc = windows_list_render(&part);
+
+    if (rc < 0) return rc;
+    *total = (uint32_t)part.total;
+    return (int)part.kept;
 }
 
 void surface_ui_windows_list_dir(const char *prefix, surface_ui_list_cb cb,

@@ -425,6 +425,14 @@ static int ui_read(int (*fn)(char *, size_t), char *buf, size_t cap)
     return map_ui_rc(fn(buf, cap));
 }
 
+/** @brief Owner-checked wrapper for a desktop UI VFS read from an offset. */
+static int ui_read_at(int (*fn)(uint32_t, char *, size_t, uint32_t *),
+                      uint32_t offset, char *buf, size_t max, uint32_t *total)
+{
+    if (!surface_os_in_owner()) return TIKU_VFS_EACCES;
+    return map_ui_rc(fn(offset, buf, max, total));
+}
+
 /** @brief Owner-checked wrapper for desktop UI VFS write handlers. */
 static int ui_write(int (*fn)(const char *, size_t), const char *buf, size_t len)
 {
@@ -1127,6 +1135,14 @@ static int clipboard_read(char *b, size_t c) { return ui_read(surface_ui_read_cl
 static int clipboard_write(const char *b, size_t l) { return ui_write(surface_ui_write_clipboard, b, l); }
 static int notify_write(const char *b, size_t l) { return ui_write(surface_ui_write_notify, b, l); }
 static int launch_read(char *b, size_t c) { return ui_read(surface_ui_read_launch, b, c); }
+static int launch_read_at(uint32_t o, char *b, size_t m, uint32_t *t)
+{
+    return ui_read_at(surface_ui_read_launch_at, o, b, m, t);
+}
+/* The launch list is longer than one POSIX read; a reader pages through it. */
+static const tiku_vfs_desc_t desc_launch =
+    TIKU_VFS_DESC_STREAM(TIKU_VFS_T_STR, TIKU_VFS_U_NONE, TIKU_VFS_FRESH_CACHED,
+                         TIKU_VFS_E_FREE, launch_read_at);
 static int launch_write(const char *b, size_t l) { return ui_write(surface_ui_write_launch, b, l); }
 static int open_write(const char *b, size_t l) { return ui_write(surface_ui_write_open, b, l); }
 static int screenshot_write(const char *b, size_t l) { return ui_write(surface_ui_write_screenshot, b, l); }
@@ -1155,6 +1171,14 @@ static int win_count_read(char *b, size_t c) { return ui_read(surface_ui_read_wi
 static int win_focused_read(char *b, size_t c) { return ui_read(surface_ui_read_windows_focused, b, c); }
 static int win_focused_write(const char *b, size_t l) { return ui_write(surface_ui_write_windows_focused, b, l); }
 static int win_list_read(char *b, size_t c) { return ui_read(surface_ui_read_windows_list, b, c); }
+static int win_list_read_at(uint32_t o, char *b, size_t m, uint32_t *t)
+{
+    return ui_read_at(surface_ui_read_windows_list_at, o, b, m, t);
+}
+/* The window list can be longer than one POSIX read; a reader pages through it. */
+static const tiku_vfs_desc_t desc_win_list =
+    TIKU_VFS_DESC_STREAM(TIKU_VFS_T_STR, TIKU_VFS_U_NONE, TIKU_VFS_FRESH_CACHED,
+                         TIKU_VFS_E_FREE, win_list_read_at);
 static int clock_open_read(char *b, size_t c) { return ui_read(surface_ui_read_clock_open, b, c); }
 static int clock_open_write(const char *b, size_t l) { return ui_write(surface_ui_write_clock_open, b, l); }
 static int clock_mode_read(char *b, size_t c) { return ui_read(surface_ui_read_clock_mode, b, c); }
@@ -1439,7 +1463,7 @@ static const tiku_vfs_node_t windows_children[] = {
     {.name = "focused", .type = TIKU_VFS_FILE, .read = win_focused_read,
      .write = win_focused_write, .desc = &desc_id, .req_cap = TIKU_VFS_CAP_SYS},
     {.name = "list", .type = TIKU_VFS_FILE, .read = win_list_read,
-     .desc = &desc_str}
+     .desc = &desc_win_list}
 };
 
 static const tiku_vfs_node_t clock_children[] = {
@@ -1956,7 +1980,7 @@ static const tiku_vfs_node_t children[] = {
     {.name = "notify", .type = TIKU_VFS_FILE, .write = notify_write,
      .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
     {.name = "launch", .type = TIKU_VFS_FILE, .read = launch_read,
-     .write = launch_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+     .write = launch_write, .desc = &desc_launch, .req_cap = TIKU_VFS_CAP_SYS},
     {.name = "open", .type = TIKU_VFS_FILE, .write = open_write,
      .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
     {.name = "screenshot", .type = TIKU_VFS_FILE, .write = screenshot_write,
