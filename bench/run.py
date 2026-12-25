@@ -76,6 +76,7 @@ WEATHER_OPEN = '/surface/widgets/weather/open'
 WEATHER_LOCATION = '/surface/sync/weather/location'
 SNAP_ON_RELEASE = '/surface/widgets/snap_on_release'
 AUTO_SNAP = '/surface/widgets/auto_snap'
+SNAP_ON_ENTER = '/surface/widgets/snap_on_enter'
 
 WEATHER = '/surface/widgets/weather'
 WEATHER_SYNC = '/surface/sync/weather'
@@ -1259,11 +1260,12 @@ def _overlapping(frames):
     return None
 
 
-def _apart(drv, what):
+def _apart(drv, what, setting='auto-snap'):
     """Wait up to SNAP_SETTLE for no two widgets to overlap, then for the
-    widgets to rest, and return their frames."""
+    widgets to rest, and return their frames.  ``setting`` names the
+    setting that is on in the failure."""
     _poll(drv, lambda: _widgets(drv), lambda frames: not _overlapping(frames), SNAP_SETTLE,
-          f'{what}: no two widgets overlapping with auto-snap on')
+          f'{what}: no two widgets overlapping with {setting} on')
     return _rested(drv)
 
 
@@ -1413,7 +1415,7 @@ def snap_drags(drv, guard, screen):
 
 THEME = '/surface/theme'
 WIDGET_MODE = '/surface/widget_mode'
-MODE_SETTINGS = (THEME, WIDGET_MODE, SNAP_ON_RELEASE, AUTO_SNAP)
+MODE_SETTINGS = (THEME, WIDGET_MODE, SNAP_ON_RELEASE, AUTO_SNAP, programs.CLOCK_OPEN)
 THEMES = ('light', 'dark')
 # A theme switch repaints the screen before the node reads the new theme.
 THEME_DEADLINE = 5.0
@@ -1444,14 +1446,81 @@ def _in_mode(drv, mode, rest, what, theme):
         raise CheckFailed(f'{what}: {THEME} reads {now}, {theme} before')
 
 
-def mode_round_trips(drv, guard, program, launch_deadline=5.0):
-    """Enter and leave Widgets mode under each theme.
+def _entering_arranges(drv, screen):
+    """Enter Widgets mode with one widget placed over another, under each
+    value of snap on enter.
 
-    ``guard`` saves MODE_SETTINGS.  The check leaves Widgets mode when the
-    desktop is in it, launches ``program``, a /surface/launch ID, and waits
-    for its window.  Before the guard restores the windows it turns
-    auto-snap off, leaves Widgets mode and writes the saved theme back.
-    Then:
+    Called outside Widgets mode, and returns there with snap on enter off.
+    Auto-snap is turned off, and with one widget shown the Clock widget is
+    opened.  The widget with the lowest ID is placed where _place_over()
+    names over the next.  Then:
+
+    - with snap on enter off, the widgets rest as placed LIST_DEADLINE
+      after Widgets mode is entered and after it is left;
+    - snap on enter written 1 outside Widgets mode moves no widget;
+    - with it on, no two widgets overlap within SNAP_SETTLE of entering
+      Widgets mode, and snap on enter still reads 1.  The widget placed
+      over the other again inside the mode rests there, and leaving the
+      mode moves no widget.  This is done twice.
+
+    Returns the frames read after each of the two entries.
+    """
+    _set(drv, AUTO_SNAP, '0')
+    if len(_widgets(drv)) < 2:
+        _set(drv, programs.CLOCK_OPEN, '1')
+        _poll(drv, lambda: _widgets(drv), lambda frames: len(frames) >= 2, 2.0,
+              'a second widget after the Clock was opened')
+
+    def cover(what):
+        frames = _rested(drv)
+        top, under = sorted(frames)[:2]
+        want = (*_place_over(frames[top][2:], frames[under], screen), *frames[top][2:])
+        drv.write(f'/surface/windows/{top}/frame', ','.join(str(v) for v in want))
+        _poll(drv, lambda: _widgets(drv).get(top), lambda frame: frame == want, LIST_DEADLINE,
+              f'{what}: widget {top} placed at {want} over widget {under}')
+        return _widgets(drv)
+
+    def held(placed, what):
+        drv.sleep(LIST_DEADLINE)
+        now = _rested(drv)
+        if now != placed:
+            raise CheckFailed(f'{what}: the widgets read {now}, placed as {placed}')
+
+    off, on = 'snap on enter off', 'snap on enter on'
+    placed = cover(off)
+    _set(drv, WIDGET_MODE, '1')
+    held(placed, f'{off}: {LIST_DEADLINE:g} s after Widgets mode was entered')
+    _set(drv, WIDGET_MODE, '0')
+    held(placed, f'{off}: after Widgets mode was left')
+    _set(drv, SNAP_ON_ENTER, '1')
+    held(placed, f'{on}: outside Widgets mode')
+    seen = []
+    for turn in ('first', 'second'):
+        _set(drv, WIDGET_MODE, '1')
+        seen.append(_apart(drv, f'{on}: Widgets mode entered the {turn} time', 'snap on enter'))
+        now = drv.read_text(SNAP_ON_ENTER).strip()
+        if now != '1':
+            raise CheckFailed(f'{SNAP_ON_ENTER} reads {now} inside Widgets mode, entered the '
+                              f'{turn} time with 1 written')
+        placed = cover(f'{on}: inside Widgets mode')
+        held(placed, f'{on}: inside Widgets mode')
+        _set(drv, WIDGET_MODE, '0')
+        held(placed, f'{on}: after Widgets mode was left')
+    _set(drv, SNAP_ON_ENTER, '0')
+    return seen
+
+
+def mode_round_trips(drv, guard, program, screen, launch_deadline=5.0):
+    """Enter and leave Widgets mode under each theme and snap setting.
+
+    ``guard`` saves MODE_SETTINGS.  The check reads snap on enter and turns
+    it off, leaves Widgets mode when the desktop is in it, launches
+    ``program``, a /surface/launch ID, and waits for its window.  Before
+    the guard restores the windows it turns auto-snap and snap on enter
+    off, leaves Widgets mode and writes the saved theme back.  Snap on
+    enter is written back after the guard has restored the settings and
+    the windows: a desktop the guard puts back into Widgets mode with it
+    on would arrange the widgets the guard had placed.  Then:
 
     - under each theme of THEMES, entering Widgets mode hides each program
       window and no widget, and leaving it shows them again; each time the
@@ -1461,18 +1530,25 @@ def mode_round_trips(drv, guard, program, launch_deadline=5.0):
       after leaving it;
     - inside Widgets mode each pair of MODE_SNAPS is written, which after
       the first is a write to one setting, and both settings read as the
-      pair; the last pair still reads so LIST_DEADLINE after leaving.
+      pair; the last pair still reads so LIST_DEADLINE after leaving;
+    - _entering_arranges() on ``screen``, a (width, height).
 
-    Returns the IDs of the program windows hidden and the theme switches.
+    Returns the IDs of the program windows hidden, the theme switches and
+    the widgets' frames after each entry that arranged them.
     """
     theme = drv.read_text(THEME).strip()
+    enter = drv.read_text(SNAP_ON_ENTER).strip()
 
     def back():
         _set(drv, AUTO_SNAP, '0')
+        _set(drv, SNAP_ON_ENTER, '0')
         _set(drv, WIDGET_MODE, '0')
         _set(drv, THEME, theme, THEME_DEADLINE)
-    guard.defer('turn auto-snap off, leave Widgets mode and restore the theme before the windows',
-                back)
+    guard.defer('turn auto-snap and snap on enter off, leave Widgets mode and restore the theme '
+                'before the windows', back)
+    guard.defer('write snap on enter back after the windows',
+                lambda: _set(drv, SNAP_ON_ENTER, enter), restored=True)
+    _set(drv, SNAP_ON_ENTER, '0')
     _set(drv, WIDGET_MODE, '0')
     before = {row['id'] for row in windows(drv)}
     drv.write('/surface/launch', program)
@@ -1521,7 +1597,8 @@ def mode_round_trips(drv, guard, program, launch_deadline=5.0):
     _set(drv, WIDGET_MODE, '0')
     drv.sleep(LIST_DEADLINE)
     snaps(f'{LIST_DEADLINE:g} s after Widgets mode was left', auto, release)
-    return {'programs': [wid for wid, _f, _h, widget in rest if not widget], 'themes': switches}
+    return {'programs': [wid for wid, _f, _h, widget in rest if not widget], 'themes': switches,
+            'arranged': _entering_arranges(drv, screen)}
 
 
 # Forced failure
@@ -1829,7 +1906,7 @@ def run(drv, installer, selected, candidate=None, bundle=None, finished=None, bo
             elif key == 'workload-modes':
                 with guard(MODE_SETTINGS) as entered:
                     detail = mode_round_trips(drv, entered,
-                                              programs.calculator(candidate['profile']))
+                                              programs.calculator(candidate['profile']), screen)
             elif key == 'workload-weather':
                 with guard(WEATHER_SETTINGS) as entered:
                     detail = weather_views(drv, entered, bundle, screen)

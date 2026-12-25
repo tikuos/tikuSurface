@@ -301,6 +301,13 @@ It runs ten categories in this order, and `--only` names a subset:
   written holds through both. Inside Widgets mode it writes the two snap
   settings one at a time and reads both after each write, and reads them
   again 1 s after leaving. A theme may take 5 s to read as written.
+  `/surface/widgets/snap_on_enter` is off for those round trips. The check
+  then places one widget over another, with the Clock widget opened when one
+  widget is shown: with snap on enter off the two rest as placed 1 s after
+  Widgets mode is entered, and with it on no two widgets overlap 3 s after
+  each of two entries. A widget placed over another inside the mode rests
+  there, and leaving the mode moves none. The setting is written back after
+  the windows are restored.
 - `workload-weather` fills Forecast as `radar` does and keeps the radar tile
   held. It opens Radar, reads `fetching` for 1 s, taps back, releases the
   tile and reads Forecast with no request, image or job for 2 s. It opens
