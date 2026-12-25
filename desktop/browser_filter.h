@@ -35,6 +35,14 @@
 
 /** Bytes of a tag opening or an attribute name held until it is classified. */
 #define SURFACE_BROWSER_FILTER_HOLD      24u
+/** Bytes of a link element's attributes read for its style sheet; a
+ *  longer tag is left out. */
+#define SURFACE_BROWSER_FILTER_LINK_MAX  448u
+/** What a kept style sheet link is copied as, before its address and
+ *  after it: shorter than any link it is copied from.  No other link
+ *  element is copied. */
+#define SURFACE_BROWSER_FILTER_SHEET     "<link href=\""
+#define SURFACE_BROWSER_FILTER_SHEET_END "\">"
 
 /*---------------------------------------------------------------------------*/
 /* TYPES                                                                     */
@@ -58,11 +66,14 @@ typedef struct {
     uint8_t  style_tail[4];   /**< those four before the sheet being read */
     uint8_t  held_len;    /**< bytes in held */
     uint8_t  match;       /**< bytes matched of a comment or raw element end */
+    uint8_t  link;        /**< the tag being dropped is a link: 1 held, 2 too long */
+    uint16_t link_len;    /**< bytes in link_tag */
     uint16_t depth;       /**< open elements of the dropped subtree's name */
     char     held[SURFACE_BROWSER_FILTER_HOLD];
     uint32_t style_used;  /**< content bytes of the style sheets copied */
     uint32_t style_len;   /**< content bytes of the sheet being read */
     uint32_t style_mark;  /**< output length before the sheet being read */
+    char     link_tag[SURFACE_BROWSER_FILTER_LINK_MAX];   /**< its attributes */
 } surface_browser_filter_t;
 
 /*---------------------------------------------------------------------------*/

@@ -303,6 +303,99 @@ static void test_void_tags(void)
     CHECK(unchanged("<metadata>x</metadata><links>y</links>"));
 }
 
+/** @brief A style sheet link as the filter copies it. */
+#define SHEET(href) SURFACE_BROWSER_FILTER_SHEET href SURFACE_BROWSER_FILTER_SHEET_END
+
+static void test_sheet_links(void)
+{
+    static char tag[1024];
+    size_t n;
+
+    CHECK(strcmp(SHEET("a.css"), "<link href=\"a.css\">") == 0);
+    /* A link to a style sheet is copied in one form, whatever its own. */
+    CHECK(reduces_to("a<link rel=\"stylesheet\" href=\"/a.css\">b", "a" SHEET("/a.css") "b"));
+    CHECK(reduces_to("<LINK REL=StyleSheet HREF=a.css>", SHEET("a.css")));
+    CHECK(reduces_to("<link href='a.css' type='text/css' rel='stylesheet' />", SHEET("a.css")));
+    CHECK(reduces_to("<link rel=stylesheet href=a.css/>", SHEET("a.css/")));
+    CHECK(reduces_to("<link\n rel = \"stylesheet\"\n\thref = \"a.css\"\n>", SHEET("a.css")));
+    CHECK(reduces_to("<link rel=\"preload stylesheet\" href=\"a.css?v=1&amp;w=2\">",
+                     SHEET("a.css?v=1&amp;w=2")));
+    CHECK(reduces_to("<link rel=stylesheet href=\"a b.css\">", SHEET("a b.css")));
+    CHECK(reduces_to("<link rel=stylesheet integrity=\"sha-x\" crossorigin href=a.css "
+                     "onload=\"x('<y>')\">", SHEET("a.css")));
+    /* The first of an attribute written twice is the one read. */
+    CHECK(reduces_to("<link rel=stylesheet rel=icon href=a.css href=b.css>", SHEET("a.css")));
+    CHECK(reduces_to("<link rel=icon rel=stylesheet href=a.css>t", "t"));
+    CHECK(reduces_to("<link rel=stylesheet href=\"\" href=b.css>t", "t"));
+    CHECK(reduces_to("<link rel=stylesheet media=print media=screen href=a.css>t", "t"));
+    CHECK(reduces_to("<link rel=stylesheet media=screen media=print href=a.css>", SHEET("a.css")));
+
+    /* Other links, and sheets for another medium, are left out. */
+    CHECK(reduces_to("<link rel=icon href=a.ico>t", "t"));
+    CHECK(reduces_to("<link href=a.css>t", "t"));
+    CHECK(reduces_to("<link rel=\"alternate stylesheet\" href=a.css>t", "t"));
+    CHECK(reduces_to("<link rel=\"preload\" as=\"style\" href=a.css>t", "t"));
+    CHECK(reduces_to("<link rel=\"stylesheets\" href=a.css>t", "t"));
+    CHECK(reduces_to("<link rel=\"my-stylesheet\" href=a.css>t", "t"));
+    CHECK(reduces_to("<link rel=stylesheet>t", "t"));
+    CHECK(reduces_to("<link rel=stylesheet href=\"\">t", "t"));
+    CHECK(reduces_to("<link rel=stylesheet href>t", "t"));
+    CHECK(reduces_to("<link rel=stylesheet media=print href=a.css>t", "t"));
+    CHECK(reduces_to("<link rel=stylesheet media=\"screen and (min-width:900px)\" href=a.css>t", "t"));
+    CHECK(reduces_to("<link rel=stylesheet media=\"print, screen\" href=a.css>t", "t"));
+    CHECK(reduces_to("<link rel=stylesheet media=\"allscreen\" href=a.css>t", "t"));
+    CHECK(reduces_to("<link rel=stylesheet media=screen href=a.css>", SHEET("a.css")));
+    CHECK(reduces_to("<link rel=stylesheet media=\" ALL \" href=a.css>", SHEET("a.css")));
+    CHECK(reduces_to("<link rel=stylesheet media=\"Screen, print\" href=a.css>", SHEET("a.css")));
+    CHECK(reduces_to("<link rel=stylesheet media=\"\" href=a.css>", SHEET("a.css")));
+
+    /* An address that could end the copied tag, or hold a control byte,
+     * is left out. */
+    CHECK(reduces_to("<link rel=stylesheet href='a\".css'>t", "t"));
+    CHECK(reduces_to("<link rel=stylesheet href=\"a'.css\">t", "t"));
+    CHECK(reduces_to("<link rel=stylesheet href=\"a<b.css\">t", "t"));
+    CHECK(reduces_to("<link rel=stylesheet href=\"a>b.css\">t", "t"));
+    CHECK(reduces_to("<link rel=stylesheet href=\"a\tb.css\">t", "t"));
+    CHECK(reduces_to("<link rel=stylesheet href=\"a\x7f.css\">t", "t"));
+
+    /* A tag with no '>' opens nothing, as the page view reads it. */
+    CHECK(reduces_to("a<link rel=stylesheet href=a.css <p>x", "a<p>x"));
+    CHECK(reduces_to("a<link rel=stylesheet href=a.css", "a"));
+    /* The copy stays apart from what precedes it. */
+    CHECK(reduces_to("&am<link rel=stylesheet href=a.css>p;", "&am<!>" SHEET("a.css") "p;"));
+    CHECK(reduces_to("<a href=x <link rel=stylesheet href=a.css>t", "<a href=x<!>" SHEET("a.css") "t"));
+    CHECK(unchanged("<links href=a.css>"));
+    /* The shortest link to a sheet is longer than its copy and a seam. */
+    CHECK(strlen("<link rel=stylesheet href=a>") >= strlen("<!>" SHEET("a")));
+
+    /* A link's attributes are read to SURFACE_BROWSER_FILTER_LINK_MAX bytes. */
+    n = (size_t)snprintf(tag, sizeof tag, "<link rel=stylesheet href=a.css title=\"");
+    while (n < strlen("<link") + SURFACE_BROWSER_FILTER_LINK_MAX - 1u) tag[n++] = 'x';
+    memcpy(tag + n, "\">t", 4u);
+    CHECK(strlen(tag) == strlen("<link") + SURFACE_BROWSER_FILTER_LINK_MAX + strlen(">t"));
+    CHECK(reduces_to(tag, SHEET("a.css") "t"));
+    memcpy(tag + n, "x\">t", 5u);
+    CHECK(reduces_to(tag, "t"));
+    /* The link after one too long is read from its own start. */
+    memcpy(tag + n, "x\"><link rel=stylesheet href=b.css>", 36u);
+    CHECK(reduces_to(tag, SHEET("b.css")));
+
+    /* Each link is its own: two sheets, a link between them left out. */
+    CHECK(reduces_to("<link rel=stylesheet href=a.css><link rel=icon href=i.ico>"
+                     "<link href=b.css rel=stylesheet>",
+                     SHEET("a.css") SHEET("b.css")));
+    /* The page view shows nothing for a link, kept or not. */
+    {
+        char *kept = reduce("<p>a</p><link rel=stylesheet href=a.css><p>b</p>");
+        char *one = shown(kept), *two = shown("<p>a</p><p>b</p>");
+
+        CHECK(strcmp(one, two) == 0);
+        free(kept);
+        free(one);
+        free(two);
+    }
+}
+
 static void test_attributes(void)
 {
     CHECK(reduces_to("<a href=\"x\" data-id=\"5\" class=c onclick=\"f()\" title='t' "
@@ -540,6 +633,7 @@ int main(void)
     test_raw_elements();
     test_subtrees();
     test_void_tags();
+    test_sheet_links();
     test_attributes();
     test_seams();
     test_output_limit();

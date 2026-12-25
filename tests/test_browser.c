@@ -19,7 +19,9 @@
 
 #include "browser.h"
 #include "browser_http.h"
+#include "browser_filter.h"
 #include "browser_images.h"
+#include "browser_styles.h"
 #include "tiku_gfx.h"
 #include "tiku_html_view.h"
 #include "tiku_image.h"
@@ -2205,6 +2207,467 @@ static void test_browser_pictures(void)
 }
 
 /*---------------------------------------------------------------------------*/
+/* LINKED STYLE SHEETS                                                       */
+/*---------------------------------------------------------------------------*/
+
+/** @brief A style sheet link as browser_filter.h leaves it in a page. */
+#define SHEET(href) SURFACE_BROWSER_FILTER_SHEET href SURFACE_BROWSER_FILTER_SHEET_END
+
+/** @brief Tick @p ss until no sheet waits.
+ *  @return how many ticks said the sheets are ready to lay out */
+static int styles_settle(surface_browser_styles_t *ss)
+{
+    int ready = 0;
+
+    for (int i = 0; i < 200 && surface_browser_styles_busy(ss); i++) {
+        ready += surface_browser_styles_tick(ss);
+    }
+    return ready + surface_browser_styles_tick(ss);
+}
+
+static void test_styles(void)
+{
+    static site_t site;
+    static surface_browser_styles_t ss;
+    static char big[20000], huge[SURFACE_BROWSER_PAGE_MAX + 4096u];
+    static const char one[] = ".a{color:red}";
+    static const char two[] = ".b{color:blue}";
+    static const char nul[] = ".c{color:red}\0.d{color:blue}";
+    static const char shut[] = ".e{color:red}</STYLE><p>x</p>";
+    static const char near_shut[] = ".f{content:'</styl'}";
+    surface_browser_url_t base;
+    char page[2048];
+
+    memset(big, ' ', sizeof big);
+    memcpy(big, ".big{color:red}", 15u);
+    memset(huge, ' ', sizeof huge);
+    memset(&site, 0, sizeof site);
+    memset(&ss, 0, sizeof ss);
+    site_add(&site, "/css/one.css", one, sizeof one - 1u, "text/css");
+    site_add(&site, "/two.css?v=1&w=2", two, sizeof two - 1u, "text/css; charset=utf-8");
+    site_add(&site, "/untyped.css", two, sizeof two - 1u, "");
+    site_add(&site, "/upper.css", two, sizeof two - 1u, "TEXT/CSS");
+    site_add(&site, "/html.css", one, sizeof one - 1u, "text/html");
+    site_add(&site, "/plain.css", one, sizeof one - 1u, "text/plain");
+    site_add(&site, "/nul.css", nul, sizeof nul - 1u, "text/css");
+    site_add(&site, "/shut.css", shut, sizeof shut - 1u, "text/css");
+    site_add(&site, "/near.css", near_shut, sizeof near_shut - 1u, "text/css");
+    site_add(&site, "/big.css", big, sizeof big, "text/css");
+    site_add(&site, "/huge.css", huge, sizeof huge, "text/css");
+    site_add(&site, "/empty.css", "", 0u, "text/css");
+    site_add(&site, "/gone.css", one, sizeof one - 1u, "text/css");
+    site.page[site.pages - 1].code = 404u;
+    site_add(&site, "/reset.css", one, sizeof one - 1u, "text/css");
+    site.page[site.pages - 1].fault = SITE_ERROR;
+    site_add(&site, "/refused.css", one, sizeof one - 1u, "text/css");
+    site.page[site.pages - 1].fault = SITE_REFUSED;
+    site_add(&site, "/forgotten.css", one, sizeof one - 1u, "text/css");
+    site.page[site.pages - 1].fault = SITE_FORGOTTEN;
+    surface_browser_set_fetch_ops(&site_ops, &site);
+    CHECK(surface_browser_url_parse("https://example.com/dir/page.html", &base) == 1);
+
+    /* A page with no link has no sheets and keeps no copy. */
+    CHECK(surface_browser_styles_page(&ss, "<p>plain</p>", 12u, &base) == 0);
+    CHECK(ss.page == NULL && !surface_browser_styles_busy(&ss));
+    CHECK(surface_browser_styles_tick(&ss) == 0 && site.starts == 0);
+    CHECK(surface_browser_styles_page(&ss, NULL, 0u, &base) == 0);
+    CHECK(surface_browser_styles_page(&ss, "<p>x</p>", 8u, NULL) == 0);
+    CHECK(surface_browser_styles_page(NULL, "<p>x</p>", 8u, &base) == 0);
+    CHECK(surface_browser_styles_busy(NULL) == 0 && surface_browser_styles_tick(NULL) == 0);
+    surface_browser_styles_clear(NULL);
+
+    /* Links resolve against the page; "&amp;" is '&'; a link named twice
+     * is one sheet; a link that is no http address is not listed. */
+    snprintf(page, sizeof page, "<p>a</p>%s%s%s%s%s%s<p>z</p>",
+             SHEET("/css/one.css"), SHEET("../two.css?v=1&amp;w=2"), SHEET("/css/one.css"),
+             SHEET("javascript:void(0)"), SHEET("about:home"), SHEET("untyped.css"));
+    CHECK(surface_browser_styles_page(&ss, page, (uint32_t)strlen(page), &base) == 3);
+    CHECK(ss.count == 3 && strcmp(ss.href[0], "/css/one.css") == 0 &&
+          strcmp(ss.href[1], "../two.css?v=1&w=2") == 0 &&
+          strcmp(ss.href[2], "untyped.css") == 0);
+    CHECK(ss.page != NULL && ss.page != page && strcmp(ss.page, page) == 0);
+    CHECK(surface_browser_styles_busy(&ss) == 1 && site.starts == 0);
+    /* One sheet at a time, in the page's order. */
+    CHECK(surface_browser_styles_tick(&ss) == 0 && site.starts == 1);
+    CHECK(strcmp(site.asked[0], "https://example.com/css/one.css") == 0);
+    CHECK(surface_browser_styles_tick(&ss) == 0 && site.starts == 2 && ss.kept == 1);
+    CHECK(strcmp(site.asked[1], "https://example.com/two.css?v=1&w=2") == 0);
+    CHECK(surface_browser_styles_tick(&ss) == 0 && site.starts == 3 && ss.kept == 2);
+    CHECK(strcmp(site.asked[2], "https://example.com/dir/untyped.css") == 0);
+    /* The tick that deals with the last sheet says so, once. */
+    CHECK(surface_browser_styles_tick(&ss) == 1 && ss.kept == 3);
+    CHECK(!surface_browser_styles_busy(&ss) && surface_browser_styles_tick(&ss) == 0);
+    CHECK(strcmp(ss.css, ".a{color:red}\n.b{color:blue}\n.b{color:blue}\n") == 0);
+    CHECK(ss.css_len == strlen(ss.css) && site.starts == 3);
+
+    /* No more than SURFACE_BROWSER_STYLES_MAX sheets are listed. */
+    snprintf(page, sizeof page, "%s%s%s%s%s%s", SHEET("1.css"), SHEET("2.css"), SHEET("3.css"),
+             SHEET("4.css"), SHEET("5.css"), SHEET("6.css"));
+    CHECK(SURFACE_BROWSER_STYLES_MAX == 4);
+    CHECK(surface_browser_styles_page(&ss, page, (uint32_t)strlen(page), &base) == 4);
+    CHECK(strcmp(ss.href[3], "4.css") == 0 && ss.kept == 0 && ss.css == NULL);
+    /* None of them is there: the set ends with nothing to lay out. */
+    site.starts = 0;
+    CHECK(styles_settle(&ss) == 0 && site.starts == 4 && ss.kept == 0 && ss.css == NULL);
+    /* A link that does not end, and one too long to hold, are not listed. */
+    snprintf(page, sizeof page, "%s%s", SHEET("ok.css"), SURFACE_BROWSER_FILTER_SHEET "open.css");
+    CHECK(surface_browser_styles_page(&ss, page, (uint32_t)strlen(page), &base) == 1);
+    {
+        size_t at = (size_t)snprintf(page, sizeof page, "%s", SURFACE_BROWSER_FILTER_SHEET);
+
+        memset(page + at, 'h', SURFACE_BROWSER_URL_MAX);
+        snprintf(page + at + SURFACE_BROWSER_URL_MAX, sizeof page - at - SURFACE_BROWSER_URL_MAX,
+                 "%s%s", SURFACE_BROWSER_FILTER_SHEET_END, SHEET("after.css"));
+        CHECK(surface_browser_styles_page(&ss, page, (uint32_t)strlen(page), &base) == 1);
+        CHECK(strcmp(ss.href[0], "after.css") == 0);
+        memset(page + at, 'h', SURFACE_BROWSER_URL_MAX - 1u);
+        snprintf(page + at + SURFACE_BROWSER_URL_MAX - 1u, sizeof page - at - SURFACE_BROWSER_URL_MAX,
+                 "%s", SURFACE_BROWSER_FILTER_SHEET_END);
+        CHECK(surface_browser_styles_page(&ss, page, (uint32_t)strlen(page), &base) == 1);
+        CHECK(strlen(ss.href[0]) == SURFACE_BROWSER_URL_MAX - 1u);
+    }
+    snprintf(page, sizeof page, "%s", SHEET(""));
+    CHECK(surface_browser_styles_page(&ss, page, (uint32_t)strlen(page), &base) == 0);
+
+    /* What is not a whole style sheet is left out, and the rest kept. */
+    snprintf(page, sizeof page, "%s%s%s%s", SHEET("/html.css"), SHEET("/plain.css"),
+             SHEET("/gone.css"), SHEET("/upper.css"));
+    CHECK(surface_browser_styles_page(&ss, page, (uint32_t)strlen(page), &base) == 4);
+    CHECK(styles_settle(&ss) == 1 && ss.kept == 1 && strcmp(ss.css, ".b{color:blue}\n") == 0);
+    snprintf(page, sizeof page, "%s%s%s%s", SHEET("/nul.css"), SHEET("/shut.css"),
+             SHEET("/empty.css"), SHEET("/near.css"));
+    CHECK(surface_browser_styles_page(&ss, page, (uint32_t)strlen(page), &base) == 4);
+    CHECK(styles_settle(&ss) == 1 && ss.kept == 1 &&
+          strcmp(ss.css, ".f{content:'</styl'}\n") == 0);
+    snprintf(page, sizeof page, "%s%s%s%s", SHEET("/reset.css"), SHEET("/refused.css"),
+             SHEET("/forgotten.css"), SHEET("/css/one.css"));
+    CHECK(surface_browser_styles_page(&ss, page, (uint32_t)strlen(page), &base) == 4);
+    site.starts = 0;
+    CHECK(styles_settle(&ss) == 1 && ss.kept == 1 && site.starts == 4);
+    /* A start that is refused goes on to the next sheet in the same tick. */
+    snprintf(page, sizeof page, "%s%s", SHEET("/refused.css"), SHEET("/css/one.css"));
+    CHECK(surface_browser_styles_page(&ss, page, (uint32_t)strlen(page), &base) == 2);
+    site.starts = 0;
+    CHECK(surface_browser_styles_tick(&ss) == 0 && site.starts == 2 && ss.req_id != 0u);
+    CHECK(surface_browser_styles_tick(&ss) == 1 && ss.kept == 1);
+    /* A page whose only sheet is refused at its start is done at once. */
+    snprintf(page, sizeof page, "%s", SHEET("/refused.css"));
+    CHECK(surface_browser_styles_page(&ss, page, (uint32_t)strlen(page), &base) == 1);
+    CHECK(surface_browser_styles_tick(&ss) == 0 && !surface_browser_styles_busy(&ss));
+
+    /* A sheet left out is given back to the fetch when it is. */
+    snprintf(page, sizeof page, "%s", SHEET("/html.css"));
+    CHECK(surface_browser_styles_page(&ss, page, (uint32_t)strlen(page), &base) == 1);
+    CHECK(surface_browser_styles_tick(&ss) == 0 && ss.req_id != 0u);
+    {
+        uint32_t id = ss.req_id, len = 0u;
+
+        CHECK(surface_browser_styles_tick(&ss) == 0 && !surface_browser_styles_busy(&ss));
+        CHECK(surface_browser_fetch_take(id, &len) == NULL);
+    }
+
+    /* The sheets together hold SURFACE_BROWSER_STYLES_BYTES: one that
+     * does not fit what is left is left out, a later one that fits kept. */
+    CHECK(sizeof big * 2u > SURFACE_BROWSER_STYLES_BYTES);
+    snprintf(page, sizeof page, "%s%s%s%s", SHEET("/big.css"), SHEET("/big.css?again"),
+             SHEET("/css/one.css"), SHEET("/huge.css"));
+    site_add(&site, "/big.css?again", big, sizeof big, "text/css");
+    CHECK(surface_browser_styles_page(&ss, page, (uint32_t)strlen(page), &base) == 4);
+    CHECK(styles_settle(&ss) == 1 && ss.kept == 2);
+    CHECK(ss.css_len == sizeof big + 1u + sizeof one - 1u + 1u &&
+          memcmp(ss.css, ".big{color:red}", 15u) == 0 &&
+          strcmp(ss.css + sizeof big + 1u, ".a{color:red}\n") == 0);
+    CHECK(ss.css_len <= SURFACE_BROWSER_STYLES_BYTES);
+    /* A sheet of exactly what is left, less its line end, is kept. */
+    {
+        static char exact[SURFACE_BROWSER_STYLES_BYTES];
+
+        memset(exact, ' ', sizeof exact);
+        site_add(&site, "/exact.css", exact, SURFACE_BROWSER_STYLES_BYTES - 1u, "text/css");
+        site_add(&site, "/over.css", exact, SURFACE_BROWSER_STYLES_BYTES, "text/css");
+        snprintf(page, sizeof page, "%s", SHEET("/exact.css"));
+        CHECK(surface_browser_styles_page(&ss, page, (uint32_t)strlen(page), &base) == 1);
+        CHECK(styles_settle(&ss) == 1 && ss.css_len == SURFACE_BROWSER_STYLES_BYTES);
+        snprintf(page, sizeof page, "%s", SHEET("/over.css"));
+        CHECK(surface_browser_styles_page(&ss, page, (uint32_t)strlen(page), &base) == 1);
+        CHECK(styles_settle(&ss) == 0 && ss.kept == 0);
+    }
+
+    /* Giving the set up ends the fetch under way; taking another page's
+     * sheets gives up the set before it. */
+    snprintf(page, sizeof page, "%s%s", SHEET("/css/one.css"), SHEET("/upper.css"));
+    CHECK(surface_browser_styles_page(&ss, page, (uint32_t)strlen(page), &base) == 2);
+    CHECK(surface_browser_styles_tick(&ss) == 0 && ss.req_id != 0u);
+    site.cancels = 0;
+    {
+        uint32_t id = ss.req_id;
+
+        surface_browser_styles_clear(&ss);
+        CHECK(site.cancels == 1 && site.cancelled_id == id);
+    }
+    CHECK(ss.page == NULL && ss.css == NULL && ss.count == 0 && ss.req_id == 0u &&
+          !surface_browser_styles_busy(&ss));
+    site.cancels = 0;
+    surface_browser_styles_clear(&ss);
+    CHECK(site.cancels == 0);
+    CHECK(surface_browser_styles_page(&ss, page, (uint32_t)strlen(page), &base) == 2);
+    (void)surface_browser_styles_tick(&ss);
+    (void)surface_browser_styles_tick(&ss);
+    CHECK(ss.kept == 1 && ss.req_id != 0u);
+    site.cancels = 0;
+    snprintf(page, sizeof page, "%s", SHEET("/untyped.css"));
+    CHECK(surface_browser_styles_page(&ss, page, (uint32_t)strlen(page), &base) == 1);
+    CHECK(site.cancels == 1 && ss.kept == 0 && ss.css == NULL && ss.next == 0);
+    CHECK(styles_settle(&ss) == 1 && strcmp(ss.css, ".b{color:blue}\n") == 0);
+    surface_browser_styles_clear(&ss);
+    surface_browser_set_fetch_ops(NULL, NULL);
+}
+
+static void test_browser_styles(void)
+{
+    static site_t site;
+    static char long_html[8192];
+    static const char html[] =
+        "<html><head><link rel=\"stylesheet\" href=\"site.css\"></head><body><p class=\"hot\">Warm</p>"
+        "<img src=\"pic.png\"><p>Tail</p></body></html>";
+    static const char bare[] =
+        "<html><head><link rel=\"stylesheet\" href=\"gone.css\"></head><body><p class=\"hot\">Bare</p>"
+        "<img src=\"pic.png\"></body></html>";
+    static const char raw[] =
+        "<html><head><LINK REL=\"stylesheet\" TYPE=\"text/css\" HREF=\"site.css\"></head>"
+        "<body><p class=\"hot\">Source</p></body></html>";
+    static const char other[] = "<p class=\"hot\">Another page</p>";
+    static const char forged[] =
+        "<html><head><link href=\"site.css\"></head><body><p class=\"hot\">Forged</p>"
+        "</body></html>";
+    static const char sheet[] = ".hot{background:#c02060}.mark{background:#20c060}"
+                                ".push{padding-top:900px}.end{background:#2060c0}";
+    host_ctx_t hc;
+    tiku_app_services_t svc;
+    surface_browser_page_t page;
+    void *app = NULL;
+    int64_t now = 0;
+    size_t n_pic, at;
+    uint8_t *pic = make_png(40, 30, 0xFF4080F0u, 0xFF4080F0u, &n_pic);
+
+    at = (size_t)snprintf(long_html, sizeof long_html,
+                          "<html><head><link rel=\"stylesheet\" href=\"site.css\"></head>"
+                          "<body><p class=\"mark\">Top mark</p>"
+                          "<div class=\"push\"><p>Pushed</p></div>");
+    for (int i = 0; i < 60; i++) {
+        at += (size_t)snprintf(long_html + at, sizeof long_html - at, "<p>Line %d of many</p>", i);
+    }
+    at += (size_t)snprintf(long_html + at, sizeof long_html - at,
+                           "<p id=\"low\" class=\"hot\">Low mark</p>");
+    for (int i = 0; i < 60; i++) {
+        at += (size_t)snprintf(long_html + at, sizeof long_html - at, "<p>After %d</p>", i);
+    }
+    snprintf(long_html + at, sizeof long_html - at,
+             "<p class=\"end\">End mark</p></body></html>");
+
+    memset(&hc, 0, sizeof hc);
+    memset(&svc, 0, sizeof svc);
+    memset(&site, 0, sizeof site);
+    svc.ctx = &hc;
+    svc.open_drawn = h_open_drawn;
+    svc.redraw = h_redraw;
+    svc.sizeable = h_sizeable;
+    site_add(&site, "/page", html, sizeof html - 1u, "text/html");
+    site_add(&site, "/bare", bare, sizeof bare - 1u, "text/html");
+    site_add(&site, "/raw", raw, sizeof raw - 1u, "text/html");
+    site_add(&site, "/other", other, sizeof other - 1u, "text/html");
+    site_add(&site, "/forged", forged, sizeof forged - 1u, "text/html");
+    site_add(&site, "/long", long_html, strlen(long_html), "text/html");
+    site_add(&site, "/long#low", long_html, strlen(long_html), "text/html");
+    site_add(&site, "/site.css", sheet, sizeof sheet - 1u, "text/css");
+    site_add(&site, "/pic.png", pic, n_pic, "image/png");
+    surface_browser_set_fetch_ops(&site_ops, &site);
+    tiku_theme_set(NULL);
+    CHECK(surface_browser_app.start(&app, &svc) == 0);
+
+    /* The page is shown first, as it is without its sheet. */
+    browse(app, "https://example.com/page", &now);
+    CHECK(surface_browser_page(&page) == 1 && page.sheets == 0 && page.pictures == 0);
+    CHECK(site.starts == 1 && page_has("Warm") && page_has("Tail"));
+    h_redraw(&hc, 1u);
+    CHECK(window_pixels(&hc, 0xC02060u) == 0);
+    /* The window is fetching, for whoever shares its fetch slot. */
+    CHECK(surface_browser_is_loading() == 1 && page.loading == 0);
+    /* Then its sheet is fetched, before its pictures. */
+    now += 150000;
+    surface_browser_app.tick(app, now);
+    CHECK(site.starts == 2 && strcmp(site.asked[1], "https://example.com/site.css") == 0);
+    CHECK((surface_browser_page(&page), page.sheets) == 0);
+    /* The sheet arrives: the page is laid out with it and drawn. */
+    hc.redraws = 0;
+    now += 150000;
+    surface_browser_app.tick(app, now);
+    CHECK(surface_browser_page(&page) == 1 && page.sheets == 1 && hc.redraws >= 1);
+    CHECK(window_pixels(&hc, 0xC02060u) > 500);
+    CHECK(page_has("Warm") && page_has("Tail") && status_has("HTTPS 200"));
+    CHECK(site.starts == 2 && surface_browser_is_loading() == 1);
+    /* Its pictures follow. */
+    now += 150000;
+    surface_browser_app.tick(app, now);
+    CHECK(site.starts == 3 && strcmp(site.asked[2], "https://example.com/pic.png") == 0);
+    for (int i = 0; i < 6; i++) {
+        now += 150000;
+        surface_browser_app.tick(app, now);
+        (void)work_run(0);
+    }
+    CHECK((surface_browser_page(&page), page.pictures) == 1 && page.sheets == 1);
+    CHECK(window_pixels(&hc, 0x4080F0u) == 40 * 30 && window_pixels(&hc, 0xC02060u) > 500);
+    CHECK(surface_browser_is_loading() == 0 && site.starts == 3);
+
+    /* The link is read from the page's source as the fetch reduces it. */
+    browse(app, "https://example.com/raw", &now);
+    for (int i = 0; i < 3; i++) {
+        now += 150000;
+        surface_browser_app.tick(app, now);
+    }
+    CHECK((surface_browser_page(&page), page.sheets) == 1 && page_has("Source"));
+    CHECK(window_pixels(&hc, 0xC02060u) > 500);
+
+    /* A page with no link is not laid out again, and has no sheet. */
+    site.starts = 0;
+    browse(app, "https://example.com/other", &now);
+    CHECK(surface_browser_is_loading() == 0);
+    for (int i = 0; i < 3; i++) {
+        now += 150000;
+        surface_browser_app.tick(app, now);
+    }
+    CHECK(site.starts == 1 && (surface_browser_page(&page), page.sheets) == 0);
+    h_redraw(&hc, 1u);
+    CHECK(window_pixels(&hc, 0xC02060u) == 0 && page_has("Another page"));
+
+    /* A link with no rel is no sheet, in the form the fetch copies a
+     * sheet's link as or in any other. */
+    site.starts = 0;
+    browse(app, "https://example.com/forged", &now);
+    for (int i = 0; i < 3; i++) {
+        now += 150000;
+        surface_browser_app.tick(app, now);
+    }
+    CHECK(site.starts == 1 && (surface_browser_page(&page), page.sheets) == 0 &&
+          page_has("Forged"));
+
+    /* A sheet that is not there leaves the page as shown; its pictures
+     * are fetched all the same. */
+    site.starts = 0;
+    browse(app, "https://example.com/bare", &now);
+    for (int i = 0; i < 8; i++) {
+        now += 150000;
+        surface_browser_app.tick(app, now);
+        (void)work_run(0);
+    }
+    CHECK(site.starts == 3 && strcmp(site.asked[1], "https://example.com/gone.css") == 0 &&
+          strcmp(site.asked[2], "https://example.com/pic.png") == 0);
+    CHECK((surface_browser_page(&page), page.sheets) == 0 && page.pictures == 1);
+    CHECK(window_pixels(&hc, 0xC02060u) == 0 && page_has("Bare"));
+    CHECK(surface_browser_is_loading() == 0);
+
+    /* Leaving a page ends the fetch of its sheet, and the page after it
+     * is not laid out with it. */
+    site.starts = 0;
+    browse(app, "https://example.com/page", &now);
+    now += 150000;
+    surface_browser_app.tick(app, now);
+    CHECK(site.starts == 2 && strcmp(site.asked[1], "https://example.com/site.css") == 0);
+    site.cancels = 0;
+    {
+        uint32_t sheet_id = site.id;
+
+        surface_browser_open_url("about:home");
+        CHECK(site.cancels >= 1 && site.cancelled_id == sheet_id);
+    }
+    for (int i = 0; i < 4; i++) {
+        now += 150000;
+        surface_browser_app.tick(app, now);
+    }
+    CHECK(site.starts == 2 && (surface_browser_page(&page), page.sheets) == 0);
+    CHECK(surface_browser_is_loading() == 0 && page_has("12 pictures"));
+    h_redraw(&hc, 1u);
+    CHECK(window_pixels(&hc, 0xC02060u) == 0);
+
+    /* A reader who moved the page before its sheet arrived stays at the
+     * offset reached: the mark at the page's top stays out of sight. */
+    browse(app, "https://example.com/long", &now);
+    h_redraw(&hc, 1u);
+    CHECK(page_has("Top mark") && window_pixels(&hc, 0x20C060u) == 0);
+    send_key(app, TIKU_KEY_PAGE_DOWN, 0u);
+    send_key(app, TIKU_KEY_PAGE_DOWN, 0u);
+    for (int i = 0; i < 3; i++) {
+        now += 150000;
+        surface_browser_app.tick(app, now);
+    }
+    CHECK((surface_browser_page(&page), page.sheets) == 1);
+    h_redraw(&hc, 1u);
+    CHECK(window_pixels(&hc, 0x20C060u) == 0);
+    /* One who did not is at the page's top, where the mark now shows. */
+    browse(app, "https://example.com/long", &now);
+    for (int i = 0; i < 3; i++) {
+        now += 150000;
+        surface_browser_app.tick(app, now);
+    }
+    h_redraw(&hc, 1u);
+    CHECK((surface_browser_page(&page), page.sheets) == 1 && window_pixels(&hc, 0x20C060u) > 500);
+    /* One who came for a fragment is taken to where the sheet puts it:
+     * 900 pixels further down the page. */
+    browse(app, "https://example.com/long#low", &now);
+    h_redraw(&hc, 1u);
+    CHECK(window_pixels(&hc, 0xC02060u) == 0 && window_pixels(&hc, 0x20C060u) == 0);
+    for (int i = 0; i < 3; i++) {
+        now += 150000;
+        surface_browser_app.tick(app, now);
+    }
+    h_redraw(&hc, 1u);
+    CHECK((surface_browser_page(&page), page.sheets) == 1);
+    CHECK(window_pixels(&hc, 0xC02060u) > 500 && window_pixels(&hc, 0x20C060u) == 0);
+
+    /* A reader who comes back to a page is taken to the offset it was
+     * left at, which the page is long enough for only with its sheet. */
+    browse(app, "https://example.com/long", &now);
+    for (int i = 0; i < 3; i++) {
+        now += 150000;
+        surface_browser_app.tick(app, now);
+    }
+    send_key(app, TIKU_KEY_END, 0u);
+    h_redraw(&hc, 1u);
+    CHECK(window_pixels(&hc, 0x2060C0u) > 500 && window_pixels(&hc, 0x20C060u) == 0);
+    browse(app, "https://example.com/other", &now);
+    CHECK(page_has("Another page"));
+    send_click(app, 20, 20);
+    for (int i = 0; i < 2000 && surface_browser_page(&page) && page.loading; i++) {
+        now += 150000;
+        surface_browser_app.tick(app, now);
+    }
+    CHECK(page_has("End mark") && (surface_browser_page(&page), page.sheets) == 0);
+    for (int i = 0; i < 3; i++) {
+        now += 150000;
+        surface_browser_app.tick(app, now);
+    }
+    h_redraw(&hc, 1u);
+    CHECK((surface_browser_page(&page), page.sheets) == 1);
+    CHECK(window_pixels(&hc, 0x2060C0u) > 500 && window_pixels(&hc, 0x20C060u) == 0 &&
+          window_pixels(&hc, 0xC02060u) == 0);
+
+    /* A window closed while its sheet is fetched gives the fetch up. */
+    browse(app, "https://example.com/page", &now);
+    now += 150000;
+    surface_browser_app.tick(app, now);
+    site.cancels = 0;
+    {
+        uint32_t sheet_id = site.id;
+
+        surface_browser_app.stop(app);
+        CHECK(site.cancels >= 1 && site.cancelled_id == sheet_id);
+    }
+    surface_browser_set_fetch_ops(NULL, NULL);
+    free(hc.px);
+    free(pic);
+}
+
+/*---------------------------------------------------------------------------*/
 /* TEST CASES                                                                */
 /*---------------------------------------------------------------------------*/
 
@@ -2224,6 +2687,8 @@ int main(int argc, char **argv)
     test_binary_fetch();
     test_pictures();
     test_browser_pictures();
+    test_styles();
+    test_browser_styles();
 
     printf("test_browser: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

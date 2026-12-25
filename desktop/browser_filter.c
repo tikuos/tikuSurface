@@ -253,6 +253,118 @@ static void enter_drop(surface_browser_filter_t *f, uint8_t after)
     f->after = after;
     f->quote = 0u;
     f->slash = 0u;
+    f->link = 0u;
+    f->link_len = 0u;
+}
+
+/*---------------------------------------------------------------------------*/
+/* STYLE SHEET LINKS                                                         */
+/*---------------------------------------------------------------------------*/
+
+/** @brief Whether @p word is one of the blank-separated words of
+ *         @p value, whatever its case. */
+static int has_word(const char *value, size_t n, const char *word)
+{
+    size_t w = strlen(word);
+
+    for (size_t i = 0u; i < n;) {
+        size_t start;
+
+        while (i < n && is_space((uint8_t)value[i])) i++;
+        start = i;
+        while (i < n && !is_space((uint8_t)value[i])) i++;
+        if (i - start == w) {
+            size_t k = 0u;
+
+            while (k < w && lower((uint8_t)value[start + k]) == (uint8_t)word[k]) k++;
+            if (k == w) return 1;
+        }
+    }
+    return 0;
+}
+
+/** @brief Whether a media attribute's first item, up to a comma, is
+ *         empty, "screen" or "all" and nothing more. */
+static int media_is_screen(const char *value, size_t n)
+{
+    size_t end = 0u;
+
+    while (n > 0u && is_space((uint8_t)value[0])) { value++; n--; }
+    while (end < n && value[end] != ',') end++;
+    while (end > 0u && is_space((uint8_t)value[end - 1u])) end--;
+    return end == 0u || (end == 6u && has_word(value, end, "screen")) ||
+           (end == 3u && has_word(value, end, "all"));
+}
+
+/**
+ * @brief Copy the link element held in link_tag when it names a style
+ *        sheet for the screen.
+ *
+ * Kept: a link whose rel has the word stylesheet and not alternate, whose
+ * media, when it has one, is the screen's, and whose href is not empty
+ * and has no quote, angle bracket or control byte.  It is copied as
+ * SURFACE_BROWSER_FILTER_SHEET, the href, SURFACE_BROWSER_FILTER_SHEET_END.
+ */
+static void link_done(surface_browser_filter_t *f, sink_t *o)
+{
+    const char *t = f->link_tag;
+    size_t n = f->link_len, i = 0u;
+    const char *href = NULL;
+    size_t href_len = 0u;
+    int sheet = 0, screen = 1, seen_rel = 0, seen_media = 0;
+
+    if (f->link != 1u) return;
+    while (i < n) {
+        size_t name, name_len, value = 0u, value_len = 0u;
+
+        while (i < n && (is_space((uint8_t)t[i]) || t[i] == '/')) i++;
+        name = i;
+        while (i < n && !is_space((uint8_t)t[i]) && t[i] != '=' && t[i] != '/') i++;
+        name_len = i - name;
+        if (name_len == 0u) { i++; continue; }
+        while (i < n && is_space((uint8_t)t[i])) i++;
+        if (i < n && t[i] == '=') {
+            i++;
+            while (i < n && is_space((uint8_t)t[i])) i++;
+            if (i < n && is_quote((uint8_t)t[i])) {
+                char quote = t[i++];
+
+                value = i;
+                while (i < n && t[i] != quote) i++;
+                value_len = i - value;
+                if (i < n) i++;
+            } else {
+                value = i;
+                while (i < n && !is_space((uint8_t)t[i])) i++;
+                value_len = i - value;
+            }
+        }
+        /* The first of an attribute written twice is the one a tag has. */
+        if (is_name(t + name, name_len, "rel")) {
+            if (!seen_rel) {
+                sheet = has_word(t + value, value_len, "stylesheet") &&
+                        !has_word(t + value, value_len, "alternate");
+            }
+            seen_rel = 1;
+        } else if (is_name(t + name, name_len, "href")) {
+            if (href == NULL) {
+                href = t + value;
+                href_len = value_len;
+            }
+        } else if (is_name(t + name, name_len, "media")) {
+            if (!seen_media) screen = media_is_screen(t + value, value_len);
+            seen_media = 1;
+        }
+    }
+    if (!sheet || !screen || href_len == 0u) return;
+    for (i = 0u; i < href_len; i++) {
+        uint8_t c = (uint8_t)href[i];
+
+        if (c < 0x20u || c == 0x7fu || c == '"' || c == '\'' || c == '<' || c == '>') return;
+    }
+    for (const char *p = SURFACE_BROWSER_FILTER_SHEET; *p != '\0'; p++) emit(f, o, (uint8_t)*p);
+    for (i = 0u; i < href_len; i++) emit(f, o, (uint8_t)href[i]);
+    for (const char *p = SURFACE_BROWSER_FILTER_SHEET_END; *p != '\0'; p++) emit(f, o, (uint8_t)*p);
 }
 
 /** @brief Continue after the '>' of a tag, by what the tag opened. */
@@ -329,8 +441,11 @@ static void classify_tag(surface_browser_filter_t *f, sink_t *o)
         }
         if (is_name(name, n, "meta") || is_name(name, n, "link") ||
             is_name(name, n, "base")) {
+            int link = is_name(name, n, "link");
+
             seam(f, o);
             enter_drop(f, AFTER_TEXT);
+            f->link = (uint8_t)link;
             return;
         }
         if (is_name(name, n, "style")) {
@@ -682,14 +797,25 @@ static int step(surface_browser_filter_t *f, sink_t *o, uint8_t c)
         return 1;
 
     case S_DROP_TAG:
+        if (f->link == 1u && !(c == '>' && !f->quote) && !(c == '<' && !f->quote)) {
+            if (f->link_len < SURFACE_BROWSER_FILTER_LINK_MAX) {
+                f->link_tag[f->link_len++] = (char)c;
+            } else {
+                f->link = 2u;
+            }
+        }
         if (f->quote) {
             if (c == f->quote) f->quote = 0u;
             f->slash = 0u;
             return 1;
         }
-        if (c == '<') { tag_broken(f); return 0; }
+        if (c == '<') { f->link = 0u; tag_broken(f); return 0; }
         if (is_quote(c)) { f->quote = c; f->slash = 0u; }
-        else if (c == '>') tag_done(f);
+        else if (c == '>') {
+            link_done(f, o);
+            f->link = 0u;
+            tag_done(f);
+        }
         else if (!is_space(c)) f->slash = (uint8_t)(c == '/');
         return 1;
 

@@ -22,6 +22,7 @@
 #include "rss_feed.h"
 #include "browser_filter.h"
 #include "browser_images.h"
+#include "browser_styles.h"
 #include "tiku_dialog.h"
 #include "tiku_field.h"
 #include "tiku_field_event.h"
@@ -168,6 +169,13 @@ typedef struct {
     /* Pictures of the page shown, and the surface a paint draws them on. */
     surface_browser_images_t   images;
     tiku_surface_t            *paint_surface;
+    /* Style sheets the page shown links to, while they are fetched; the
+     * place the page was first shown at and the place asked for; how many
+     * sheets the page is laid out with. */
+    surface_browser_styles_t   styles;
+    int                        shown_scroll;
+    int                        wanted_scroll;
+    int                        sheets;
 } br_state_t;
 
 typedef struct {
@@ -373,8 +381,11 @@ static int load_html_page(br_state_t *st, const char *html, int scroll_to,
     br_layout_t L;
     int shown;
 
-    /* The page before this one is gone, and its pictures with it. */
+    /* The page before this one is gone, and its pictures and its style
+     * sheets with it. */
     surface_browser_images_clear(&st->images);
+    surface_browser_styles_clear(&st->styles);
+    st->sheets = 0;
     shown = tiku_html_view_load(&st->view, html, NULL);
     compute_layout(st, &L);
     if (!shown) {
@@ -598,6 +609,46 @@ static void format_size(uint32_t bytes, char *out, size_t cap)
     }
 }
 
+/** @brief List the pictures of the page shown, to be fetched. */
+static void take_pictures(br_state_t *st)
+{
+    br_layout_t L;
+
+    compute_layout(st, &L);
+    surface_browser_images_page(&st->images, st->view.doc, &st->cur_url,
+                                L.doc_vp.w - 2 * BR_PAD);
+}
+
+/**
+ * @brief Lay the page shown out again with the linked sheets that arrived.
+ *
+ * A reader who has not moved the page is taken to the place asked for at
+ * its load, by fragment or by offset; one who has stays at the offset
+ * reached.  A page the document memory refuses with its sheets stays as
+ * it is shown.
+ */
+static void restyle_page(br_state_t *st)
+{
+    br_layout_t L;
+    int scroll = st->view.scroll;
+    int moved = scroll != st->shown_scroll;
+
+    if (tiku_html_view_load(&st->view, st->styles.page, st->styles.css)) {
+        st->sheets = st->styles.kept;
+        compute_layout(st, &L);
+        tiku_html_view_resize(&st->view, L.doc_vp);
+        if (!moved) {
+            int ay = st->cur_url.fragment[0] != '\0'
+                         ? tiku_doc_anchor_y(st->view.doc, st->cur_url.fragment)
+                         : -1;
+
+            scroll = ay >= 0 ? ay : st->wanted_scroll;
+        }
+        tiku_html_view_scroll(&st->view, scroll > 0 ? scroll : 0);
+        request_redraw(st);
+    }
+}
+
 static void handle_fetch_complete(br_state_t *st,
                                   const surface_browser_fetch_status_t *fs)
 {
@@ -676,12 +727,15 @@ static void handle_fetch_complete(br_state_t *st,
             snprintf(st->status, sizeof st->status, "%s %u - %s (truncated)",
                      proto, (unsigned)fs->status_code, sz);
         }
-        if (page_shown) {
-            br_layout_t L;
-
-            compute_layout(st, &L);
-            surface_browser_images_page(&st->images, st->view.doc,
-                                        &st->cur_url, L.doc_vp.w - 2 * BR_PAD);
+        if (page_shown &&
+            surface_browser_styles_page(&st->styles, fs->body,
+                                        (uint32_t)strlen(fs->body),
+                                        &st->cur_url) > 0) {
+            /* The pictures wait for the layout the sheets give. */
+            st->shown_scroll = st->view.scroll;
+            st->wanted_scroll = st->pending_scroll;
+        } else if (page_shown) {
+            take_pictures(st);
         }
     } else if (ci_starts_with(fs->content_type, "text/") ||
                ci_starts_with(fs->content_type, "application/json") ||
@@ -1224,8 +1278,8 @@ static void browser_tick(void *state, int64_t now_us)
     br_state_t *st = state;
     /* A picture decoded since the last tick is still to be laid out,
      * also when no other picture waits. */
-    if (!st->loading && !surface_browser_images_busy(&st->images) &&
-        !st->images.changed) {
+    if (!st->loading && !surface_browser_styles_busy(&st->styles) &&
+        !surface_browser_images_busy(&st->images) && !st->images.changed) {
         return;
     }
     if (now_us - st->last_poll_us < BR_POLL_US && now_us >= st->last_poll_us) {
@@ -1234,6 +1288,14 @@ static void browser_tick(void *state, int64_t now_us)
     st->last_poll_us = now_us;
     if (st->loading) {
         poll_fetch(st);
+    } else if (surface_browser_styles_busy(&st->styles)) {
+        int styled = surface_browser_styles_tick(&st->styles);
+
+        if (styled) restyle_page(st);
+        if (!surface_browser_styles_busy(&st->styles)) {
+            surface_browser_styles_clear(&st->styles);
+            take_pictures(st);
+        }
     } else if (surface_browser_images_tick(&st->images)) {
         br_layout_t L;
 
@@ -1309,6 +1371,7 @@ static void browser_stop(void *state)
     sync_text_focus(st, 0);
     cancel_active_fetch(st);
     surface_browser_images_clear(&st->images);
+    surface_browser_styles_clear(&st->styles);
     tiku_html_view_free(&st->view);
     free(st);
 }
@@ -1332,6 +1395,7 @@ int surface_browser_is_loading(void)
 {
     return (active_browser != NULL &&
             (active_browser->loading ||
+             surface_browser_styles_busy(&active_browser->styles) ||
              surface_browser_images_busy(&active_browser->images))) ? 1 : 0;
 }
 
@@ -1342,6 +1406,7 @@ int surface_browser_page(surface_browser_page_t *out)
     if (out == NULL || st == NULL) return 0;
     out->loading = st->loading;
     out->pictures = surface_browser_images_ready(&st->images);
+    out->sheets = st->sheets;
     out->address = st->cur_url_str;
     out->status = st->status;
     out->text = st->view.text ? st->view.text : "";
