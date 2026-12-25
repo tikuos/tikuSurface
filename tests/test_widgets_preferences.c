@@ -76,6 +76,7 @@ static int  mock_open_news = 0;
 static int  mock_open_clock = 1;
 static int  mock_open_wclk = 0;
 static int  mock_auto_snap = 0;
+static int  mock_snap_on_enter = 1;
 static int  mock_snap_on_release = 1;
 static int  refuse_placement;
 static char mock_web_url[224] = "https://example.com/";
@@ -275,6 +276,8 @@ int tiku_posix_open(const char *path, int flags)
             snprintf(d, cap, "%d\n", mock_snap_on_release);
         } else if (strcmp(path, "/surface/widgets/auto_snap") == 0) {
             snprintf(d, cap, "%d\n", mock_auto_snap);
+        } else if (strcmp(path, "/surface/widgets/snap_on_enter") == 0) {
+            snprintf(d, cap, "%d\n", mock_snap_on_enter);
         } else if (strcmp(path, "/surface/widgets/worldclock/format") == 0) {
             snprintf(d, cap, "%s\n", mock_wclk_fmt);
         } else if (strcmp(path, "/surface/widgets/worldclock/cities") == 0) {
@@ -339,6 +342,9 @@ ssize_t tiku_posix_write(int fd, const void *buf, size_t count)
     } else if (strcmp(p, "/surface/widgets/snap_on_release") == 0) {
         if (refuse_placement) return -1;
         mock_snap_on_release = (val[0] == '1');
+    } else if (strcmp(p, "/surface/widgets/snap_on_enter") == 0) {
+        if (refuse_placement) return -1;
+        mock_snap_on_enter = (val[0] == '1');
     } else if (strcmp(p, "/surface/widgets/dengue/open") == 0) {
         mock_open_dengue = (val[0] == '1');
     } else if (strcmp(p, "/surface/widgets/weather/open") == 0) {
@@ -740,21 +746,74 @@ int main(int argc, char **argv)
     CHECK(mock_close_calls == 2);
 #endif
 
-    /* Placement remains available with any built-in or package selected. */
-    CHECK(mock_snap_on_release == 1 && mock_auto_snap == 0);
-    click(state, 560, 74);
-    CHECK(mock_snap_on_release == 0 && mock_auto_snap == 0);
-    click(state, 40, 114);
-    CHECK(mock_snap_on_release == 0 && mock_auto_snap == 1);
-    click(state, 40, 74);
-    CHECK(mock_snap_on_release == 1 && mock_auto_snap == 1);
+    /* Placement remains available with any built-in or package selected:
+     * three rows, each a switch over its whole width. */
+#define PLACED(release, arrange, enter) \
+    (mock_snap_on_release == (release) && mock_auto_snap == (arrange) && \
+     mock_snap_on_enter == (enter))
+    CHECK(PLACED(1, 0, 1));
+    click(state, 560, 67);
+    CHECK(PLACED(0, 0, 1));
+    click(state, 40, 94);
+    CHECK(PLACED(0, 1, 1));
+    click(state, 40, 67);
+    CHECK(PLACED(1, 1, 1));
+    click(state, 40, 121);
+    CHECK(PLACED(1, 1, 0));
+    click(state, 560, 121);
+    CHECK(PLACED(1, 1, 1));
+    /* The rows meet at 81 and 108. */
+    click(state, 300, 80);
+    CHECK(PLACED(0, 1, 1));
+    click(state, 300, 81);
+    CHECK(PLACED(0, 0, 1));
+    click(state, 300, 107);
+    CHECK(PLACED(0, 1, 1));
+    click(state, 300, 108);
+    CHECK(PLACED(0, 1, 0));
+    click(state, 300, 134);
+    CHECK(PLACED(0, 1, 1));
+    click(state, 300, 67);
+    CHECK(PLACED(1, 1, 1));
     refuse_placement = 1;
-    click(state, 560, 114);
-    click(state, 560, 74);
-    CHECK(mock_snap_on_release == 1 && mock_auto_snap == 1);
+    click(state, 560, 94);
+    click(state, 560, 67);
+    click(state, 560, 121);
+    CHECK(PLACED(1, 1, 1));
     refuse_placement = 0;
-    click(state, 560, 114);
-    CHECK(mock_snap_on_release == 1 && mock_auto_snap == 0);
+    click(state, 560, 94);
+    CHECK(PLACED(1, 0, 1));
+
+    /* Each row is drawn with its switch: an off switch and an on switch
+     * differ in the row whose value changed and in no other. */
+    {
+        static tiku_rgb_t before[596 * 440];
+        int rows_changed[3] = {0, 0, 0}, elsewhere = 0;
+
+        h_redraw(&hc, 1u);
+        memcpy(before, hc.px, sizeof before);
+        click(state, 560, 121);
+        CHECK(PLACED(1, 0, 0));
+        h_redraw(&hc, 1u);
+        for (int y = 0; y < 440; y++) {
+            for (int x = 0; x < 596; x++) {
+                if (before[y * 596 + x] == hc.px[y * 596 + x]) continue;
+                if (y >= 54 && y < 135) rows_changed[(y - 54) / 27]++;
+                else if (y < 400) elsewhere++;
+            }
+        }
+        CHECK(rows_changed[2] > 0 && rows_changed[0] == 0 && rows_changed[1] == 0);
+        CHECK(elsewhere == 0);
+        click(state, 560, 121);
+        CHECK(PLACED(1, 0, 1));
+    }
+    if (preview_dir) {
+        char p[256];
+        h_redraw(&hc, 1u);
+        snprintf(p, sizeof p, "%s/widgets_prefs_placement_%d.ppm",
+                 preview_dir, SURFACE_EXTERNAL_WIDGETS);
+        save_ppm(&hc.surf, p);
+    }
 
     /* In a short window the placement controls share the top row. */
     hc.surf.h = 340;
@@ -762,9 +821,22 @@ int main(int argc, char **argv)
     tiku_event_t resize = {.type = TIKU_EVENT_RESIZE, .width = hc.surf.w, .height = hc.surf.h};
     surface_widgets_prefs_app.event(state, &resize);
     click(state, 40, 22);
-    CHECK(mock_snap_on_release == 0 && mock_auto_snap == 0);
+    CHECK(PLACED(0, 0, 1));
+    click(state, 300, 22);
+    CHECK(PLACED(0, 1, 1));
     click(state, 560, 22);
-    CHECK(mock_snap_on_release == 0 && mock_auto_snap == 1);
+    CHECK(PLACED(0, 1, 0));
+    /* The thirds meet at 202 and 394. */
+    click(state, 201, 22);
+    CHECK(PLACED(1, 1, 0));
+    click(state, 202, 22);
+    CHECK(PLACED(1, 0, 0));
+    click(state, 393, 22);
+    CHECK(PLACED(1, 1, 0));
+    click(state, 394, 22);
+    CHECK(PLACED(1, 1, 1));
+#undef PLACED
+    h_redraw(&hc, 1u);
     if (preview_dir) {
         char p[256];
         snprintf(p, sizeof p, "%s/widgets_prefs_compact_%d.ppm",

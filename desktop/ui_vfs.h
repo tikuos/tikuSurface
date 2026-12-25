@@ -101,6 +101,11 @@ int surface_ui_write_widgets_snap_on_release(const char *buf, size_t len);
 int surface_ui_read_widgets_auto_snap(char *buf, size_t cap);
 /** @brief Enable ("1"), disable ("0") or toggle ("t") automatic layout. */
 int surface_ui_write_widgets_auto_snap(const char *buf, size_t len);
+/** @brief Read whether entering Widgets mode arranges the open widgets. */
+int surface_ui_read_widgets_snap_on_enter(char *buf, size_t cap);
+/** @brief Enable ("1"), disable ("0") or toggle ("t") arranging the open
+ *         widgets on entering Widgets mode. */
+int surface_ui_write_widgets_snap_on_enter(const char *buf, size_t len);
 
 /** @brief Read active wallpaper path or "none". */
 int surface_ui_read_wallpaper(char *buf, size_t cap);

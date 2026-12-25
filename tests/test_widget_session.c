@@ -289,6 +289,9 @@ int main(void)
     int64_t now = 1000000LL;
     tiku_trk_builtin_win_t *w;
 
+    /* Before a reset the session arranges on entering Widgets mode. */
+    CHECK(surface_widget_session_snap_on_enter() == 1);
+
     /* 1. Virgin boot (no saved file): no launches, no spurious writes. */
     memset(&g_shell, 0, sizeof g_shell);
     g_shell.screen_w = 1024;
@@ -391,7 +394,8 @@ int main(void)
     step_turn(&now, 50000);
     step_turn(&now, 1200000);
     CHECK(g_store_writes == 2);
-    CHECK(strcmp(g_store, "version=1\nauto_snap=0\nsnap_on_release=1\n") == 0);
+    CHECK(strcmp(g_store, "version=1\nauto_snap=0\nsnap_on_release=1\n"
+                          "snap_on_enter=1\n") == 0);
 
     g_launch_count = 0;
     surface_widget_session_reset();
@@ -529,6 +533,173 @@ int main(void)
     step_turn(&now, 20000);
     CHECK(surface_widget_session_auto_snap());
     CHECK(tiku_trk_builtin_widget_snap_on_release());
+
+    /* 9. Entering Widgets mode arranges the open widgets once, with
+     *    Auto-Snap off; the preference for it is on in a new session. */
+    g_store_exists = 0;
+    g_store[0] = '\0';
+    g_store_len = 0u;
+    g_store_writes = 0;
+    memset(&g_shell, 0, sizeof g_shell);
+    g_shell.screen_w = 1024;
+    g_shell.screen_h = 600;
+    g_notes_open = 0;
+    surface_widget_session_reset();
+    step_turn(&now, 20000);
+    step_turn(&now, 20000);
+    CHECK(surface_widget_session_snap_on_enter() == 1);
+    CHECK(!surface_widget_session_auto_snap());
+    add_win("Weather", 20, 20, 288, 236, 0);
+    add_win("Clock",   30, 30, 200, 216, 0);
+    add_win("TikuNews", 100, 80, 820, 476, 1);
+    step_turn(&now, 50000);
+    step_turn(&now, 1500000);
+    CHECK(!no_widget_overlaps());
+    CHECK(strstr(g_store, "widget=weather 20 20 288 236") != NULL);
+    CHECK(strstr(g_store, "snap_on_enter=1\n") != NULL);
+    moves = g_move_count;
+    g_shell.widget_mode = 1;
+    step_turn(&now, 20000);
+    CHECK(no_widget_overlaps());
+    CHECK(g_move_count > moves);
+    for (int i = 0; i < 2; i++) {
+        tiku_rect_t f = g_shell.wins[i].frame;
+        CHECK(f.x >= 12 && f.x + f.w <= 1024 - 12);
+        CHECK(f.y >= 12 && f.y + f.h <= 600 - 48);
+    }
+    w = find_win("TikuNews");
+    CHECK(w->frame.x == 100 && w->frame.y == 80);
+    writes = g_store_writes;
+    step_turn(&now, 50000);
+    step_turn(&now, 1500000);
+    CHECK(g_store_writes == writes + 1);
+    CHECK(strstr(g_store, "widget=weather 20 20 288 236") == NULL);
+    {
+        char line[96];
+        w = find_win("Weather");
+        snprintf(line, sizeof line, "widget=weather %d %d 288 236\n", w->frame.x,
+                 w->frame.y);
+        CHECK(strstr(g_store, line) != NULL);
+    }
+
+    /* Inside Widgets mode a widget dropped on another stays there, and
+     * leaving the mode moves nothing. */
+    moves = g_move_count;
+    w = find_win("Clock");
+    w->frame.x = find_win("Weather")->frame.x + 10;
+    w->frame.y = find_win("Weather")->frame.y + 10;
+    step_turn(&now, 50000);
+    step_turn(&now, 400000);
+    step_turn(&now, 1500000);
+    CHECK(!no_widget_overlaps());
+    g_shell.widget_mode = 0;
+    step_turn(&now, 50000);
+    step_turn(&now, 1500000);
+    CHECK(!no_widget_overlaps() && g_move_count == moves);
+
+    /* Entering again arranges again. */
+    g_shell.widget_mode = 1;
+    step_turn(&now, 20000);
+    CHECK(no_widget_overlaps() && g_move_count > moves);
+    step_turn(&now, 20000);
+    step_turn(&now, 1500000);
+
+    /* Turned off, the preference is saved without a move, and entering
+     * Widgets mode leaves the widgets where they are. */
+    g_shell.widget_mode = 0;
+    step_turn(&now, 50000);
+    moves = g_move_count;
+    writes = g_store_writes;
+    surface_widget_session_set_snap_on_enter(0);
+    CHECK(!surface_widget_session_snap_on_enter());
+    CHECK(g_store_writes == writes + 1 && g_move_count == moves);
+    CHECK(strstr(g_store, "snap_on_enter=0\n") != NULL);
+    surface_widget_session_set_snap_on_enter(0);
+    CHECK(g_store_writes == writes + 1);
+    w = find_win("Clock");
+    w->frame.x = find_win("Weather")->frame.x + 10;
+    w->frame.y = find_win("Weather")->frame.y + 10;
+    step_turn(&now, 50000);
+    g_shell.widget_mode = 1;
+    step_turn(&now, 20000);
+    step_turn(&now, 400000);
+    step_turn(&now, 1500000);
+    CHECK(!no_widget_overlaps() && g_move_count == moves);
+    CHECK(tiku_trk_builtin_widget_snap_on_release());
+
+    /* The preference survives a restart, which restores the saved places
+     * in Widgets mode without arranging them. */
+    surface_widget_session_reset();
+    CHECK(surface_widget_session_snap_on_enter() == 1);
+    for (int i = 0; i < 6; i++) step_turn(&now, 50000);
+    CHECK(!surface_widget_session_snap_on_enter());
+    surface_widget_session_set_snap_on_enter(1);
+    CHECK(strstr(g_store, "snap_on_enter=1\n") != NULL);
+    CHECK(!no_widget_overlaps());
+    memset(&g_shell, 0, sizeof g_shell);
+    g_shell.screen_w = 1024;
+    g_shell.screen_h = 600;
+    g_shell.widget_mode = 1;
+    g_launch_count = 0;
+    surface_widget_session_reset();
+    for (int i = 0; i < 8; i++) step_turn(&now, 50000);
+    step_turn(&now, 1500000);
+    CHECK(g_launch_count == 2 && surface_widget_session_snap_on_enter());
+    CHECK(find_win("Weather") != NULL && find_win("Clock") != NULL);
+    CHECK(!no_widget_overlaps());
+
+    /* With no widget open, entering moves and saves nothing, and a widget
+     * opened inside the mode stays where it opens. */
+    g_shell.widget_mode = 0;
+    g_shell.win_count = 0;
+    step_turn(&now, 50000);
+    step_turn(&now, 1500000);
+    moves = g_move_count;
+    writes = g_store_writes;
+    g_shell.widget_mode = 1;
+    step_turn(&now, 20000);
+    step_turn(&now, 1500000);
+    CHECK(g_move_count == moves && g_store_writes == writes);
+    add_win("Weather", 20, 20, 288, 236, 0);
+    add_win("Clock",   30, 30, 200, 216, 0);
+    step_turn(&now, 50000);
+    step_turn(&now, 400000);
+    CHECK(!no_widget_overlaps() && g_move_count == moves);
+
+    /* A layout saved before the preference existed has it on and keeps its
+     * other two. */
+    surface_widget_session_set_snap_on_enter(0);
+    strcpy(g_store, "version=1\nauto_snap=0\nsnap_on_release=0\n"
+                    "widget=weather 20 20 288 236\nwidget=clock 30 30 200 216\n");
+    g_store_len = strlen(g_store);
+    memset(&g_shell, 0, sizeof g_shell);
+    g_shell.screen_w = 1024;
+    g_shell.screen_h = 600;
+    surface_widget_session_reset();
+    for (int i = 0; i < 8; i++) step_turn(&now, 50000);
+    CHECK(surface_widget_session_snap_on_enter());
+    CHECK(!surface_widget_session_auto_snap());
+    CHECK(!tiku_trk_builtin_widget_snap_on_release());
+    CHECK(!no_widget_overlaps());
+    g_shell.widget_mode = 1;
+    step_turn(&now, 20000);
+    CHECK(no_widget_overlaps());
+
+    /* Auto-Snap arranges on entering whatever this preference says: the
+     * widgets leave the places they had under the menu bar. */
+    g_shell.widget_mode = 0;
+    g_shell.global_menubar = 1;
+    step_turn(&now, 50000);
+    surface_widget_session_set_snap_on_enter(0);
+    surface_widget_session_set_auto_snap(1);
+    step_turn(&now, 50000);
+    step_turn(&now, 1500000);
+    CHECK(no_widget_overlaps());
+    moves = g_move_count;
+    g_shell.widget_mode = 1;
+    step_turn(&now, 20000);
+    CHECK(g_move_count > moves && no_widget_overlaps());
+    CHECK(!surface_widget_session_snap_on_enter());
 
     if (g_fails != 0) {
         fprintf(stderr, "test_widget_session: %d/%d checks failed\n",

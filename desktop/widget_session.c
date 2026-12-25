@@ -126,6 +126,7 @@ static int64_t           ws_dirty_since_us;  /**< Start of the current write del
 
 static int               ws_auto_snap;
 static int               ws_snap_on_release = 1;
+static int               ws_snap_on_enter = 1;
 static int               ws_placement_changed;
 static int               ws_arrange_on_enable;
 static int               ws_snap_requested;
@@ -427,6 +428,10 @@ static int ws_load_store(ws_list_t *out)
             ws_snap_on_release = 0;
         } else if (strcmp(line, "snap_on_release=1") == 0) {
             ws_snap_on_release = 1;
+        } else if (strcmp(line, "snap_on_enter=0") == 0) {
+            /* On unless the layout says off: a layout saved without the
+             * line keeps the value the session starts with. */
+            ws_snap_on_enter = 0;
         } else if (strncmp(line, "widget=", 7u) == 0 &&
                    out->count < WS_SESSION_MAX) {
             char id[64];
@@ -448,7 +453,8 @@ static int ws_load_store(ws_list_t *out)
     return has_ver ? 1 : 0;
 }
 
-/** @brief Write window positions and both placement preferences together. */
+/** @brief Write window positions and the three placement preferences
+ *         together. */
 static void ws_save_store(const ws_list_t *list)
 {
     char buf[1536];
@@ -460,8 +466,9 @@ static void ws_save_store(const ws_list_t *list)
         (uintptr_t)tiku_posix_close == 0u) {
         return;
     }
-    n = snprintf(buf, sizeof buf, "version=1\nauto_snap=%d\nsnap_on_release=%d\n",
-                 ws_auto_snap, ws_snap_on_release);
+    n = snprintf(buf, sizeof buf,
+                 "version=1\nauto_snap=%d\nsnap_on_release=%d\nsnap_on_enter=%d\n",
+                 ws_auto_snap, ws_snap_on_release, ws_snap_on_enter);
     if (n <= 0 || (size_t)n >= sizeof buf) return;
     pos = (size_t)n;
     for (int i = 0; i < list->count; i++) {
@@ -649,6 +656,14 @@ static void ws_record_env(const tiku_trk_builtin_shell_snapshot_t *shell)
     ws_last_screen_w = shell->screen_w;
     ws_last_screen_h = shell->screen_h;
     ws_last_env_valid = 1;
+}
+
+/** @brief Test whether the desktop is in Widgets mode and was outside it at
+ *         the last record.  The mode at the start is recorded before the
+ *         first test. */
+static int ws_entered_widget_mode(const tiku_trk_builtin_shell_snapshot_t *shell)
+{
+    return shell && shell->widget_mode != 0 && !ws_last_widget_mode;
 }
 
 /** @brief Test whether the current desktop layout requires a new work area. */
@@ -1012,7 +1027,7 @@ int surface_widget_session_auto_snap(void)
     return ws_auto_snap != 0;
 }
 
-/** @brief Save both switches with the latest observed widget positions.
+/** @brief Save the three switches with the latest observed widget positions.
  *  @note A restore must finish before its positions can be saved. */
 static void ws_save_placement(void)
 {
@@ -1048,6 +1063,20 @@ void surface_widget_session_set_snap_on_release(int enabled)
 
     if (next == ws_snap_on_release) return;
     ws_snap_on_release = next;
+    ws_save_placement();
+}
+
+int surface_widget_session_snap_on_enter(void)
+{
+    return ws_snap_on_enter;
+}
+
+void surface_widget_session_set_snap_on_enter(int enabled)
+{
+    int next = enabled != 0;
+
+    if (next == ws_snap_on_enter) return;
+    ws_snap_on_enter = next;
     ws_save_placement();
 }
 
@@ -1097,6 +1126,7 @@ void surface_widget_session_sync_at(const tiku_trk_builtin_shell_snapshot_t *she
 
     ws_capture_current(shell, &cur);
     if (ws_auto_snap) {
+        /* Entering Widgets mode is one of the changes this arranges for. */
         int env_chg = ws_env_changed(shell);
         int shape_chg = !ws_shape_equal(&cur, &ws_last_obs);
 
@@ -1112,7 +1142,14 @@ void surface_widget_session_sync_at(const tiku_trk_builtin_shell_snapshot_t *she
             }
         }
     } else {
+        int entered = ws_entered_widget_mode(shell);
+
         ws_record_env(shell);
+        /* The frames this moves differ from the last ones observed, so the
+         * next turn starts the wait before they are saved. */
+        if (entered && ws_snap_on_enter) {
+            (void)surface_widget_session_snap(shell);
+        }
     }
 
     if (!ws_list_equal(&cur, &ws_last_obs)) {
@@ -1165,6 +1202,7 @@ void surface_widget_session_reset(void)
     ws_dirty_since_us = 0;
     ws_auto_snap = 0;
     ws_snap_on_release = 1;
+    ws_snap_on_enter = 1;
     ws_placement_changed = 0;
     ws_arrange_on_enable = 0;
     ws_snap_requested = 0;

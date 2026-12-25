@@ -52,6 +52,14 @@ int tiku_trk_builtin_widget_snap_on_release(void);
 /** @brief Save the alignment preference without moving any widgets. */
 void surface_widget_session_set_snap_on_release(int enabled);
 
+/** @brief Nonzero when the open widgets are arranged each time the desktop
+ *         enters Widgets mode. */
+int surface_widget_session_snap_on_enter(void);
+
+/** @brief Save the preference for arranging on entering Widgets mode without
+ *         moving any widgets. */
+void surface_widget_session_set_snap_on_enter(int enabled);
+
 /** @brief Reset in-memory widget session tracking state. */
 void surface_widget_session_reset(void);
 

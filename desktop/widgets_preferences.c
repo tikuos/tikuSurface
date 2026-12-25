@@ -126,7 +126,13 @@ enum {
     CTL_SYNC_NOW     = 12,
     CTL_OPEN_BROWSER = 13,
     CTL_AUTO_SNAP_SW = 14,
-    CTL_SNAP_ON_RELEASE = 15
+    CTL_SNAP_ON_RELEASE = 15,
+    CTL_SNAP_ON_ENTER = 16
+};
+
+/** The placement switches in the order of their rows. */
+static const int wp_placement_ctl[3] = {
+    CTL_SNAP_ON_RELEASE, CTL_AUTO_SNAP_SW, CTL_SNAP_ON_ENTER
 };
 
 typedef struct {
@@ -198,6 +204,7 @@ typedef struct {
     int        active_count;
     uint8_t    auto_snap;
     uint8_t    snap_on_release;
+    uint8_t    snap_on_enter;
 #if !SURFACE_EXTERNAL_WIDGETS
     char       dengue_postal[12];
     char       dengue_sync_eff[16];
@@ -759,6 +766,7 @@ static void refresh_snapshot(wp_prefs_t *st)
     next.clock_seconds = (uint8_t)(vfs_read_u32("/surface/widgets/clock/seconds") != 0u);
     next.snap_on_release = (uint8_t)(vfs_read_u32("/surface/widgets/snap_on_release") != 0u);
     next.auto_snap = (uint8_t)(vfs_read_u32("/surface/widgets/auto_snap") != 0u);
+    next.snap_on_enter = (uint8_t)(vfs_read_u32("/surface/widgets/snap_on_enter") != 0u);
 
 #if !SURFACE_EXTERNAL_WIDGETS
     /* Built-in World Clock */
@@ -844,16 +852,15 @@ static void compute_layout(wp_prefs_t *st, wp_layout_t *L)
     if (!compact) L->header = (tiku_rect_t){ x, y, bw, 28 };
     /* Keep the placement switches above the scrollable widget list. */
     L->placement = (tiku_rect_t){ x, compact ? 3 : y + 30, bw, compact ? 38 : 98 };
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < 3; i++) {
         tiku_rect_t row;
         if (compact) {
-            int half = bw / 2;
-            row = (tiku_rect_t){ x + i * half, L->placement.y, half, L->placement.h };
+            int third = bw / 3;
+            row = (tiku_rect_t){ x + i * third, L->placement.y, third, L->placement.h };
         } else {
-            row = (tiku_rect_t){ x + 2, L->placement.y + 14 + i * 40, bw - 4, 40 };
+            row = (tiku_rect_t){ x + 2, L->placement.y + 14 + i * 27, bw - 4, 27 };
         }
-        tiku_dialog_add(&st->dialog, i ? CTL_AUTO_SNAP_SW : CTL_SNAP_ON_RELEASE,
-                        row, TIKU_DIALOG_TOGGLE, 1);
+        tiku_dialog_add(&st->dialog, wp_placement_ctl[i], row, TIKU_DIALOG_TOGGLE, 1);
     }
     L->list_outer = (tiku_rect_t){ x, main_y, WP_LIST_W, main_h };
     L->list_rows = (tiku_rect_t){ x + 2, main_y + 2, WP_LIST_W - WP_SB_W - 4,
@@ -1061,7 +1068,11 @@ static void draw_wrapped(tiku_surface_t *s, const tiku_font_t *f,
     }
 }
 
-/** @brief The label and description share the switch's touch target. */
+/** @brief The label and description share the switch's touch target.  The
+ *         description follows the label on its line and is left out where
+ *         fewer than 60 pixels remain for it.  A row without a description
+ *         is one of three side by side and keeps 6 pixels around its label
+ *         and switch in place of 10. */
 static void draw_placement(tiku_surface_t *s, const tiku_dialog_t *dialog,
                            int id, const char *title, const char *help, int on,
                            tiku_rgb_t quiet)
@@ -1074,19 +1085,21 @@ static void draw_placement(tiku_surface_t *s, const tiku_dialog_t *dialog,
     if (!ctl) return;
     tiku_rect_t row = ctl->rect;
     int sw = tiku_ui_switch_w(on ? "On" : "Off");
-    int room = row.w - sw - 30;
-    int two_lines = help && bold->height + font->height + 2 <= row.h;
-    int height = bold->height + (two_lines ? font->height + 2 : 0);
-    int top = row.y + (row.h - height) / 2;
-    tiku_rect_t track = {row.x + row.w - sw - 10, row.y, sw, row.h};
+    int pad = help ? 10 : 6;
+    int room = row.w - sw - 3 * pad;
+    int top = row.y + (row.h - bold->height) / 2;
+    int track_h = row.h < 24 ? row.h : 24;
+    tiku_rect_t track = {row.x + row.w - sw - pad, row.y + (row.h - track_h) / 2, sw, track_h};
     unsigned flags = tiku_ui_dialog_flags(dialog, id, 1) | (on ? TIKU_S_ON : 0u);
+    int used;
 
     fit_text(bold, title, room, text, sizeof text);
-    tiku_text(s, bold, row.x + 10, top + bold->ascent, text, TIKU_C_TEXT);
-    if (two_lines) {
-        fit_text(font, help, room, text, sizeof text);
-        tiku_text(s, font, row.x + 10, top + bold->height + 2 + font->ascent,
-                  text, tiku_dim(TIKU_C_TEXT, quiet));
+    tiku_text(s, bold, row.x + pad, top + bold->ascent, text, TIKU_C_TEXT);
+    used = tiku_text_width(bold, text) + 12;
+    if (help && room - used >= 60) {
+        fit_text(font, help, room - used, text, sizeof text);
+        tiku_text(s, font, row.x + pad + used, top + bold->ascent, text,
+                  tiku_dim(TIKU_C_TEXT, quiet));
     }
     tiku_ui_switch(s, track, on ? "On" : "Off", flags);
 }
@@ -1134,9 +1147,14 @@ static void wp_paint(void *app, uint32_t id, tiku_surface_t *s)
     draw_placement(s, &st->dialog, CTL_SNAP_ON_RELEASE, "Snap on release",
                    compact ? NULL : "Align with nearby edges and centers when you let go.",
                    st->snap.snap_on_release, quiet);
-    draw_placement(s, &st->dialog, CTL_AUTO_SNAP_SW, "Auto-arrange widgets",
-                   compact ? NULL : "Rearrange open widgets to keep them from overlapping.",
+    draw_placement(s, &st->dialog, CTL_AUTO_SNAP_SW,
+                   compact ? "Auto-arrange" : "Auto-arrange widgets",
+                   compact ? NULL : "Keep open widgets from overlapping.",
                    st->snap.auto_snap, quiet);
+    draw_placement(s, &st->dialog, CTL_SNAP_ON_ENTER,
+                   compact ? "Snap on entry" : "Arrange in Widgets mode",
+                   compact ? NULL : "Arrange open widgets each time it opens.",
+                   st->snap.snap_on_enter, quiet);
 
     /* The list includes built-in widgets and installed packages. */
     tiku_ui_sunken(s, L.list_outer, TIKU_C_DOC);
@@ -1662,18 +1680,27 @@ static void handle_activation(wp_prefs_t *st, int id)
         } else {
             set_notice(st, 1, "Could not toggle widget.");
         }
-    } else if (id == CTL_AUTO_SNAP_SW || id == CTL_SNAP_ON_RELEASE) {
-        int align = id == CTL_SNAP_ON_RELEASE;
-        const char *node = align ? "/surface/widgets/snap_on_release"
-                                 : "/surface/widgets/auto_snap";
-        uint8_t *value = align ? &st->snap.snap_on_release : &st->snap.auto_snap;
+    } else if (id == CTL_AUTO_SNAP_SW || id == CTL_SNAP_ON_RELEASE ||
+               id == CTL_SNAP_ON_ENTER) {
+        const char *node = id == CTL_SNAP_ON_RELEASE ? "/surface/widgets/snap_on_release"
+                         : id == CTL_AUTO_SNAP_SW    ? "/surface/widgets/auto_snap"
+                                                     : "/surface/widgets/snap_on_enter";
+        uint8_t *value = id == CTL_SNAP_ON_RELEASE ? &st->snap.snap_on_release
+                       : id == CTL_AUTO_SNAP_SW    ? &st->snap.auto_snap
+                                                   : &st->snap.snap_on_enter;
         if (vfs_write_str(node, *value ? "0" : "1") != 0) {
             set_notice(st, 1, "Could not change widget placement.");
             return;
         }
         /* The desktop publishes the updated snapshot on its next turn. */
         *value = !*value;
-        set_notice(st, 0, "Use Snap in Widgets to arrange the layout once.");
+        if (id != CTL_SNAP_ON_ENTER) {
+            set_notice(st, 0, "Use Snap in Widgets to arrange the layout once.");
+        } else if (*value) {
+            set_notice(st, 0, "Widgets are arranged when Widgets mode opens.");
+        } else {
+            set_notice(st, 0, "Widgets keep their places when Widgets mode opens.");
+        }
         return;
     } else if (id == CTL_APPLY) {
         handle_apply(st);
