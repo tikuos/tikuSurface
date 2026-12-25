@@ -27,7 +27,8 @@ extern const tiku_app_descriptor_t surface_browser_app;
 /** @brief Queue or immediately open @p url in TikuBrowser. */
 void surface_browser_open_url(const char *url);
 
-/** @brief Nonzero while an open TikuBrowser window has a fetch in flight. */
+/** @brief Nonzero while an open TikuBrowser window fetches a page or has
+ *         pictures of its page still to fetch or decode. */
 int surface_browser_is_loading(void);
 
 /** @brief What the open TikuBrowser window shows. */
@@ -38,6 +39,7 @@ typedef struct {
     const char *text;       /**< the page's text, text_len bytes, not terminated */
     int         text_len;
     int         links;      /**< links in the page */
+    int         pictures;   /**< pictures of the page that are shown */
 } surface_browser_page_t;
 
 /**

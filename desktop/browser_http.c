@@ -32,7 +32,7 @@ static const surface_browser_fetch_ops_t *fetch_ops;
 static void                              *fetch_ops_ctx;
 
 /* How the body being collected is taken. */
-enum { PAGE_UNDECIDED = 0, PAGE_HTML, PAGE_PLAIN };
+enum { PAGE_UNDECIDED = 0, PAGE_HTML, PAGE_PLAIN, PAGE_BINARY };
 
 /* The page being collected, or the last one finished and not released. */
 static struct {
@@ -916,7 +916,7 @@ static void page_take(uint8_t *bytes, size_t n, const char *content_type)
         page.cut = 1u;
     }
     page.raw += (uint32_t)n;
-    for (size_t i = 0u; i < n; i++) {
+    for (size_t i = 0u; i < n && page.mode != PAGE_BINARY; i++) {
         if (bytes[i] == '\0') bytes[i] = ' ';
     }
     if (page.mode == PAGE_UNDECIDED) {
@@ -1022,6 +1022,14 @@ uint32_t surface_browser_fetch_start(const surface_browser_url_t *url)
     return id;
 }
 
+uint32_t surface_browser_fetch_start_binary(const surface_browser_url_t *url)
+{
+    uint32_t id = surface_browser_fetch_start(url);
+
+    if (id != 0u) page.mode = PAGE_BINARY;
+    return id;
+}
+
 void surface_browser_fetch_poll(uint32_t req_id,
                                 surface_browser_fetch_status_t *out)
 {
@@ -1068,6 +1076,21 @@ void surface_browser_fetch_cancel(uint32_t req_id)
 void surface_browser_fetch_release(uint32_t req_id)
 {
     if (req_id != 0u && req_id == page.req_id) page_reset();
+}
+
+uint8_t *surface_browser_fetch_take(uint32_t req_id, uint32_t *len)
+{
+    uint8_t *bytes;
+
+    if (req_id == 0u || req_id != page.req_id || !page.done ||
+        page.bytes == NULL || len == NULL) {
+        return NULL;
+    }
+    bytes = page.bytes;
+    *len = page.len;
+    page.bytes = NULL;
+    page_reset();
+    return bytes;
 }
 
 void surface_browser_fetch_cut(uint32_t req_id, uint32_t len)

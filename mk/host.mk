@@ -699,8 +699,12 @@ BROWSER_HTML_SRCS := $(addprefix foundation/kits/interface/, \
     tiku_doc.c tiku_doc_paint.c tiku_html_document.c tiku_html_text.c \
     tiku_html_view.c tiku_html_view_event.c tiku_html_view_paint.c \
     tiku_text_layout_paint.c tiku_clipboard.c)
+BROWSER_IMAGE_SRCS := desktop/browser_images.c \
+    $(addprefix foundation/kits/translation/, tiku_image.c tiku_png_write.c \
+    tiku_deflate.c tiku_inflate.c tiku_jpeg.c) foundation/kits/support/tiku_digest.c
 $(BUILD)/test-browser: tests/test_browser.c desktop/browser.c desktop/browser.h \
         desktop/browser_http.c desktop/browser_http.h desktop/browser_filter.c desktop/browser_filter.h \
+        desktop/browser_images.h $(BROWSER_IMAGE_SRCS) \
         desktop/rss_feed.c desktop/rss_feed.h $(BROWSER_HTML_SRCS) $(LIBS) | $(BUILD)
 	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) $(CFLAGS) -std=gnu11 -Wall -Wextra -Werror \
 	    -Wno-unused-parameter -fsanitize=address,undefined -fno-omit-frame-pointer \

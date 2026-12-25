@@ -19,7 +19,11 @@
 
 #include "browser.h"
 #include "browser_http.h"
+#include "browser_images.h"
 #include "tiku_gfx.h"
+#include "tiku_html_view.h"
+#include "tiku_image.h"
+#include "tiku_work.h"
 #include "tiku_iconpaint.h"
 #include "tiku_measure.h"
 #include "tiku_remote.h"
@@ -27,6 +31,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 /*---------------------------------------------------------------------------*/
 /* PRIVATE STATE                                                             */
@@ -1251,11 +1256,13 @@ static int status_has(const char *needle)
 static void browse(void *app, const char *address, int64_t *now)
 {
     surface_browser_open_url(address);
-    for (int i = 0; i < 2000 && surface_browser_is_loading(); i++) {
+    surface_browser_page_t page;
+
+    for (int i = 0; i < 2000 && surface_browser_page(&page) && page.loading; i++) {
         *now += 150000;
         surface_browser_app.tick(app, *now);
     }
-    CHECK(surface_browser_is_loading() == 0);
+    CHECK(surface_browser_page(&page) == 1 && page.loading == 0);
 }
 
 static void test_browser_pages(void)
@@ -1426,6 +1433,752 @@ static void test_browser_pages(void)
 }
 
 /*---------------------------------------------------------------------------*/
+/* PICTURES                                                                  */
+/*---------------------------------------------------------------------------*/
+
+/* The worker queue: jobs wait in a table until a test runs them. */
+#define WORK_MAX 8
+
+static struct {
+    tiku_work_job_t job;
+    int             used;
+    int             cancelled;
+} work[WORK_MAX];
+static int work_posted, work_cancels, work_refuses;
+
+int tiku_work_post(const tiku_work_job_t *job)
+{
+    if (work_refuses || job == NULL || job->run == NULL) return -1;
+    for (int i = 0; i < WORK_MAX; i++) {
+        if (work[i].used) continue;
+        work[i].job = *job;
+        work[i].used = 1;
+        work[i].cancelled = 0;
+        work_posted++;
+        return 0;
+    }
+    return -1;
+}
+
+int tiku_work_post_slow(const tiku_work_job_t *job)
+{
+    return tiku_work_post(job);
+}
+
+int tiku_work_cancel(const char *key)
+{
+    int n = 0;
+
+    for (int i = 0; i < WORK_MAX; i++) {
+        if (work[i].used && !work[i].cancelled && strcmp(work[i].job.key, key) == 0) {
+            work[i].cancelled = 1;
+            work_cancels++;
+            n++;
+        }
+    }
+    return n;
+}
+
+int tiku_work_cancelled(const void *ctx)
+{
+    for (int i = 0; i < WORK_MAX; i++) {
+        if (work[i].used && work[i].job.ctx == ctx) return work[i].cancelled;
+    }
+    return 0;
+}
+
+/** @brief Run the waiting jobs as a worker and the loop's collection do:
+ *         a cancelled job is freed without its run or its done.
+ *  @param stale  run and finish the first job even when it was cancelled,
+ *                as a worker does that had finished it before the cancel */
+static int work_run(int stale)
+{
+    int ran = 0;
+
+    for (int i = 0; i < WORK_MAX; i++) {
+        tiku_work_job_t job = work[i].job;
+        int cancelled = work[i].cancelled;
+
+        if (!work[i].used) continue;
+        if (stale || !cancelled) {
+            job.run(job.ctx);
+            if (job.done) job.done(job.ctx);
+        }
+        work[i].used = 0;
+        if (job.free) job.free(job.ctx);
+        ran++;
+        if (stale) break;
+    }
+    return ran;
+}
+
+/** @brief A PNG of @p w by @p h pixels: @p left in its left half and
+ *         @p right in its right half, each 0xAARRGGBB; the caller frees it. */
+static uint8_t *make_png(int w, int h, uint32_t left, uint32_t right, size_t *len)
+{
+    uint32_t *px = malloc((size_t)w * (size_t)h * sizeof *px);
+    char path[] = "/tmp/tikubrowser_test_XXXXXX";
+    uint8_t *bytes = NULL;
+    FILE *f;
+    int fd = mkstemp(path);
+
+    for (int i = 0; i < w * h; i++) px[i] = (i % w) < w / 2 ? left : right;
+    if (fd >= 0) close(fd);
+    if (fd >= 0 && tiku_png_write(path, px, w, h, 1) == 0 &&
+        (f = fopen(path, "rb")) != NULL) {
+        long size;
+
+        fseek(f, 0, SEEK_END);
+        size = ftell(f);
+        fseek(f, 0, SEEK_SET);
+        bytes = malloc((size_t)size);
+        *len = fread(bytes, 1u, (size_t)size, f);
+        fclose(f);
+    }
+    if (fd >= 0) unlink(path);
+    free(px);
+    return bytes;
+}
+
+/* 48 by 32 pixels, red in the left half and blue in the right. */
+static const uint8_t small_jpeg[] = {
+    0xff,0xd8,0xff,0xe0,0x00,0x10,0x4a,0x46,0x49,0x46,0x00,0x01,0x01,0x00,0x00,0x01,
+    0x00,0x01,0x00,0x00,0xff,0xdb,0x00,0x43,0x00,0x0d,0x09,0x0a,0x0b,0x0a,0x08,0x0d,
+    0x0b,0x0a,0x0b,0x0e,0x0e,0x0d,0x0f,0x13,0x20,0x15,0x13,0x12,0x12,0x13,0x27,0x1c,
+    0x1e,0x17,0x20,0x2e,0x29,0x31,0x30,0x2e,0x29,0x2d,0x2c,0x33,0x3a,0x4a,0x3e,0x33,
+    0x36,0x46,0x37,0x2c,0x2d,0x40,0x57,0x41,0x46,0x4c,0x4e,0x52,0x53,0x52,0x32,0x3e,
+    0x5a,0x61,0x5a,0x50,0x60,0x4a,0x51,0x52,0x4f,0xff,0xdb,0x00,0x43,0x01,0x0e,0x0e,
+    0x0e,0x13,0x11,0x13,0x26,0x15,0x15,0x26,0x4f,0x35,0x2d,0x35,0x4f,0x4f,0x4f,0x4f,
+    0x4f,0x4f,0x4f,0x4f,0x4f,0x4f,0x4f,0x4f,0x4f,0x4f,0x4f,0x4f,0x4f,0x4f,0x4f,0x4f,
+    0x4f,0x4f,0x4f,0x4f,0x4f,0x4f,0x4f,0x4f,0x4f,0x4f,0x4f,0x4f,0x4f,0x4f,0x4f,0x4f,
+    0x4f,0x4f,0x4f,0x4f,0x4f,0x4f,0x4f,0x4f,0x4f,0x4f,0x4f,0x4f,0x4f,0x4f,0xff,0xc0,
+    0x00,0x11,0x08,0x00,0x20,0x00,0x30,0x03,0x01,0x22,0x00,0x02,0x11,0x01,0x03,0x11,
+    0x01,0xff,0xc4,0x00,0x15,0x00,0x01,0x01,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
+    0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x05,0xff,0xc4,0x00,0x14,0x10,0x01,0x00,0x00,
+    0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0xff,0xc4,
+    0x00,0x16,0x01,0x01,0x01,0x01,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,
+    0x00,0x00,0x00,0x05,0x06,0x04,0xff,0xc4,0x00,0x19,0x11,0x01,0x00,0x03,0x01,0x01,
+    0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x05,0x81,0xc1,0x42,
+    0x43,0xff,0xda,0x00,0x0c,0x03,0x01,0x00,0x02,0x11,0x03,0x11,0x00,0x3f,0x00,0x8c,
+    0x03,0x02,0xb8,0x4d,0x52,0x4d,0x3d,0x07,0xe9,0x5a,0x12,0x63,0x8b,0xc0,0x03,0xe1,
+    0x54,0x80,0x41,0x2d,0x44,0xd5,0x24,0xd3,0xd0,0x7e,0x95,0xa1,0x26,0x38,0xbc,0x00,
+    0x3e,0x15,0xff,0xd9,
+};
+
+/* A transport that answers each address with what a table holds for it. */
+enum { SITE_ERROR = 1, SITE_REFUSED, SITE_FORGOTTEN };
+
+typedef struct {
+    const char    *tail;     /* the end of the address it answers */
+    const uint8_t *body;
+    size_t         len;
+    const char    *type;
+    unsigned       code;     /* 0 is 200 */
+    int            fault;    /* SITE_* or 0 */
+} site_page_t;
+
+typedef struct {
+    site_page_t page[24];
+    int         pages;
+    uint32_t    id;
+    int         at;          /* page of the request under way, or -1 */
+    size_t      taken;
+    char        asked[32][SURFACE_BROWSER_URL_MAX];
+    int         starts, cancels;
+    uint32_t    cancelled_id;
+} site_t;
+
+static void site_add(site_t *site, const char *tail, const void *body,
+                     size_t len, const char *type)
+{
+    site->page[site->pages++] = (site_page_t){ tail, body, len, type, 0u, 0 };
+}
+
+static uint32_t site_start(void *ctx, const surface_browser_url_t *url)
+{
+    site_t *site = ctx;
+    char address[SURFACE_BROWSER_URL_MAX];
+
+    (void)surface_browser_url_format(url, address, sizeof address);
+    if (site->starts < 32) {
+        snprintf(site->asked[site->starts], sizeof site->asked[0], "%s", address);
+    }
+    site->starts++;
+    site->at = -1;
+    site->taken = 0u;
+    for (int i = 0; i < site->pages; i++) {
+        size_t n = strlen(address), t = strlen(site->page[i].tail);
+
+        if (n >= t && strcmp(address + n - t, site->page[i].tail) == 0) site->at = i;
+    }
+    if (site->at >= 0 && site->page[site->at].fault == SITE_REFUSED) return 0u;
+    return ++site->id;
+}
+
+static void site_poll(void *ctx, uint32_t req_id, surface_browser_fetch_status_t *out)
+{
+    site_t *site = ctx;
+    const site_page_t *page = site->at >= 0 ? &site->page[site->at] : NULL;
+
+    memset(out, 0, sizeof *out);
+    out->req_id = req_id;
+    if (req_id != site->id || (page && page->fault == SITE_FORGOTTEN)) return;
+    if (page && page->fault == SITE_ERROR) {
+        out->state = SURFACE_BROWSER_FETCH_ERROR;
+        snprintf(out->error, sizeof out->error, "connection reset");
+        return;
+    }
+    out->state = SURFACE_BROWSER_FETCH_DONE;
+    out->status_code = (uint16_t)(page ? (page->code ? page->code : 200u) : 404u);
+    out->is_tls = 1u;
+    out->body_len = (uint32_t)(page ? page->len : 0u);
+    snprintf(out->content_type, sizeof out->content_type, "%s", page ? page->type : "");
+}
+
+static size_t site_read(void *ctx, uint32_t req_id, uint8_t *buf, size_t cap)
+{
+    site_t *site = ctx;
+    const site_page_t *page = site->at >= 0 ? &site->page[site->at] : NULL;
+    size_t n = page ? page->len - site->taken : 0u;
+
+    if (req_id != site->id) return 0u;
+    if (n > cap) n = cap;
+    if (n > 0u) memcpy(buf, page->body + site->taken, n);
+    site->taken += n;
+    return n;
+}
+
+static void site_cancel(void *ctx, uint32_t req_id)
+{
+    site_t *site = ctx;
+
+    site->cancels++;
+    site->cancelled_id = req_id;
+}
+
+static const surface_browser_fetch_ops_t site_ops = {
+    site_start, site_poll, site_cancel, site_read
+};
+
+/** @brief Tick @p im and run its decodes until nothing waits.
+ *  @return how many ticks said a picture became ready */
+static int pictures_settle(surface_browser_images_t *im)
+{
+    int changes = 0;
+
+    for (int i = 0; i < 200 && surface_browser_images_busy(im); i++) {
+        changes += surface_browser_images_tick(im);
+        (void)work_run(0);
+    }
+    return changes + surface_browser_images_tick(im);
+}
+
+static int picture_is(const surface_browser_images_t *im, int i, int state,
+                      int w, int h)
+{
+    if (i >= im->count || im->item[i].state != state) return 0;
+    return state != SURFACE_BROWSER_IMAGE_READY ||
+           (im->item[i].image.w == w && im->item[i].image.h == h);
+}
+
+static void test_binary_fetch(void)
+{
+    static const char bytes[] = "\x89PNG\0\0<script>x</script><!-- c -->\0\0tail";
+    stream_t t;
+    surface_browser_fetch_status_t fs;
+    surface_browser_url_t u;
+    uint32_t id, len = 77u;
+    uint8_t *taken;
+
+    memset(&t, 0, sizeof t);
+    t.type = "text/html";
+    t.body = bytes;
+    t.len = sizeof bytes - 1u;
+    t.step = 7u;
+    surface_browser_set_fetch_ops(&stream_ops, &t);
+    CHECK(surface_browser_url_parse("https://example.com/p.png", &u) == 1);
+
+    /* The body is kept byte for byte, whatever its type. */
+    id = surface_browser_fetch_start_binary(&u);
+    CHECK(id != 0u);
+    CHECK(surface_browser_fetch_take(id, &len) == NULL && len == 77u);
+    for (int i = 0; i < 100; i++) {
+        surface_browser_fetch_poll(id, &fs);
+        if (fs.state == SURFACE_BROWSER_FETCH_DONE) break;
+        CHECK(surface_browser_fetch_take(id, &len) == NULL);
+    }
+    CHECK(fs.state == SURFACE_BROWSER_FETCH_DONE && fs.truncated == 0u);
+    CHECK(fs.body_len == sizeof bytes - 1u &&
+          memcmp(fs.body, bytes, sizeof bytes - 1u) == 0);
+    /* Taken, it is the caller's, and the fetch layer has no page. */
+    CHECK(surface_browser_fetch_take(id + 1u, &len) == NULL);
+    CHECK(surface_browser_fetch_take(0u, &len) == NULL);
+    CHECK(surface_browser_fetch_take(id, NULL) == NULL);
+    taken = surface_browser_fetch_take(id, &len);
+    CHECK(taken != NULL && taken == (const uint8_t *)fs.body && len == sizeof bytes - 1u);
+    CHECK(surface_browser_fetch_take(id, &len) == NULL);
+    surface_browser_fetch_poll(id, &fs);
+    CHECK(fs.body == NULL);
+    free(taken);
+
+    /* The fetch after it is a page again. */
+    t.step = 0u;
+    id = surface_browser_fetch_start(&u);
+    for (int i = 0; i < 3; i++) surface_browser_fetch_poll(id, &fs);
+    CHECK(fs.state == SURFACE_BROWSER_FETCH_DONE &&
+          strcmp(fs.body, "\x89PNG    tail") == 0);
+    surface_browser_fetch_release(id);
+
+    /* A body longer than the page limit is cut, and says so. */
+    {
+        char *big = long_body("", "\1\2\3", SURFACE_BROWSER_PAGE_MAX + 9u, "");
+
+        t.body = big;
+        t.len = SURFACE_BROWSER_PAGE_MAX + 9u;
+        id = surface_browser_fetch_start_binary(&u);
+        for (int i = 0; i < 3; i++) surface_browser_fetch_poll(id, &fs);
+        CHECK(fs.state == SURFACE_BROWSER_FETCH_DONE && fs.truncated == 1u &&
+              fs.body_len == SURFACE_BROWSER_PAGE_MAX);
+        surface_browser_fetch_release(id);
+        free(big);
+    }
+    t.fail = 2;
+    surface_browser_set_fetch_ops(NULL, NULL);
+}
+
+static void test_pictures(void)
+{
+    static surface_browser_images_t im;
+    static site_t site;
+    tiku_html_view_t view;
+    surface_browser_url_t base;
+    size_t n_small, n_wide, n_tall, n_tiny, n_big, n_edge, n_over, n_clear, n_flat;
+    uint8_t *small = make_png(64, 48, 0xFF2060C0u, 0xFF2060C0u, &n_small);
+    uint8_t *wide = make_png(960, 720, 0xFF336699u, 0xFF336699u, &n_wide);
+    uint8_t *tall = make_png(100, 720, 0xFF336699u, 0xFF336699u, &n_tall);
+    uint8_t *tiny = make_png(15, 64, 0xFF000000u, 0xFF000000u, &n_tiny);
+    uint8_t *big = make_png(480, 360, 0xFF101010u, 0xFF101010u, &n_big);
+    uint8_t *edge = make_png(1024, 1024, 0xFF202020u, 0xFF202020u, &n_edge);
+    uint8_t *over = make_png(1100, 954, 0xFF202020u, 0xFF202020u, &n_over);
+    uint8_t *clear = make_png(64, 64, 0x00FF0000u, 0x8000FF00u, &n_clear);
+    uint8_t *flat = make_png(64, 15, 0xFF000000u, 0xFF000000u, &n_flat);
+    /* A whole PNG with bytes after it, one byte past the fetch limit. */
+    char *long_file = long_body("", "\7", SURFACE_BROWSER_PAGE_MAX + 1u, "");
+    int w = 0, h = 0;
+
+    CHECK(small && wide && tall && tiny && big && edge && over && clear && flat);
+    memcpy(long_file, small, n_small);
+    memset(&im, 0, sizeof im);
+    memset(&site, 0, sizeof site);
+    tiku_theme_set(NULL);
+    tiku_html_view_init(&view, NULL);
+    surface_browser_set_fetch_ops(&site_ops, &site);
+    CHECK(surface_browser_url_parse("https://example.com/dir/page.html", &base) == 1);
+
+    /* An empty set does nothing. */
+    CHECK(surface_browser_images_busy(&im) == 0 && surface_browser_images_tick(&im) == 0);
+    CHECK(surface_browser_images_busy(NULL) == 0 && surface_browser_images_tick(NULL) == 0);
+    CHECK(surface_browser_images_ready(&im) == 0 && site.starts == 0);
+    surface_browser_images_clear(&im);
+    surface_browser_images_clear(NULL);
+    surface_browser_images_page(&im, NULL, &base, 400);
+    CHECK(im.count == 0);
+
+    /* The names a page's pictures are listed by, and the addresses asked. */
+    CHECK(tiku_html_view_load(&view,
+        "<img src='a.png'><img src='/b.jpg'><img src='//cdn.example.org/c.JPG?x=1'>"
+        "<img src='data:image/png;base64,AAAA'><img src='e.svg'><img src='f.GIF'>"
+        "<img src='g.webp?w=1'><img src='h.avif#x'><img src='/favicon.ICO'>"
+        "<img src='a.png'><img src='mailto:a@example.org'><img src=''><img alt='none'>"
+        "<img src='https://other.example/d.bmp'><img src='photo.jpeg?svg'>"
+        "<img src='x.svg/y'>", NULL) == 1);
+    surface_browser_images_page(&im, view.doc, &base, 400);
+    CHECK(im.count == 6 && im.max_w == 400 && im.current == -1);
+    CHECK(strcmp(im.item[0].src, "a.png") == 0 && strcmp(im.item[1].src, "/b.jpg") == 0);
+    CHECK(strcmp(im.item[2].src, "//cdn.example.org/c.JPG?x=1") == 0);
+    CHECK(strcmp(im.item[3].src, "https://other.example/d.bmp") == 0);
+    CHECK(strcmp(im.item[4].src, "photo.jpeg?svg") == 0);
+    CHECK(strcmp(im.item[5].src, "x.svg/y") == 0);
+    CHECK(surface_browser_images_busy(&im) == 1);
+    CHECK(pictures_settle(&im) == 0 && surface_browser_images_busy(&im) == 0);
+    CHECK(site.starts == 6);
+    CHECK(strcmp(site.asked[0], "https://example.com/dir/a.png") == 0);
+    CHECK(strcmp(site.asked[1], "https://example.com/b.jpg") == 0);
+    CHECK(strcmp(site.asked[2], "https://cdn.example.org/c.JPG?x=1") == 0);
+    CHECK(strcmp(site.asked[3], "https://other.example/d.bmp") == 0);
+    CHECK(strcmp(site.asked[4], "https://example.com/dir/photo.jpeg?svg") == 0);
+    CHECK(strcmp(site.asked[5], "https://example.com/dir/x.svg/y") == 0);
+    for (int i = 0; i < 6; i++) CHECK(picture_is(&im, i, SURFACE_BROWSER_IMAGE_FAILED, 0, 0));
+
+    /* A format is told by the end of the path, after a dot, in any case. */
+    CHECK(tiku_html_view_load(&view,
+        "<img src='notsvg'><img src='B.SVG'><img src='c.svg?x=.png'>"
+        "<img src='d.png?x=.svg'><img src='e.png#f.gif'><img src='.ico'>", NULL) == 1);
+    surface_browser_images_page(&im, view.doc, &base, 400);
+    CHECK(im.count == 3 && strcmp(im.item[0].src, "notsvg") == 0);
+    CHECK(strcmp(im.item[1].src, "d.png?x=.svg") == 0);
+    CHECK(strcmp(im.item[2].src, "e.png#f.gif") == 0);
+
+    /* No more than the first twelve are listed, and a name too long is not. */
+    {
+        char html[2048] = "", name[400];
+        size_t at = 0u;
+
+        memset(name, 'n', sizeof name - 1u);
+        name[sizeof name - 1u] = '\0';
+        at += (size_t)snprintf(html + at, sizeof html - at, "<img src='%s.png'>", name);
+        for (int i = 0; i < 15; i++) {
+            at += (size_t)snprintf(html + at, sizeof html - at, "<img src='p%d.png'>", i);
+        }
+        CHECK(tiku_html_view_load(&view, html, NULL) == 1);
+        surface_browser_images_page(&im, view.doc, &base, 400);
+        CHECK(im.count == SURFACE_BROWSER_IMAGES_MAX && view.doc->nimage == 16);
+        CHECK(strcmp(im.item[0].src, "p0.png") == 0 && strcmp(im.item[11].src, "p11.png") == 0);
+    }
+
+    /* One picture at a time: asked for, decoded by a worker, then kept. */
+    site_add(&site, "/dir/one.png", small, n_small, "image/png");
+    site_add(&site, "/dir/two.jpg", small_jpeg, sizeof small_jpeg, "image/jpeg");
+    site_add(&site, "/dir/clear.png", clear, n_clear, "application/octet-stream");
+    CHECK(tiku_html_view_load(&view, "<img src=one.png><img src=two.jpg>"
+                                     "<img src=clear.png>", NULL) == 1);
+    surface_browser_images_page(&im, view.doc, &base, 400);
+    site.starts = 0;
+    work_posted = 0;
+    CHECK(surface_browser_images_size(&im, "one.png", &w, &h) == 0);
+    CHECK(surface_browser_images_tick(&im) == 0);
+    CHECK(site.starts == 1 && picture_is(&im, 0, SURFACE_BROWSER_IMAGE_LOADING, 0, 0));
+    CHECK(picture_is(&im, 1, SURFACE_BROWSER_IMAGE_WAITING, 0, 0) && im.current == 0);
+    CHECK(surface_browser_images_tick(&im) == 0);
+    CHECK(work_posted == 1 && picture_is(&im, 0, SURFACE_BROWSER_IMAGE_DECODING, 0, 0));
+    CHECK(surface_browser_images_tick(&im) == 0 && site.starts == 1);
+    CHECK(work_run(0) == 1);
+    CHECK(picture_is(&im, 0, SURFACE_BROWSER_IMAGE_READY, 64, 48) && im.pixels == 64u * 48u);
+    CHECK(surface_browser_images_tick(&im) == 1 && site.starts == 2);
+    CHECK(surface_browser_images_tick(&im) == 0);
+    CHECK(pictures_settle(&im) == 2 && site.starts == 3 && work_posted == 3);
+    CHECK(picture_is(&im, 1, SURFACE_BROWSER_IMAGE_READY, 48, 32));
+    CHECK(picture_is(&im, 2, SURFACE_BROWSER_IMAGE_READY, 64, 64));
+    CHECK(surface_browser_images_ready(&im) == 3);
+    CHECK(im.pixels == 64u * 48u + 48u * 32u + 64u * 64u);
+    CHECK(surface_browser_images_size(&im, "one.png", &w, &h) == 1 && w == 64 && h == 48);
+    CHECK(surface_browser_images_size(&im, "two.jpg", &w, &h) == 1 && w == 48 && h == 32);
+    CHECK(surface_browser_images_size(&im, "/dir/one.png", &w, &h) == 0);
+    CHECK(surface_browser_images_size(&im, NULL, &w, &h) == 0);
+    CHECK(surface_browser_images_size(NULL, "one.png", &w, &h) == 0);
+    /* Its pixels: the PNG's colour, the JPEG's two halves, and the page's
+     * colour where the picture is clear. */
+    {
+        tiku_rgb_t paper = TIKU_C_DOC & 0xFFFFFFu;
+        tiku_rgb_t jl = im.item[1].image.px[16 * 48 + 8];
+        tiku_rgb_t jr = im.item[1].image.px[16 * 48 + 40];
+        tiku_rgb_t half = im.item[2].image.px[32 * 64 + 48];
+        tiku_surface_t canvas, *s = &canvas;
+
+        memset(&canvas, 0, sizeof canvas);
+        canvas.px = malloc(200u * 120u * sizeof *canvas.px);
+        canvas.w = 200;
+        canvas.h = 120;
+        canvas.scale = 1;
+        canvas.clip = (tiku_rect_t){ 0, 0, 200, 120 };
+        for (int i = 0; i < 200 * 120; i++) canvas.px[i] = 0xFFFFFFu;
+
+        CHECK(im.item[0].image.px[0] == 0x2060C0u && im.item[0].image.px[64 * 48 - 1] == 0x2060C0u);
+        CHECK(((jl >> 16) & 255u) > 170u && (jl & 255u) < 80u);
+        CHECK((jr & 255u) > 170u && ((jr >> 16) & 255u) < 80u);
+        CHECK(im.item[2].image.px[32 * 64 + 8] == paper);
+        CHECK(((half >> 8) & 255u) > (((paper >> 8) & 255u) + 255u) / 2u - 3u &&
+              ((half >> 8) & 255u) < (((paper >> 8) & 255u) + 255u) / 2u + 3u);
+        surface_browser_images_draw(&im, s, "one.png", (tiku_rect_t){ 10, 20, 64, 48 });
+        CHECK((s->px[20 * 200 + 10] & 0xFFFFFFu) == 0x2060C0u);
+        CHECK((s->px[67 * 200 + 73] & 0xFFFFFFu) == 0x2060C0u);
+        CHECK((s->px[19 * 200 + 10] & 0xFFFFFFu) == 0xFFFFFFu);
+        CHECK((s->px[68 * 200 + 74] & 0xFFFFFFu) == 0xFFFFFFu);
+        surface_browser_images_draw(&im, s, "none.png", (tiku_rect_t){ 100, 0, 64, 48 });
+        surface_browser_images_draw(&im, NULL, "one.png", (tiku_rect_t){ 100, 0, 64, 48 });
+        surface_browser_images_draw(NULL, s, "one.png", (tiku_rect_t){ 100, 0, 64, 48 });
+        CHECK((s->px[10 * 200 + 110] & 0xFFFFFFu) == 0xFFFFFFu);
+        free(canvas.px);
+    }
+
+    /* A picture is reduced to the column, and to 480 by 360. */
+    site_add(&site, "/dir/wide.png", wide, n_wide, "image/png");
+    site_add(&site, "/dir/tall.png", tall, n_tall, "image/png");
+    CHECK(tiku_html_view_load(&view, "<img src=wide.png><img src=tall.png>", NULL) == 1);
+    surface_browser_images_page(&im, view.doc, &base, 300);
+    CHECK(pictures_settle(&im) >= 1);
+    CHECK(picture_is(&im, 0, SURFACE_BROWSER_IMAGE_READY, 300, 225));
+    CHECK(picture_is(&im, 1, SURFACE_BROWSER_IMAGE_READY, 50, 360));
+    surface_browser_images_page(&im, view.doc, &base, 2000);
+    CHECK(im.max_w == SURFACE_BROWSER_IMAGE_W_MAX);
+    (void)pictures_settle(&im);
+    CHECK(picture_is(&im, 0, SURFACE_BROWSER_IMAGE_READY, 480, 360));
+    surface_browser_images_page(&im, view.doc, &base, 3);
+    CHECK(im.max_w == SURFACE_BROWSER_IMAGE_SIDE_MIN);
+
+    /* Pictures that are not kept, each followed by one that is. */
+    site_add(&site, "/dir/tiny.png", tiny, n_tiny, "image/png");
+    site_add(&site, "/dir/text.png", (const uint8_t *)"<html>not a picture</html>", 26u, "image/png");
+    site_add(&site, "/dir/gone.png", small, n_small, "image/png");
+    site.page[site.pages - 1].code = 404u;
+    site_add(&site, "/dir/long.png", (const uint8_t *)long_file, SURFACE_BROWSER_PAGE_MAX + 1u, "image/png");
+    site_add(&site, "/dir/reset.png", small, n_small, "image/png");
+    site.page[site.pages - 1].fault = SITE_ERROR;
+    site_add(&site, "/dir/refused.png", small, n_small, "image/png");
+    site.page[site.pages - 1].fault = SITE_REFUSED;
+    site_add(&site, "/dir/forgotten.png", small, n_small, "image/png");
+    site.page[site.pages - 1].fault = SITE_FORGOTTEN;
+    site_add(&site, "/dir/empty.png", small, 0u, "image/png");
+    site_add(&site, "/dir/flat.png", flat, n_flat, "image/png");
+    site_add(&site, "/dir/over.png", over, n_over, "image/png");
+    site_add(&site, "/dir/edge.png", edge, n_edge, "image/png");
+    CHECK(tiku_html_view_load(&view,
+        "<img src=tiny.png><img src=text.png><img src=gone.png><img src=long.png>"
+        "<img src=reset.png><img src=refused.png><img src=forgotten.png>"
+        "<img src=empty.png><img src=flat.png><img src=over.png><img src=edge.png>"
+        "<img src=one.png>", NULL) == 1);
+    surface_browser_images_page(&im, view.doc, &base, 400);
+    CHECK(im.count == 12);
+    CHECK(pictures_settle(&im) == 2);
+    for (int i = 0; i < 10; i++) CHECK(picture_is(&im, i, SURFACE_BROWSER_IMAGE_FAILED, 0, 0));
+    CHECK(picture_is(&im, 10, SURFACE_BROWSER_IMAGE_READY, 360, 360));
+    CHECK(picture_is(&im, 11, SURFACE_BROWSER_IMAGE_READY, 64, 48));
+    CHECK(surface_browser_images_size(&im, "tiny.png", &w, &h) == 0);
+    CHECK(surface_browser_images_ready(&im) == 2 && im.current == -1 && im.req_id == 0u);
+
+    /* A name the site does not have is asked for and left out. */
+    CHECK(tiku_html_view_load(&view, "<img src=absent.png>", NULL) == 1);
+    surface_browser_images_page(&im, view.doc, &base, 400);
+    site.starts = 0;
+    CHECK(pictures_settle(&im) == 0 && site.starts == 1);
+    CHECK(picture_is(&im, 0, SURFACE_BROWSER_IMAGE_FAILED, 0, 0));
+
+    /* A refused start goes on to the next picture in the same tick, and
+     * a picture left out leaves no body with the fetch layer. */
+    CHECK(tiku_html_view_load(&view, "<img src=refused.png><img src=gone.png>", NULL) == 1);
+    surface_browser_images_page(&im, view.doc, &base, 400);
+    site.starts = 0;
+    CHECK(surface_browser_images_tick(&im) == 0 && site.starts == 2);
+    CHECK(picture_is(&im, 1, SURFACE_BROWSER_IMAGE_LOADING, 0, 0));
+    CHECK(pictures_settle(&im) == 0 && site.starts == 2);
+    {
+        surface_browser_fetch_status_t left;
+
+        surface_browser_fetch_poll(site.id, &left);
+        CHECK(left.state == SURFACE_BROWSER_FETCH_DONE && left.body == NULL);
+    }
+
+    /* A queue that takes no job leaves the picture out. */
+    work_refuses = 1;
+    CHECK(tiku_html_view_load(&view, "<img src=one.png><img src=two.jpg>", NULL) == 1);
+    surface_browser_images_page(&im, view.doc, &base, 400);
+    CHECK(surface_browser_images_tick(&im) == 0 && surface_browser_images_tick(&im) == 0);
+    CHECK(picture_is(&im, 0, SURFACE_BROWSER_IMAGE_FAILED, 0, 0));
+    work_refuses = 0;
+    CHECK(pictures_settle(&im) == 1 && picture_is(&im, 1, SURFACE_BROWSER_IMAGE_READY, 48, 32));
+
+    /* The pictures of one page hold 524288 pixels together: a picture
+     * that does not fit is left out, and a later one that fits is kept. */
+    site_add(&site, "/dir/big1.png", big, n_big, "image/png");
+    site_add(&site, "/dir/big2.png", big, n_big, "image/png");
+    site_add(&site, "/dir/big3.png", big, n_big, "image/png");
+    site_add(&site, "/dir/big4.png", big, n_big, "image/png");
+    site_add(&site, "/dir/s1.png", clear, n_clear, "image/png");
+    site_add(&site, "/dir/s2.png", clear, n_clear, "image/png");
+    CHECK(tiku_html_view_load(&view,
+        "<img src=big1.png><img src=big2.png><img src=big3.png><img src=big4.png>"
+        "<img src=s1.png><img src=s2.png><img src=two.jpg>", NULL) == 1);
+    surface_browser_images_page(&im, view.doc, &base, 480);
+    CHECK(pictures_settle(&im) == 5);
+    CHECK(picture_is(&im, 2, SURFACE_BROWSER_IMAGE_READY, 480, 360));
+    CHECK(picture_is(&im, 3, SURFACE_BROWSER_IMAGE_FAILED, 0, 0));
+    CHECK(picture_is(&im, 4, SURFACE_BROWSER_IMAGE_READY, 64, 64));
+    CHECK(picture_is(&im, 5, SURFACE_BROWSER_IMAGE_FAILED, 0, 0));
+    CHECK(picture_is(&im, 6, SURFACE_BROWSER_IMAGE_READY, 48, 32));
+    CHECK(im.pixels == 3u * 480u * 360u + 64u * 64u + 48u * 32u);
+    CHECK(im.pixels <= SURFACE_BROWSER_IMAGES_PIXELS);
+    /* Given up, the set holds nothing. */
+    surface_browser_images_clear(&im);
+    CHECK(im.count == 0 && im.pixels == 0u && surface_browser_images_ready(&im) == 0);
+    CHECK(surface_browser_images_size(&im, "big1.png", &w, &h) == 0);
+
+    /* Giving up a set ends the fetch under way. */
+    CHECK(tiku_html_view_load(&view, "<img src=one.png><img src=two.jpg>", NULL) == 1);
+    surface_browser_images_page(&im, view.doc, &base, 400);
+    site.cancels = 0;
+    work_cancels = 0;
+    CHECK(surface_browser_images_tick(&im) == 0 && im.req_id == site.id);
+    surface_browser_images_clear(&im);
+    CHECK(site.cancels == 1 && site.cancelled_id == site.id && work_cancels == 0);
+    CHECK(im.count == 0 && im.req_id == 0u && im.current == -1);
+    /* It ends the decode under way, and a decode that had finished before
+     * that leaves the set alone: here the set of the page after it. */
+    surface_browser_images_page(&im, view.doc, &base, 400);
+    (void)surface_browser_images_tick(&im);
+    (void)surface_browser_images_tick(&im);
+    CHECK(picture_is(&im, 0, SURFACE_BROWSER_IMAGE_DECODING, 0, 0));
+    site.cancels = 0;
+    CHECK(tiku_html_view_load(&view, "<img src=two.jpg>", NULL) == 1);
+    surface_browser_images_page(&im, view.doc, &base, 400);
+    CHECK(work_cancels == 1 && site.cancels == 0);
+    (void)surface_browser_images_tick(&im);
+    (void)surface_browser_images_tick(&im);
+    CHECK(picture_is(&im, 0, SURFACE_BROWSER_IMAGE_DECODING, 0, 0));
+    CHECK(work_run(1) == 1);
+    CHECK(picture_is(&im, 0, SURFACE_BROWSER_IMAGE_DECODING, 0, 0) && im.pixels == 0u);
+    CHECK(work_run(0) == 1);
+    CHECK(picture_is(&im, 0, SURFACE_BROWSER_IMAGE_READY, 48, 32));
+    CHECK(surface_browser_images_tick(&im) == 1);
+    /* A cancelled decode that never ran is freed with the picture's bytes. */
+    surface_browser_images_page(&im, view.doc, &base, 400);
+    (void)surface_browser_images_tick(&im);
+    (void)surface_browser_images_tick(&im);
+    surface_browser_images_clear(&im);
+    CHECK(work_run(0) == 1 && im.count == 0);
+
+    tiku_html_view_free(&view);
+    surface_browser_set_fetch_ops(NULL, NULL);
+    free(small); free(wide); free(tall); free(tiny); free(big);
+    free(edge); free(over); free(clear); free(flat); free(long_file);
+}
+
+/** @brief How many pixels of the window are @p colour. */
+static int window_pixels(const host_ctx_t *hc, tiku_rgb_t colour)
+{
+    int n = 0;
+
+    for (int i = 0; i < hc->surf.w * hc->surf.h; i++) {
+        if ((hc->px[i] & 0xFFFFFFu) == colour) n++;
+    }
+    return n;
+}
+
+static void test_browser_pictures(void)
+{
+    static site_t site;
+    static const char html[] =
+        "<html><body><p>Top</p><img src=\"pic.png\" alt=\"A picture\"><p>Bottom</p>"
+        "<img src=\"/mark.svg\"><img src=\"missing.png\"></body></html>";
+    static const char other[] = "<p>Another page</p>";
+    static const char plain[] = "<img src=\"pic.png\"> as text";
+    host_ctx_t hc;
+    tiku_app_services_t svc;
+    surface_browser_page_t page;
+    void *app = NULL;
+    int64_t now = 0;
+    size_t n_pic;
+    uint8_t *pic = make_png(120, 80, 0xFFC02060u, 0xFFC02060u, &n_pic);
+
+    memset(&hc, 0, sizeof hc);
+    memset(&svc, 0, sizeof svc);
+    memset(&site, 0, sizeof site);
+    svc.ctx = &hc;
+    svc.open_drawn = h_open_drawn;
+    svc.redraw = h_redraw;
+    svc.sizeable = h_sizeable;
+    site_add(&site, "/page", (const uint8_t *)html, sizeof html - 1u, "text/html");
+    site_add(&site, "/other", (const uint8_t *)other, sizeof other - 1u, "text/html");
+    site_add(&site, "/plain", (const uint8_t *)plain, sizeof plain - 1u, "text/plain");
+    site_add(&site, "/pic.png", pic, n_pic, "image/png");
+    surface_browser_set_fetch_ops(&site_ops, &site);
+    tiku_theme_set(NULL);
+    CHECK(surface_browser_app.start(&app, &svc) == 0);
+
+    /* The page is shown first, with a frame where its picture goes. */
+    browse(app, "https://example.com/page", &now);
+    CHECK(surface_browser_page(&page) == 1 && page.pictures == 0);
+    CHECK(site.starts == 1 && page_has("Top") && page_has("Bottom"));
+    h_redraw(&hc, 1u);
+    CHECK(window_pixels(&hc, 0xC02060u) == 0);
+    /* Then its pictures are fetched, one at a time. */
+    now += 150000;
+    surface_browser_app.tick(app, now);
+    CHECK(site.starts == 2 && strcmp(site.asked[1], "https://example.com/pic.png") == 0);
+    /* The window is fetching, for whoever shares its fetch slot, and the
+     * page itself is loaded. */
+    CHECK(surface_browser_is_loading() == 1);
+    CHECK((surface_browser_page(&page), page.loading) == 0);
+    now += 1000;
+    surface_browser_app.tick(app, now);
+    CHECK(work_posted >= 1 && site.starts == 2);
+    now += 150000;
+    surface_browser_app.tick(app, now);
+    CHECK(work_run(0) == 1);
+    CHECK(surface_browser_page(&page) == 1 && page.pictures == 1);
+    /* The next tick lays the page out with the picture and draws it. */
+    hc.redraws = 0;
+    now += 150000;
+    surface_browser_app.tick(app, now);
+    CHECK(hc.redraws >= 1);
+    CHECK(window_pixels(&hc, 0xC02060u) == 120 * 80);
+    CHECK(page_has("Top") && page_has("Bottom") && status_has("HTTPS 200"));
+    /* The picture that is not there is asked for once; the SVG never. */
+    for (int i = 0; i < 6; i++) {
+        now += 150000;
+        surface_browser_app.tick(app, now);
+        (void)work_run(0);
+    }
+    CHECK(site.starts == 3 && strcmp(site.asked[2], "https://example.com/missing.png") == 0);
+    CHECK(surface_browser_is_loading() == 0);
+    CHECK((surface_browser_page(&page), page.pictures) == 1);
+    CHECK(window_pixels(&hc, 0xC02060u) == 120 * 80);
+
+    /* Another page has none of them. */
+    browse(app, "https://example.com/other", &now);
+    CHECK((surface_browser_page(&page), page.pictures) == 0 && page_has("Another page"));
+    h_redraw(&hc, 1u);
+    CHECK(window_pixels(&hc, 0xC02060u) == 0);
+    for (int i = 0; i < 3; i++) {
+        now += 150000;
+        surface_browser_app.tick(app, now);
+    }
+    CHECK(site.starts == 4);
+
+    /* Leaving a page ends the fetch of its picture. */
+    browse(app, "https://example.com/page", &now);
+    now += 150000;
+    surface_browser_app.tick(app, now);
+    CHECK(site.starts == 6 && strcmp(site.asked[5], "https://example.com/pic.png") == 0);
+    site.cancels = 0;
+    {
+        uint32_t picture_id = site.id;
+
+        surface_browser_open_url("about:home");
+        CHECK(site.cancels >= 1 && site.cancelled_id == picture_id);
+    }
+    CHECK((surface_browser_page(&page), page.pictures) == 0 && page_has("12 pictures"));
+    for (int i = 0; i < 3; i++) {
+        now += 150000;
+        surface_browser_app.tick(app, now);
+        (void)work_run(0);
+    }
+    CHECK(site.starts == 6 && (surface_browser_page(&page), page.pictures) == 0);
+
+    /* Text that names a picture is text. */
+    browse(app, "https://example.com/plain", &now);
+    for (int i = 0; i < 3; i++) {
+        now += 150000;
+        surface_browser_app.tick(app, now);
+    }
+    CHECK(site.starts == 7 && page_has("as text"));
+
+    /* A window closed while a picture is decoded leaves the decode's
+     * result unused. */
+    browse(app, "https://example.com/page", &now);
+    for (int i = 0; i < 2; i++) {
+        now += 150000;
+        surface_browser_app.tick(app, now);
+    }
+    work_cancels = 0;
+    surface_browser_app.stop(app);
+    CHECK(work_cancels == 1);
+    CHECK(work_run(1) == 1);
+    surface_browser_set_fetch_ops(NULL, NULL);
+    free(hc.px);
+    free(pic);
+}
+
+/*---------------------------------------------------------------------------*/
 /* TEST CASES                                                                */
 /*---------------------------------------------------------------------------*/
 
@@ -1442,6 +2195,9 @@ int main(int argc, char **argv)
     test_page_collection();
     test_browser_ui(render_dir);
     test_browser_pages();
+    test_binary_fetch();
+    test_pictures();
+    test_browser_pictures();
 
     printf("test_browser: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

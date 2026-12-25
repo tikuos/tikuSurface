@@ -21,6 +21,7 @@
 #include "browser_http.h"
 #include "rss_feed.h"
 #include "browser_filter.h"
+#include "browser_images.h"
 #include "tiku_dialog.h"
 #include "tiku_field.h"
 #include "tiku_field_event.h"
@@ -110,7 +111,8 @@ static const char br_home_html[] =
     "<hr>"
     "<p>A page is shown without its scripts, and up to 256 KB of it "
     "after they are left out. Words in the address bar are searched "
-    "with DuckDuckGo. Drag vertically to scroll, tap links to follow "
+    "with DuckDuckGo. The first 12 pictures of a page in JPEG, PNG or "
+    "BMP are shown. Drag vertically to scroll, tap links to follow "
     "them, or use the scrollbar on the right.</p>";
 
 /* Bytes of one page's document: its text, layout and tables.  The page
@@ -163,6 +165,9 @@ typedef struct {
     int                        doc_down_y;
     int                        doc_down_scroll;
     int                        doc_down_link;
+    /* Pictures of the page shown, and the surface a paint draws them on. */
+    surface_browser_images_t   images;
+    tiku_surface_t            *paint_surface;
 } br_state_t;
 
 typedef struct {
@@ -366,8 +371,11 @@ static int load_html_page(br_state_t *st, const char *html, int scroll_to,
                           const char *fragment)
 {
     br_layout_t L;
-    int shown = tiku_html_view_load(&st->view, html, NULL);
+    int shown;
 
+    /* The page before this one is gone, and its pictures with it. */
+    surface_browser_images_clear(&st->images);
+    shown = tiku_html_view_load(&st->view, html, NULL);
     compute_layout(st, &L);
     if (!shown) {
         (void)tiku_html_view_load(
@@ -597,6 +605,7 @@ static void handle_fetch_complete(br_state_t *st,
     const char *proto = fs->is_tls ? "HTTPS" : "HTTP";
     uint32_t req_id = st->req_id;
     int truncated = fs->truncated;
+    int page_shown = 0;
 
     st->loading = 0;
     st->req_id = 0u;
@@ -656,8 +665,8 @@ static void handle_fetch_complete(br_state_t *st,
         uint32_t len = fs->body_len;
 
         /* fs->body is the fetch's own page: a cut shortens it in place. */
-        while (!load_html_page(st, fs->body, st->pending_scroll,
-                               st->cur_url.fragment) &&
+        while (!(page_shown = load_html_page(st, fs->body, st->pending_scroll,
+                                             st->cur_url.fragment)) &&
                len > BR_PAGE_CUT_FLOOR) {
             len = len / 4u * 3u;
             surface_browser_fetch_cut(req_id, len);
@@ -666,6 +675,13 @@ static void handle_fetch_complete(br_state_t *st,
         if (truncated && !fs->truncated) {
             snprintf(st->status, sizeof st->status, "%s %u - %s (truncated)",
                      proto, (unsigned)fs->status_code, sz);
+        }
+        if (page_shown) {
+            br_layout_t L;
+
+            compute_layout(st, &L);
+            surface_browser_images_page(&st->images, st->view.doc,
+                                        &st->cur_url, L.doc_vp.w - 2 * BR_PAD);
         }
     } else if (ci_starts_with(fs->content_type, "text/") ||
                ci_starts_with(fs->content_type, "application/json") ||
@@ -839,7 +855,9 @@ static void browser_paint(void *ctx, uint32_t id, tiku_surface_t *s)
 
     /* Sunken HTML viewport + document render. */
     tiku_ui_sunken(s, L.doc_well, TIKU_C_DOC);
+    st->paint_surface = s;
     tiku_html_view_draw(&st->view, s, L.doc_vp);
+    st->paint_surface = NULL;
 
     /* Animated loading stripe inside top of document well while fetching. */
     if (st->loading) {
@@ -1185,15 +1203,42 @@ static int browser_event(void *state, const tiku_event_t *ev)
     return 0;
 }
 
+/** @brief Size of a picture of the page, for the page view. */
+static int picture_size(void *ctx, const char *src, int *w, int *h)
+{
+    br_state_t *st = ctx;
+
+    return surface_browser_images_size(&st->images, src, w, h);
+}
+
+/** @brief Draw a picture of the page on the surface being painted. */
+static void draw_picture(void *ctx, const char *src, tiku_rect_t where)
+{
+    br_state_t *st = ctx;
+
+    surface_browser_images_draw(&st->images, st->paint_surface, src, where);
+}
+
 static void browser_tick(void *state, int64_t now_us)
 {
     br_state_t *st = state;
-    if (!st->loading) return;
+    if (!st->loading && !surface_browser_images_busy(&st->images)) return;
     if (now_us - st->last_poll_us < BR_POLL_US && now_us >= st->last_poll_us) {
         return;
     }
     st->last_poll_us = now_us;
-    poll_fetch(st);
+    if (st->loading) {
+        poll_fetch(st);
+    } else if (surface_browser_images_tick(&st->images)) {
+        br_layout_t L;
+
+        /* A picture has its size now: the page is laid out with it, and
+         * stays at the place being read. */
+        compute_layout(st, &L);
+        if (st->view.doc != NULL) st->view.doc->laid_width = TIKU_DOC_NONE;
+        tiku_html_view_resize(&st->view, L.doc_vp);
+        request_redraw(st);
+    }
 }
 
 static int browser_start(void **state, const tiku_app_services_t *services)
@@ -1217,6 +1262,8 @@ static int browser_start(void **state, const tiku_app_services_t *services)
     st->view.paint.cut = "Page truncated to fit browser memory.";
     st->view.link = on_view_link;
     st->view.link_ctx = st;
+    st->images.current = -1;
+    tiku_html_view_resources(&st->view, picture_size, draw_picture, st);
 
     tiku_field_start(&st->url_field, "about:home");
     tiku_field_input_init(&st->url_input);
@@ -1256,6 +1303,7 @@ static void browser_stop(void *state)
     if (active_browser == st) active_browser = NULL;
     sync_text_focus(st, 0);
     cancel_active_fetch(st);
+    surface_browser_images_clear(&st->images);
     tiku_html_view_free(&st->view);
     free(st);
 }
@@ -1277,7 +1325,9 @@ void surface_browser_open_url(const char *url)
 
 int surface_browser_is_loading(void)
 {
-    return (active_browser != NULL && active_browser->loading) ? 1 : 0;
+    return (active_browser != NULL &&
+            (active_browser->loading ||
+             surface_browser_images_busy(&active_browser->images))) ? 1 : 0;
 }
 
 int surface_browser_page(surface_browser_page_t *out)
@@ -1286,6 +1336,7 @@ int surface_browser_page(surface_browser_page_t *out)
 
     if (out == NULL || st == NULL) return 0;
     out->loading = st->loading;
+    out->pictures = surface_browser_images_ready(&st->images);
     out->address = st->cur_url_str;
     out->status = st->status;
     out->text = st->view.text ? st->view.text : "";

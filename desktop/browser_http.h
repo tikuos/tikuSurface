@@ -234,6 +234,15 @@ void surface_browser_set_fetch_ops(const surface_browser_fetch_ops_t *ops,
 uint32_t surface_browser_fetch_start(const surface_browser_url_t *url);
 
 /**
+ * @brief Start a fetch whose body is kept byte for byte, such as a
+ *        picture's, whatever its content type.
+ *
+ * The body is collected as a page is, to SURFACE_BROWSER_PAGE_MAX bytes,
+ * with no reduction and its NUL bytes kept.
+ */
+uint32_t surface_browser_fetch_start_binary(const surface_browser_url_t *url);
+
+/**
  * @brief Take the body bytes that have arrived for @p req_id and report
  *        its state into @p out.
  *
@@ -256,6 +265,15 @@ void surface_browser_fetch_release(uint32_t req_id);
 /** @brief Shorten the page of finished request @p req_id to @p len bytes
  *         and mark it truncated; a longer @p len changes nothing. */
 void surface_browser_fetch_cut(uint32_t req_id, uint32_t len);
+
+/**
+ * @brief Take the body of finished request @p req_id from the fetch layer.
+ *
+ * @param len  set to the body's bytes
+ * @return the body, which the caller frees with free(); NULL when the
+ *         request is not finished, is not @p req_id or had no body
+ */
+uint8_t *surface_browser_fetch_take(uint32_t req_id, uint32_t *len);
 
 /* Platform hook implemented by platform/tikuos/sync_service.c when linked. */
 uint32_t surface_sync_browser_start(const surface_browser_url_t *url)
