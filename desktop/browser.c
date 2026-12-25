@@ -1222,7 +1222,12 @@ static void draw_picture(void *ctx, const char *src, tiku_rect_t where)
 static void browser_tick(void *state, int64_t now_us)
 {
     br_state_t *st = state;
-    if (!st->loading && !surface_browser_images_busy(&st->images)) return;
+    /* A picture decoded since the last tick is still to be laid out,
+     * also when no other picture waits. */
+    if (!st->loading && !surface_browser_images_busy(&st->images) &&
+        !st->images.changed) {
+        return;
+    }
     if (now_us - st->last_poll_us < BR_POLL_US && now_us >= st->last_poll_us) {
         return;
     }

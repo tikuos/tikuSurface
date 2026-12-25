@@ -2061,6 +2061,8 @@ static void test_browser_pictures(void)
         "<img src=\"/mark.svg\"><img src=\"missing.png\"></body></html>";
     static const char other[] = "<p>Another page</p>";
     static const char plain[] = "<img src=\"pic.png\"> as text";
+    static const char solo[] =
+        "<p>Only</p><img src=\"pic.png\" alt=\"A picture\"><p>End</p>";
     host_ctx_t hc;
     tiku_app_services_t svc;
     surface_browser_page_t page;
@@ -2079,6 +2081,7 @@ static void test_browser_pictures(void)
     site_add(&site, "/page", (const uint8_t *)html, sizeof html - 1u, "text/html");
     site_add(&site, "/other", (const uint8_t *)other, sizeof other - 1u, "text/html");
     site_add(&site, "/plain", (const uint8_t *)plain, sizeof plain - 1u, "text/plain");
+    site_add(&site, "/solo", (const uint8_t *)solo, sizeof solo - 1u, "text/html");
     site_add(&site, "/pic.png", pic, n_pic, "image/png");
     surface_browser_set_fetch_ops(&site_ops, &site);
     tiku_theme_set(NULL);
@@ -2161,6 +2164,29 @@ static void test_browser_pictures(void)
         surface_browser_app.tick(app, now);
     }
     CHECK(site.starts == 7 && page_has("as text"));
+
+    /* The last picture of a page is laid out and drawn as the others
+     * are: by the tick after its decode, with no picture left to wait
+     * for; the ticks after that one do nothing. */
+    browse(app, "https://example.com/solo", &now);
+    for (int i = 0; i < 3; i++) {
+        now += 150000;
+        surface_browser_app.tick(app, now);
+    }
+    CHECK(work_run(0) == 1);
+    CHECK((surface_browser_page(&page), page.pictures) == 1 && surface_browser_is_loading() == 0);
+    CHECK(window_pixels(&hc, 0xC02060u) == 0);
+    hc.redraws = 0;
+    now += 150000;
+    surface_browser_app.tick(app, now);
+    CHECK(hc.redraws >= 1 && window_pixels(&hc, 0xC02060u) == 120 * 80);
+    CHECK(page_has("Only") && page_has("End"));
+    hc.redraws = 0;
+    for (int i = 0; i < 3; i++) {
+        now += 150000;
+        surface_browser_app.tick(app, now);
+    }
+    CHECK(hc.redraws == 0);
 
     /* A window closed while a picture is decoded leaves the decode's
      * result unused. */
