@@ -53,6 +53,8 @@ extern int tiku_posix_close(int fd) __attribute__((weak));
 #define WEB_RETRY_US     3000000
 #define WEB_DRAG_THRESH  6
 #define WEB_TAP_SLOP     14
+/* Bytes of a fetched page the widget's view takes. */
+#define WEB_PAGE_BYTES   65536u
 
 static const char web_store_path[] = "/data/ts/web";
 static const char web_default_url[] = "https://example.com/";
@@ -241,7 +243,7 @@ static void web_ensure_view(void)
     tiku_html_options_t opts;
     if (web_view_init) return;
     memset(&opts, 0, sizeof opts);
-    opts.source_bytes = 64u * 1024u;
+    opts.source_bytes = WEB_PAGE_BYTES;
     opts.memory_bytes = 1024u * 1024u;
     tiku_html_view_init(&web_view, &opts);
     web_view.paint.cut = "Page truncated to fit widget.";
@@ -865,7 +867,18 @@ void surface_web_widget_tick(int64_t now)
         surface_browser_fetch_poll(web_req_id, &fs);
         if (fs.state == SURFACE_BROWSER_FETCH_DONE ||
             fs.state == SURFACE_BROWSER_FETCH_ERROR) {
+            uint32_t id = web_req_id;
+
+            /* The widget shows the start of a page longer than its view
+             * takes. */
+            if (fs.state == SURFACE_BROWSER_FETCH_DONE &&
+                fs.body_len > WEB_PAGE_BYTES) {
+                surface_browser_fetch_cut(id, WEB_PAGE_BYTES);
+                fs.body_len = WEB_PAGE_BYTES;
+                fs.truncated = 1u;
+            }
             web_finish_fetch(&fs, now);
+            surface_browser_fetch_release(id);
             return;
         }
         if (fs.state == SURFACE_BROWSER_FETCH_IDLE) {

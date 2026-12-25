@@ -207,7 +207,10 @@ static uint8_t                   job_req_buf[SYNC_REQ_BUF_SIZE];
 static uint16_t                  job_req_len;
 static tiku_kits_net_http_tls_t  job_tls;
 
-/* Interactive TikuBrowser fetch state (static PSRAM, zero SRAM/heap). */
+/* Interactive TikuBrowser fetch state (static PSRAM, zero SRAM/heap).
+ * browser_rx_buf is a ring: a browser response's body passes through it to
+ * the reader of surface_sync_browser_read(), and an application request's
+ * body to tiku_app_http_read().  One request writes it at a time. */
 static uint8_t                   browser_rx_buf[SURFACE_BROWSER_BODY_MAX];
 static surface_browser_http_t    browser_http;
 static struct {
@@ -217,8 +220,12 @@ static struct {
     uint32_t                       status_id;
     uint8_t                        hops;
     uint8_t                        cancel_req;
-    uint8_t                        body_unread;
+    uint8_t                        body_unread;   /**< a finished response has bytes in the ring */
     tiku_clock_time_t              done_tick;
+    uint32_t                       ring_id;       /**< request whose body the ring holds, or 0 */
+    uint32_t                       ring_head;
+    uint32_t                       ring_tail;
+    uint32_t                       last_progress_bytes;
     surface_browser_url_t          pending_url;
     surface_browser_url_t          cur_url;
     surface_browser_fetch_status_t status;
@@ -503,6 +510,75 @@ static int app_http_ring_push(void *ctx, const uint8_t *data, size_t len)
             if (app_http_req.status.state == TIKU_APP_HTTP_TLS) {
                 app_http_req.status.state = TIKU_APP_HTTP_READING;
             }
+        }
+        tiku_atomic_exit();
+    }
+    return 1;
+}
+
+/**
+ * @brief Body sink of a browser response: append @p len bytes to the ring.
+ *
+ * The first bytes publish the response's status code, content type and
+ * address, which the reader needs before it takes the body.  With a
+ * non-NULL @p ctx (the TLS worker) a full ring is waited on; with NULL
+ * (the plain HTTP path, which reads no more than the ring has room for)
+ * the bytes that do not fit end the response.
+ *
+ * @return 1 to continue, 0 when the request was cancelled or aborted
+ */
+static int browser_ring_push(void *ctx, const uint8_t *data, size_t len)
+{
+    int blocking = (ctx != NULL);
+    size_t off = 0u;
+
+    while (off < len) {
+        uint32_t head, tail, free_sp;
+
+        tiku_atomic_enter();
+        while (1) {
+            if (mb_abort || browser_req.cancel_req ||
+                browser_req.ring_id != browser_req.active_id) {
+                tiku_atomic_exit();
+                return 0;
+            }
+            head = browser_req.ring_head;
+            tail = browser_req.ring_tail;
+            free_sp = SURFACE_BROWSER_BODY_MAX - (head - tail);
+            if (free_sp > 0u) break;
+            if (!blocking) {
+                tiku_atomic_exit();
+                return 0;
+            }
+            (void)tiku_thread_wait(&sync_stream_wq, 0u);
+        }
+        tiku_atomic_exit();
+
+        size_t take = len - off;
+        if (take > (size_t)free_sp) take = (size_t)free_sp;
+        uint32_t pos = head & APP_HTTP_RING_MASK;
+        size_t first = (size_t)(SURFACE_BROWSER_BODY_MAX - pos);
+        if (first > take) first = take;
+        memcpy(browser_rx_buf + pos, data + off, first);
+        if (take > first) {
+            memcpy(browser_rx_buf, data + off + first, take - first);
+        }
+        off += take;
+
+        tiku_atomic_enter();
+        browser_req.ring_head = head + (uint32_t)take;
+        if (browser_req.status_id == browser_req.active_id) {
+            if (browser_req.status.body_len == 0u) {
+                browser_req.status.status_code = browser_http.status_code;
+                (void)surface_browser_url_format(
+                    &browser_req.cur_url, browser_req.status.final_url,
+                    sizeof browser_req.status.final_url);
+                snprintf(browser_req.status.content_type,
+                         sizeof browser_req.status.content_type, "%s",
+                         browser_http.content_type);
+            }
+            browser_req.status.body_len += (uint32_t)take;
+            browser_req.status.state = SURFACE_BROWSER_FETCH_READING;
         }
         tiku_atomic_exit();
     }
@@ -878,8 +954,9 @@ static int start_browser_hop(char *err_out, size_t err_cap)
                            ? browser_req.cur_url.path : "/";
 
     sync_sink_mode = SINK_BROWSER;
-    surface_browser_http_init(&browser_http, browser_rx_buf,
-                              (uint32_t)sizeof browser_rx_buf);
+    surface_browser_http_init(&browser_http, NULL, 0u);
+    surface_browser_http_set_sink(&browser_http, browser_ring_push,
+                                  use_tls ? (void *)1 : NULL);
 
     tiku_atomic_enter();
     if (browser_req.status_id == browser_req.active_id) {
@@ -1289,17 +1366,15 @@ static void on_request_finished(int ok, const char *err_msg,
             browser_fail_active("Compressed (gzip) page unsupported");
             return;
         }
-        browser_rx_buf[browser_http.body_len] = '\0';
         tiku_atomic_enter();
         if (browser_req.status_id == browser_req.active_id) {
             browser_req.status.state = SURFACE_BROWSER_FETCH_DONE;
             browser_req.status.status_code = browser_http.status_code;
-            browser_req.status.truncated = browser_http.truncated;
+            browser_req.status.truncated = 0u;
             browser_req.status.is_tls =
                 (browser_req.cur_url.scheme == SURFACE_BROWSER_SCHEME_HTTPS)
                     ? 1u : 0u;
-            browser_req.status.body = (const char *)browser_rx_buf;
-            browser_req.status.body_len = browser_http.body_len;
+            browser_req.status.body = NULL;
             (void)surface_browser_url_format(
                 &browser_req.cur_url,
                 browser_req.status.final_url,
@@ -1308,8 +1383,14 @@ static void on_request_finished(int ok, const char *err_msg,
                      sizeof browser_req.status.content_type, "%s",
                      browser_http.content_type);
             browser_req.status.error[0] = '\0';
-            browser_req.body_unread = 1u;
+            /* An application request waits for the reader to take what
+             * the ring still holds, up to two seconds. */
+            browser_req.body_unread =
+                (browser_req.ring_id == browser_req.active_id &&
+                 browser_req.ring_head != browser_req.ring_tail) ? 1u : 0u;
             browser_req.done_tick = tiku_clock_time();
+        } else if (browser_req.ring_id == browser_req.active_id) {
+            browser_req.ring_id = 0u;
         }
         browser_req.active_id = 0u;
         browser_req.cancel_req = 0u;
@@ -1800,8 +1881,10 @@ static void sync_step_once(void)
         surface_sync_feed_t f = (surface_sync_feed_t)sync_active_feed;
         if (sync_active_feed == SYNC_FEED_BROWSER) {
             uint8_t canceled;
+            uint32_t prog;
             tiku_atomic_enter();
             canceled = browser_req.cancel_req;
+            prog = browser_req.ring_head + browser_req.ring_tail;
             tiku_atomic_exit();
             if (canceled) {
                 abort_active(NULL);
@@ -1809,6 +1892,11 @@ static void sync_step_once(void)
                     tiku_process_poll(&surface_sync_process);
                 }
                 return;
+            }
+            /* The request's time runs from the last byte written or read. */
+            if (prog != browser_req.last_progress_bytes) {
+                browser_req.last_progress_bytes = prog;
+                net_deadline = (tiku_clock_time_t)(now + SYNC_REQ_TIMEOUT_TICKS);
             }
         } else if (sync_active_feed == SYNC_FEED_APP_HTTP) {
             uint8_t canceled;
@@ -1952,12 +2040,16 @@ static void sync_step_once(void)
                 int done = 0;
                 int stalled = 0;
                 while (sync_tcp != NULL) {
-                    if (sync_active_feed == SYNC_FEED_APP_HTTP &&
-                        app_http_req.cur_stream) {
+                    if (sync_active_feed == SYNC_FEED_BROWSER ||
+                        (sync_active_feed == SYNC_FEED_APP_HTTP &&
+                         app_http_req.cur_stream)) {
                         uint32_t used;
                         tiku_atomic_enter();
-                        used = app_http_req.ring_head - app_http_req.ring_tail;
+                        used = (sync_active_feed == SYNC_FEED_BROWSER)
+                            ? browser_req.ring_head - browser_req.ring_tail
+                            : app_http_req.ring_head - app_http_req.ring_tail;
                         tiku_atomic_exit();
+                        /* The body of one read is no longer than the read. */
                         if (SURFACE_BROWSER_BODY_MAX - used < sizeof tmp) {
                             stalled = 1;
                             break;
@@ -2140,6 +2232,11 @@ static void sync_step_once(void)
             browser_req.cancel_req = 0u;
             browser_req.hops = 0u;
             browser_req.cur_url = purl;
+            browser_req.ring_id = pid;
+            browser_req.ring_head = 0u;
+            browser_req.ring_tail = 0u;
+            browser_req.last_progress_bytes = 0u;
+            browser_req.body_unread = 0u;
         }
         tiku_atomic_exit();
         if (pid != 0u) {
@@ -2162,7 +2259,11 @@ static void sync_step_once(void)
                 !deadline_expired(now, (tiku_clock_time_t)(browser_req.done_tick +
                                                            2u * TIKU_CLOCK_SECOND));
             if (!browser_busy) {
+                /* The ring is this request's from here: what a browser
+                 * response left in it is lost to its reader. */
+                if (browser_req.body_unread) browser_req.status.truncated = 1u;
                 browser_req.body_unread = 0u;
+                browser_req.ring_id = 0u;
                 aid = app_http_req.pending_id;
                 app_http_req.pending_id = 0u;
                 app_http_req.active_id = aid;
@@ -2368,15 +2469,59 @@ void surface_sync_browser_poll(uint32_t req_id,
     tiku_atomic_enter();
     if (req_id != 0u && browser_req.status_id == req_id) {
         *out = browser_req.status;
-        if (browser_req.status.state == SURFACE_BROWSER_FETCH_DONE) {
-            browser_req.body_unread = 0u;
-        }
     } else {
         memset(out, 0, sizeof *out);
         out->req_id = req_id;
         out->state = SURFACE_BROWSER_FETCH_IDLE;
     }
     tiku_atomic_exit();
+}
+
+size_t surface_sync_browser_read(uint32_t req_id, uint8_t *buf, size_t cap)
+{
+    uint32_t head, tail, avail;
+    size_t take, first;
+
+    if (req_id == 0u || buf == NULL || cap == 0u) return 0u;
+
+    tiku_atomic_enter();
+    if (browser_req.ring_id != req_id || browser_req.status_id != req_id) {
+        tiku_atomic_exit();
+        return 0u;
+    }
+    head = browser_req.ring_head;
+    tail = browser_req.ring_tail;
+    tiku_atomic_exit();
+
+    avail = head - tail;
+    if (avail == 0u) return 0u;
+    take = cap < (size_t)avail ? cap : (size_t)avail;
+    uint32_t pos = tail & APP_HTTP_RING_MASK;
+    first = (size_t)(SURFACE_BROWSER_BODY_MAX - pos);
+    if (first > take) first = take;
+    memcpy(buf, browser_rx_buf + pos, first);
+    if (take > first) {
+        memcpy(buf + first, browser_rx_buf, take - first);
+    }
+
+    tiku_atomic_enter();
+    if (browser_req.ring_id == req_id) {
+        browser_req.ring_tail = tail + (uint32_t)take;
+        /* The last byte of a finished response frees the ring. */
+        if (browser_req.active_id != req_id &&
+            browser_req.ring_tail == browser_req.ring_head) {
+            browser_req.body_unread = 0u;
+        }
+    } else {
+        take = 0u;
+    }
+    tiku_atomic_exit();
+
+    if (take > 0u) {
+        tiku_thread_wake_one(&sync_stream_wq);
+        tiku_process_poll(&surface_sync_process);
+    }
+    return take;
 }
 
 void surface_sync_browser_cancel(uint32_t req_id)
@@ -2390,6 +2535,7 @@ void surface_sync_browser_cancel(uint32_t req_id)
     }
     if (req_id == 0u || browser_req.status_id == req_id) {
         browser_req.body_unread = 0u;
+        if (browser_req.active_id == 0u) browser_req.ring_id = 0u;
         if (browser_req.status.state != SURFACE_BROWSER_FETCH_DONE &&
             browser_req.status.state != SURFACE_BROWSER_FETCH_ERROR) {
             browser_req.status.state = SURFACE_BROWSER_FETCH_IDLE;
@@ -2653,6 +2799,14 @@ void surface_sync_browser_poll(uint32_t req_id,
     out->req_id = req_id;
     out->state = SURFACE_BROWSER_FETCH_ERROR;
     snprintf(out->error, sizeof out->error, "Network unavailable");
+}
+
+size_t surface_sync_browser_read(uint32_t req_id, uint8_t *buf, size_t cap)
+{
+    (void)req_id;
+    (void)buf;
+    (void)cap;
+    return 0u;
 }
 
 void surface_sync_browser_cancel(uint32_t req_id)

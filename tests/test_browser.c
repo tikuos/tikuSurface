@@ -102,6 +102,8 @@ typedef struct {
     int                            poll_step;
     surface_browser_url_t          last_url;
     surface_browser_fetch_status_t next_result;
+    size_t                         read_off;      /* body bytes handed over */
+    size_t                         read_piece;    /* bytes per read, 0 for 61 */
     int                            hold_loading;
 } mock_fetch_t;
 
@@ -112,7 +114,28 @@ static uint32_t mock_start(void *ctx, const surface_browser_url_t *url)
     m->last_url = *url;
     m->last_id = ++m->next_id;
     m->poll_step = 0;
+    m->read_off = 0u;
     return m->last_id;
+}
+
+/* The body of next_result, a piece at a time, once the request is done. */
+static size_t mock_read(void *ctx, uint32_t req_id, uint8_t *buf, size_t cap)
+{
+    mock_fetch_t *m = ctx;
+    size_t piece = m->read_piece ? m->read_piece : 61u;
+    size_t left;
+
+    if (req_id != m->last_id || m->poll_step < 2 ||
+        m->next_result.state != SURFACE_BROWSER_FETCH_DONE ||
+        m->next_result.body == NULL) {
+        return 0u;
+    }
+    left = (size_t)m->next_result.body_len - m->read_off;
+    if (piece > left) piece = left;
+    if (piece > cap) piece = cap;
+    memcpy(buf, m->next_result.body + m->read_off, piece);
+    m->read_off += piece;
+    return piece;
 }
 
 static void mock_poll(void *ctx, uint32_t req_id,
@@ -136,6 +159,7 @@ static void mock_poll(void *ctx, uint32_t req_id,
     }
     *out = m->next_result;
     out->req_id = req_id;
+    out->body = NULL;
 }
 
 static void mock_cancel(void *ctx, uint32_t req_id)
@@ -453,6 +477,7 @@ static void test_browser_ui(const char *render_dir)
     ops.start = mock_start;
     ops.poll = mock_poll;
     ops.cancel = mock_cancel;
+    ops.read = mock_read;
     surface_browser_set_fetch_ops(&ops, &mf);
 
     text_focus_active = 0;
@@ -651,6 +676,577 @@ static void test_browser_ui(const char *render_dir)
 }
 
 /*---------------------------------------------------------------------------*/
+/* PAGE COLLECTION                                                           */
+/*---------------------------------------------------------------------------*/
+
+/* A transport whose body arrives a step at a time. */
+typedef struct {
+    uint32_t    id;
+    const char *body;
+    size_t      len;
+    size_t      step;        /* body bytes that arrive with each poll; 0: all */
+    size_t      arrived;
+    size_t      taken;
+    size_t      withheld;    /* bytes counted as received and never handed over */
+    const char *type;
+    int         fail;        /* the request ends in an error */
+    int         no_bytes;    /* read() hands nothing over */
+    int         any_id;      /* poll and read answer for an id not started */
+    int         starts, polls, cancels, reads;
+    uint32_t    cancelled_id;
+} stream_t;
+
+static uint32_t stream_start(void *ctx, const surface_browser_url_t *url)
+{
+    stream_t *t = ctx;
+
+    (void)url;
+    t->starts++;
+    t->arrived = t->taken = 0u;
+    t->polls = 0;
+    return ++t->id;
+}
+
+static void stream_poll(void *ctx, uint32_t req_id,
+                        surface_browser_fetch_status_t *out)
+{
+    stream_t *t = ctx;
+
+    memset(out, 0, sizeof *out);
+    out->req_id = req_id;
+    if (req_id != t->id && !t->any_id) return;
+    t->polls++;
+    if (t->polls == 1) {
+        out->state = SURFACE_BROWSER_FETCH_CONNECT;
+        return;
+    }
+    if (t->fail) {
+        out->state = SURFACE_BROWSER_FETCH_ERROR;
+        snprintf(out->error, sizeof out->error, "request timeout");
+        return;
+    }
+    t->arrived += t->step ? t->step : t->len;
+    if (t->arrived > t->len) t->arrived = t->len;
+    out->state = t->arrived == t->len ? SURFACE_BROWSER_FETCH_DONE
+                                      : SURFACE_BROWSER_FETCH_READING;
+    out->body_len = (uint32_t)(t->arrived +
+        (out->state == SURFACE_BROWSER_FETCH_DONE ? t->withheld : 0u));
+    out->status_code = 200u;
+    out->is_tls = 1u;
+    snprintf(out->content_type, sizeof out->content_type, "%s", t->type);
+    snprintf(out->final_url, sizeof out->final_url, "https://example.com/final");
+}
+
+static size_t stream_read(void *ctx, uint32_t req_id, uint8_t *buf, size_t cap)
+{
+    stream_t *t = ctx;
+    size_t n = t->arrived - t->taken;
+
+    if ((req_id != t->id && !t->any_id) || t->no_bytes) return 0u;
+    t->reads++;
+    if (n > cap) n = cap;
+    memcpy(buf, t->body + t->taken, n);
+    t->taken += n;
+    return n;
+}
+
+static void stream_cancel(void *ctx, uint32_t req_id)
+{
+    stream_t *t = ctx;
+
+    t->cancels++;
+    t->cancelled_id = req_id;
+}
+
+static const surface_browser_fetch_ops_t stream_ops = {
+    stream_start, stream_poll, stream_cancel, stream_read
+};
+
+/** @brief Start a fetch on @p t and poll it to its end.  @return its id. */
+static uint32_t fetch_all(stream_t *t, surface_browser_fetch_status_t *fs)
+{
+    surface_browser_url_t u;
+    uint32_t id;
+
+    CHECK(surface_browser_url_parse("https://example.com/", &u) == 1);
+    id = surface_browser_fetch_start(&u);
+    for (int i = 0; i < 100000; i++) {
+        surface_browser_fetch_poll(id, fs);
+        if (fs->state == SURFACE_BROWSER_FETCH_DONE ||
+            fs->state == SURFACE_BROWSER_FETCH_ERROR) {
+            break;
+        }
+        CHECK(fs->body == NULL);
+    }
+    return id;
+}
+
+/** @brief @p n bytes: @p head, then @p unit repeated, then @p tail. */
+static char *long_body(const char *head, const char *unit, size_t n, const char *tail)
+{
+    size_t h = strlen(head), u = strlen(unit), t = strlen(tail);
+    char *s = malloc(n + 1u);
+
+    memcpy(s, head, h);
+    for (size_t i = h; i < n - t; i++) s[i] = unit[(i - h) % u];
+    memcpy(s + n - t, tail, t + 1u);
+    return s;
+}
+
+static void test_page_collection(void)
+{
+    stream_t t;
+    surface_browser_fetch_status_t fs, again;
+    uint32_t id;
+    char *body;
+
+    memset(&t, 0, sizeof t);
+    t.type = "text/html";
+    surface_browser_set_fetch_ops(&stream_ops, &t);
+
+    /* A page whose text follows 200 KB of script is whole. */
+    body = long_body("<html><head><script>", "var a = 1; ", 200000u,
+                     "</script></head><body><p data-x=1>the text</p></body></html>");
+    t.body = body;
+    t.len = strlen(body);
+    t.step = 3001u;
+    id = fetch_all(&t, &fs);
+    CHECK(fs.state == SURFACE_BROWSER_FETCH_DONE && fs.truncated == 0u);
+    CHECK(fs.raw_len == 200000u && fs.status_code == 200u && fs.is_tls == 1u);
+    CHECK(strcmp(fs.content_type, "text/html") == 0);
+    CHECK(strcmp(fs.final_url, "https://example.com/final") == 0);
+    CHECK(fs.body != NULL &&
+          strcmp(fs.body, "<html><head></head><body><p>the text</p></body></html>") == 0);
+    CHECK(fs.body_len == strlen(fs.body));
+    CHECK(t.cancels == 0);
+    /* The finished page is reported again without asking the transport. */
+    {
+        int polls = t.polls;
+
+        surface_browser_fetch_poll(id, &again);
+        CHECK(again.state == SURFACE_BROWSER_FETCH_DONE && again.body == fs.body &&
+              again.body_len == fs.body_len && again.raw_len == fs.raw_len);
+        CHECK(t.polls == polls);
+    }
+    /* A cut shortens it and marks it; a longer cut does nothing. */
+    surface_browser_fetch_cut(id, 1000u);
+    surface_browser_fetch_cut(id, fs.body_len);
+    surface_browser_fetch_poll(id, &again);
+    CHECK(again.body_len == fs.body_len && again.truncated == 0u);
+    surface_browser_fetch_cut(id + 1u, 6u);
+    surface_browser_fetch_cut(0u, 6u);
+    surface_browser_fetch_poll(id, &again);
+    CHECK(again.body_len == fs.body_len && again.truncated == 0u);
+    surface_browser_fetch_cut(id, 6u);
+    surface_browser_fetch_poll(id, &again);
+    CHECK(again.body_len == 6u && again.truncated == 1u && strcmp(again.body, "<html>") == 0);
+    /* Released, it is the transport's to report. */
+    surface_browser_fetch_release(id + 1u);
+    surface_browser_fetch_poll(id, &again);
+    CHECK(again.body != NULL);
+    surface_browser_fetch_release(id);
+    surface_browser_fetch_poll(id, &again);
+    CHECK(again.body == NULL);
+    free(body);
+
+    /* The same split another way gives the same page. */
+    body = long_body("<p>a</p><!--", " c ", 70000u, "--><p title=t>b</p>");
+    t.body = body;
+    t.len = strlen(body);
+    for (size_t step = 0u; step <= 5000u; step += 997u) {
+        t.step = step;
+        id = fetch_all(&t, &fs);
+        CHECK(fs.state == SURFACE_BROWSER_FETCH_DONE && fs.raw_len == 70000u);
+        CHECK(fs.body != NULL && strcmp(fs.body, "<p>a</p><p>b</p>") == 0);
+        surface_browser_fetch_release(id);
+    }
+    free(body);
+
+    /* A page that fills the limit ends the request there. */
+    body = long_body("<p>", "word ", SURFACE_BROWSER_PAGE_MAX + 50000u, "</p>");
+    t.body = body;
+    t.len = strlen(body);
+    t.step = 8000u;
+    t.cancels = 0;
+    id = fetch_all(&t, &fs);
+    CHECK(fs.state == SURFACE_BROWSER_FETCH_DONE && fs.truncated == 1u);
+    CHECK(fs.body_len == SURFACE_BROWSER_PAGE_MAX && strlen(fs.body) == fs.body_len);
+    CHECK(memcmp(fs.body, body, SURFACE_BROWSER_PAGE_MAX) == 0);
+    CHECK(t.cancels == 1 && t.cancelled_id == id);
+    CHECK(t.arrived < t.len);
+    surface_browser_fetch_release(id);
+    /* One byte under the limit is whole; at the limit too. */
+    for (size_t len = SURFACE_BROWSER_PAGE_MAX - 1u; len <= SURFACE_BROWSER_PAGE_MAX + 1u; len++) {
+        body[len] = '\0';
+        t.len = len;
+        t.step = 0u;
+        t.cancels = 0;
+        id = fetch_all(&t, &fs);
+        CHECK(fs.state == SURFACE_BROWSER_FETCH_DONE);
+        CHECK(fs.truncated == (len > SURFACE_BROWSER_PAGE_MAX));
+        CHECK(fs.body_len == (len > SURFACE_BROWSER_PAGE_MAX ? SURFACE_BROWSER_PAGE_MAX : len));
+        /* A finished response cut short is given up too: the transport
+         * holds the bytes that were not read. */
+        CHECK(t.cancels == (len > SURFACE_BROWSER_PAGE_MAX));
+        surface_browser_fetch_release(id);
+        body[len] = 'w';
+    }
+    free(body);
+
+    /* Text that is not HTML is taken as it is, to the same limit. */
+    body = long_body("<script>x</script> <!-- c -->", "line\n",
+                     SURFACE_BROWSER_PAGE_MAX + 10u, "");
+    t.body = body;
+    t.len = strlen(body);
+    t.type = "text/plain";
+    t.step = 50000u;
+    t.cancels = 0;
+    id = fetch_all(&t, &fs);
+    CHECK(fs.truncated == 1u && fs.body_len == SURFACE_BROWSER_PAGE_MAX);
+    CHECK(memcmp(fs.body, body, SURFACE_BROWSER_PAGE_MAX) == 0);
+    CHECK(t.cancels == 1 && t.arrived == t.len);
+    surface_browser_fetch_release(id);
+    t.type = "application/json";
+    t.len = 40u;
+    t.step = 0u;
+    id = fetch_all(&t, &fs);
+    CHECK(fs.truncated == 0u && fs.body_len == 40u && memcmp(fs.body, body, 40u) == 0);
+    surface_browser_fetch_release(id);
+    /* HTML by its type, by XHTML's, and with no type at all. */
+    t.type = "application/xhtml+xml";
+    id = fetch_all(&t, &fs);
+    CHECK(fs.body_len == 12u && strcmp(fs.body, " line\nline\nl") == 0);
+    surface_browser_fetch_release(id);
+    t.type = "";
+    id = fetch_all(&t, &fs);
+    CHECK(fs.body_len == 12u);
+    surface_browser_fetch_release(id);
+    t.type = "TEXT/HTML";
+    id = fetch_all(&t, &fs);
+    CHECK(fs.body_len == 12u);
+    surface_browser_fetch_release(id);
+    free(body);
+
+    /* A feed sent as HTML keeps its link elements: it is not reduced,
+     * whether its first bytes come in one read or a byte at a time. */
+    {
+        static const char feed[] =
+            "<?xml version=\"1.0\"?><!-- wire --><rss version=\"2.0\"><channel>"
+            "<item><title>One</title><link>https://example.com/1</link></item>"
+            "</channel></rss>";
+
+        t.type = "text/html";
+        t.body = feed;
+        t.len = sizeof feed - 1u;
+        for (size_t step = 0u; step <= 1u; step++) {
+            t.step = step;
+            id = fetch_all(&t, &fs);
+            CHECK(fs.body_len == sizeof feed - 1u && strcmp(fs.body, feed) == 0);
+            surface_browser_fetch_release(id);
+        }
+    }
+    /* The feed is looked for in the first 512 bytes. */
+    {
+        char probe[700];
+
+        memset(probe, ' ', sizeof probe);
+        memcpy(probe + 508, "<rss", 4u);
+        CHECK(surface_browser_looks_like_feed(probe, sizeof probe) == 1);
+        CHECK(surface_browser_looks_like_feed(probe, 511u) == 0);
+        memcpy(probe + 508, " <RSS ", 6u);
+        CHECK(surface_browser_looks_like_feed(probe, sizeof probe) == 0);
+        memcpy(probe, "<Feed xmlns", 11u);
+        CHECK(surface_browser_looks_like_feed(probe, sizeof probe) == 1);
+        CHECK(surface_browser_looks_like_feed(probe, 11u) == 0);
+        CHECK(surface_browser_looks_like_feed(probe, 12u) == 1);
+        memcpy(probe, "<rdf:RDF><channel>", 18u);
+        CHECK(surface_browser_looks_like_feed(probe, 18u) == 1);
+        CHECK(surface_browser_looks_like_feed("<html><body>plain</body>", 24u) == 0);
+        CHECK(surface_browser_looks_like_feed(NULL, 24u) == 0);
+    }
+    body = long_body("<p>", "x", 600u, "</p><rss><link>l</link></rss>");
+    t.body = body;
+    t.len = strlen(body);
+    t.step = 100u;
+    id = fetch_all(&t, &fs);
+    CHECK(strstr(fs.body, "<rss>l</link></rss>") != NULL);
+    surface_browser_fetch_release(id);
+    free(body);
+
+    /* A NUL byte in the body is a space in the page. */
+    {
+        static const char holed[] = "<p>a\0b</p>\0";
+
+        t.body = holed;
+        t.len = sizeof holed - 1u;
+        t.step = 0u;
+        id = fetch_all(&t, &fs);
+        CHECK(fs.body_len == 11u && strcmp(fs.body, "<p>a b</p> ") == 0);
+        surface_browser_fetch_release(id);
+    }
+
+    /* A response with no body has no page. */
+    t.len = 0u;
+    id = fetch_all(&t, &fs);
+    CHECK(fs.state == SURFACE_BROWSER_FETCH_DONE && fs.body == NULL &&
+          fs.body_len == 0u && fs.raw_len == 0u && fs.truncated == 0u);
+    surface_browser_fetch_release(id);
+
+    /* A body with more script than the raw limit is cut there. */
+    body = long_body("<p>seen</p><script>", "var a; ", SURFACE_BROWSER_RAW_MAX + 70000u,
+                     "</script><p>unseen</p>");
+    t.body = body;
+    t.len = strlen(body);
+    t.step = 300000u;
+    t.cancels = 0;
+    id = fetch_all(&t, &fs);
+    CHECK(fs.state == SURFACE_BROWSER_FETCH_DONE && fs.truncated == 1u);
+    CHECK(fs.raw_len == SURFACE_BROWSER_RAW_MAX && strcmp(fs.body, "<p>seen</p>") == 0);
+    CHECK(t.cancels == 1);
+    surface_browser_fetch_release(id);
+    free(body);
+    /* The bytes up to that limit are in the page, and none past it. */
+    body = long_body("<script>", "var a; ", SURFACE_BROWSER_RAW_MAX + 4u,
+                     "</script><p>near</p>past");
+    t.body = body;
+    t.len = strlen(body);
+    id = fetch_all(&t, &fs);
+    CHECK(fs.truncated == 1u && fs.raw_len == SURFACE_BROWSER_RAW_MAX);
+    CHECK(strcmp(fs.body, "<p>near</p>") == 0);
+    surface_browser_fetch_release(id);
+    free(body);
+
+    /* Body bytes the transport received and did not hand over mark the
+     * page cut. */
+    t.body = "<p>part</p>";
+    t.len = 11u;
+    t.step = 0u;
+    t.withheld = 5u;
+    id = fetch_all(&t, &fs);
+    CHECK(fs.truncated == 1u && fs.raw_len == 11u && strcmp(fs.body, "<p>part</p>") == 0);
+    surface_browser_fetch_release(id);
+    t.withheld = 0u;
+    t.no_bytes = 1;
+    id = fetch_all(&t, &fs);
+    CHECK(fs.state == SURFACE_BROWSER_FETCH_DONE && fs.truncated == 1u &&
+          fs.body == NULL && fs.body_len == 0u);
+    surface_browser_fetch_release(id);
+    t.no_bytes = 0;
+
+    /* An error is the transport's; the next request is not marked by it. */
+    t.fail = 1;
+    id = fetch_all(&t, &fs);
+    CHECK(fs.state == SURFACE_BROWSER_FETCH_ERROR && fs.body == NULL);
+    CHECK(strcmp(fs.error, "request timeout") == 0);
+    t.fail = 0;
+    id = fetch_all(&t, &fs);
+    CHECK(fs.state == SURFACE_BROWSER_FETCH_DONE && fs.truncated == 0u &&
+          strcmp(fs.body, "<p>part</p>") == 0);
+
+    /* A status asked for under another id takes no bytes of the page
+     * being read. */
+    surface_browser_fetch_release(id);
+    {
+        surface_browser_url_t u;
+
+        CHECK(surface_browser_url_parse("https://example.com/", &u) == 1);
+        id = surface_browser_fetch_start(&u);
+        t.any_id = 1;
+        for (int i = 0; i < 3; i++) surface_browser_fetch_poll(id + 9u, &again);
+        CHECK(again.state == SURFACE_BROWSER_FETCH_DONE && again.body == NULL);
+        CHECK(t.reads == 0 || t.taken == 0u);
+        t.any_id = 0;
+        surface_browser_fetch_poll(id, &fs);
+        CHECK(fs.state == SURFACE_BROWSER_FETCH_DONE && fs.body != NULL &&
+              strcmp(fs.body, "<p>part</p>") == 0);
+    }
+
+    /* A start gives up the page before it, and a cancel the page of its
+     * request; another request's status carries no page. */
+    {
+        surface_browser_url_t u;
+        uint32_t next;
+
+        CHECK(surface_browser_url_parse("https://example.com/", &u) == 1);
+        next = surface_browser_fetch_start(&u);
+        CHECK(next != id);
+        surface_browser_fetch_poll(id, &again);
+        CHECK(again.body == NULL && again.state == SURFACE_BROWSER_FETCH_IDLE);
+        for (int i = 0; i < 3; i++) surface_browser_fetch_poll(next, &fs);
+        CHECK(fs.state == SURFACE_BROWSER_FETCH_DONE && fs.body != NULL);
+        t.cancels = 0;
+        surface_browser_fetch_cancel(next);
+        CHECK(t.cancels == 1 && t.cancelled_id == next);
+        surface_browser_fetch_poll(next, &again);
+        CHECK(again.body == NULL);
+    }
+
+    /* A transport with no read hands no body over. */
+    {
+        surface_browser_fetch_ops_t blind = stream_ops;
+
+        blind.read = NULL;
+        surface_browser_set_fetch_ops(&blind, &t);
+        id = fetch_all(&t, &fs);
+        CHECK(fs.state == SURFACE_BROWSER_FETCH_DONE && fs.body == NULL &&
+              fs.truncated == 1u);
+    }
+    surface_browser_set_fetch_ops(NULL, NULL);
+}
+
+/*---------------------------------------------------------------------------*/
+/* PAGES IN THE WINDOW                                                       */
+/*---------------------------------------------------------------------------*/
+
+static int page_has(const char *needle)
+{
+    surface_browser_page_t page;
+    size_t n = strlen(needle);
+
+    if (!surface_browser_page(&page)) return 0;
+    for (int at = 0; at + (int)n <= page.text_len; at++) {
+        if (memcmp(page.text + at, needle, n) == 0) return 1;
+    }
+    return 0;
+}
+
+static int status_has(const char *needle)
+{
+    surface_browser_page_t page;
+
+    return surface_browser_page(&page) && strstr(page.status, needle) != NULL;
+}
+
+/** @brief Open @p address in the window and tick until the fetch ends. */
+static void browse(void *app, const char *address, int64_t *now)
+{
+    surface_browser_open_url(address);
+    for (int i = 0; i < 2000 && surface_browser_is_loading(); i++) {
+        *now += 150000;
+        surface_browser_app.tick(app, *now);
+    }
+    CHECK(surface_browser_is_loading() == 0);
+}
+
+static void test_browser_pages(void)
+{
+    host_ctx_t hc;
+    stream_t t;
+    tiku_app_services_t svc;
+    surface_browser_page_t page;
+    void *app = NULL;
+    int64_t now = 0;
+    char *body;
+
+    memset(&hc, 0, sizeof hc);
+    memset(&t, 0, sizeof t);
+    memset(&svc, 0, sizeof svc);
+    svc.ctx = &hc;
+    svc.open_drawn = h_open_drawn;
+    svc.redraw = h_redraw;
+    svc.sizeable = h_sizeable;
+    t.type = "text/html";
+    surface_browser_set_fetch_ops(&stream_ops, &t);
+    tiku_theme_set(NULL);
+
+    CHECK(surface_browser_page(&page) == 0);
+    CHECK(surface_browser_page(NULL) == 0);
+    CHECK(surface_browser_app.start(&app, &svc) == 0);
+    CHECK(surface_browser_page(&page) == 1);
+    CHECK(strcmp(page.address, "about:home") == 0 && page.loading == 0);
+    CHECK(page_has("enter an address in the bar") && page.links == 7);
+
+    /* The text behind 200 KB of script and style is shown, and the status
+     * line gives the bytes received. */
+    body = long_body("<html><head><style>", "p{color:red} ", 150000u, "</style><script>");
+    {
+        char *rest = long_body("", "var a; ", 50000u,
+                               "</script></head><body><h1>Headlines</h1>"
+                               "<p>First story.</p><a href=\"/more\">More</a></body></html>");
+        char *both = malloc(200001u);
+
+        memcpy(both, body, 150000u);
+        memcpy(both + 150000u, rest, 50001u);
+        free(rest);
+        free(body);
+        body = both;
+    }
+    t.body = body;
+    t.len = 200000u;
+    t.step = 30000u;
+    browse(app, "https://example.com/", &now);
+    CHECK(surface_browser_page(&page) == 1);
+    CHECK(page_has("Headlines") && page_has("First story.") && page.links == 1);
+    CHECK(!page_has("var a;") && !page_has("color:red"));
+    CHECK(strcmp(page.status, "HTTPS 200 - 195.3 KB") == 0);
+    CHECK(strcmp(page.address, "https://example.com/final") == 0);
+    free(body);
+
+    /* While the body arrives the status line counts it. */
+    body = long_body("<p>", "word ", 100000u, "</p>");
+    t.body = body;
+    t.len = 100000u;
+    t.step = 20480u;
+    surface_browser_open_url("https://example.com/slow");
+    now += 150000;
+    surface_browser_app.tick(app, now);
+    CHECK(status_has("Connecting to example.com..."));
+    now += 150000;
+    surface_browser_app.tick(app, now);
+    CHECK(strcmp((surface_browser_page(&page), page.status),
+                 "Reading example.com... 20.0 KB") == 0);
+    now += 150000;
+    surface_browser_app.tick(app, now);
+    CHECK(status_has("Reading example.com... 40.0 KB") && page.loading == 1);
+    browse(app, "https://example.com/slow", &now);
+    CHECK(strcmp((surface_browser_page(&page), page.status), "HTTPS 200 - 97.6 KB") == 0);
+    free(body);
+
+    /* A page of prose near the limit is shown whole. */
+    body = long_body("<p>start ", "word ", 250000u, " end</p>");
+    t.body = body;
+    t.len = strlen(body);
+    t.step = 0u;
+    browse(app, "https://example.com/prose", &now);
+    CHECK(page_has("start word") && page_has(" end"));
+    CHECK(strcmp((surface_browser_page(&page), page.status), "HTTPS 200 - 244.1 KB") == 0);
+    free(body);
+
+    /* A page past the limit is shown to the limit and marked. */
+    body = long_body("<p>start ", "word ", SURFACE_BROWSER_PAGE_MAX + 40000u, " end</p>");
+    t.body = body;
+    t.len = strlen(body);
+    t.step = 60000u;
+    t.cancels = 0;
+    browse(app, "https://example.com/long", &now);
+    CHECK(page_has("start word") && !page_has(" end"));
+    CHECK(status_has("(truncated)") && t.cancels == 1);
+    free(body);
+
+    /* A page the document memory refuses whole is cut until it fits. */
+    body = long_body("first", "x<br>", 260000u, "");
+    t.body = body;
+    t.len = strlen(body);
+    t.step = 0u;
+    browse(app, "https://example.com/dense", &now);
+    CHECK(page_has("first") && !page_has("Page Too Large"));
+    CHECK(strcmp((surface_browser_page(&page), page.status),
+                 "HTTPS 200 - 253.9 KB (truncated)") == 0);
+    free(body);
+    body = long_body("first", "<hr>", 260000u, "");
+    t.body = body;
+    t.len = strlen(body);
+    browse(app, "https://example.com/rules", &now);
+    CHECK(page_has("first") && !page_has("Page Too Large") && status_has("(truncated)"));
+    free(body);
+
+    surface_browser_app.stop(app);
+    CHECK(surface_browser_page(&page) == 0);
+    surface_browser_set_fetch_ops(NULL, NULL);
+    free(hc.px);
+}
+
+/*---------------------------------------------------------------------------*/
 /* TEST CASES                                                                */
 /*---------------------------------------------------------------------------*/
 
@@ -663,7 +1259,9 @@ int main(int argc, char **argv)
 
     test_url_parser();
     test_http_parser();
+    test_page_collection();
     test_browser_ui(render_dir);
+    test_browser_pages();
 
     printf("test_browser: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

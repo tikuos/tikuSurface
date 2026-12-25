@@ -33,7 +33,16 @@
 #define SURFACE_BROWSER_FRAG_MAX     64u
 #define SURFACE_BROWSER_CTYPE_MAX    48u
 #define SURFACE_BROWSER_ERR_MAX      80u
+/** Bytes of the ring a response's body passes through; a power of two. */
 #define SURFACE_BROWSER_BODY_MAX     65536u
+/** Bytes of one page handed to its reader: of an HTML page, the bytes left
+ *  by browser_filter.h; of another type, the bytes received. */
+#define SURFACE_BROWSER_PAGE_MAX     262144u
+/** Bytes of one response body read from the network before the page is
+ *  cut, whatever the filter left of them. */
+#define SURFACE_BROWSER_RAW_MAX      (2u * 1024u * 1024u)
+/** Bytes at the start of a body that decide whether it is a feed. */
+#define SURFACE_BROWSER_SNIFF_BYTES  512u
 #define SURFACE_BROWSER_MAX_HOPS     4u
 
 /*---------------------------------------------------------------------------*/
@@ -97,6 +106,16 @@ typedef enum {
     SURFACE_BROWSER_FETCH_ERROR
 } surface_browser_fetch_state_t;
 
+/**
+ * @brief State of one fetch, as surface_browser_fetch_poll() reports it.
+ *
+ * While the state is READING, body is NULL and body_len counts the body
+ * bytes received.  At DONE, body is the page (NUL-terminated, body_len
+ * bytes, NULL when the response had no body), raw_len the body bytes
+ * received for it and truncated whether the page was cut; body stays valid
+ * until surface_browser_fetch_release(), a cancel of the request or the
+ * next surface_browser_fetch_start().
+ */
 typedef struct {
     uint32_t                      req_id;
     surface_browser_fetch_state_t state;
@@ -104,6 +123,7 @@ typedef struct {
     uint8_t                       truncated;
     uint8_t                       is_tls;
     uint32_t                      body_len;
+    uint32_t                      raw_len;
     const char                   *body;
     char                          final_url[SURFACE_BROWSER_URL_MAX];
     char                          content_type[SURFACE_BROWSER_CTYPE_MAX];
@@ -150,27 +170,61 @@ int surface_browser_http_is_redirect(uint16_t code);
 size_t surface_browser_wrap_text(const char *title, const char *text,
                                  size_t text_len, char *out, size_t cap);
 
-/** @brief Optional host test / platform transport hooks. */
+/** @brief Whether the first bytes of a body are an RSS, Atom or RDF feed. */
+int surface_browser_looks_like_feed(const char *body, size_t body_len);
+
+/**
+ * @brief Transport of a fetch: the platform's, or a test's.
+ *
+ * poll() reports the state with body NULL and body_len the body bytes the
+ * transport has received; the status code, content type and final address
+ * are set once body_len is not 0 or the state is DONE.  read() hands over
+ * the next body bytes of @p req_id, each byte once, and returns how many
+ * it copied; after DONE it returns what is left, then 0.
+ */
 typedef struct {
     uint32_t (*start)(void *ctx, const surface_browser_url_t *url);
     void     (*poll)(void *ctx, uint32_t req_id,
                      surface_browser_fetch_status_t *out);
     void     (*cancel)(void *ctx, uint32_t req_id);
+    size_t   (*read)(void *ctx, uint32_t req_id, uint8_t *buf, size_t cap);
 } surface_browser_fetch_ops_t;
 
 /** @brief Install a test or custom fetch backend (NULL restores default). */
 void surface_browser_set_fetch_ops(const surface_browser_fetch_ops_t *ops,
                                    void *ctx);
 
-/** @brief Start an async page fetch; returns non-zero request id or 0 on error. */
+/**
+ * @brief Start an async page fetch; returns non-zero request id or 0 on error.
+ *
+ * One page is collected at a time: a start gives up the page of the
+ * request before it.
+ */
 uint32_t surface_browser_fetch_start(const surface_browser_url_t *url);
 
-/** @brief Poll status of request @p req_id into @p out. */
+/**
+ * @brief Take the body bytes that have arrived for @p req_id and report
+ *        its state into @p out.
+ *
+ * The body is collected in a buffer of SURFACE_BROWSER_PAGE_MAX bytes from
+ * the caller's heap, allocated with the first body bytes.  An HTML body
+ * (content type text/html, application/xhtml or none, and not a feed) is
+ * reduced by browser_filter.h on the way in; a NUL byte becomes a space.
+ * A page that fills the buffer, or a body past SURFACE_BROWSER_RAW_MAX,
+ * ends the request: the state is then DONE with truncated set.
+ */
 void surface_browser_fetch_poll(uint32_t req_id,
                                 surface_browser_fetch_status_t *out);
 
-/** @brief Cancel an in-flight request @p req_id. */
+/** @brief Cancel an in-flight request @p req_id and give up its page. */
 void surface_browser_fetch_cancel(uint32_t req_id);
+
+/** @brief Give up the page of finished request @p req_id and its memory. */
+void surface_browser_fetch_release(uint32_t req_id);
+
+/** @brief Shorten the page of finished request @p req_id to @p len bytes
+ *         and mark it truncated; a longer @p len changes nothing. */
+void surface_browser_fetch_cut(uint32_t req_id, uint32_t len);
 
 /* Platform hook implemented by platform/tikuos/sync_service.c when linked. */
 uint32_t surface_sync_browser_start(const surface_browser_url_t *url)
@@ -179,6 +233,8 @@ void surface_sync_browser_poll(uint32_t req_id,
                                surface_browser_fetch_status_t *out)
     __attribute__((weak));
 void surface_sync_browser_cancel(uint32_t req_id)
+    __attribute__((weak));
+size_t surface_sync_browser_read(uint32_t req_id, uint8_t *buf, size_t cap)
     __attribute__((weak));
 
 #endif /* SURFACE_BROWSER_HTTP_H_ */

@@ -20,6 +20,7 @@
 #include "browser.h"
 #include "browser_http.h"
 #include "rss_feed.h"
+#include "browser_filter.h"
 #include "tiku_dialog.h"
 #include "tiku_field.h"
 #include "tiku_field_event.h"
@@ -86,7 +87,7 @@ static const br_bookmark_t br_bookmarks[] = {
 static const char br_home_html[] =
     "<h1>TikuBrowser</h1>"
     "<p>Lightweight web browser for simple HTML and text pages over "
-    "HTTP and HTTPS (TLS 1.3 and TLS 1.2). Tap any link below or "
+    "HTTP and HTTPS (TLS 1.3 and TLS 1.2). Tap any link below, or "
     "enter an address in the bar above.</p>"
     "<hr>"
     "<h2>Simple Websites</h2>"
@@ -107,9 +108,20 @@ static const char br_home_html[] =
     " - 68k.news (HTTP)</li>"
     "</ul>"
     "<hr>"
-    "<p>Pages are bounded to 64 KB with no JavaScript. Drag vertically "
-    "to scroll, tap links to follow them, or use the scrollbar on the "
-    "right.</p>";
+    "<p>A page is shown without its scripts, and up to 256 KB of it "
+    "after they are left out. Drag vertically to scroll, tap links to "
+    "follow them, or use the scrollbar on the right.</p>";
+
+/* Bytes of one page's document: its text, layout and tables.  The page
+ * view sizes them from the source length, near ten times a source of
+ * SURFACE_BROWSER_PAGE_MAX bytes. */
+#define BR_PAGE_MEMORY     (4u * 1024u * 1024u)
+/* A page the document memory refuses is cut to three quarters and tried
+ * again, down to this length. */
+#define BR_PAGE_CUT_FLOOR  16384u
+
+_Static_assert(SURFACE_BROWSER_FILTER_STYLE_MAX == TIKU_DOC_CSS_BYTES_MAX,
+               "the filter keeps the style sheets the page view reads");
 
 typedef struct {
     char url[SURFACE_BROWSER_URL_MAX];
@@ -346,12 +358,17 @@ static void escape_html_copy(const char *src, char *dst, size_t cap)
     dst[pos] = '\0';
 }
 
-static void load_html_page(br_state_t *st, const char *html, int scroll_to,
-                           const char *fragment)
+/** @brief Show @p html scrolled to @p fragment or @p scroll_to; a page the
+ *  document memory refuses is replaced by a notice.
+ *  @return whether @p html itself is shown */
+static int load_html_page(br_state_t *st, const char *html, int scroll_to,
+                          const char *fragment)
 {
     br_layout_t L;
+    int shown = tiku_html_view_load(&st->view, html, NULL);
+
     compute_layout(st, &L);
-    if (!tiku_html_view_load(&st->view, html, NULL)) {
+    if (!shown) {
         (void)tiku_html_view_load(
             &st->view,
             "<h2>Page Too Large</h2>"
@@ -364,10 +381,11 @@ static void load_html_page(br_state_t *st, const char *html, int scroll_to,
         int ay = tiku_doc_anchor_y(st->view.doc, fragment);
         if (ay >= 0) {
             tiku_html_view_scroll(&st->view, ay);
-            return;
+            return shown;
         }
     }
     tiku_html_view_scroll(&st->view, scroll_to > 0 ? scroll_to : 0);
+    return shown;
 }
 
 static void load_error_page(br_state_t *st, const char *title,
@@ -458,6 +476,7 @@ static void navigate_url(br_state_t *st, const surface_browser_url_t *u,
 static void navigate_input(br_state_t *st, const char *raw)
 {
     surface_browser_url_t u;
+
     if (raw == NULL || raw[0] == '\0') return;
     if (!surface_browser_url_parse(raw, &u)) {
         snprintf(st->status, sizeof st->status, "Unsupported or invalid URL");
@@ -472,6 +491,7 @@ static void navigate_input(br_state_t *st, const char *raw)
 static void follow_link(br_state_t *st, const char *href)
 {
     surface_browser_url_t resolved;
+
     if (href == NULL || href[0] == '\0') return;
     if (href[0] == '#') {
         if (st->view.doc != NULL) {
@@ -568,6 +588,8 @@ static void handle_fetch_complete(br_state_t *st,
 {
     char sz[24];
     const char *proto = fs->is_tls ? "HTTPS" : "HTTP";
+    uint32_t req_id = st->req_id;
+    int truncated = fs->truncated;
 
     st->loading = 0;
     st->req_id = 0u;
@@ -576,6 +598,7 @@ static void handle_fetch_complete(br_state_t *st,
         const char *err = fs->error[0] ? fs->error : "Could not load page";
         snprintf(st->status, sizeof st->status, "Error: %s", err);
         load_error_page(st, "Cannot Open Page", st->cur_url_str, err);
+        surface_browser_fetch_release(req_id);
         request_redraw(st);
         return;
     }
@@ -596,10 +619,10 @@ static void handle_fetch_complete(br_state_t *st,
     }
 
     snprintf(st->proto_badge, sizeof st->proto_badge, "%s", proto);
-    format_size(fs->body_len, sz, sizeof sz);
+    format_size(fs->raw_len, sz, sizeof sz);
     snprintf(st->status, sizeof st->status, "%s %u - %s%s",
              proto, (unsigned)fs->status_code, sz,
-             fs->truncated ? " (truncated)" : "");
+             truncated ? " (truncated)" : "");
 
     if (fs->body == NULL || fs->body_len == 0u) {
         char msg[80];
@@ -623,12 +646,25 @@ static void handle_fetch_complete(br_state_t *st,
     } else if (fs->content_type[0] == '\0' ||
                ci_starts_with(fs->content_type, "text/html") ||
                ci_starts_with(fs->content_type, "application/xhtml")) {
-        load_html_page(st, fs->body, st->pending_scroll, st->cur_url.fragment);
+        uint32_t len = fs->body_len;
+
+        /* fs->body is the fetch's own page: a cut shortens it in place. */
+        while (!load_html_page(st, fs->body, st->pending_scroll,
+                               st->cur_url.fragment) &&
+               len > BR_PAGE_CUT_FLOOR) {
+            len = len / 4u * 3u;
+            surface_browser_fetch_cut(req_id, len);
+            truncated = 1;
+        }
+        if (truncated && !fs->truncated) {
+            snprintf(st->status, sizeof st->status, "%s %u - %s (truncated)",
+                     proto, (unsigned)fs->status_code, sz);
+        }
     } else if (ci_starts_with(fs->content_type, "text/") ||
                ci_starts_with(fs->content_type, "application/json") ||
                ci_starts_with(fs->content_type, "application/xml")) {
         size_t cap = (size_t)fs->body_len * 2u + 512u;
-        if (cap > 98304u) cap = 98304u;
+        if (cap > SURFACE_BROWSER_PAGE_MAX) cap = SURFACE_BROWSER_PAGE_MAX;
         char *wrapped = malloc(cap);
         if (wrapped != NULL) {
             (void)surface_browser_wrap_text(st->cur_url_str, fs->body,
@@ -645,6 +681,7 @@ static void handle_fetch_complete(br_state_t *st,
                  fs->content_type, sz);
         load_error_page(st, "Unsupported Content Type", st->cur_url_str, msg);
     }
+    surface_browser_fetch_release(req_id);
     st->pending_scroll = 0;
     request_redraw(st);
 }
@@ -674,8 +711,11 @@ static void poll_fetch(br_state_t *st)
         snprintf(next_status, sizeof next_status, "TLS handshake with %s...",
                  st->cur_url.host);
     } else if (fs.state == SURFACE_BROWSER_FETCH_READING) {
-        snprintf(next_status, sizeof next_status, "Reading %s...",
-                 st->cur_url.host);
+        char got[24];
+
+        format_size(fs.body_len, got, sizeof got);
+        snprintf(next_status, sizeof next_status, "Reading %.48s... %s",
+                 st->cur_url.host, got);
     } else {
         snprintf(next_status, sizeof next_status, "Loading %s...",
                  st->cur_url.host);
@@ -1164,8 +1204,8 @@ static int browser_start(void **state, const tiku_app_services_t *services)
     st->doc_down_link = TIKU_DOC_NONE;
 
     memset(&opts, 0, sizeof opts);
-    opts.source_bytes = 128u * 1024u;
-    opts.memory_bytes = 2u * 1024u * 1024u;
+    opts.source_bytes = SURFACE_BROWSER_PAGE_MAX;
+    opts.memory_bytes = BR_PAGE_MEMORY;
     tiku_html_view_init(&st->view, &opts);
     st->view.paint.cut = "Page truncated to fit browser memory.";
     st->view.link = on_view_link;
@@ -1231,6 +1271,20 @@ void surface_browser_open_url(const char *url)
 int surface_browser_is_loading(void)
 {
     return (active_browser != NULL && active_browser->loading) ? 1 : 0;
+}
+
+int surface_browser_page(surface_browser_page_t *out)
+{
+    const br_state_t *st = active_browser;
+
+    if (out == NULL || st == NULL) return 0;
+    out->loading = st->loading;
+    out->address = st->cur_url_str;
+    out->status = st->status;
+    out->text = st->view.text ? st->view.text : "";
+    out->text_len = st->view.text ? st->view.length : 0;
+    out->links = st->view.doc ? tiku_doc_link_count(st->view.doc) : 0;
+    return 1;
 }
 
 const tiku_app_descriptor_t surface_browser_app = {

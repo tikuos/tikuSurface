@@ -30,4 +30,23 @@ void surface_browser_open_url(const char *url);
 /** @brief Nonzero while an open TikuBrowser window has a fetch in flight. */
 int surface_browser_is_loading(void);
 
+/** @brief What the open TikuBrowser window shows. */
+typedef struct {
+    int         loading;    /**< a fetch is in flight */
+    const char *address;    /**< address of the page */
+    const char *status;     /**< the status line */
+    const char *text;       /**< the page's text, text_len bytes, not terminated */
+    int         text_len;
+    int         links;      /**< links in the page */
+} surface_browser_page_t;
+
+/**
+ * @brief Describe the page of the open TikuBrowser window.
+ *
+ * The strings belong to the window and hold until its next event or tick.
+ *
+ * @return 1 with @p out filled, 0 when no window is open
+ */
+int surface_browser_page(surface_browser_page_t *out);
+
 #endif /* SURFACE_BROWSER_H_ */

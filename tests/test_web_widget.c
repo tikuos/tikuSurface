@@ -103,6 +103,8 @@ typedef struct {
     int                            poll_step;
     surface_browser_url_t          last_url;
     surface_browser_fetch_status_t next_result;
+    size_t                         read_off;      /* body bytes handed over */
+    size_t                         read_piece;    /* bytes per read, 0 for 61 */
 } mock_fetch_t;
 
 static uint32_t mock_start(void *ctx, const surface_browser_url_t *url)
@@ -112,7 +114,28 @@ static uint32_t mock_start(void *ctx, const surface_browser_url_t *url)
     m->last_url = *url;
     m->last_id = ++m->next_id;
     m->poll_step = 0;
+    m->read_off = 0u;
     return m->last_id;
+}
+
+/* The body of next_result, a piece at a time, once the request is done. */
+static size_t mock_read(void *ctx, uint32_t req_id, uint8_t *buf, size_t cap)
+{
+    mock_fetch_t *m = ctx;
+    size_t piece = m->read_piece ? m->read_piece : 61u;
+    size_t left;
+
+    if (req_id != m->last_id || m->poll_step < 2 ||
+        m->next_result.state != SURFACE_BROWSER_FETCH_DONE ||
+        m->next_result.body == NULL) {
+        return 0u;
+    }
+    left = (size_t)m->next_result.body_len - m->read_off;
+    if (piece > left) piece = left;
+    if (piece > cap) piece = cap;
+    memcpy(buf, m->next_result.body + m->read_off, piece);
+    m->read_off += piece;
+    return piece;
 }
 
 static void mock_poll(void *ctx, uint32_t req_id,
@@ -132,6 +155,7 @@ static void mock_poll(void *ctx, uint32_t req_id,
     }
     *out = m->next_result;
     out->req_id = req_id;
+    out->body = NULL;
 }
 
 static void mock_cancel(void *ctx, uint32_t req_id)
@@ -202,6 +226,7 @@ int main(int argc, char **argv)
     ops.start = mock_start;
     ops.poll = mock_poll;
     ops.cancel = mock_cancel;
+    ops.read = mock_read;
     surface_browser_set_fetch_ops(&ops, &mf);
 
     /* Configure URL + auto-refresh before opening widget. */

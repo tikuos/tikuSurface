@@ -656,7 +656,7 @@ test: datetime-preferences-test
 
 $(BUILD)/test-widgets-preferences: tests/test_widgets_preferences.c desktop/widgets_preferences.c \
         desktop/widgets_preferences.h packages/widgets/dengue/dengue_sg.c packages/widgets/dengue/dengue_sg.h \
-        desktop/browser_http.c desktop/browser_http.h \
+        desktop/browser_http.c desktop/browser_http.h desktop/browser_filter.c desktop/browser_filter.h \
         foundation/kits/interface/tiku_text_layout_paint.c $(LIBS) | $(BUILD)
 	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) $(CFLAGS) -std=gnu11 -Wall -Wextra -Werror \
 	    -DSURFACE_NET_PREFS=1 -DSURFACE_EXTERNAL_WIDGETS=0 -fsanitize=address,undefined -fno-omit-frame-pointer \
@@ -664,7 +664,7 @@ $(BUILD)/test-widgets-preferences: tests/test_widgets_preferences.c desktop/widg
 	    $(addprefix -Ifoundation/kits/,interface support translation storage) -ffunction-sections -fdata-sections \
 	    $(filter %.c,$^) $(SDK_LIBRARIES) -Wl,--gc-sections -lm -o $@
 $(BUILD)/test-widgets-preferences-external: tests/test_widgets_preferences.c desktop/widgets_preferences.c \
-        desktop/widgets_preferences.h desktop/browser_http.c desktop/browser_http.h \
+        desktop/widgets_preferences.h desktop/browser_http.c desktop/browser_http.h desktop/browser_filter.c desktop/browser_filter.h \
         foundation/kits/interface/tiku_text_layout_paint.c $(LIBS) | $(BUILD)
 	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) $(CFLAGS) -std=gnu11 -Wall -Wextra -Werror \
 	    -DSURFACE_NET_PREFS=1 -DSURFACE_EXTERNAL_WIDGETS=1 -fsanitize=address,undefined -fno-omit-frame-pointer \
@@ -700,20 +700,28 @@ BROWSER_HTML_SRCS := $(addprefix foundation/kits/interface/, \
     tiku_html_view.c tiku_html_view_event.c tiku_html_view_paint.c \
     tiku_text_layout_paint.c tiku_clipboard.c)
 $(BUILD)/test-browser: tests/test_browser.c desktop/browser.c desktop/browser.h \
-        desktop/browser_http.c desktop/browser_http.h \
+        desktop/browser_http.c desktop/browser_http.h desktop/browser_filter.c desktop/browser_filter.h \
         desktop/rss_feed.c desktop/rss_feed.h $(BROWSER_HTML_SRCS) $(LIBS) | $(BUILD)
 	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) $(CFLAGS) -std=gnu11 -Wall -Wextra -Werror \
 	    -Wno-unused-parameter -fsanitize=address,undefined -fno-omit-frame-pointer \
 	    -Idesktop -Ifoundation/kits/application -Ifoundation/packages/shell/system/desktop \
 	    $(addprefix -Ifoundation/kits/,interface support translation storage) -ffunction-sections -fdata-sections \
 	    $(filter %.c,$^) $(SDK_LIBRARIES) -Wl,--gc-sections -lm -o $@
+$(BUILD)/test-browser-filter: tests/test_browser_filter.c desktop/browser_filter.c \
+        desktop/browser_filter.h $(BROWSER_HTML_SRCS) $(LIBS) | $(BUILD)
+	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) $(CFLAGS) -std=gnu11 -Wall -Wextra -Werror \
+	    -Wno-unused-parameter -fsanitize=address,undefined -fno-omit-frame-pointer \
+	    -Idesktop $(addprefix -Ifoundation/kits/,interface support translation storage) \
+	    -ffunction-sections -fdata-sections \
+	    $(filter %.c,$^) $(SDK_LIBRARIES) -Wl,--gc-sections -lm -o $@
 .PHONY: browser-test
-browser-test: $(BUILD)/test-browser
+browser-test: $(BUILD)/test-browser $(BUILD)/test-browser-filter
 	$(BUILD)/test-browser
+	$(BUILD)/test-browser-filter
 test: browser-test
 
 $(BUILD)/test-news: tests/test_news.c desktop/news.c desktop/news.h \
-        desktop/rss_feed.c desktop/rss_feed.h desktop/browser_http.c desktop/browser_http.h \
+        desktop/rss_feed.c desktop/rss_feed.h desktop/browser_http.c desktop/browser_http.h desktop/browser_filter.c desktop/browser_filter.h \
         product/include/tiku_app_http.h foundation/kits/translation/tiku_image.c \
         foundation/kits/translation/tiku_png_write.c foundation/kits/translation/tiku_deflate.c \
         foundation/kits/support/tiku_digest.c \
@@ -731,7 +739,7 @@ test: news-test
 
 $(BUILD)/test-news-widget: tests/test_news_widget.c desktop/widgets_news.c desktop/widgets_news.h \
         desktop/news.c desktop/news.h desktop/rss_feed.c desktop/rss_feed.h \
-        desktop/browser_http.c desktop/browser_http.h desktop/widgets_util.h \
+        desktop/browser_http.c desktop/browser_http.h desktop/browser_filter.c desktop/browser_filter.h desktop/widgets_util.h \
         product/include/tiku_app_http.h foundation/kits/translation/tiku_image.c \
         foundation/kits/translation/tiku_png_write.c foundation/kits/translation/tiku_deflate.c \
         foundation/kits/support/tiku_digest.c \

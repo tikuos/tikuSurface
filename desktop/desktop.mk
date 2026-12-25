@@ -40,7 +40,7 @@ ifeq ($(SURFACE_TASK_MANAGER),0)
 DESKTOP_PLATFORM_SRCS := $(filter-out %/task_manager.c,$(DESKTOP_PLATFORM_SRCS))
 endif
 ifeq ($(SURFACE_NET_PREFS),0)
-DESKTOP_PLATFORM_SRCS := $(filter-out %/network_preferences.c %/data_sources.c %/data_sources_preferences.c %/browser.c %/browser_http.c %/news.c %/rss_feed.c %/widgets_web.c %/widgets_news.c %/weather_radar.c,$(DESKTOP_PLATFORM_SRCS))
+DESKTOP_PLATFORM_SRCS := $(filter-out %/network_preferences.c %/data_sources.c %/data_sources_preferences.c %/browser.c %/browser_http.c %/browser_filter.c %/news.c %/rss_feed.c %/widgets_web.c %/widgets_news.c %/weather_radar.c,$(DESKTOP_PLATFORM_SRCS))
 endif
 ifeq ($(SURFACE_EXTERNAL_WIDGETS),1)
 DESKTOP_PLATFORM_SRCS := $(filter-out %/widgets_desk.c %/widgets_time.c %/widgets_ambient.c %/widgets_dengue.c,$(DESKTOP_PLATFORM_SRCS))

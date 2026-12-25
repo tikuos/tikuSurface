@@ -612,23 +612,13 @@ static void format_pub_date(const char *raw, char *out, size_t cap)
 int surface_rss_is_feed(const char *content_type,
                         const char *body, size_t body_len)
 {
-    size_t probe_len;
-
     if (content_type != NULL && content_type[0] != '\0') {
         if (ci_contains(content_type, "rss") ||
             ci_contains(content_type, "atom")) {
             return 1;
         }
     }
-    if (body == NULL || body_len < 12u) return 0;
-    probe_len = body_len < 512u ? body_len : 512u;
-    if (ci_contains_n(body, probe_len, "<rss") ||
-        ci_contains_n(body, probe_len, "<feed") ||
-        ci_contains_n(body, probe_len, "<rdf:rdf") ||
-        ci_contains_n(body, probe_len, "<channel>")) {
-        return 1;
-    }
-    return 0;
+    return surface_browser_looks_like_feed(body, body_len);
 }
 
 static void store_item_content(surface_rss_item_t *item,

@@ -18,8 +18,10 @@
 /*---------------------------------------------------------------------------*/
 
 #include "browser_http.h"
+#include "browser_filter.h"
 #include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /*---------------------------------------------------------------------------*/
@@ -28,6 +30,25 @@
 
 static const surface_browser_fetch_ops_t *fetch_ops;
 static void                              *fetch_ops_ctx;
+
+/* How the body being collected is taken. */
+enum { PAGE_UNDECIDED = 0, PAGE_HTML, PAGE_PLAIN };
+
+/* The page being collected, or the last one finished and not released. */
+static struct {
+    uint32_t req_id;      /* its request, 0 when there is none */
+    uint8_t *bytes;       /* SURFACE_BROWSER_PAGE_MAX + 1 heap bytes, or NULL */
+    uint32_t len;         /* page bytes in it */
+    uint32_t raw;         /* body bytes taken from the transport */
+    uint8_t  mode;
+    uint8_t  cut;         /* the page ended before the response did */
+    uint8_t  done;        /* final holds the state reported from here on */
+    uint8_t  no_memory;
+    uint16_t sniff_len;
+    uint8_t  sniff[SURFACE_BROWSER_SNIFF_BYTES];
+    surface_browser_filter_t       filter;
+    surface_browser_fetch_status_t final;
+} page;
 
 /*---------------------------------------------------------------------------*/
 /* FUNCTIONS                                                                 */
@@ -690,50 +711,253 @@ size_t surface_browser_wrap_text(const char *title, const char *text,
 /* FETCH BRIDGE                                                              */
 /*---------------------------------------------------------------------------*/
 
+static int ci_has(const char *body, size_t len, const char *word)
+{
+    size_t w = strlen(word);
+
+    for (size_t at = 0u; at + w <= len; at++) {
+        size_t i = 0u;
+
+        while (i < w && tolower((unsigned char)body[at + i]) == word[i]) i++;
+        if (i == w) return 1;
+    }
+    return 0;
+}
+
+int surface_browser_looks_like_feed(const char *body, size_t body_len)
+{
+    size_t probe = body_len < SURFACE_BROWSER_SNIFF_BYTES
+                       ? body_len : SURFACE_BROWSER_SNIFF_BYTES;
+
+    if (body == NULL || body_len < 12u) return 0;
+    return ci_has(body, probe, "<rss") || ci_has(body, probe, "<feed") ||
+           ci_has(body, probe, "<rdf:rdf") || ci_has(body, probe, "<channel>");
+}
+
+static int type_is_html(const char *content_type)
+{
+    return content_type[0] == '\0' ||
+           ci_eq_n(content_type, "text/html", 9u) ||
+           ci_eq_n(content_type, "application/xhtml", 17u);
+}
+
+static void page_reset(void)
+{
+    free(page.bytes);
+    memset(&page, 0, sizeof page);
+}
+
+/** @brief Append @p n body bytes to the page in the mode chosen for it. */
+static void page_append(const uint8_t *bytes, size_t n)
+{
+    if (page.mode == PAGE_HTML) {
+        (void)surface_browser_filter_feed(&page.filter, bytes, n, page.bytes,
+                                          &page.len, SURFACE_BROWSER_PAGE_MAX);
+        if (page.filter.full) page.cut = 1u;
+    } else {
+        size_t room = SURFACE_BROWSER_PAGE_MAX - page.len;
+
+        if (n > room) {
+            n = room;
+            page.cut = 1u;
+        }
+        memcpy(page.bytes + page.len, bytes, n);
+        page.len += (uint32_t)n;
+    }
+}
+
+/** @brief Choose the page's mode from its type and its first bytes, and
+ *  append those bytes. */
+static void page_decide(const char *content_type)
+{
+    page.mode = (type_is_html(content_type) &&
+                 !surface_browser_looks_like_feed((const char *)page.sniff,
+                                                  page.sniff_len))
+                    ? PAGE_HTML : PAGE_PLAIN;
+    if (page.mode == PAGE_HTML) surface_browser_filter_init(&page.filter);
+    page_append(page.sniff, page.sniff_len);
+    page.sniff_len = 0u;
+}
+
+/** @brief Take @p n body bytes the transport handed over. */
+static void page_take(uint8_t *bytes, size_t n, const char *content_type)
+{
+    if (page.bytes == NULL) {
+        page.bytes = malloc((size_t)SURFACE_BROWSER_PAGE_MAX + 1u);
+        if (page.bytes == NULL) {
+            page.no_memory = 1u;
+            page.cut = 1u;
+            return;
+        }
+    }
+    if (n > SURFACE_BROWSER_RAW_MAX - page.raw) {
+        n = SURFACE_BROWSER_RAW_MAX - page.raw;
+        page.cut = 1u;
+    }
+    page.raw += (uint32_t)n;
+    for (size_t i = 0u; i < n; i++) {
+        if (bytes[i] == '\0') bytes[i] = ' ';
+    }
+    if (page.mode == PAGE_UNDECIDED) {
+        size_t room = sizeof page.sniff - page.sniff_len;
+        size_t held = n < room ? n : room;
+
+        memcpy(page.sniff + page.sniff_len, bytes, held);
+        page.sniff_len = (uint16_t)(page.sniff_len + held);
+        if (page.sniff_len < sizeof page.sniff) return;
+        page_decide(content_type);
+        bytes += held;
+        n -= held;
+    }
+    if (n > 0u) page_append(bytes, n);
+}
+
+/** @brief Close the page and record the state reported for it from here on. */
+static void page_finish(surface_browser_fetch_status_t *out)
+{
+    if (page.no_memory) {
+        out->state = SURFACE_BROWSER_FETCH_ERROR;
+        out->body = NULL;
+        out->body_len = 0u;
+        snprintf(out->error, sizeof out->error, "No memory for the page");
+    } else {
+        /* Body bytes the transport received and this reader did not get
+         * were given up by the transport. */
+        if (out->body_len > page.raw) page.cut = 1u;
+        if (page.bytes != NULL) {
+            if (page.mode == PAGE_UNDECIDED) page_decide(out->content_type);
+            if (page.mode == PAGE_HTML) {
+                surface_browser_filter_end(&page.filter, page.bytes, &page.len,
+                                           SURFACE_BROWSER_PAGE_MAX);
+                if (page.filter.full) page.cut = 1u;
+            }
+            page.bytes[page.len] = '\0';
+        }
+        out->state = SURFACE_BROWSER_FETCH_DONE;
+        out->body = (const char *)page.bytes;
+        out->body_len = page.len;
+        out->raw_len = page.raw;
+        out->truncated = (uint8_t)(out->truncated || page.cut);
+    }
+    page.final = *out;
+    page.done = 1u;
+}
+
+static void transport_poll(uint32_t req_id, surface_browser_fetch_status_t *out)
+{
+    memset(out, 0, sizeof *out);
+    out->req_id = req_id;
+    if (fetch_ops != NULL && fetch_ops->poll != NULL) {
+        fetch_ops->poll(fetch_ops_ctx, req_id, out);
+    } else if ((uintptr_t)surface_sync_browser_poll != 0u) {
+        surface_sync_browser_poll(req_id, out);
+    } else {
+        out->state = SURFACE_BROWSER_FETCH_ERROR;
+        snprintf(out->error, sizeof out->error, "Network fetch unavailable");
+    }
+}
+
+static size_t transport_read(uint32_t req_id, uint8_t *buf, size_t cap)
+{
+    if (fetch_ops != NULL) {
+        return fetch_ops->read != NULL
+                   ? fetch_ops->read(fetch_ops_ctx, req_id, buf, cap) : 0u;
+    }
+    if ((uintptr_t)surface_sync_browser_read != 0u) {
+        return surface_sync_browser_read(req_id, buf, cap);
+    }
+    return 0u;
+}
+
+static void transport_cancel(uint32_t req_id)
+{
+    if (fetch_ops != NULL && fetch_ops->cancel != NULL) {
+        fetch_ops->cancel(fetch_ops_ctx, req_id);
+    } else if (fetch_ops == NULL && (uintptr_t)surface_sync_browser_cancel != 0u) {
+        surface_sync_browser_cancel(req_id);
+    }
+}
+
 void surface_browser_set_fetch_ops(const surface_browser_fetch_ops_t *ops,
                                    void *ctx)
 {
+    page_reset();
     fetch_ops = ops;
     fetch_ops_ctx = ctx;
 }
 
 uint32_t surface_browser_fetch_start(const surface_browser_url_t *url)
 {
+    uint32_t id = 0u;
+
     if (url == NULL) return 0u;
+    page_reset();
     if (fetch_ops != NULL && fetch_ops->start != NULL) {
-        return fetch_ops->start(fetch_ops_ctx, url);
+        id = fetch_ops->start(fetch_ops_ctx, url);
+    } else if (fetch_ops == NULL && (uintptr_t)surface_sync_browser_start != 0u) {
+        id = surface_sync_browser_start(url);
     }
-    if ((uintptr_t)surface_sync_browser_start != 0u) {
-        return surface_sync_browser_start(url);
-    }
-    return 0u;
+    page.req_id = id;
+    return id;
 }
 
 void surface_browser_fetch_poll(uint32_t req_id,
                                 surface_browser_fetch_status_t *out)
 {
     if (out == NULL) return;
-    memset(out, 0, sizeof *out);
-    out->req_id = req_id;
-    if (fetch_ops != NULL && fetch_ops->poll != NULL) {
-        fetch_ops->poll(fetch_ops_ctx, req_id, out);
+    if (req_id != 0u && req_id == page.req_id && page.done) {
+        *out = page.final;
         return;
     }
-    if ((uintptr_t)surface_sync_browser_poll != 0u) {
-        surface_sync_browser_poll(req_id, out);
-        return;
+    transport_poll(req_id, out);
+    out->body = NULL;
+    if (req_id == 0u || req_id != page.req_id) return;
+
+    /* The state was read before the bytes: at DONE the transport has
+     * every byte of the body, and once body_len is not 0 it has published
+     * the content type the page's mode is chosen by. */
+    if (out->state == SURFACE_BROWSER_FETCH_DONE ||
+        (out->state == SURFACE_BROWSER_FETCH_READING && out->body_len > 0u)) {
+        uint8_t chunk[2048];
+        size_t n;
+
+        while (!page.cut &&
+               (n = transport_read(req_id, chunk, sizeof chunk)) > 0u) {
+            page_take(chunk, n, out->content_type);
+        }
+        if (page.cut) {
+            /* The rest of the body is not read: the transport gives up
+             * the request, or the bytes of it that it still holds. */
+            transport_cancel(req_id);
+            if (out->state != SURFACE_BROWSER_FETCH_DONE) {
+                out->state = SURFACE_BROWSER_FETCH_DONE;
+                out->body_len = page.raw;
+            }
+        }
     }
-    out->state = SURFACE_BROWSER_FETCH_ERROR;
-    snprintf(out->error, sizeof out->error, "Network fetch unavailable");
+    if (out->state == SURFACE_BROWSER_FETCH_DONE) page_finish(out);
 }
 
 void surface_browser_fetch_cancel(uint32_t req_id)
 {
-    if (fetch_ops != NULL && fetch_ops->cancel != NULL) {
-        fetch_ops->cancel(fetch_ops_ctx, req_id);
+    transport_cancel(req_id);
+    if (req_id == 0u || req_id == page.req_id) page_reset();
+}
+
+void surface_browser_fetch_release(uint32_t req_id)
+{
+    if (req_id != 0u && req_id == page.req_id) page_reset();
+}
+
+void surface_browser_fetch_cut(uint32_t req_id, uint32_t len)
+{
+    if (req_id == 0u || req_id != page.req_id || !page.done ||
+        page.bytes == NULL || len >= page.len) {
         return;
     }
-    if ((uintptr_t)surface_sync_browser_cancel != 0u) {
-        surface_sync_browser_cancel(req_id);
-    }
+    page.len = len;
+    page.bytes[len] = '\0';
+    page.cut = 1u;
+    page.final.body_len = len;
+    page.final.truncated = 1u;
 }
