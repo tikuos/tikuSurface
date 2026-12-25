@@ -44,6 +44,11 @@
 /** Bytes at the start of a body that decide whether it is a feed. */
 #define SURFACE_BROWSER_SNIFF_BYTES  512u
 #define SURFACE_BROWSER_MAX_HOPS     4u
+/** Address a search is sent to; the words follow, form-encoded. */
+#define SURFACE_BROWSER_SEARCH_URL   "https://html.duckduckgo.com/html/?q="
+/** Host and path of the search service's link to a result; the result's
+ *  address is the value of its uddg parameter. */
+#define SURFACE_BROWSER_SEARCH_LINK  "duckduckgo.com/l/?"
 
 /*---------------------------------------------------------------------------*/
 /* TYPES                                                                     */
@@ -169,6 +174,32 @@ int surface_browser_http_is_redirect(uint16_t code);
 /** @brief Escape plain text into a minimal HTML <pre> document in @p out. */
 size_t surface_browser_wrap_text(const char *title, const char *text,
                                  size_t text_len, char *out, size_t cap);
+
+/**
+ * @brief Whether address-bar input is words to search for, and the address
+ *        of that search.
+ *
+ * Input is an address when it starts with http://, https:// or about:, or
+ * when it has no blank and its host part has a dot or is localhost.
+ * Anything else is searched for, as is input after a leading '?'.  The
+ * words are form-encoded after SURFACE_BROWSER_SEARCH_URL and cut where
+ * the address would pass SURFACE_BROWSER_PATH_MAX.
+ *
+ * @return 1 with the search address in @p out; 0 for an address, for
+ *         empty input or when @p out is too small
+ */
+int surface_browser_search_url(const char *input, char *out, size_t cap);
+
+/**
+ * @brief The address a search result link leads to.
+ *
+ * @p href is a link to SURFACE_BROWSER_SEARCH_LINK, with or without a
+ * scheme; the percent-decoded value of its uddg parameter is copied to
+ * @p out when it is an http:// or https:// address that fits.
+ *
+ * @return 1 with the address in @p out, else 0
+ */
+int surface_browser_search_target(const char *href, char *out, size_t cap);
 
 /** @brief Whether the first bytes of a body are an RSS, Atom or RDF feed. */
 int surface_browser_looks_like_feed(const char *body, size_t body_len);

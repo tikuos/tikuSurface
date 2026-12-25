@@ -676,6 +676,136 @@ static void test_browser_ui(const char *render_dir)
 }
 
 /*---------------------------------------------------------------------------*/
+/* SEARCH                                                                    */
+/*---------------------------------------------------------------------------*/
+
+static int searches(const char *input, const char *want)
+{
+    char out[SURFACE_BROWSER_URL_MAX];
+    surface_browser_url_t u;
+
+    memset(out, 'x', sizeof out);
+    if (!surface_browser_search_url(input, out, sizeof out)) return 0;
+    if (strcmp(out, want) != 0) {
+        printf("  search for [%s] gives [%s]\n", input, out);
+        return 0;
+    }
+    return surface_browser_url_parse(out, &u) &&
+           u.scheme == SURFACE_BROWSER_SCHEME_HTTPS &&
+           strcmp(u.host, "html.duckduckgo.com") == 0;
+}
+
+static int is_address(const char *input)
+{
+    char out[SURFACE_BROWSER_URL_MAX] = "untouched";
+
+    return !surface_browser_search_url(input, out, sizeof out) &&
+           strcmp(out, "untouched") == 0;
+}
+
+static int leads_to(const char *href, const char *want)
+{
+    char out[SURFACE_BROWSER_URL_MAX];
+
+    return surface_browser_search_target(href, out, sizeof out) &&
+           strcmp(out, want) == 0;
+}
+
+static int leads_nowhere(const char *href)
+{
+    char out[SURFACE_BROWSER_URL_MAX];
+
+    return !surface_browser_search_target(href, out, sizeof out);
+}
+
+static void test_search(void)
+{
+    char words[600], out[SURFACE_BROWSER_URL_MAX], small[40];
+    surface_browser_url_t u;
+
+    /* Addresses are left alone. */
+    CHECK(is_address("example.com"));
+    CHECK(is_address("  text.npr.org  "));
+    CHECK(is_address("https://example.com/a b"));
+    CHECK(is_address("HTTP://intranet/"));
+    CHECK(is_address("about:home"));
+    CHECK(is_address("localhost"));
+    CHECK(is_address("LocalHost:8080/x"));
+    CHECK(is_address("192.168.1.1"));
+    CHECK(is_address("node.js"));
+    CHECK(is_address(""));
+    CHECK(is_address("   "));
+    CHECK(is_address("?"));
+    CHECK(is_address("?  "));
+    CHECK(!surface_browser_search_url(NULL, out, sizeof out));
+    CHECK(!surface_browser_search_url("tiku os", NULL, sizeof out));
+
+    /* Words are searched for. */
+    CHECK(searches("tiku os", "https://html.duckduckgo.com/html/?q=tiku+os"));
+    CHECK(searches("weather", "https://html.duckduckgo.com/html/?q=weather"));
+    CHECK(searches("  what is c++?\t", "https://html.duckduckgo.com/html/?q=what+is+c%2B%2B%3F"));
+    CHECK(searches("example.com news", "https://html.duckduckgo.com/html/?q=example.com+news"));
+    CHECK(searches("example.com/a b", "https://html.duckduckgo.com/html/?q=example.com%2Fa+b"));
+    CHECK(searches("?example.com", "https://html.duckduckgo.com/html/?q=example.com"));
+    CHECK(searches("? a_b-c~d", "https://html.duckduckgo.com/html/?q=a_b-c~d"));
+    CHECK(searches("localhosts", "https://html.duckduckgo.com/html/?q=localhosts"));
+    CHECK(searches("intranet:8080", "https://html.duckduckgo.com/html/?q=intranet%3A8080"));
+    CHECK(searches("caf\xc3\xa9 & \"tea\"/2",
+                   "https://html.duckduckgo.com/html/?q=caf%C3%A9+%26+%22tea%22%2F2"));
+
+    /* Words past the path limit are cut between two of their bytes'
+     * encodings: the address parses, and its path is full to the limit. */
+    memset(words, 'a', sizeof words - 1u);
+    words[sizeof words - 1u] = '\0';
+    words[1] = ' ';
+    CHECK(surface_browser_search_url(words, out, sizeof out) == 1);
+    CHECK(surface_browser_url_parse(out, &u) == 1);
+    CHECK(strlen(u.path) == SURFACE_BROWSER_PATH_MAX - 1u);
+    memset(words, '%', sizeof words - 1u);
+    words[1] = ' ';
+    CHECK(surface_browser_search_url(words, out, sizeof out) == 1);
+    CHECK(surface_browser_url_parse(out, &u) == 1);
+    /* "/html/?q=" and "%25+" leave 242 bytes: 80 whole encodings. */
+    CHECK(strlen(u.path) == 9u + 4u + 80u * 3u);
+    CHECK(strcmp(u.path + strlen(u.path) - 6u, "%25%25") == 0);
+
+    /* An output too small for the search address takes nothing. */
+    CHECK(surface_browser_search_url("tiku os", small, 39u) == 0);
+    CHECK(surface_browser_search_url("tiku os", small, 40u) == 1);
+    CHECK(strcmp(small, "https://html.duckduckgo.com/html/?q=tik") == 0);
+
+    /* A result link leads to the address in its uddg parameter. */
+    CHECK(leads_to("//duckduckgo.com/l/?uddg=https%3A%2F%2Fen.wikipedia.org%2Fwiki%2FX&rut=0369",
+                   "https://en.wikipedia.org/wiki/X"));
+    CHECK(leads_to("https://duckduckgo.com/l/?uddg=http%3a%2f%2fexample.org%2Fa%3Fb%3D1%26c%3D2",
+                   "http://example.org/a?b=1&c=2"));
+    CHECK(leads_to("HTTP://DuckDuckGo.com/l/?rut=1&uddg=https://example.org/#top",
+                   "https://example.org/"));
+    CHECK(leads_to("//duckduckgo.com/l/?kh=1&uddg=https%3A%2F%2Fexample.org%2F%25",
+                   "https://example.org/%"));
+    CHECK(leads_nowhere("//duckduckgo.com/l/?rut=1"));
+    CHECK(leads_nowhere("//duckduckgo.com/l/?xuddg=https%3A%2F%2Fexample.org%2F"));
+    CHECK(leads_nowhere("//duckduckgo.com/l/?uddg=javascript%3Aalert(1)"));
+    CHECK(leads_nowhere("//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org%2F%0Ax"));
+    CHECK(leads_nowhere("//duckduckgo.com/l/?uddg="));
+    CHECK(leads_nowhere("//duckduckgo.com/html/?uddg=https%3A%2F%2Fexample.org%2F"));
+    CHECK(leads_nowhere("//example.org/l/?uddg=https%3A%2F%2Fexample.org%2F"));
+    CHECK(leads_nowhere("/l/?uddg=https%3A%2F%2Fexample.org%2F"));
+    CHECK(leads_nowhere("duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org%2F"));
+    CHECK(leads_nowhere("/duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org%2F"));
+    CHECK(leads_nowhere("https:duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org%2F"));
+    CHECK(leads_nowhere("ftp://duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org%2F"));
+    CHECK(leads_nowhere("https://example.org/"));
+    CHECK(leads_nowhere(""));
+    CHECK(!surface_browser_search_target(NULL, out, sizeof out));
+    CHECK(surface_browser_search_target("//duckduckgo.com/l/?uddg=https%3A%2F%2Fa.io%2F",
+                                        small, 14u) == 1);
+    CHECK(strcmp(small, "https://a.io/") == 0);
+    CHECK(surface_browser_search_target("//duckduckgo.com/l/?uddg=https%3A%2F%2Fa.io%2F",
+                                        small, 13u) == 0);
+}
+
+/*---------------------------------------------------------------------------*/
 /* PAGE COLLECTION                                                           */
 /*---------------------------------------------------------------------------*/
 
@@ -1134,6 +1264,8 @@ static void test_browser_pages(void)
     stream_t t;
     tiku_app_services_t svc;
     surface_browser_page_t page;
+    mock_fetch_t mf;
+    surface_browser_fetch_ops_t ops;
     void *app = NULL;
     int64_t now = 0;
     char *body;
@@ -1141,6 +1273,8 @@ static void test_browser_pages(void)
     memset(&hc, 0, sizeof hc);
     memset(&t, 0, sizeof t);
     memset(&svc, 0, sizeof svc);
+    memset(&mf, 0, sizeof mf);
+    memset(&ops, 0, sizeof ops);
     svc.ctx = &hc;
     svc.open_drawn = h_open_drawn;
     svc.redraw = h_redraw;
@@ -1154,7 +1288,7 @@ static void test_browser_pages(void)
     CHECK(surface_browser_app.start(&app, &svc) == 0);
     CHECK(surface_browser_page(&page) == 1);
     CHECK(strcmp(page.address, "about:home") == 0 && page.loading == 0);
-    CHECK(page_has("enter an address in the bar") && page.links == 7);
+    CHECK(page_has("words of a search") && page.links == 7);
 
     /* The text behind 200 KB of script and style is shown, and the status
      * line gives the bytes received. */
@@ -1240,6 +1374,51 @@ static void test_browser_pages(void)
     CHECK(page_has("first") && !page_has("Page Too Large") && status_has("(truncated)"));
     free(body);
 
+    /* Words in the address bar start a search. */
+    t.body = "<p>Results</p><a href=\"//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org"
+             "%2Fa%3Fb%3D1&amp;rut=77\">A result</a>";
+    t.len = strlen(t.body);
+    {
+        ops.start = mock_start;
+        ops.poll = mock_poll;
+        ops.cancel = mock_cancel;
+        ops.read = mock_read;
+        surface_browser_set_fetch_ops(&ops, &mf);
+        mf.next_result.state = SURFACE_BROWSER_FETCH_DONE;
+        mf.next_result.status_code = 200u;
+        mf.next_result.is_tls = 1u;
+        mf.next_result.body = t.body;
+        mf.next_result.body_len = (uint32_t)t.len;
+        snprintf(mf.next_result.content_type, sizeof mf.next_result.content_type, "text/html");
+
+        send_click(app, 320, 20);
+        send_text(app, "tiku os & c++");
+        send_key(app, TIKU_KEY_RETURN, 0u);
+        CHECK(mf.start_count == 1);
+        CHECK(mf.last_url.scheme == SURFACE_BROWSER_SCHEME_HTTPS);
+        CHECK(strcmp(mf.last_url.host, "html.duckduckgo.com") == 0);
+        CHECK(strcmp(mf.last_url.path, "/html/?q=tiku+os+%26+c%2B%2B") == 0);
+        now += 150000;
+        surface_browser_app.tick(app, now);
+        now += 150000;
+        surface_browser_app.tick(app, now);
+        CHECK(page_has("A result"));
+
+        /* A result is opened at its own address. */
+        send_key(app, TIKU_KEY_TAB, 0u);
+        send_key(app, TIKU_KEY_RETURN, 0u);
+        CHECK(mf.start_count == 2);
+        CHECK(strcmp(mf.last_url.host, "example.org") == 0);
+        CHECK(strcmp(mf.last_url.path, "/a?b=1") == 0);
+
+        /* An address is opened as one. */
+        send_click(app, 320, 20);
+        send_text(app, "text.npr.org");
+        send_key(app, TIKU_KEY_RETURN, 0u);
+        CHECK(mf.start_count == 3 && strcmp(mf.last_url.host, "text.npr.org") == 0);
+        CHECK(strcmp(mf.last_url.path, "/") == 0 || mf.last_url.path[0] == '\0');
+    }
+
     surface_browser_app.stop(app);
     CHECK(surface_browser_page(&page) == 0);
     surface_browser_set_fetch_ops(NULL, NULL);
@@ -1259,6 +1438,7 @@ int main(int argc, char **argv)
 
     test_url_parser();
     test_http_parser();
+    test_search();
     test_page_collection();
     test_browser_ui(render_dir);
     test_browser_pages();

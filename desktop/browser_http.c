@@ -708,6 +708,127 @@ size_t surface_browser_wrap_text(const char *title, const char *text,
 }
 
 /*---------------------------------------------------------------------------*/
+/* SEARCH                                                                    */
+/*---------------------------------------------------------------------------*/
+
+static int is_blank(char c)
+{
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+}
+
+int surface_browser_search_url(const char *input, char *out, size_t cap)
+{
+    static const char hex[] = "0123456789ABCDEF";
+    const size_t base = sizeof SURFACE_BROWSER_SEARCH_URL - 1u;
+    /* The path of the search address, from its third '/'. */
+    const char *path = strchr(strstr(SURFACE_BROWSER_SEARCH_URL, "//") + 2, '/');
+    size_t room = SURFACE_BROWSER_PATH_MAX - 1u - strlen(path);
+    const char *end;
+    size_t pos, used = 0u;
+    int words = 0;
+
+    if (input == NULL || out == NULL) return 0;
+    while (is_blank(*input)) input++;
+    end = input + strlen(input);
+    while (end > input && is_blank(end[-1])) end--;
+    if (end == input) return 0;
+
+    if (*input == '?') {
+        input++;
+        while (input < end && is_blank(*input)) input++;
+        if (input == end) return 0;
+        words = 1;
+    } else if (ci_eq_n(input, "http://", 7u) || ci_eq_n(input, "https://", 8u) ||
+               ci_eq_n(input, "about:", 6u)) {
+        return 0;
+    } else {
+        const char *host_end = input;
+        int dot = 0;
+
+        for (const char *p = input; p < end; p++) {
+            if (is_blank(*p)) words = 1;
+        }
+        while (host_end < end && *host_end != '/' && *host_end != '?' &&
+               *host_end != '#' && *host_end != ':') {
+            if (*host_end == '.') dot = 1;
+            host_end++;
+        }
+        if (!words && !dot &&
+            !((size_t)(host_end - input) == 9u && ci_eq_n(input, "localhost", 9u))) {
+            words = 1;
+        }
+    }
+    if (!words || cap < base + 4u) return 0;
+
+    memcpy(out, SURFACE_BROWSER_SEARCH_URL, base);
+    pos = base;
+    for (const char *p = input; p < end; p++) {
+        unsigned char c = (unsigned char)*p;
+        int plain = isalnum(c) || c == '-' || c == '_' || c == '.' || c == '~';
+        size_t need = (plain || is_blank((char)c)) ? 1u : 3u;
+
+        if (used + need > room || pos + need >= cap) break;
+        if (plain) {
+            out[pos++] = (char)c;
+        } else if (is_blank((char)c)) {
+            out[pos++] = '+';
+        } else {
+            out[pos++] = '%';
+            out[pos++] = hex[c >> 4];
+            out[pos++] = hex[c & 15u];
+        }
+        used += need;
+    }
+    out[pos] = '\0';
+    return 1;
+}
+
+static int hex_value(char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+int surface_browser_search_target(const char *href, char *out, size_t cap)
+{
+    const size_t link = sizeof SURFACE_BROWSER_SEARCH_LINK - 1u;
+    const char *p = href;
+    size_t pos = 0u;
+
+    if (href == NULL || out == NULL || cap == 0u) return 0;
+    if (ci_eq_n(p, "https:", 6u)) p += 6;
+    else if (ci_eq_n(p, "http:", 5u)) p += 5;
+    if (p[0] != '/' || p[1] != '/') return 0;
+    p += 2;
+    if (strlen(p) < link || !ci_eq_n(p, SURFACE_BROWSER_SEARCH_LINK, link)) return 0;
+    p += link;
+
+    /* The parameters follow; find uddg at the start of one. */
+    while (*p != '\0' && *p != '#') {
+        if (strncmp(p, "uddg=", 5u) == 0) break;
+        while (*p != '\0' && *p != '&' && *p != '#') p++;
+        if (*p == '&') p++;
+    }
+    if (strncmp(p, "uddg=", 5u) != 0) return 0;
+    p += 5;
+    while (*p != '\0' && *p != '&' && *p != '#') {
+        char c = *p++;
+
+        if (c == '%' && hex_value(p[0]) >= 0 && hex_value(p[1]) >= 0) {
+            c = (char)(hex_value(p[0]) * 16 + hex_value(p[1]));
+            p += 2;
+        }
+        /* A control byte is no part of an address. */
+        if ((unsigned char)c < 0x20u || pos + 1u >= cap) return 0;
+        out[pos++] = c;
+    }
+    out[pos] = '\0';
+    return ci_eq_n(out, "http://", 7u) || ci_eq_n(out, "https://", 8u);
+}
+
+/*---------------------------------------------------------------------------*/
 /* FETCH BRIDGE                                                              */
 /*---------------------------------------------------------------------------*/
 

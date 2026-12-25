@@ -88,7 +88,7 @@ static const char br_home_html[] =
     "<h1>TikuBrowser</h1>"
     "<p>Lightweight web browser for simple HTML and text pages over "
     "HTTP and HTTPS (TLS 1.3 and TLS 1.2). Tap any link below, or "
-    "enter an address in the bar above.</p>"
+    "enter an address or the words of a search in the bar above.</p>"
     "<hr>"
     "<h2>Simple Websites</h2>"
     "<ul>"
@@ -109,8 +109,9 @@ static const char br_home_html[] =
     "</ul>"
     "<hr>"
     "<p>A page is shown without its scripts, and up to 256 KB of it "
-    "after they are left out. Drag vertically to scroll, tap links to "
-    "follow them, or use the scrollbar on the right.</p>";
+    "after they are left out. Words in the address bar are searched "
+    "with DuckDuckGo. Drag vertically to scroll, tap links to follow "
+    "them, or use the scrollbar on the right.</p>";
 
 /* Bytes of one page's document: its text, layout and tables.  The page
  * view sizes them from the source length, near ten times a source of
@@ -476,8 +477,10 @@ static void navigate_url(br_state_t *st, const surface_browser_url_t *u,
 static void navigate_input(br_state_t *st, const char *raw)
 {
     surface_browser_url_t u;
+    char search[SURFACE_BROWSER_URL_MAX];
 
     if (raw == NULL || raw[0] == '\0') return;
+    if (surface_browser_search_url(raw, search, sizeof search)) raw = search;
     if (!surface_browser_url_parse(raw, &u)) {
         snprintf(st->status, sizeof st->status, "Unsupported or invalid URL");
         load_error_page(st, "Invalid Address", raw,
@@ -491,8 +494,12 @@ static void navigate_input(br_state_t *st, const char *raw)
 static void follow_link(br_state_t *st, const char *href)
 {
     surface_browser_url_t resolved;
+    char target[SURFACE_BROWSER_URL_MAX];
 
     if (href == NULL || href[0] == '\0') return;
+    /* A search result is opened at its own address, not through the
+     * search service's link to it. */
+    if (surface_browser_search_target(href, target, sizeof target)) href = target;
     if (href[0] == '#') {
         if (st->view.doc != NULL) {
             int ay = tiku_doc_anchor_y(st->view.doc, href + 1);
