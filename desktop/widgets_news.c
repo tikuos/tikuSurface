@@ -87,6 +87,11 @@ extern int      tiku_posix_close(int fd) __attribute__((weak));
 #define NWG_RETRY_MIN_SEC   15u
 #define NWG_RETRY_MAX_SEC   60u
 #define NWG_PREEMPT_DELAY_S 5u
+#define NWG_SRC_PAD         8
+#define NWG_SRC_GAP         6
+#define NWG_SRC_GLYPH_W     11
+#define NWG_SRC_GLYPH_H     10
+#define NWG_LIT_US          200000
 #define NWG_WORK_PARSE_KEY  "news-w-parse"
 #define NWG_WORK_IMG_KEY    "news-w-img"
 
@@ -122,6 +127,7 @@ enum {
 typedef struct {
     tiku_rect_t card;
     tiku_rect_t source_btn;
+    int         source_label_w; /**< Room for the source's name in the button */
     tiku_rect_t mast_right;
     tiku_rect_t size_btn;
     tiku_rect_t size_hit;
@@ -197,6 +203,8 @@ static int              *nwg_dirty;
 static tiku_rect_t       nwg_area;
 static wmore_drag_t      nwg_drag;
 static int               nwg_press_hit;
+static int               nwg_lit_hit;       /**< Button shown pressed after its tap */
+static int64_t           nwg_lit_until;     /**< When it goes out; 0 until painted */
 
 static int               nwg_cfg_loaded;
 static char              nwg_url[SURFACE_RSS_LINK_MAX];
@@ -204,6 +212,7 @@ static char              nwg_label[32];
 static uint16_t          nwg_refresh_min = 15u;
 static int               nwg_large;
 static int               nwg_open_news;     /**< A tapped headline opens TikuNews */
+static char              nwg_src_place[24]; /**< "2/6": the source's place in the list */
 
 static uint32_t          nwg_session_gen;
 static uint32_t          nwg_feed_gen;
@@ -327,16 +336,43 @@ static void nwg_cfg_save(void)
     (void)tiku_posix_close(fd);
 }
 
-/** @brief Read the widget settings before their first use. */
-static void nwg_ensure_cfg(void)
+/** @brief Write the place of source @p idx in a list of @p n: "2/6" for
+ *         the second of six, nothing for a list of one or no place. */
+static void nwg_set_source_place(int idx, int n)
+{
+    nwg_src_place[0] = '\0';
+    if (idx >= 0 && idx < n && n > 1) {
+        snprintf(nwg_src_place, sizeof nwg_src_place, "%d/%d", idx + 1, n);
+    }
+}
+
+/**
+ * @brief Find the source's place in the TikuNews source list.
+ *
+ * An address that is not in the list has no place. The list is read
+ * when the source is set, when the widget opens and when TikuNews hands
+ * over a feed.
+ */
+static void nwg_find_source_place(void)
+{
+    surface_news_feed_entry_t feeds[SURFACE_NEWS_FEEDS_MAX];
+    int n = surface_news_load_feeds(feeds, SURFACE_NEWS_FEEDS_MAX);
+    int at = -1;
+
+    for (int i = 0; i < n && at < 0; i++) {
+        if (strcmp(feeds[i].url, nwg_url) == 0) at = i;
+    }
+    nwg_set_source_place(at, n);
+}
+
+/** @brief Read the saved settings over the defaults. */
+static void nwg_load_cfg(void)
 {
     const surface_news_feed_entry_t *def;
     char buf[480];
     ssize_t got;
     int fd;
 
-    if (nwg_cfg_loaded) return;
-    nwg_cfg_loaded = 1;
     def = surface_news_builtin_feed(0);
     if (def) {
         snprintf(nwg_url, sizeof nwg_url, "%s", def->url);
@@ -390,6 +426,14 @@ static void nwg_ensure_cfg(void)
         if (!nl) break;
         line = nl + 1;
     }
+}
+
+/** @brief Read the widget settings before their first use. */
+static void nwg_ensure_cfg(void)
+{
+    if (nwg_cfg_loaded) return;
+    nwg_cfg_loaded = 1;
+    nwg_load_cfg();
 }
 
 /*---------------------------------------------------------------------------*/
@@ -1036,7 +1080,7 @@ static void nwg_layout_frame(tiku_rect_t c, nwg_layout_t *L)
     int pad = NWG_CARD_PAD;
     int inner_w;
     int src_max_w;
-    int src_w;
+    int src_fixed;
 
     memset(L, 0, sizeof *L);
     L->card = (tiku_rect_t){
@@ -1049,14 +1093,23 @@ static void nwg_layout_frame(tiku_rect_t c, nwg_layout_t *L)
     if (L->card.h < 180) L->card.h = 180;
     inner_w = L->card.w - 2 * pad;
 
+    /* The source button: the name, the place in the list when there is
+     * one, and the mark of a control that steps to the next source. */
     src_max_w = inner_w - 100;
     if (src_max_w < 84) src_max_w = 84;
-    src_w = tiku_text_width(tiku_font_bold(), nwg_label) + 22;
-    if (src_w > src_max_w) src_w = src_max_w;
+    src_fixed = 2 * NWG_SRC_PAD + NWG_SRC_GAP + NWG_SRC_GLYPH_W;
+    if (nwg_src_place[0] != '\0') {
+        src_fixed += NWG_SRC_GAP +
+                     tiku_text_width(wmore_small_font(), nwg_src_place);
+    }
+    L->source_label_w = tiku_text_width(tiku_font_bold(), nwg_label);
+    if (L->source_label_w > src_max_w - src_fixed) {
+        L->source_label_w = src_max_w - src_fixed;
+    }
     L->source_btn = (tiku_rect_t){
-        L->card.x + pad - 4,
+        L->card.x + pad,
         L->card.y + 6,
-        src_w + 6,
+        L->source_label_w + src_fixed,
         NWG_MAST_H - 12
     };
     L->size_btn = (tiku_rect_t){
@@ -1274,9 +1327,9 @@ static void nwg_draw_size_toggle(tiku_surface_t *s, tiku_rect_t box,
 {
     int cx = box.x + box.w / 2;
     int cy = box.y + box.h / 2;
-    tiku_rgb_t bg = pressed ? tiku_rgb_mix(card_bg, accent, 38u)
+    tiku_rgb_t bg = pressed ? accent
                             : tiku_rgb_mix(card_bg, TIKU_C_PANEL, 90u);
-    tiku_rgb_t ink = pressed ? accent : fg;
+    tiku_rgb_t ink = pressed ? TIKU_C_SELTEXT : fg;
 
     tiku_fill_round(s, box, 4, TIKU_CORNER_ALL, bg);
     tiku_frame_round(s, box, 4, TIKU_CORNER_ALL,
@@ -1307,6 +1360,55 @@ static void nwg_draw_size_toggle(tiku_surface_t *s, tiku_rect_t box,
         tiku_hline(s, cx - 3, cy + 3, 1, ink);
         tiku_hline(s, cx - 4, cy + 4, 1, ink);
     }
+}
+
+/**
+ * @brief Draw the button that steps to the next source.
+ *
+ * It holds the source's name, its place in the list and two arrows in a
+ * loop. @p pressed draws it in the selection colour, as the desktop's
+ * mode switch is drawn after a tap.
+ */
+static void nwg_draw_source_button(tiku_surface_t *s, const nwg_layout_t *L,
+                                   int pressed, tiku_rgb_t card_bg,
+                                   tiku_rgb_t accent, tiku_rgb_t name_fg,
+                                   tiku_rgb_t border, tiku_rgb_t quiet)
+{
+    const tiku_font_t *bold = tiku_font_bold();
+    const tiku_font_t *sf = wmore_small_font();
+    tiku_rect_t box = L->source_btn;
+    tiku_rgb_t bg = pressed ? accent
+                            : tiku_rgb_mix(card_bg, TIKU_C_PANEL, 90u);
+    tiku_rgb_t ink = pressed ? TIKU_C_SELTEXT : name_fg;
+    tiku_rgb_t mark = pressed ? TIKU_C_SELTEXT : quiet;
+    char fit[1][128];
+    int x = box.x + NWG_SRC_PAD;
+    int gx = box.x + box.w - NWG_SRC_PAD - NWG_SRC_GLYPH_W;
+    int gy = box.y + (box.h - NWG_SRC_GLYPH_H) / 2;
+
+    tiku_fill_round(s, box, 6, TIKU_CORNER_ALL, bg);
+    tiku_frame_round(s, box, 6, TIKU_CORNER_ALL, pressed ? accent : border);
+
+    (void)surface_news_wrap_lines(bold, L->source_label_w, nwg_label, 1, fit);
+    wmore_text(s, bold, x, box.y + (box.h - bold->height) / 2, fit[0], ink);
+    if (nwg_src_place[0] != '\0') {
+        x += L->source_label_w + NWG_SRC_GAP;
+        wmore_text(s, sf, x, box.y + (box.h - sf->height) / 2,
+                   nwg_src_place, mark);
+    }
+
+    /* The upper arrow runs right from the left side, the lower one left
+     * from the right side. */
+    tiku_hline(s, gx, gy + 2, 10, mark);
+    tiku_vline(s, gx, gy + 2, 3, mark);
+    tiku_vline(s, gx + 8, gy, 5, mark);
+    tiku_vline(s, gx + 9, gy + 1, 3, mark);
+    tiku_hline(s, gx + 10, gy + 2, 1, mark);
+    tiku_hline(s, gx + 1, gy + 7, 10, mark);
+    tiku_vline(s, gx + 10, gy + 5, 3, mark);
+    tiku_vline(s, gx + 2, gy + 5, 5, mark);
+    tiku_vline(s, gx + 1, gy + 6, 3, mark);
+    tiku_hline(s, gx, gy + 7, 1, mark);
 }
 
 /** @brief Fill the photo area while the lead photo is on its way. */
@@ -1355,30 +1457,18 @@ static void nwg_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t c,
     tiku_fill_round(s, L.card, 6, TIKU_CORNER_ALL, card_bg);
     tiku_frame_round(s, L.card, 6, TIKU_CORNER_ALL, border);
 
-    /* Minimal editorial masthead: source name on left, quiet status/time on right. */
+    /* The masthead: the source button at the left, the status or the
+     * time of the last update and the size button at the right.  A button
+     * drawn pressed for its tap is timed from this paint. */
+    if (nwg_lit_hit != NWG_HIT_NONE && nwg_lit_until == 0) {
+        nwg_lit_until = nwg_last_now_us + NWG_LIT_US;
+    }
     {
-        char fit[1][128];
         const char *right_text = "";
-        int label_w;
-        tiku_rect_t arrow_r;
 
-        if (nwg_press_hit == NWG_HIT_SOURCE) {
-            tiku_fill_round(s, L.source_btn, 4, TIKU_CORNER_ALL,
-                            tiku_rgb_mix(card_bg, accent, 28u));
-        }
-        (void)surface_news_wrap_lines(bold, L.source_btn.w - 22, nwg_label,
-                                      1, fit);
-        label_w = tiku_text_width(bold, fit[0]);
-        wmore_text(s, bold, L.card.x + NWG_CARD_PAD,
-                   L.source_btn.y + (L.source_btn.h - bold->height) / 2,
-                   fit[0], accent_fg);
-        arrow_r = (tiku_rect_t){
-            L.card.x + NWG_CARD_PAD + label_w + 4,
-            L.source_btn.y + 3,
-            12,
-            L.source_btn.h - 8
-        };
-        tiku_ui_arrow(s, arrow_r, 1, 1);
+        nwg_draw_source_button(s, &L, nwg_press_hit == NWG_HIT_SOURCE ||
+                                          nwg_lit_hit == NWG_HIT_SOURCE,
+                               card_bg, accent, accent_fg, sep, quiet);
 
         if (busy) {
             right_text = nwg_has_feed ? "Updating..." : "Loading...";
@@ -1393,8 +1483,9 @@ static void nwg_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t c,
             tiku_clip_set(s, saved);
         }
         nwg_draw_size_toggle(s, L.size_btn, nwg_large,
-                             nwg_press_hit == NWG_HIT_SIZE,
-                             card_bg, accent_fg, sep, quiet);
+                             nwg_press_hit == NWG_HIT_SIZE ||
+                                 nwg_lit_hit == NWG_HIT_SIZE,
+                             card_bg, accent, sep, quiet);
         tiku_hline(s, L.card.x + NWG_CARD_PAD, L.mast_sep_y,
                    L.card.w - 2 * NWG_CARD_PAD, sep);
     }
@@ -1545,6 +1636,14 @@ static int nwg_hit_acts(int hit)
            nwg_xfer_kind == NWG_XFER_NONE && !nwg_parse_pending;
 }
 
+/** @brief Show button @p hit pressed for NWG_LIT_US after its tap. */
+static void nwg_light(int hit)
+{
+    nwg_lit_hit = hit;
+    nwg_lit_until = 0;
+    nwg_redraw();
+}
+
 /** @brief Open the selected item in the News application. */
 static void nwg_launch_story(int idx)
 {
@@ -1595,8 +1694,10 @@ static int nwg_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
         if (hit != NWG_HIT_NONE && hit == pressed) {
             if (hit == NWG_HIT_SOURCE) {
                 surface_news_widget_cycle_source();
+                nwg_light(hit);
             } else if (hit == NWG_HIT_SIZE) {
                 surface_news_widget_set_large(!nwg_large);
+                nwg_light(hit);
             } else if (hit == NWG_HIT_HERO) {
                 if (!nwg_has_feed && nwg_xfer_kind == NWG_XFER_NONE &&
                     !nwg_parse_pending) {
@@ -1629,6 +1730,7 @@ static void nwg_destroy(tiku_window_t *w, void *ctx)
     (void)ctx;
     wmore_drag_cancel(nwg_ws, &nwg_drag, w);
     nwg_press_hit = NWG_HIT_NONE;
+    nwg_lit_hit = NWG_HIT_NONE;
     nwg_feed_gen++;
     nwg_cancel_xfer();
     (void)tiku_work_cancel(NWG_WORK_PARSE_KEY);
@@ -1729,6 +1831,8 @@ tiku_window_t *surface_news_widget_open(tiku_workspace_t *workspace,
     nwg_session_gen++;
     if (nwg_session_gen == 0u) nwg_session_gen++;
     nwg_press_hit = NWG_HIT_NONE;
+    nwg_lit_hit = NWG_HIT_NONE;
+    nwg_find_source_place();
 
     ch = nwg_target_content_h(area);
     frame = wmore_place(area, NWG_W, ch, 5);
@@ -1756,6 +1860,12 @@ void surface_news_widget_tick(int64_t now)
 
     nwg_last_now_us = now;
     if (!nwg_win || !nwg_win->open) return;
+
+    if (nwg_lit_hit != NWG_HIT_NONE && nwg_lit_until != 0 &&
+        now >= nwg_lit_until) {
+        nwg_lit_hit = NWG_HIT_NONE;
+        nwg_redraw();
+    }
 
     if (nwg_pending_delay_s > 0u && now > 0) {
         nwg_next_fetch_us = now + (int64_t)nwg_pending_delay_s * 1000000LL;
@@ -1841,6 +1951,7 @@ int surface_news_widget_set_url(const char *url)
     }
     snprintf(nwg_url, sizeof nwg_url, "%s", norm);
     surface_news_resolve_label(nwg_url, nwg_label, sizeof nwg_label);
+    nwg_find_source_place();
     nwg_cfg_save();
     if (nwg_win && nwg_win->open) {
         nwg_start_feed_fetch(0);
@@ -1857,6 +1968,7 @@ int surface_news_widget_set_source_index(int idx)
     nwg_ensure_cfg();
     snprintf(nwg_url, sizeof nwg_url, "%s", feeds[idx].url);
     snprintf(nwg_label, sizeof nwg_label, "%s", feeds[idx].label);
+    nwg_set_source_place(idx, n);
     nwg_cfg_save();
     if (nwg_win && nwg_win->open) {
         nwg_start_feed_fetch(0);
@@ -1934,6 +2046,7 @@ void surface_news_widget_on_feed_updated(const char *feed_url,
         return;
     }
     nwg_ensure_cfg();
+    nwg_find_source_place();
     if (strcmp(feed_url, nwg_url) != 0) return;
 
     incoming = calloc(1u, sizeof *incoming);

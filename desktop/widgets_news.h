@@ -61,7 +61,8 @@ int surface_news_widget_set_url(const char *url);
 /** @brief Select built-in or custom TikuNews source @p idx; return 1 on success. */
 int surface_news_widget_set_source_index(int idx);
 
-/** @brief Cycle to the next source in the TikuNews source list. */
+/** @brief Step to the next source in the TikuNews source list, from the
+ *         last one to the first. */
 void surface_news_widget_cycle_source(void);
 
 /** @brief Set and persist auto-refresh interval in minutes (0=manual, 15, 30). */

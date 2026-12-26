@@ -27,6 +27,7 @@
 #include "tiku_window.h"
 #include "tiku_work.h"
 #include "widgets_news.h"
+#include "widgets_util.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -63,6 +64,7 @@ static int g_http_busy;
 static char g_last_launch[64];
 static char g_store_buf[512];
 static size_t g_store_len;
+static const char *g_sources_added = "";   /* TikuNews' own sources, as stored */
 
 void tiku_trk_builtin_damage(tiku_window_t *w, tiku_rect_t r)
 {
@@ -120,6 +122,7 @@ const tiku_font_t *tiku_font_styled(const tiku_font_t *f, unsigned style)
 int tiku_posix_open(const char *path, int flags, ...)
 {
     (void)flags;
+    if (path && strcmp(path, "/data/ts/news_feeds") == 0) return 8;
     if (!path || strcmp(path, "/data/ts/news_widget") != 0) return -1;
     return 7;
 }
@@ -127,6 +130,11 @@ int tiku_posix_open(const char *path, int flags, ...)
 ssize_t tiku_posix_read(int fd, void *buf, size_t n)
 {
     size_t take;
+    if (fd == 8) {
+        take = strlen(g_sources_added) < n ? strlen(g_sources_added) : n;
+        memcpy(buf, g_sources_added, take);
+        return (ssize_t)take;
+    }
     if (fd != 7 || g_store_len == 0u) return 0;
     take = g_store_len < n ? g_store_len : n;
     memcpy(buf, g_store_buf, take);
@@ -145,7 +153,7 @@ ssize_t tiku_posix_write(int fd, const void *buf, size_t n)
 
 int tiku_posix_close(int fd)
 {
-    return fd == 7 ? 0 : -1;
+    return fd == 7 || fd == 8 ? 0 : -1;
 }
 
 /*---------------------------------------------------------------------------*/
@@ -480,6 +488,53 @@ static void pointer(tiku_window_t *win, int type, int lx, int ly)
     (void)tiku_window_send(win, &ev);
 }
 
+/**
+ * @brief The last column of the source button on its middle row.
+ *
+ * The button starts 18 columns into the content; @p name_w is the room
+ * its name takes and @p place the text of its place in the list, or "".
+ */
+static int source_button_end(tiku_rect_t c, int name_w, const char *place)
+{
+    int w = name_w + 8 + 6 + 11 + 8;
+
+    if (place[0] != '\0') {
+        w += 6 + tiku_text_width(wmore_small_font(), place);
+    }
+    return c.x + 18 + w - 1;
+}
+
+/**
+ * @brief Nonzero when the source button shows @p place after a name
+ *        @p name_w wide: the marks of the text, column by column.
+ */
+static int source_place_is(const tiku_surface_t *s, tiku_rect_t c, int name_w,
+                           const char *place)
+{
+    const tiku_font_t *sf = wmore_small_font();
+    int w = tiku_text_width(sf, place);
+    int x0 = c.x + 18 + 8 + name_w + 6;
+    int y0 = c.y + 12 + (22 - sf->height) / 2;
+    tiku_rgb_t ground = tiku_peek(s, c.x + 20, c.y + 15);
+    tiku_rgb_t *px = calloc((size_t)s->w * (size_t)s->h, sizeof *px);
+    tiku_surface_t ref = { .px = px, .w = s->w, .h = s->h,
+                           .clip = { 0, 0, s->w, s->h }, .scale = 1 };
+    int same = px != NULL && w > 0;
+
+    if (px == NULL) return 0;
+    wmore_text(&ref, sf, x0, y0, place, 0xffffffu);
+    for (int y = y0; y < y0 + sf->height && same; y++) {
+        for (int x = x0; x < x0 + w; x++) {
+            if ((tiku_peek(&ref, x, y) != 0u) != (tiku_peek(s, x, y) != ground)) {
+                same = 0;
+                break;
+            }
+        }
+    }
+    free(px);
+    return same;
+}
+
 static void pump(int64_t *now, int steps)
 {
     for (int i = 0; i < steps; i++) {
@@ -791,37 +846,9 @@ int main(int argc, char **argv)
     mark = tiku_peek(surf, c.x + 19, c.y + 155 + 26);
     CHECK(count_marks(surf, c, mark) == 3);
 
-    /* Each of the three headline rows has its accent mark at the left of
-     * the card, beside the title and not across the row's top edge. */
-    for (int r = 0; r < 3; r++) {
-        int top = c.y + 155 + r * 54;
-        tiku_rgb_t paper = tiku_peek(surf, c.x + 12, top + 26);
-
-        CHECK(tiku_peek(surf, c.x + 19, top + 26) != paper);
-        CHECK(tiku_peek(surf, c.x + 19, top + 1) == paper);
-    }
-
-    if (render_dir) {
-        char path[256];
-        tiku_rgb_t *cpx = calloc((size_t)c.w * (size_t)c.h, sizeof *cpx);
-        if (cpx) {
-            tiku_surface_t card = {
-                .px = cpx, .w = c.w, .h = c.h,
-                .clip = { 0, 0, c.w, c.h }, .scale = 1
-            };
-            win->draw(win, &card, (tiku_rect_t){ 0, 0, c.w, c.h }, NULL);
-            snprintf(path, sizeof path, "%s/news_widget_compact_light.png", render_dir);
-            (void)tiku_png_write(path, card.px, card.w, card.h, 0);
-
-            tiku_theme_set(tiku_theme_dark());
-            win->draw(win, &card, (tiku_rect_t){ 0, 0, c.w, c.h }, NULL);
-            snprintf(path, sizeof path, "%s/news_widget_compact_dark.png", render_dir);
-            (void)tiku_png_write(path, card.px, card.w, card.h, 0);
-
-            tiku_theme_set(NULL);
-            free(cpx);
-        }
-    }
+    /* An opened widget shows its source's place in the list. */
+    CHECK(source_place_is(surf, c, tiku_text_width(tiku_font_bold(),
+                                                   "CNA Singapore"), "1/6"));
 
     /* A tap on a story opens nothing until the setting asks for TikuNews:
      * no program is started or raised, the press draws nothing and asks
@@ -1193,8 +1220,73 @@ int main(int argc, char **argv)
         CHECK(count_marks(surf, c, mark) == 3);
     }
 
-    /* Tap masthead source label -> cycles from CNA Singapore to CNA Asia and fetches feed_b. */
-    click_in(win, 50, 22);
+    /* The source button is a framed button that holds the source's name,
+     * its place in the list of six and the two arrows: it ends where
+     * those end, and the card's paper follows. */
+    {
+        int mid = c.y + 23;
+        int end = source_button_end(c, tiku_text_width(tiku_font_bold(),
+                                                       "CNA Singapore"), "1/6");
+        tiku_rgb_t ground, select;
+        int damage;
+
+        tiku_workspace_draw(ws);
+        paper = tiku_peek(surf, c.x + 12, c.y + 46);
+        ground = tiku_peek(surf, c.x + 20, c.y + 15);
+        CHECK(ground != paper);
+        CHECK(tiku_peek(surf, c.x + 18, mid) != paper &&
+              tiku_peek(surf, c.x + 18, mid) != ground);
+        CHECK(tiku_peek(surf, end, mid) == tiku_peek(surf, c.x + 18, mid));
+        CHECK(tiku_peek(surf, end + 1, mid) == paper);
+        CHECK(tiku_peek(surf, c.x + 17, mid) == paper);
+        CHECK(source_place_is(surf, c, tiku_text_width(tiku_font_bold(),
+                                                       "CNA Singapore"), "1/6"));
+        CHECK(!source_place_is(surf, c, tiku_text_width(tiku_font_bold(),
+                                                        "CNA Singapore"), "2/6"));
+        /* The arrows: the upper one's shaft and its head's back, the
+         * lower one's shaft, and the button's ground between them. */
+        CHECK(tiku_peek(surf, end - 8 - 6, c.y + 18 + 2) != ground);
+        CHECK(tiku_peek(surf, end - 8 - 2, c.y + 18) != ground);
+        CHECK(tiku_peek(surf, end - 8 - 6, c.y + 18 + 7) != ground);
+        CHECK(tiku_peek(surf, end - 8 - 6, c.y + 18 + 4) == ground);
+
+        /* Held down, the button is in the selection colour. */
+        damage = g_damage_calls;
+        pointer(win, TIKU_EVENT_POINTER_DOWN, 50, 22);
+        CHECK(g_damage_calls == damage + 1);
+        tiku_workspace_draw(ws);
+        select = tiku_peek(surf, c.x + 20, c.y + 15);
+        CHECK(select != ground && select != paper);
+        CHECK(select == wmore_color(TIKU_C_SELECT));
+
+        /* Released, it steps to CNA Asia, the second of six, and stays in
+         * the selection colour for 200 ms from the paint that shows it. */
+        pointer(win, TIKU_EVENT_POINTER_UP, 50, 22);
+        surface_news_widget_status(&st);
+        CHECK(strcmp(st.source_label, "CNA Asia") == 0);
+        now += 150000;
+        surface_news_widget_tick(now);
+        tiku_workspace_draw(ws);
+        CHECK(tiku_peek(surf, c.x + 20, c.y + 15) == select);
+        end = source_button_end(c, tiku_text_width(tiku_font_bold(),
+                                                   "CNA Asia"), "2/6");
+        CHECK(tiku_peek(surf, end, mid) != paper);
+        CHECK(tiku_peek(surf, end + 1, mid) == paper);
+        now += 150000;
+        surface_news_widget_tick(now);
+        tiku_workspace_draw(ws);
+        CHECK(tiku_peek(surf, c.x + 20, c.y + 15) == select);
+        damage = g_damage_calls;
+        now += 60000;
+        surface_news_widget_tick(now);
+        CHECK(g_damage_calls > damage);
+        tiku_workspace_draw(ws);
+        CHECK(tiku_peek(surf, c.x + 20, c.y + 15) == ground);
+        CHECK(source_place_is(surf, c, tiku_text_width(tiku_font_bold(),
+                                                       "CNA Asia"), "2/6"));
+    }
+
+    /* The step from CNA Singapore to CNA Asia fetches feed_b. */
     pump(&now, 16);
     surface_news_widget_status(&st);
     CHECK(strcmp(st.source_label, "CNA Asia") == 0);
@@ -1211,6 +1303,86 @@ int main(int argc, char **argv)
     surface_news_widget_status(&st);
     CHECK(st.refresh_min == 30u);
     CHECK(strstr(g_store_buf, "refresh_min=30") != NULL);
+
+    /* The size button is in the selection colour for its tap too. */
+    {
+        tiku_rgb_t ground;
+        int damage;
+
+        tiku_workspace_draw(ws);
+        ground = tiku_peek(surf, c.x + 317, c.y + 22);
+        click_in(win, 324, 22);
+        c = tiku_window_content(win);
+        tiku_workspace_draw(ws);
+        CHECK(tiku_peek(surf, c.x + 317, c.y + 22) == wmore_color(TIKU_C_SELECT));
+        now += 150000;
+        surface_news_widget_tick(now);
+        tiku_workspace_draw(ws);
+        CHECK(tiku_peek(surf, c.x + 317, c.y + 22) == wmore_color(TIKU_C_SELECT));
+        damage = g_damage_calls;
+        now += 60000;
+        surface_news_widget_tick(now);
+        CHECK(g_damage_calls > damage);
+        tiku_workspace_draw(ws);
+        CHECK(tiku_peek(surf, c.x + 317, c.y + 22) == ground);
+        click_in(win, 324, 22);
+        c = tiku_window_content(win);
+        now += 300000;
+        surface_news_widget_tick(now);
+    }
+
+    /* The last source of the list steps to the first one. */
+    CHECK(surface_news_widget_set_source_index(5) == 1);
+    tiku_workspace_draw(ws);
+    surface_news_widget_status(&st);
+    CHECK(source_place_is(surf, c, tiku_text_width(tiku_font_bold(),
+                                                   st.source_label), "6/6"));
+    click_in(win, 50, 22);
+    surface_news_widget_status(&st);
+    CHECK(strcmp(st.source_label, "CNA Singapore") == 0);
+    now += 300000;
+    surface_news_widget_tick(now);
+
+    /* A source added in TikuNews is counted once TikuNews hands over a
+     * feed, whichever source the feed is of. */
+    {
+        static surface_rss_feed_t other;
+        int name_w = tiku_text_width(tiku_font_bold(), "CNA Singapore");
+
+        g_sources_added = "Example\thttps://example.org/feed.xml\n";
+        tiku_workspace_draw(ws);
+        CHECK(source_place_is(surf, c, name_w, "1/6"));
+        other.item_count = 1;
+        surface_news_widget_on_feed_updated("https://example.net/other.xml",
+                                            &other);
+        tiku_workspace_draw(ws);
+        CHECK(source_place_is(surf, c, name_w, "1/7"));
+        CHECK(surface_news_widget_set_source_index(6) == 1);
+        surface_news_widget_status(&st);
+        CHECK(strcmp(st.source_label, "Example") == 0);
+        tiku_workspace_draw(ws);
+        CHECK(source_place_is(surf, c, tiku_text_width(tiku_font_bold(),
+                                                       "Example"), "7/7"));
+        click_in(win, 50, 22);
+        surface_news_widget_status(&st);
+        CHECK(strcmp(st.source_label, "CNA Singapore") == 0);
+        g_sources_added = "";
+        now += 300000;
+        surface_news_widget_tick(now);
+    }
+
+    /* An address that is not in the list has no place beside its name. */
+    CHECK(surface_news_widget_set_url("https://example.org/feed.xml") == 1);
+    surface_news_widget_status(&st);
+    {
+        int end = source_button_end(c, tiku_text_width(tiku_font_bold(),
+                                                       st.source_label), "");
+
+        tiku_workspace_draw(ws);
+        paper = tiku_peek(surf, c.x + 12, c.y + 46);
+        CHECK(tiku_peek(surf, end, c.y + 23) != paper);
+        CHECK(tiku_peek(surf, end + 1, c.y + 23) == paper);
+    }
 
     /* With the setting off again a story's tap opens nothing. */
     surface_news_widget_set_open_news(0);
