@@ -424,6 +424,41 @@ int main(void)
         CHECK(f.y >= 12 && f.y + f.h <= 600 - 48);
     }
 
+    /* 6b. A widget taller than the room above the pills takes the whole
+     *     height; the rest keep clear of the Desktop and Snap pills in the
+     *     lower-left corner and of the theme pill in the lower-right.  The
+     *     last widget's first place by position is under Weather, over
+     *     the theme pill; it goes under Clock instead. */
+    memset(&g_shell, 0, sizeof g_shell);
+    g_shell.screen_w = 1024;
+    g_shell.screen_h = 600;
+    g_shell.widget_mode = 1;
+    add_win("News",     10, 10, 300, 560, 0);
+    add_win("Stocks",   20, 20, 200, 320, 0);
+    add_win("Clock",    30, 30, 100, 302, 0);
+    add_win("Weather",  40, 40, 340, 270, 0);
+    add_win("Calendar", 50, 50, 300, 260, 0);
+    CHECK(tiku_trk_builtin_arrange_widgets() == 1);
+    CHECK(no_widget_overlaps());
+    {
+        tiku_rect_t f;
+
+        for (int i = 0; i < g_shell.win_count; i++) {
+            int in_band;
+
+            f = g_shell.wins[i].frame;
+            in_band = f.y + f.h > 600 - 48;
+            CHECK(f.x >= 12 && f.x + f.w <= 1024 - 12 && f.y >= 12 &&
+                  f.y + f.h <= 600 - 12);
+            CHECK(!(in_band && f.x < 230));
+            CHECK(!(in_band && f.x + f.w > 1024 - 136));
+        }
+        f = find_win("Weather")->frame;
+        CHECK(f.x == 654 && f.y == 12);
+        f = find_win("Calendar")->frame;
+        CHECK(f.x == 542 && f.y == 326 && f.w == 300 && f.h == 260);
+    }
+
     /* 7. Desktop Mode snap with right-docked Deskbar (168px) + Global Menu Bar:
      *    all widgets clear Deskbar and top bar with zero overlap. */
     memset(&g_shell, 0, sizeof g_shell);
@@ -521,6 +556,35 @@ int main(void)
     w->frame.y = find_win("Weather")->frame.y + 10;
     step_turn(&now, 50000);
     CHECK(!no_widget_overlaps()); /* still dragging / before settle */
+    step_turn(&now, 400000);
+    CHECK(no_widget_overlaps());
+
+    /* In Widgets mode beside a widget taller than the room above the
+     * pills, a widget let go over the theme pill's corner is moved off it;
+     * one let go beside the corner stays. */
+    g_shell.widget_mode = 1;
+    find_win("Weather")->frame.h = 560;
+    step_turn(&now, 50000);
+    step_turn(&now, 400000);
+    w = find_win("Clock");
+    w->frame.x = 1024 - 136 - w->frame.w;
+    w->frame.y = 600 - 12 - w->frame.h;
+    CHECK(no_widget_overlaps());
+    step_turn(&now, 50000);
+    step_turn(&now, 400000);
+    CHECK(w->frame.x == 1024 - 136 - w->frame.w &&
+          w->frame.y == 600 - 12 - w->frame.h);
+    w->frame.x += 1;
+    CHECK(no_widget_overlaps());
+    step_turn(&now, 50000);
+    CHECK(w->frame.y == 600 - 12 - w->frame.h);
+    step_turn(&now, 400000);
+    CHECK(no_widget_overlaps());
+    CHECK(w->frame.y + w->frame.h <= 600 - 48 ||
+          w->frame.x + w->frame.w <= 1024 - 136);
+    g_shell.widget_mode = 0;
+    find_win("Weather")->frame.h = 236;
+    step_turn(&now, 50000);
     step_turn(&now, 400000);
     CHECK(no_widget_overlaps());
 

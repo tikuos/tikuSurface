@@ -66,6 +66,7 @@ extern int     surface_package_resource_read(const char *id, const char *name,
 #define WS_WIDGET_PILL_BOTTOM  48
 #define WS_GBAR_TOP            36
 #define WS_PILL_EXCLUSION_W    230
+#define WS_THEME_PILL_EXCLUSION_W 136
 /* The Deskbar's docks along the top and the bottom edge, as the shell's
  * snapshot numbers them; its other docks are down a side edge. */
 #define WS_DOCK_TOP            4
@@ -852,6 +853,15 @@ static int ws_collect_snap_items(const tiku_trk_builtin_shell_snapshot_t *shell)
     return count;
 }
 
+/** @brief The lower-right corner the theme pill takes, with its margins. */
+static tiku_rect_t ws_theme_pill_area(
+    const tiku_trk_builtin_shell_snapshot_t *shell)
+{
+    return (tiku_rect_t){ shell->screen_w - WS_THEME_PILL_EXCLUSION_W,
+                          shell->screen_h - WS_WIDGET_PILL_BOTTOM,
+                          WS_THEME_PILL_EXCLUSION_W, WS_WIDGET_PILL_BOTTOM };
+}
+
 /** @brief Test for overlapping windows or frames outside the work area. */
 static int ws_has_overlap_or_oob(const tiku_trk_builtin_shell_snapshot_t *shell)
 {
@@ -875,6 +885,7 @@ static int ws_has_overlap_or_oob(const tiku_trk_builtin_shell_snapshot_t *shell)
             tiku_rect_t pill = { 0, shell->screen_h - WS_WIDGET_PILL_BOTTOM,
                                  WS_PILL_EXCLUSION_W, WS_WIDGET_PILL_BOTTOM };
             if (ws_rects_overlap(a, pill)) return 1;
+            if (ws_rects_overlap(a, ws_theme_pill_area(shell))) return 1;
         }
         for (int j = i + 1; j < n; j++) {
             if (ws_rects_overlap(a, ws_snap_items[j].frame)) return 1;
@@ -929,6 +940,7 @@ int surface_widget_session_snap(const tiku_trk_builtin_shell_snapshot_t *shell)
         tiku_rect_t pill = { 0, shell->screen_h - WS_WIDGET_PILL_BOTTOM,
                              WS_PILL_EXCLUSION_W, WS_WIDGET_PILL_BOTTOM };
         ws_free_subtract(&free_n, pill);
+        ws_free_subtract(&free_n, ws_theme_pill_area(shell));
     }
 
     for (int i = 0; i < n; i++) {
