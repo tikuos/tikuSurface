@@ -41,6 +41,10 @@ typedef struct {
     int         links;      /**< links in the page */
     int         pictures;   /**< pictures of the page that are shown */
     int         sheets;     /**< linked style sheets the page is laid out with */
+    int         place;      /**< document row at the top of the page area */
+    /** Rows of the page area drawn since the window opened: a scroll
+     *  draws the rows it brings in, another change of the page all of them. */
+    unsigned long rows_drawn;
 } surface_browser_page_t;
 
 /**

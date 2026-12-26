@@ -132,6 +132,12 @@ typedef struct {
     int  scroll;
 } br_hist_entry_t;
 
+/* What the page view draws besides the page's own content: the ends of
+ * the selection, the link with the focus and the match of a search. */
+typedef struct {
+    int a, b, focus_link, match, match_len;
+} br_marks_t;
+
 typedef struct {
     const tiku_app_services_t *services;
     uint32_t                   id;
@@ -176,6 +182,21 @@ typedef struct {
     int                        shown_scroll;
     int                        wanted_scroll;
     int                        sheets;
+    /* The page area's pixels as last drawn, kept so that a scroll draws
+     * the rows it brings in and no others: document row d is the row d
+     * modulo the area's height.  Its px is NULL while there are none.
+     * While page_ok it holds the rows from page_top on, drawn with
+     * page_marks under page_theme and the faces of page_fonts. */
+    tiku_surface_t             page;
+    int                        page_ok;
+    int                        page_top;
+    br_marks_t                 page_marks;
+    const tiku_theme_t        *page_theme;
+    unsigned                   page_fonts;
+    unsigned                   page_stamp;
+    /* Rows drawn into the page area's pixels since the window opened. */
+    unsigned long              page_rows_drawn;
+    int                        chrome_due;  /* the toolbar is not as drawn */
 } br_state_t;
 
 typedef struct {
@@ -192,6 +213,10 @@ typedef struct {
     tiku_rect_t doc_sb;
     tiku_rect_t status_bar;
 } br_layout_t;
+
+int tiku_trk_builtin_shell_embed_damage(const char *descriptor_id,
+                                        uint32_t win_id, tiku_rect_t rect)
+    __attribute__((weak));
 
 static br_state_t *active_browser;
 static char        pending_open_url[SURFACE_BROWSER_URL_MAX];
@@ -215,16 +240,60 @@ static int ci_starts_with(const char *s, const char *prefix)
     return 1;
 }
 
+/** @brief Have the window drawn again, its page area from the page. */
 static void request_redraw(br_state_t *st)
 {
+    st->page_ok = 0;
+    st->chrome_due = 0;
     if (st->services && st->services->redraw && st->id) {
         st->services->redraw(st->services->ctx, st->id);
     }
 }
 
+static void compute_layout(const br_state_t *st, br_layout_t *L);
+
+/**
+ * @brief Have the window drawn again after a change of the page's place,
+ *        of the link with the focus, of the scroll bar or of the status
+ *        line alone.
+ *
+ * The page area's pixels stay as they are for the paint to scroll, and
+ * the desktop is asked for the part of the window from the page well
+ * down.  It is asked for the window when the toolbar has changed since
+ * the window was last asked for, or when it takes no part.
+ */
+static void request_scroll_redraw(br_state_t *st)
+{
+    br_layout_t L;
+
+    if (st->id == 0u) return;
+    compute_layout(st, &L);
+    if (!st->chrome_due &&
+        (uintptr_t)tiku_trk_builtin_shell_embed_damage != 0u &&
+        tiku_trk_builtin_shell_embed_damage(
+            surface_browser_app.id, st->id,
+            (tiku_rect_t){ 0, L.doc_well.y, st->w, st->h - L.doc_well.y })) {
+        return;
+    }
+    st->chrome_due = 0;
+    if (st->services && st->services->redraw) {
+        st->services->redraw(st->services->ctx, st->id);
+    }
+}
+
+/** @brief Have the window drawn again after a change of the toolbar: the
+ *  page area's pixels stay as they are. */
+static void request_chrome_redraw(br_state_t *st)
+{
+    st->chrome_due = 1;
+    request_scroll_redraw(st);
+}
+
 static void sync_text_focus(br_state_t *st, int focused)
 {
     int active = focused ? 1 : 0;
+
+    if (st->url_focus != active) st->chrome_due = 1;
     st->url_focus = active;
     if (!active) {
         st->url_field.sel_a = st->url_field.caret;
@@ -524,14 +593,14 @@ static void follow_link(br_state_t *st, const char *href)
             int ay = tiku_doc_anchor_y(st->view.doc, href + 1);
             if (ay >= 0) {
                 tiku_html_view_scroll(&st->view, ay);
-                request_redraw(st);
+                request_scroll_redraw(st);
             }
         }
         return;
     }
     if (!surface_browser_url_resolve(&st->cur_url, href, &resolved)) {
         snprintf(st->status, sizeof st->status, "Unsupported link scheme");
-        request_redraw(st);
+        request_scroll_redraw(st);
         return;
     }
     /* Same-page fragment link? Jump without re-fetching. */
@@ -544,7 +613,7 @@ static void follow_link(br_state_t *st, const char *href)
             int ay = tiku_doc_anchor_y(st->view.doc, resolved.fragment);
             if (ay >= 0) {
                 tiku_html_view_scroll(&st->view, ay);
-                request_redraw(st);
+                request_scroll_redraw(st);
                 return;
             }
         }
@@ -798,7 +867,7 @@ static void poll_fetch(br_state_t *st)
                  st->cur_url.host);
     }
     snprintf(st->status, sizeof st->status, "%s", next_status);
-    request_redraw(st);
+    request_scroll_redraw(st);
 }
 
 /*---------------------------------------------------------------------------*/
@@ -850,68 +919,264 @@ static void get_scroll_metrics(const br_state_t *st, const br_layout_t *L,
     if (frac_out) *frac_out = frac;
 }
 
+/*---------------------------------------------------------------------------*/
+/* THE PAGE AREA'S PIXELS                                                    */
+/*---------------------------------------------------------------------------*/
+
+static br_marks_t page_marks(const br_state_t *st)
+{
+    return (br_marks_t){ st->view.a, st->view.b, st->view.focus_link,
+                         st->view.match, st->view.match_len };
+}
+
+/**
+ * @brief Draw document rows @p d0 up to @p d1 into the page area's pixels.
+ *
+ * The rows are cut to those the area holds for the view's place.  Row d
+ * of the document is kept at row d modulo the area's height, so the rows
+ * are drawn in one run or in two.
+ */
+static void page_rows(br_state_t *st, int d0, int d1)
+{
+    tiku_surface_t *p = &st->page;
+    tiku_rect_t vp = st->view.viewport;
+    int top = st->view.scroll;
+    int h = p->h;
+
+    if (d0 < top) d0 = top;
+    if (d1 > top + h) d1 = top + h;
+    st->paint_surface = p;
+    while (d0 < d1) {
+        int row = d0 % h;
+        int n = d1 - d0 < h - row ? d1 - d0 : h - row;
+
+        st->view.scroll = d0;
+        tiku_html_view_draw(&st->view, p, (tiku_rect_t){ 0, row, p->w, n });
+        st->page_rows_drawn += (unsigned long)n;
+        d0 += n;
+    }
+    st->paint_surface = NULL;
+    st->view.scroll = top;
+    tiku_html_view_resize(&st->view, vp);
+}
+
+/** @brief Draw again the rows of the page area that the words of link
+ *  @p link stand on. */
+static void page_link_rows(br_state_t *st, int link)
+{
+    const tiku_doc_t *d = st->view.doc;
+    int first = 0, count = 0, y0 = 0, y1 = 0;
+
+    if (!tiku_doc_link_pieces(d, link, &first, &count)) return;
+    for (int k = first; k < first + count; k++) {
+        tiku_rect_t r = tiku_doc_piece_rect(d, k);
+
+        if (k == first || r.y < y0) y0 = r.y;
+        if (k == first || r.y + r.h > y1) y1 = r.y + r.h;
+    }
+    if (y1 > y0) page_rows(st, y0, y1);
+}
+
+/** @brief Give up the page area's pixels. */
+static void page_free(br_state_t *st)
+{
+    free(st->page.px);
+    memset(&st->page, 0, sizeof st->page);
+    st->page_ok = 0;
+}
+
+/**
+ * @brief Bring the page area's pixels up to what the view shows in @p vp.
+ *
+ * After a scroll the rows it brings in are drawn, and after a change of
+ * the link with the focus the rows of the two links; every row is drawn
+ * for a page, a selection, a search match, a theme, a face or an area
+ * that is no longer the one drawn.
+ *
+ * @return 1 when the pixels hold the page area; 0 when there is no page,
+ *         no memory for the pixels, or @p s records what is drawn on it
+ */
+static int page_ready(br_state_t *st, const tiku_surface_t *s, tiku_rect_t vp)
+{
+    int scale = s->scale > 0 ? s->scale : 1;
+    br_marks_t marks = page_marks(st), was = st->page_marks;
+    int top, moved, whole;
+
+    if (st->view.doc == NULL || vp.w < 1 || vp.h < 1 || s->record != NULL) {
+        return 0;
+    }
+    if (st->page.px != NULL &&
+        (st->page.w != vp.w || st->page.h != vp.h || st->page.scale != scale)) {
+        page_free(st);
+    }
+    if (st->page.px == NULL) {
+        st->page.px = malloc((size_t)vp.w * scale * (size_t)vp.h * scale *
+                             sizeof *st->page.px);
+        if (st->page.px == NULL) return 0;
+        st->page.w = vp.w;
+        st->page.h = vp.h;
+        st->page.scale = scale;
+        tiku_clip_reset(&st->page);
+    }
+    /* The layout for this width, and the place held inside the page. */
+    tiku_html_view_resize(&st->view, vp);
+    top = st->view.scroll;
+    moved = top - st->page_top;
+    whole = !st->page_ok || st->page_theme != tiku_theme() ||
+            st->page_fonts != tiku_font_generation() ||
+            st->page_stamp != st->view.doc->laid_font_stamp ||
+            marks.a != was.a || marks.b != was.b ||
+            marks.match != was.match || marks.match_len != was.match_len;
+    if (whole) {
+        page_rows(st, top, top + vp.h);
+    } else {
+        if (moved > 0) page_rows(st, st->page_top + vp.h, top + vp.h);
+        if (moved < 0) page_rows(st, top, st->page_top);
+        if (marks.focus_link != was.focus_link) {
+            page_link_rows(st, was.focus_link);
+            page_link_rows(st, marks.focus_link);
+        }
+    }
+    st->page_ok = 1;
+    st->page_top = top;
+    st->page_marks = marks;
+    st->page_theme = tiku_theme();
+    st->page_fonts = tiku_font_generation();
+    st->page_stamp = st->view.doc->laid_font_stamp;
+    return 1;
+}
+
+/** @brief Copy the page area's pixels to @p vp of @p s, and leave the clip
+ *  of @p s at @p dirty.  A surface drawn in part holds its drawing to the
+ *  part (tiku_clip_damage()), which a clip set on it stays inside. */
+static void page_show(const br_state_t *st, tiku_surface_t *s, tiku_rect_t vp,
+                      tiku_rect_t dirty)
+{
+    tiku_surface_t part;
+    int h = st->page.h;
+    int first = st->page_top % h;
+
+    tiku_clip_set(s, vp);
+    if (tiku_surface_view(&part, &st->page,
+                          (tiku_rect_t){ 0, first, st->page.w, h - first }) == 0) {
+        tiku_blit(s, vp.x, vp.y, &part);
+    }
+    if (first > 0 &&
+        tiku_surface_view(&part, &st->page,
+                          (tiku_rect_t){ 0, 0, st->page.w, first }) == 0) {
+        tiku_blit(s, vp.x, vp.y + h - first, &part);
+    }
+    tiku_clip_set(s, dirty);
+}
+
+/**
+ * @brief Set the clip of @p s to one part of @p dirty beside @p hole.
+ *
+ * @p n names the part: 0 above the hole, 1 below it, 2 left of it and 3
+ * right of it; the four together are @p dirty less the hole.  A part
+ * with no pixels leaves an empty clip.
+ */
+static void clip_beside(tiku_surface_t *s, tiku_rect_t dirty, tiku_rect_t hole,
+                        int n)
+{
+    int right = dirty.x + dirty.w, bottom = dirty.y + dirty.h;
+
+    tiku_clip_set(s,
+        n == 0 ? (tiku_rect_t){ dirty.x, dirty.y, dirty.w, hole.y - dirty.y } :
+        n == 1 ? (tiku_rect_t){ dirty.x, hole.y + hole.h, dirty.w,
+                                bottom - (hole.y + hole.h) } :
+        n == 2 ? (tiku_rect_t){ dirty.x, hole.y, hole.x - dirty.x, hole.h } :
+                 (tiku_rect_t){ hole.x + hole.w, hole.y,
+                                right - (hole.x + hole.w), hole.h });
+}
+
+/** @brief Draw the toolbar, the bookmarks and the groove under them. */
+static void draw_toolbar(br_state_t *st, tiku_surface_t *s,
+                         const br_layout_t *L)
+{
+    int can_back = st->hist_pos > 0;
+    int can_fwd = st->hist_pos + 1 < st->hist_count;
+
+    /* Top navigation toolbar. */
+    draw_nav_button(s, L->r_back, "nav_back", "<", can_back,
+                    st->press_btn == BR_BTN_BACK);
+    draw_nav_button(s, L->r_fwd, "nav_forward", ">", can_fwd,
+                    st->press_btn == BR_BTN_FWD);
+    if (st->loading) {
+        tiku_ui_button(s, L->r_reload, "Stop",
+                       st->press_btn == BR_BTN_RELOAD ? TIKU_S_PRESSED
+                                                      : TIKU_S_NORMAL);
+    } else {
+        draw_nav_button(s, L->r_reload, "nav_reload", "R", 1,
+                        st->press_btn == BR_BTN_RELOAD);
+    }
+    draw_nav_button(s, L->r_home, "home", "H", 1,
+                    st->press_btn == BR_BTN_HOME);
+
+    tiku_ui_textfield_field(s, L->r_url, &st->url_field, &st->url_input,
+                            st->url_focus ? TIKU_S_FOCUS : TIKU_S_NORMAL);
+    {
+        unsigned go_st = st->url_focus ? TIKU_S_DEFAULT : TIKU_S_NORMAL;
+        if (st->press_btn == BR_BTN_GO) go_st |= TIKU_S_PRESSED;
+        tiku_ui_button(s, L->r_go, "Go", go_st);
+    }
+
+    /* Quick bookmarks bar. */
+    for (int i = 0; i < L->bm_vis; i++) {
+        unsigned bm_st = (st->press_btn == BR_BTN_BM_BASE + i)
+                             ? TIKU_S_PRESSED : TIKU_S_NORMAL;
+        tiku_ui_button(s, L->r_bm[i], br_bookmarks[i].label, bm_st);
+    }
+
+    /* The groove under the bookmarks. */
+    {
+        int sep_y = L->doc_well.y - 4;
+        tiku_hline(s, BR_PAD, sep_y, s->w - 2 * BR_PAD,
+                   tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_2));
+        tiku_hline(s, BR_PAD, sep_y + 1, s->w - 2 * BR_PAD,
+                   tiku_tint(TIKU_C_PANEL, TIKU_LIGHTEN_2));
+    }
+}
+
 static void browser_paint(void *ctx, uint32_t id, tiku_surface_t *s)
 {
     br_state_t *st = ctx;
     (void)id;
     br_layout_t L;
     const tiku_font_t *plain = tiku_font_plain();
-    int can_back = st->hist_pos > 0;
-    int can_fwd = st->hist_pos + 1 < st->hist_count;
     int max_sc = 0;
     float sb_pos = 0.0f, sb_frac = 1.0f;
+    tiku_rect_t dirty = s->clip;
+    int paged;
 
     st->w = s->w;
     st->h = s->h;
     compute_layout(st, &L);
+    paged = page_ready(st, s, L.doc_vp);
 
-    tiku_ui_panel(s, (tiku_rect_t){ 0, 0, s->w, s->h });
-
-    /* Top navigation toolbar. */
-    draw_nav_button(s, L.r_back, "nav_back", "<", can_back,
-                    st->press_btn == BR_BTN_BACK);
-    draw_nav_button(s, L.r_fwd, "nav_forward", ">", can_fwd,
-                    st->press_btn == BR_BTN_FWD);
-    if (st->loading) {
-        tiku_ui_button(s, L.r_reload, "Stop",
-                       st->press_btn == BR_BTN_RELOAD ? TIKU_S_PRESSED
-                                                      : TIKU_S_NORMAL);
-    } else {
-        draw_nav_button(s, L.r_reload, "nav_reload", "R", 1,
-                        st->press_btn == BR_BTN_RELOAD);
+    /* The panel, left out under the page area where its pixels are kept. */
+    for (int n = 0; n < (paged ? 4 : 1); n++) {
+        if (paged) clip_beside(s, dirty, L.doc_well, n);
+        tiku_ui_panel(s, (tiku_rect_t){ 0, 0, s->w, s->h });
     }
-    draw_nav_button(s, L.r_home, "home", "H", 1,
-                    st->press_btn == BR_BTN_HOME);
+    tiku_clip_set(s, dirty);
 
-    tiku_ui_textfield_field(s, L.r_url, &st->url_field, &st->url_input,
-                            st->url_focus ? TIKU_S_FOCUS : TIKU_S_NORMAL);
-    {
-        unsigned go_st = st->url_focus ? TIKU_S_DEFAULT : TIKU_S_NORMAL;
-        if (st->press_btn == BR_BTN_GO) go_st |= TIKU_S_PRESSED;
-        tiku_ui_button(s, L.r_go, "Go", go_st);
-    }
-
-    /* Quick bookmarks bar. */
-    for (int i = 0; i < L.bm_vis; i++) {
-        unsigned bm_st = (st->press_btn == BR_BTN_BM_BASE + i)
-                             ? TIKU_S_PRESSED : TIKU_S_NORMAL;
-        tiku_ui_button(s, L.r_bm[i], br_bookmarks[i].label, bm_st);
-    }
-
-    /* BeOS groove under bookmarks bar. */
-    {
-        int sep_y = L.doc_well.y - 4;
-        tiku_hline(s, BR_PAD, sep_y, s->w - 2 * BR_PAD,
-                   tiku_tint(TIKU_C_PANEL, TIKU_DARKEN_2));
-        tiku_hline(s, BR_PAD, sep_y + 1, s->w - 2 * BR_PAD,
-                   tiku_tint(TIKU_C_PANEL, TIKU_LIGHTEN_2));
-    }
+    /* The toolbar and the bookmarks, when what is drawn reaches them. */
+    if (dirty.y < L.doc_well.y) draw_toolbar(st, s, &L);
 
     /* Sunken HTML viewport + document render. */
-    tiku_ui_sunken(s, L.doc_well, TIKU_C_DOC);
-    st->paint_surface = s;
-    tiku_html_view_draw(&st->view, s, L.doc_vp);
-    st->paint_surface = NULL;
+    if (paged) {
+        for (int n = 0; n < 4; n++) {
+            clip_beside(s, dirty, L.doc_vp, n);
+            tiku_ui_sunken(s, L.doc_well, TIKU_C_DOC);
+        }
+        page_show(st, s, L.doc_vp, dirty);
+    } else {
+        tiku_ui_sunken(s, L.doc_well, TIKU_C_DOC);
+        st->paint_surface = s;
+        tiku_html_view_draw(&st->view, s, L.doc_vp);
+        st->paint_surface = NULL;
+    }
 
     /* Animated loading stripe inside top of document well while fetching. */
     if (st->loading) {
@@ -1036,7 +1301,7 @@ static int browser_event(void *state, const tiku_event_t *ev)
             (ev->key == 'l' || ev->key == 'L')) {
             sync_text_focus(st, 1);
             (void)tiku_field_key(&st->url_field, TIKU_FIELD_SELECT_ALL, 0, 0);
-            request_redraw(st);
+            request_chrome_redraw(st);
             return 0;
         }
         if ((ev->modifiers & TIKU_MOD_CMD) &&
@@ -1080,7 +1345,7 @@ static int browser_event(void *state, const tiku_event_t *ev)
             } else {
                 tiku_html_view_scroll(&st->view, st->view.scroll + L.doc_vp.h);
             }
-            request_redraw(st);
+            request_scroll_redraw(st);
         }
         return 0;
     }
@@ -1096,14 +1361,14 @@ static int browser_event(void *state, const tiku_event_t *ev)
             if (rel < 0) rel = 0;
             if (rel > span) rel = span;
             tiku_html_view_scroll(&st->view, (rel * max_sc + span / 2) / span);
-            request_redraw(st);
+            request_scroll_redraw(st);
         }
         return 0;
     }
     if (ev->type == TIKU_EVENT_POINTER_UP && (st->sb_drag || st->sb_held)) {
         st->sb_drag = 0;
         st->sb_held = 0;
-        request_redraw(st);
+        request_scroll_redraw(st);
         return 0;
     }
 
@@ -1113,7 +1378,7 @@ static int browser_event(void *state, const tiku_event_t *ev)
          (ev->type == TIKU_EVENT_POINTER_UP && ev->button == 1))) {
         (void)tiku_field_event(&st->url_field, &st->url_input,
                                ev, L.r_url, 1);
-        request_redraw(st);
+        request_chrome_redraw(st);
         return 0;
     }
     if (ev->type == TIKU_EVENT_POINTER_DOWN && ev->button == 1 &&
@@ -1126,7 +1391,7 @@ static int browser_event(void *state, const tiku_event_t *ev)
             (void)tiku_field_event(&st->url_field, &st->url_input,
                                    ev, L.r_url, 1);
         }
-        request_redraw(st);
+        request_chrome_redraw(st);
         return 0;
     }
     if (st->url_focus &&
@@ -1134,7 +1399,7 @@ static int browser_event(void *state, const tiku_event_t *ev)
         tiku_field_result_t r = tiku_field_event(&st->url_field, &st->url_input,
                                                  ev, L.r_url, 1);
         if (r == TIKU_FIELD_HANDLED) {
-            request_redraw(st);
+            request_chrome_redraw(st);
             return 0;
         }
         if (r == TIKU_FIELD_COMMITTED) {
@@ -1145,7 +1410,7 @@ static int browser_event(void *state, const tiku_event_t *ev)
         if (r == TIKU_FIELD_CANCELLED) {
             set_url_field_text(st, st->cur_url_str);
             sync_text_focus(st, 0);
-            request_redraw(st);
+            request_chrome_redraw(st);
             return 0;
         }
     }
@@ -1156,7 +1421,7 @@ static int browser_event(void *state, const tiku_event_t *ev)
         if (btn != BR_BTN_NONE) {
             if (btn != BR_BTN_GO) sync_text_focus(st, 0);
             st->press_btn = btn;
-            request_redraw(st);
+            request_chrome_redraw(st);
             return 0;
         }
     }
@@ -1178,7 +1443,7 @@ static int browser_event(void *state, const tiku_event_t *ev)
          tiku_rect_contains(L.doc_sb, ev->x, ev->y))) {
         int step = tiku_measure_height(TIKU_MEASURE_PLAIN) * 3;
         tiku_html_view_scroll(&st->view, st->view.scroll - ev->dy * step);
-        request_redraw(st);
+        request_scroll_redraw(st);
         return 0;
     }
 
@@ -1198,7 +1463,7 @@ static int browser_event(void *state, const tiku_event_t *ev)
             st->doc_down_link = tiku_doc_hit(st->view.doc, dx, dy).link;
             st->view.focus_link = st->doc_down_link;
         }
-        request_redraw(st);
+        request_scroll_redraw(st);
         return 0;
     }
     if (ev->type == TIKU_EVENT_POINTER_MOVE && st->doc_down) {
@@ -1212,7 +1477,7 @@ static int browser_event(void *state, const tiku_event_t *ev)
         }
         if (st->doc_dragged) {
             tiku_html_view_scroll(&st->view, st->doc_down_scroll - dy);
-            request_redraw(st);
+            request_scroll_redraw(st);
         }
         return 0;
     }
@@ -1235,21 +1500,21 @@ static int browser_event(void *state, const tiku_event_t *ev)
                 return 0;
             }
         }
-        request_redraw(st);
+        request_scroll_redraw(st);
         return 0;
     }
 
     /* Dismiss URL bar focus when tapping dead chrome. */
     if (ev->type == TIKU_EVENT_POINTER_DOWN && ev->button == 1 && st->url_focus) {
         sync_text_focus(st, 0);
-        request_redraw(st);
+        request_chrome_redraw(st);
         return 0;
     }
 
     /* Keyboard navigation inside the HTML view when address bar is unfocused. */
     if (!st->url_focus && ev->type == TIKU_EVENT_KEY_DOWN) {
         if (tiku_html_view_event(&st->view, ev)) {
-            request_redraw(st);
+            request_scroll_redraw(st);
             return 0;
         }
     }
@@ -1373,6 +1638,7 @@ static void browser_stop(void *state)
     surface_browser_images_clear(&st->images);
     surface_browser_styles_clear(&st->styles);
     tiku_html_view_free(&st->view);
+    page_free(st);
     free(st);
 }
 
@@ -1412,6 +1678,8 @@ int surface_browser_page(surface_browser_page_t *out)
     out->text = st->view.text ? st->view.text : "";
     out->text_len = st->view.text ? st->view.length : 0;
     out->links = st->view.doc ? tiku_doc_link_count(st->view.doc) : 0;
+    out->place = st->view.scroll;
+    out->rows_drawn = st->page_rows_drawn;
     return 1;
 }
 

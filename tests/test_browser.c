@@ -1588,6 +1588,7 @@ typedef struct {
     char        asked[32][SURFACE_BROWSER_URL_MAX];
     int         starts, cancels;
     uint32_t    cancelled_id;
+    int         reading;     /* polls a request is still held at its body */
 } site_t;
 
 static void site_add(site_t *site, const char *tail, const void *body,
@@ -1628,6 +1629,12 @@ static void site_poll(void *ctx, uint32_t req_id, surface_browser_fetch_status_t
     if (page && page->fault == SITE_ERROR) {
         out->state = SURFACE_BROWSER_FETCH_ERROR;
         snprintf(out->error, sizeof out->error, "connection reset");
+        return;
+    }
+    if (site->reading > 0) {
+        site->reading--;
+        out->state = SURFACE_BROWSER_FETCH_READING;
+        out->body_len = 512u;
         return;
     }
     out->state = SURFACE_BROWSER_FETCH_DONE;
@@ -2668,6 +2675,554 @@ static void test_browser_styles(void)
 }
 
 /*---------------------------------------------------------------------------*/
+/* THE PAGE AREA'S PIXELS UNDER A SCROLL                                     */
+/*---------------------------------------------------------------------------*/
+
+/* The window the part repaints of the browser are made on, or NULL to
+ * refuse them: the browser then asks for its whole window. */
+static host_ctx_t *damage_host;
+static int         damage_calls;
+static tiku_rect_t damage_last;
+
+/* Draw the window as the desktop draws a part of one: with the drawing
+ * held to @p rect. */
+static void paint_part(host_ctx_t *hc, tiku_rect_t rect)
+{
+    tiku_clip_damage(&hc->surf, &rect);
+    hc->paint(hc->paint_ctx, 1u, &hc->surf);
+    tiku_clip_damage(&hc->surf, NULL);
+}
+
+/* The desktop's part repaint of a window. */
+int tiku_trk_builtin_shell_embed_damage(const char *descriptor_id,
+                                        uint32_t win_id, tiku_rect_t rect)
+{
+    host_ctx_t *hc = damage_host;
+
+    (void)descriptor_id;
+    (void)win_id;
+    if (hc == NULL || hc->paint == NULL) return 0;
+    damage_calls++;
+    damage_last = rect;
+    paint_part(hc, rect);
+    return 1;
+}
+
+/* The browser's layout of a window w by h: its page well, the page area
+ * inside it, its scroll bar and its address field. */
+#define SCROLL_WELL_Y   67
+#define SCROLL_VP_X     18
+#define SCROLL_VP_Y     75
+#define SCROLL_VP_W(w)  ((w) - 52)
+#define SCROLL_VP_H(h)  ((h) - 107)
+#define SCROLL_SB_X(w)  ((w) - 24)
+#define SCROLL_SB_H(h)  ((h) - 91)
+#define SCROLL_URL_X    200
+#define SCROLL_URL_Y    20
+#define SCROLL_UNDRAWN  0x00FE01FEu
+
+static uint32_t window_hash(const host_ctx_t *hc)
+{
+    uint32_t h = 2166136261u;
+
+    for (int i = 0; i < hc->surf.w * hc->surf.h; i++) {
+        h = (h ^ (hc->px[i] & 0xFFFFFFu)) * 16777619u;
+    }
+    return h;
+}
+
+static void window_size(host_ctx_t *hc, int w, int h)
+{
+    free(hc->px);
+    hc->px = calloc((size_t)w * (size_t)h, sizeof *hc->px);
+    hc->surf.px = hc->px;
+    hc->surf.w = w;
+    hc->surf.h = h;
+    hc->surf.clip = (tiku_rect_t){ 0, 0, w, h };
+}
+
+static void send_pointer(void *app, int type, int x, int y)
+{
+    tiku_event_t ev;
+
+    memset(&ev, 0, sizeof ev);
+    ev.type = type;
+    ev.button = 1;
+    ev.x = x;
+    ev.y = y;
+    (void)surface_browser_app.event(app, &ev);
+}
+
+static void send_wheel(void *app, int dy)
+{
+    tiku_event_t ev;
+
+    memset(&ev, 0, sizeof ev);
+    ev.type = TIKU_EVENT_WHEEL;
+    ev.dy = dy;
+    ev.x = 300;
+    ev.y = 200;
+    (void)surface_browser_app.event(app, &ev);
+}
+
+/* Have the whole window drawn with none of the pixels the browser keeps:
+ * on a surface that names a list to record on, which this build never
+ * writes to, the browser draws the page itself.  The window is first
+ * filled with a colour no theme has. */
+static void draw_afresh(host_ctx_t *hc)
+{
+    static int no_list;
+
+    for (int i = 0; i < hc->surf.w * hc->surf.h; i++) hc->px[i] = SCROLL_UNDRAWN;
+    hc->surf.record = (struct tiku_dl *)&no_list;
+    hc->paint(hc->paint_ctx, 1u, &hc->surf);
+    hc->surf.record = NULL;
+}
+
+static unsigned scroll_rng;
+
+static int scroll_pick(int n)
+{
+    scroll_rng = scroll_rng * 1103515245u + 12345u;
+    return (int)((scroll_rng >> 16) % (unsigned)n);
+}
+
+/* Open a window on the long page of @p site and draw it. */
+static void *scroll_open(site_t *site, host_ctx_t *hc, tiku_app_services_t *svc,
+                         int64_t *now)
+{
+    surface_browser_page_t page;
+    void *app = NULL;
+
+    memset(hc, 0, sizeof *hc);
+    memset(svc, 0, sizeof *svc);
+    svc->ctx = hc;
+    svc->open_drawn = h_open_drawn;
+    svc->redraw = h_redraw;
+    svc->sizeable = h_sizeable;
+    site->starts = 0;
+    surface_browser_set_fetch_ops(&site_ops, site);
+    tiku_theme_set(NULL);
+    CHECK(surface_browser_app.start(&app, svc) == 0);
+    browse(app, "https://example.com/scroll", now);
+    for (int i = 0; i < 12; i++) {
+        *now += 150000;
+        surface_browser_app.tick(app, *now);
+        (void)work_run(0);
+    }
+    CHECK(surface_browser_page(&page) == 1 && page.sheets == 1 && page.pictures == 1);
+    CHECK(surface_browser_is_loading() == 0);
+    h_redraw(hc, 1u);
+    return app;
+}
+
+static void scroll_close(void *app, host_ctx_t *hc)
+{
+    surface_browser_app.stop(app);
+    surface_browser_set_fetch_ops(NULL, NULL);
+    damage_host = NULL;
+    tiku_theme_set(NULL);
+    free(hc->px);
+}
+
+#define SCROLL_STEPS 1500
+
+/**
+ * Open the long page and make SCROLL_STEPS changes of its place, its
+ * focus, its toolbar, its theme and its window, chosen by a fixed
+ * sequence, with the page loaded again now and then.  With @p afresh the
+ * window is drawn after each with none of the pixels the browser keeps;
+ * without it the window is as the browser's own repaints leave it.
+ * @p hash takes the window's pixels after each step and @p rows the rows
+ * of the page area drawn in all.
+ */
+static void scroll_run(site_t *site, int afresh, int partial, uint32_t *hash,
+                       unsigned long *rows)
+{
+    static const int sizes[5][2] = {
+        { 740, 440 }, { 600, 440 }, { 740, 400 }, { 600, 380 }, { 820, 520 }
+    };
+    host_ctx_t hc;
+    tiku_app_services_t svc;
+    surface_browser_page_t page;
+    int64_t now = 0;
+    int w = 740, h = 440, held = 0, hx = 0, hy = 0, dark = 0;
+    void *app = scroll_open(site, &hc, &svc, &now);
+
+    damage_host = partial ? &hc : NULL;
+    scroll_rng = 20261226u;
+    for (int step = 0; step < SCROLL_STEPS; step++) {
+        int kind = held ? 3 : scroll_pick(16);
+
+        if (kind == 0 || kind == 1) {
+            send_wheel(app, scroll_pick(2) ? scroll_pick(3) + 1 : -(scroll_pick(3) + 1));
+        } else if (kind == 2) {
+            static const int keys[4] = { TIKU_KEY_DOWN, TIKU_KEY_UP,
+                                         TIKU_KEY_PAGE_DOWN, TIKU_KEY_PAGE_UP };
+            send_key(app, keys[scroll_pick(4)], 0);
+        } else if (kind == 3 || kind == 4) {
+            /* A finger on the page: put down, moved eight times by more
+             * than a tap moves, and lifted where it is. */
+            if (!held) {
+                hx = SCROLL_VP_X + 10 + scroll_pick(SCROLL_VP_W(w) - 20);
+                hy = SCROLL_VP_Y + 10 + scroll_pick(SCROLL_VP_H(h) - 20);
+                send_pointer(app, TIKU_EVENT_POINTER_DOWN, hx, hy);
+                held = 9;
+            } else if (held > 1) {
+                hy += held == 9 ? (scroll_pick(2) ? 24 : -24) : scroll_pick(81) - 40;
+                send_pointer(app, TIKU_EVENT_POINTER_MOVE, hx, hy);
+                held--;
+            } else {
+                send_pointer(app, TIKU_EVENT_POINTER_UP, hx, hy);
+                held = 0;
+            }
+        } else if (kind == 5) {
+            /* The scroll bar: an arrow, or the track at a random height. */
+            int y = SCROLL_WELL_Y + (scroll_pick(4) == 0 ? 4 :
+                                     scroll_pick(3) == 0 ? SCROLL_SB_H(h) - 4 :
+                                     20 + scroll_pick(SCROLL_SB_H(h) - 40));
+            send_pointer(app, TIKU_EVENT_POINTER_DOWN, SCROLL_SB_X(w) + 8, y);
+            send_pointer(app, TIKU_EVENT_POINTER_MOVE, SCROLL_SB_X(w) + 8,
+                         y + scroll_pick(121) - 60);
+            send_pointer(app, TIKU_EVENT_POINTER_UP, SCROLL_SB_X(w) + 8, y);
+        } else if (kind == 6) {
+            send_key(app, TIKU_KEY_TAB, scroll_pick(3) == 0 ? TIKU_MOD_SHIFT : 0);
+        } else if (kind == 7) {
+            send_key(app, scroll_pick(2) ? TIKU_KEY_HOME : TIKU_KEY_END, 0);
+        } else if (kind == 8 && scroll_pick(4) == 0) {
+            /* The theme changes under the window, which is then drawn. */
+            dark = !dark;
+            tiku_theme_set(dark ? tiku_theme_dark() : NULL);
+            h_redraw(&hc, 1u);
+        } else if (kind == 9 && scroll_pick(4) == 0) {
+            /* The window takes another size, and is drawn at it. */
+            int pick = scroll_pick(5);
+
+            w = sizes[pick][0];
+            h = sizes[pick][1];
+            window_size(&hc, w, h);
+            h_redraw(&hc, 1u);
+        } else if (kind == 10 && scroll_pick(3) == 0) {
+            /* Every word selected, or the selection and the focus let go. */
+            if (scroll_pick(2)) send_key(app, 'a', TIKU_MOD_CMD);
+            else send_key(app, TIKU_KEY_ESCAPE, 0);
+        } else if (kind == 11) {
+            /* The address field takes the focus, or a key goes to
+             * whatever has it. */
+            if (scroll_pick(3) == 0) send_click(app, SCROLL_URL_X, SCROLL_URL_Y);
+            else send_key(app, scroll_pick(2) ? TIKU_KEY_RIGHT : TIKU_KEY_BACKSPACE, 0);
+        } else if (kind == 12 && scroll_pick(8) == 0) {
+            /* The page is fetched again: the window shows the fetch
+             * under way over the page it has. */
+            site->reading = 2;
+            surface_browser_open_url("https://example.com/scroll");
+        } else if (kind == 13 && scroll_pick(2) == 0) {
+            /* A press on a toolbar button, let go off it. */
+            send_pointer(app, TIKU_EVENT_POINTER_DOWN, 22, 20);
+            send_pointer(app, TIKU_EVENT_POINTER_UP, 22, 300);
+        } else {
+            send_wheel(app, scroll_pick(2) ? 1 : -1);
+        }
+        now += 150000;
+        surface_browser_app.tick(app, now);
+        (void)work_run(0);
+        if (afresh) draw_afresh(&hc);
+        hash[step] = window_hash(&hc);
+    }
+    if (afresh) CHECK(window_pixels(&hc, SCROLL_UNDRAWN & 0xFFFFFFu) == 0);
+    CHECK(surface_browser_page(&page) == 1 && page_has("Paragraph 0"));
+    *rows = page.rows_drawn;
+    scroll_close(app, &hc);
+}
+
+static void test_browser_scroll(void)
+{
+    static site_t site;
+    static char html[32768];
+    static uint32_t fresh[SCROLL_STEPS], whole[SCROLL_STEPS], part[SCROLL_STEPS];
+    static const char sheet[] =
+        ".c1{background:#c02060}.c2{background:#20c060}"
+        ".box{border:2px solid #2060c0;padding:6px;background:#f0e0a0}"
+        ".small{font-size:10px}.big{font-size:20px}";
+    host_ctx_t hc;
+    tiku_app_services_t svc;
+    surface_browser_page_t page;
+    void *app = NULL;
+    int64_t now = 0;
+    unsigned long rows_fresh = 0, rows_whole = 0, rows_part = 0, before;
+    int vp_h = SCROLL_VP_H(440), step = tiku_measure_height(TIKU_MEASURE_PLAIN) * 3;
+    int differ_whole = -1, differ_part = -1, place, distinct = 0;
+    uint32_t want;
+    tiku_rgb_t *shown;
+    size_t n_pic, at;
+    uint8_t *pic = make_png(120, 90, 0xFF4080F0u, 0xFFF08040u, &n_pic);
+
+    at = (size_t)snprintf(html, sizeof html,
+                          "<html><head><link rel=\"stylesheet\" href=\"site.css\"></head>"
+                          "<body><p><a href=\"#near\">Jump</a></p><h1>A long page</h1>"
+                          "<p>Before the place.</p><h2 id=\"near\">The place</h2>");
+    for (int i = 0; i < 70; i++) {
+        at += (size_t)snprintf(html + at, sizeof html - at,
+                               "<p>Paragraph %d has <a href=\"/l%d\">a link numbered %d "
+                               "whose words are many enough that the link runs from the "
+                               "end of one line of the page area on to the next one</a>, "
+                               "<u>underlined words</u>, <b>bold words</b> and <s>struck "
+                               "words</s>.</p>", i, i, i);
+        if (i == 2) at += (size_t)snprintf(html + at, sizeof html - at,
+                                           "<img src=\"pic.png\" alt=\"A picture\">");
+        if (i % 5 == 1) at += (size_t)snprintf(html + at, sizeof html - at,
+            "<table border=\"1\"><tr><td class=\"c1\">Cell %d</td><td class=\"c2\">"
+            "<a href=\"/c%d\">A link in a cell</a></td></tr><tr><td>Below</td>"
+            "<td class=\"small\">Small words</td></tr></table>", i, i);
+        if (i % 7 == 3) at += (size_t)snprintf(html + at, sizeof html - at,
+            "<pre>code %d\n  indented\n    twice</pre>", i);
+        if (i % 9 == 4) at += (size_t)snprintf(html + at, sizeof html - at,
+            "<blockquote>Quoted %d</blockquote><hr>"
+            "<p><img alt=\"Words for a picture\"></p>", i);
+        if (i % 11 == 5) at += (size_t)snprintf(html + at, sizeof html - at,
+            "<div class=\"box\">Boxed %d with <a href=\"/b%d\">its link</a></div>"
+            "<h2 class=\"big\">Heading %d</h2>", i, i, i);
+    }
+    snprintf(html + at, sizeof html - at, "<p>The end</p></body></html>");
+    CHECK(strlen(html) + 64u < sizeof html);
+
+    memset(&site, 0, sizeof site);
+    site_add(&site, "/scroll", html, strlen(html), "text/html");
+    site_add(&site, "/site.css", sheet, sizeof sheet - 1u, "text/css");
+    site_add(&site, "/pic.png", pic, n_pic, "image/png");
+
+    /* A window left to the browser's own repaints shows, after each of
+     * the changes, what it shows drawn with none of the pixels the
+     * browser keeps: when the browser is given its whole window to draw,
+     * and when it is given the part it asks for. */
+    scroll_run(&site, 1, 0, fresh, &rows_fresh);
+    scroll_run(&site, 0, 0, whole, &rows_whole);
+    scroll_run(&site, 0, 1, part, &rows_part);
+    for (int i = SCROLL_STEPS - 1; i >= 0; i--) {
+        if (whole[i] != fresh[i]) differ_whole = i;
+        if (part[i] != fresh[i]) differ_part = i;
+    }
+    if (differ_whole >= 0) fprintf(stderr, "whole-window repaints differ at step %d\n", differ_whole);
+    if (differ_part >= 0) fprintf(stderr, "part repaints differ at step %d\n", differ_part);
+    CHECK(differ_whole < 0);
+    CHECK(differ_part < 0);
+    /* The changes moved the page: the window was not one picture. */
+    for (int i = 1; i < SCROLL_STEPS; i++) distinct += fresh[i] != fresh[i - 1];
+    CHECK(distinct > SCROLL_STEPS / 2);
+    /* The three runs drew the same rows, under a quarter of the rows of
+     * the smallest page area drawn whole at each step. */
+    CHECK(rows_whole == rows_fresh && rows_part == rows_fresh);
+    CHECK(rows_whole > 0 &&
+          rows_whole * 4ul < (unsigned long)SCROLL_STEPS * (unsigned long)SCROLL_VP_H(380));
+
+    /* The rows a change draws, and the part of the window it asks for. */
+    app = scroll_open(&site, &hc, &svc, &now);
+    damage_host = &hc;
+    CHECK(surface_browser_page(&page) == 1 && page.place == 0);
+    before = page.rows_drawn;
+    /* The toolbar is drawn: its rows are not all of the panel's colour. */
+    {
+        int marks = 0;
+
+        for (int i = 0; i < 740 * 60; i++) marks += (hc.px[i] & 0xFFFFFFu) != (hc.px[0] & 0xFFFFFFu);
+        CHECK(marks > 2000);
+    }
+    /* A window drawn again with nothing changed draws no row. */
+    h_redraw(&hc, 1u);
+    CHECK((surface_browser_page(&page), page.rows_drawn) == before);
+    /* A turn of the wheel draws the rows it brings in, and asks for the
+     * window from the page well down. */
+    damage_calls = 0;
+    hc.redraws = 0;
+    send_wheel(app, -1);
+    CHECK(surface_browser_page(&page) == 1 && page.place == step);
+    CHECK(page.rows_drawn == before + (unsigned long)step);
+    CHECK(damage_calls == 1 && hc.redraws == 0);
+    CHECK(damage_last.x == 0 && damage_last.y == SCROLL_WELL_Y &&
+          damage_last.w == 740 && damage_last.h == 440 - SCROLL_WELL_Y);
+    before = page.rows_drawn;
+    send_wheel(app, 1);
+    CHECK((surface_browser_page(&page), page.place) == 0);
+    CHECK(page.rows_drawn == before + (unsigned long)step);
+    /* The toolbar above the part asked for is left as it is. */
+    for (int i = 0; i < 740 * SCROLL_WELL_Y; i++) hc.px[i] = SCROLL_UNDRAWN;
+    send_wheel(app, -2);
+    {
+        int kept = 0;
+
+        for (int i = 0; i < 740 * SCROLL_WELL_Y; i++) kept += hc.px[i] == SCROLL_UNDRAWN;
+        CHECK(kept == 740 * SCROLL_WELL_Y);
+    }
+    h_redraw(&hc, 1u);
+    CHECK(window_pixels(&hc, SCROLL_UNDRAWN & 0xFFFFFFu) == 0);
+    /* A move of the page area's height or more draws every row once. */
+    before = (surface_browser_page(&page), page.rows_drawn);
+    place = page.place;
+    send_key(app, TIKU_KEY_PAGE_DOWN, 0);
+    CHECK((surface_browser_page(&page), page.rows_drawn) == before + (unsigned long)vp_h);
+    CHECK(page.place == place + vp_h);
+    before = page.rows_drawn;
+    send_key(app, TIKU_KEY_END, 0);
+    CHECK((surface_browser_page(&page), page.rows_drawn) == before + (unsigned long)vp_h);
+    /* A move of one row less draws that many. */
+    place = page.place;
+    before = page.rows_drawn;
+    send_pointer(app, TIKU_EVENT_POINTER_DOWN, 700, 100);
+    send_pointer(app, TIKU_EVENT_POINTER_MOVE, 700, 100 + vp_h - 1);
+    CHECK((surface_browser_page(&page), page.place) == place - (vp_h - 1));
+    CHECK(page.rows_drawn == before + (unsigned long)(vp_h - 1));
+    send_pointer(app, TIKU_EVENT_POINTER_UP, 700, 100 + vp_h - 1);
+    CHECK((surface_browser_page(&page), page.rows_drawn) == before + (unsigned long)(vp_h - 1));
+    /* The focus on a link draws the rows of the link, not the page. */
+    send_key(app, TIKU_KEY_HOME, 0);
+    before = (surface_browser_page(&page), page.rows_drawn);
+    send_key(app, TIKU_KEY_TAB, 0);
+    surface_browser_page(&page);
+    CHECK(page.rows_drawn > before + (unsigned long)page.place);
+    CHECK(page.rows_drawn < before + (unsigned long)page.place + (unsigned long)(vp_h / 4));
+    send_key(app, TIKU_KEY_ESCAPE, 0);
+    /* A surface that records what is drawn on it is drawn from the page:
+     * none of the kept rows is drawn for it, also under another theme. */
+    before = (surface_browser_page(&page), page.rows_drawn);
+    tiku_theme_set(tiku_theme_dark());
+    draw_afresh(&hc);
+    CHECK((surface_browser_page(&page), page.rows_drawn) == before);
+    CHECK(window_pixels(&hc, SCROLL_UNDRAWN & 0xFFFFFFu) == 0);
+    tiku_theme_set(NULL);
+    h_redraw(&hc, 1u);
+    /* A change of the toolbar alone draws no row and asks for the
+     * window: the address field taking the focus, a key in it, a button
+     * pressed. */
+    before = (surface_browser_page(&page), page.rows_drawn);
+    damage_calls = 0;
+    hc.redraws = 0;
+    send_pointer(app, TIKU_EVENT_POINTER_DOWN, SCROLL_URL_X, SCROLL_URL_Y);
+    CHECK(damage_calls == 0 && hc.redraws == 1);
+    send_pointer(app, TIKU_EVENT_POINTER_UP, SCROLL_URL_X, SCROLL_URL_Y);
+    send_key(app, TIKU_KEY_RIGHT, 0);
+    CHECK(damage_calls == 0 && hc.redraws >= 2);
+    CHECK((surface_browser_page(&page), page.rows_drawn) == before);
+    /* A turn of the wheel leaves the focus where it is: a part is asked
+     * for.  A press on the page takes the focus from the address field:
+     * the window is asked for, and shows the field without it. */
+    send_wheel(app, -1);
+    CHECK(damage_calls == 1);
+    hc.redraws = 0;
+    send_pointer(app, TIKU_EVENT_POINTER_DOWN, 700, 300);
+    send_pointer(app, TIKU_EVENT_POINTER_UP, 700, 300);
+    CHECK(hc.redraws == 1 && damage_calls == 2);
+    want = window_hash(&hc);
+    draw_afresh(&hc);
+    CHECK(window_hash(&hc) == want);
+    before = (surface_browser_page(&page), page.rows_drawn);
+    hc.redraws = 0;
+    send_pointer(app, TIKU_EVENT_POINTER_DOWN, 22, 20);
+    CHECK(hc.redraws == 1 && (surface_browser_page(&page), page.rows_drawn) == before);
+    send_pointer(app, TIKU_EVENT_POINTER_UP, 22, 300);
+    /* A link to a place in the page moves the page there, and draws the
+     * rows the move brings in. */
+    send_key(app, TIKU_KEY_HOME, 0);
+    before = (surface_browser_page(&page), page.rows_drawn);
+    damage_calls = 0;
+    send_click(app, SCROLL_VP_X + 8, SCROLL_VP_Y + 8);
+    surface_browser_page(&page);
+    CHECK(page.place > 0 && page.place < vp_h && page_has("Paragraph 0"));
+    CHECK(page.rows_drawn < before + (unsigned long)page.place + (unsigned long)(vp_h / 4));
+    CHECK(damage_calls == 2);
+    /* While a page is fetched the status line and the stripe change at
+     * each poll: a part is asked for and no row is drawn. */
+    send_key(app, TIKU_KEY_HOME, 0);
+    site.reading = 3;
+    surface_browser_open_url("https://example.com/scroll");
+    now += 150000;
+    surface_browser_app.tick(app, now);
+    before = (surface_browser_page(&page), page.rows_drawn);
+    damage_calls = 0;
+    hc.redraws = 0;
+    now += 150000;
+    surface_browser_app.tick(app, now);
+    CHECK(surface_browser_is_loading() == 1);
+    CHECK(damage_calls == 1 && hc.redraws == 0);
+    CHECK((surface_browser_page(&page), page.rows_drawn) == before);
+    want = window_hash(&hc);
+    draw_afresh(&hc);
+    CHECK(window_hash(&hc) == want);
+    for (int i = 0; i < 40; i++) {
+        now += 150000;
+        surface_browser_app.tick(app, now);
+        (void)work_run(0);
+    }
+    CHECK(surface_browser_is_loading() == 0 && page_has("Paragraph 0"));
+    /* A theme put under the window draws every row, as does a selection
+     * of every word. */
+    before = (surface_browser_page(&page), page.rows_drawn);
+    tiku_theme_set(tiku_theme_dark());
+    h_redraw(&hc, 1u);
+    CHECK((surface_browser_page(&page), page.rows_drawn) == before + (unsigned long)vp_h);
+    before = page.rows_drawn;
+    send_key(app, 'a', TIKU_MOD_CMD);
+    CHECK((surface_browser_page(&page), page.rows_drawn) == before + (unsigned long)vp_h);
+    send_key(app, TIKU_KEY_ESCAPE, 0);
+    tiku_theme_set(NULL);
+    h_redraw(&hc, 1u);
+    /* A part of the window drawn alone holds what the whole window
+     * shows there, and nothing is drawn outside it: with the rows the
+     * browser keeps begun partway down the page area. */
+    send_key(app, TIKU_KEY_HOME, 0);
+    send_pointer(app, TIKU_EVENT_POINTER_DOWN, 700, 300);
+    send_pointer(app, TIKU_EVENT_POINTER_MOVE, 700, 300 - 457);
+    send_pointer(app, TIKU_EVENT_POINTER_UP, 700, 300 - 457);
+    CHECK((surface_browser_page(&page), page.place) == 457 && 457 % vp_h != 0);
+    draw_afresh(&hc);
+    shown = malloc(740u * 440u * sizeof *shown);
+    memcpy(shown, hc.px, 740u * 440u * sizeof *shown);
+    scroll_rng = 7u;
+    {
+        int wrong = 0;
+
+        for (int n = 0; n < 60; n++) {
+            tiku_rect_t r = { scroll_pick(700), scroll_pick(400), 0, 0 };
+
+            r.w = 1 + scroll_pick(740 - r.x);
+            r.h = 1 + scroll_pick(440 - r.y);
+            if (n == 0) r = (tiku_rect_t){ 100, 150, 200, 100 };    /* in the page */
+            if (n == 1) r = (tiku_rect_t){ 0, 0, 740, 60 };         /* the toolbar */
+            if (n == 2) r = (tiku_rect_t){ 0, 60, 740, 30 };        /* the well's top */
+            if (n == 3) r = (tiku_rect_t){ 5, 300, 30, 140 };       /* its left edge */
+            for (int i = 0; i < 740 * 440; i++) hc.px[i] = SCROLL_UNDRAWN;
+            paint_part(&hc, r);
+            for (int y = 0; y < 440; y++) {
+                for (int x = 0; x < 740; x++) {
+                    int in = x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+                    tiku_rgb_t is = hc.px[y * 740 + x];
+
+                    wrong += in ? (is & 0xFFFFFFu) != (shown[y * 740 + x] & 0xFFFFFFu)
+                                : is != SCROLL_UNDRAWN;
+                }
+            }
+        }
+        CHECK(wrong == 0);
+    }
+    free(shown);
+    h_redraw(&hc, 1u);
+    /* A window of another height holds other rows: all are drawn. */
+    before = (surface_browser_page(&page), page.rows_drawn);
+    window_size(&hc, 740, 400);
+    h_redraw(&hc, 1u);
+    CHECK((surface_browser_page(&page), page.rows_drawn) ==
+          before + (unsigned long)SCROLL_VP_H(400));
+    /* With no part repaint to be had the browser asks for its window. */
+    damage_host = NULL;
+    hc.redraws = 0;
+    before = page.rows_drawn;
+    send_wheel(app, -1);
+    CHECK(hc.redraws == 1);
+    CHECK((surface_browser_page(&page), page.rows_drawn) == before + (unsigned long)step);
+    scroll_close(app, &hc);
+    free(pic);
+}
+
+/*---------------------------------------------------------------------------*/
 /* TEST CASES                                                                */
 /*---------------------------------------------------------------------------*/
 
@@ -2689,6 +3244,7 @@ int main(int argc, char **argv)
     test_browser_pictures();
     test_styles();
     test_browser_styles();
+    test_browser_scroll();
 
     printf("test_browser: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
