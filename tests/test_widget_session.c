@@ -443,6 +443,37 @@ int main(void)
         CHECK(f.y >= 36 && f.y + f.h <= 600 - 12);
     }
 
+    /* 7b. The Deskbar's edge is its dock's.  Down a side with no
+     *     application row the bar is wider than tall; the widgets go
+     *     beside it from the top margin.  Along the top or the bottom they
+     *     keep a margin below or above it. */
+    for (int dock = 0; dock < 6; dock++) {
+        int left = dock == 1 || dock == 3, top = dock == 4, bottom = dock == 5;
+
+        memset(&g_shell, 0, sizeof g_shell);
+        g_shell.screen_w = 1024;
+        g_shell.screen_h = 600;
+        g_shell.deskbar_dock = dock;
+        g_shell.deskbar_frame =
+            top ? (tiku_rect_t){ 0, 0, 1024, 38 }
+            : bottom ? (tiku_rect_t){ 0, 600 - 38, 1024, 38 }
+            : (tiku_rect_t){ left ? 0 : 1024 - 134, 0, 134, 95 };
+        add_win("News",    900, 10, 352, 480, 0);
+        add_win("Weather", 900, 10, 288, 236, 0);
+        add_win("Clock",   900, 10, 200, 216, 0);
+        CHECK(surface_widget_session_snap(&g_shell) == 1);
+        CHECK(no_widget_overlaps());
+        for (int i = 0; i < g_shell.win_count; i++) {
+            tiku_rect_t f = g_shell.wins[i].frame;
+
+            CHECK(f.x >= (left ? 134 + 12 : 12));
+            CHECK(f.x + f.w <= ((top || bottom || left) ? 1024 - 12
+                                                        : 1024 - 134 - 12));
+            CHECK(f.y >= (top ? 38 + 12 : 12));
+            CHECK(f.y + f.h <= 600 - 48);
+        }
+    }
+
     /* 8. Auto-Snap toggle persists across reboots and auto-snaps on widget
      *    resize or overlapping drag drop. */
     g_store_exists = 0;

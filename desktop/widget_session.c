@@ -66,6 +66,10 @@ extern int     surface_package_resource_read(const char *id, const char *name,
 #define WS_WIDGET_PILL_BOTTOM  48
 #define WS_GBAR_TOP            36
 #define WS_PILL_EXCLUSION_W    230
+/* The Deskbar's docks along the top and the bottom edge, as the shell's
+ * snapshot numbers them; its other docks are down a side edge. */
+#define WS_DOCK_TOP            4
+#define WS_DOCK_BOTTOM         5
 
 /*---------------------------------------------------------------------------*/
 /* PRIVATE TYPES                                                             */
@@ -719,17 +723,22 @@ static tiku_rect_t ws_compute_work_area(
             y0 = WS_GBAR_TOP;
         }
         if (bf.w > 0 && bf.h > 0) {
-            if (bf.h > bf.w && bf.x > shell->screen_w / 2) {
+            /* The bar's edge is its dock's: down a side with few rows its
+             * frame is wider than tall. */
+            int side = shell->deskbar_dock != WS_DOCK_TOP &&
+                       shell->deskbar_dock != WS_DOCK_BOTTOM;
+
+            if (side && bf.x > shell->screen_w / 2) {
                 if (bf.x - WS_SNAP_MARGIN < x1) x1 = bf.x - WS_SNAP_MARGIN;
-            } else if (bf.h > bf.w && bf.x <= shell->screen_w / 2) {
+            } else if (side) {
                 if (bf.x + bf.w + WS_SNAP_MARGIN > x0) {
                     x0 = bf.x + bf.w + WS_SNAP_MARGIN;
                 }
-            } else if (bf.w >= bf.h && bf.y < shell->screen_h / 2) {
+            } else if (shell->deskbar_dock == WS_DOCK_TOP) {
                 if (bf.y + bf.h + WS_SNAP_MARGIN > y0) {
                     y0 = bf.y + bf.h + WS_SNAP_MARGIN;
                 }
-            } else if (bf.w >= bf.h && bf.y >= shell->screen_h / 2) {
+            } else {
                 if (bf.y - WS_SNAP_MARGIN < y1) y1 = bf.y - WS_SNAP_MARGIN;
             }
         }
