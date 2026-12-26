@@ -181,31 +181,10 @@ static void sync_tray_utility(const char *id, const char *icon,
 
 /**
  * @brief Synchronize Deskbar tray utility icons with core system tools and
- *        currently running desktop widgets and utilities.
+ *        the programs that are running.  A widget has no icon in the tray.
  */
 void surface_builtins_tray_sync(const tiku_trk_builtin_shell_snapshot_t *shell)
 {
-    int notes_open = 0, clock_open = 0, cal_open = 0;
-    surface_weather_status_t weather;
-    surface_stocks_status_t stocks;
-#if SURFACE_NET_PREFS
-    surface_web_widget_status_t web_w;
-    surface_news_widget_status_t news_w;
-#endif
-#if !SURFACE_EXTERNAL_WIDGETS
-    int slide_open = 0;
-    surface_dengue_status_t dengue;
-    surface_pomodoro_status_t pomo;
-    surface_worldclock_status_t wclk;
-    surface_timer_status_t tmr;
-    surface_stopwatch_status_t sw;
-    surface_todo_status_t todo;
-    surface_counter_status_t cnt;
-    surface_sketch_status_t sketch;
-    surface_media_status_t media;
-    surface_smarthome_status_t home;
-    surface_telemetry_status_t tele;
-#endif
     int image_open_now;
 #if SURFACE_NET_PREFS
     int net_avail = 0;
@@ -241,55 +220,9 @@ void surface_builtins_tray_sync(const tiku_trk_builtin_shell_snapshot_t *shell)
     (void)tiku_trk_builtin_shell_trayicon_set("terminal", "terminal",
                                               "", TIKU_PRODUCT_TERMINAL_NAME);
 
-    /* Running desktop widgets and built-in utilities. */
-    surface_notes_status(&notes_open, NULL);
-    surface_clock_widget_status(&clock_open, NULL, NULL);
-    surface_calendar_widget_status(&cal_open, NULL, NULL, NULL);
-    surface_weather_widget_status(&weather);
-    surface_stocks_widget_status(&stocks);
-#if SURFACE_NET_PREFS
-    surface_web_widget_status(&web_w);
-    surface_news_widget_status(&news_w);
-#endif
-#if !SURFACE_EXTERNAL_WIDGETS
-    surface_slideshow_widget_status(&slide_open, NULL, NULL, NULL, NULL, 0u);
-    surface_dengue_widget_status(&dengue);
-    surface_pomodoro_widget_status(&pomo);
-    surface_worldclock_widget_status(&wclk);
-    surface_timer_widget_status(&tmr);
-    surface_stopwatch_widget_status(&sw);
-    surface_todo_widget_status(&todo);
-    surface_counter_widget_status(&cnt);
-    surface_sketch_widget_status(&sketch);
-    surface_media_widget_status(&media);
-    surface_smarthome_widget_status(&home);
-    surface_telemetry_widget_status(&tele);
-#endif
+    /* Running programs and built-in utilities. */
     image_open_now = viewer != NULL && tiku_image_window_handle(viewer) != NULL;
 
-    sync_tray_utility("notes", "app_notes", "Sticky Notes", notes_open);
-    sync_tray_utility("clock", "app_clock", "Clock", clock_open);
-    sync_tray_utility("calendar", "doc_pages", "Calendar", cal_open);
-    sync_tray_utility("weather", "app_sensors", "Weather", weather.open);
-    sync_tray_utility("stocks", "tool_monitor", "Stocks", stocks.open);
-#if SURFACE_NET_PREFS
-    sync_tray_utility("web", "reader", "Web Page", web_w.open);
-    sync_tray_utility("news-widget", "doc_pages", "News", news_w.open);
-#endif
-#if !SURFACE_EXTERNAL_WIDGETS
-    sync_tray_utility("slideshow", "image_viewer", "Slideshow", slide_open);
-    sync_tray_utility("dengue", "app_sensors", "Dengue (SG)", dengue.open);
-    sync_tray_utility("pomodoro", "app_clock", "Pomodoro", pomo.open);
-    sync_tray_utility("worldclock", "app_clock", "World Clock", wclk.open);
-    sync_tray_utility("timer", "app_clock", "Timers", tmr.open);
-    sync_tray_utility("stopwatch", "app_clock", "Stopwatch", sw.open);
-    sync_tray_utility("todo", "app_notes", "Checklist", todo.open);
-    sync_tray_utility("counter", "app_counter", "Tally", cnt.open);
-    sync_tray_utility("sketch", "app_sketch", "Sketchpad", sketch.open);
-    sync_tray_utility("media", "sound_recorder", "Now Playing", media.open);
-    sync_tray_utility("smarthome", "section_power", "Smart Home", home.open);
-    sync_tray_utility("telemetry", "tool_monitor", "Telemetry", tele.open);
-#endif
 #if SURFACE_NET_PREFS
     sync_tray_utility("browser", "reader", "TikuBrowser",
                       tiku_trk_builtin_shell_embed_running(
@@ -356,28 +289,6 @@ int tiku_trk_builtin_tray_hit(const char *id)
         { "mouse-prefs",    "Mouse Preferences", 0 },
         { "recorder",       "Sound Recorder",    0 },
         { "terminal",       "Terminal",          1 },
-        { "clock",          "Clock",             0 },
-        { "calendar",       "Calendar",          0 },
-        { "weather",        "Weather",           0 },
-        { "stocks",         "Stocks",            0 },
-#if SURFACE_NET_PREFS
-        { "web",            "Web Page",          0 },
-        { "news-widget",    "News",              0 },
-#endif
-#if !SURFACE_EXTERNAL_WIDGETS
-        { "slideshow",      "Slideshow",         0 },
-        { "dengue",         "Dengue (SG)",       0 },
-        { "pomodoro",       "Pomodoro",          0 },
-        { "worldclock",     "World Clock",       0 },
-        { "timer",          "Timers",            0 },
-        { "stopwatch",      "Stopwatch",         0 },
-        { "todo",           "Checklist",         0 },
-        { "counter",        "Tally",             0 },
-        { "sketch",         "Sketchpad",         0 },
-        { "media",          "Now Playing",       0 },
-        { "smarthome",      "Smart Home",        0 },
-        { "telemetry",      "Telemetry",         0 },
-#endif
         { "basic-launcher", "Basic Launcher",    0 },
         { "camera",         "Camera",            0 },
         { "orbit",          "Orbit",             0 },
@@ -385,10 +296,6 @@ int tiku_trk_builtin_tray_hit(const char *id)
     };
 
     if (id == NULL || id[0] == '\0') return 0;
-    if (strcmp(id, "notes") == 0) {
-        return tiku_trk_builtin_shell_embed_raise(surface_notes_app.id) ||
-               tiku_trk_builtin_shell_launch("notes");
-    }
     if (strcmp(id, "datetime-prefs") == 0) {
         return tiku_trk_builtin_shell_embed_raise(surface_datetime_prefs_app.id) ||
                tiku_trk_builtin_shell_launch("datetime-prefs");

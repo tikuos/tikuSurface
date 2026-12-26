@@ -789,6 +789,29 @@ widget-session-test: $(BUILD)/test-widget-session
 	$(BUILD)/test-widget-session
 test: widget-session-test
 
+# The Deskbar tray's icons, in a build whose widgets are packages and in one
+# that holds every widget.  The link drops the table of programs in
+# desktop/builtins.c with the entry points it names, which the sanitizer's
+# record of globals would keep.
+$(BUILD)/test-builtins-tray: private TRAY_WIDGETS := -DSURFACE_EXTERNAL_WIDGETS=1
+$(BUILD)/test-builtins-tray-widgets: private TRAY_WIDGETS := -DSURFACE_EXTERNAL_WIDGETS=0
+$(BUILD)/test-builtins-tray $(BUILD)/test-builtins-tray-widgets: tests/test_builtins_tray.c desktop/builtins.c \
+        tests/builtins_tray/tiku_app_product.h $(LIBS) | $(BUILD)
+	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) $(CFLAGS) -std=gnu11 -Wall -Wextra -Werror \
+	    -Wno-unused-parameter -DSURFACE_NET_PREFS=1 $(TRAY_WIDGETS) -DSURFACE_TOUCH_MODE=1 \
+	    -DSURFACE_TASK_MANAGER=1 -fsanitize=address,undefined --param asan-globals=0 \
+	    -fno-omit-frame-pointer -Itests/builtins_tray -Idesktop -Iproduct/include -Ifoundation/kits/application \
+	    -Ifoundation/packages/shell/system/desktop \
+	    $(addprefix -Ifoundation/packages/apps/apps/,image shared) \
+	    $(addprefix -Ifoundation/kits/,interface support storage media translation device) \
+	    -ffunction-sections -fdata-sections \
+	    $(filter %.c,$^) $(SDK_LIBRARIES) -Wl,--gc-sections -lm -o $@
+.PHONY: builtins-tray-test
+builtins-tray-test: $(BUILD)/test-builtins-tray $(BUILD)/test-builtins-tray-widgets
+	$(BUILD)/test-builtins-tray
+	$(BUILD)/test-builtins-tray-widgets
+test: builtins-tray-test
+
 $(BUILD)/test-task-manager-packages: private TASK_MANAGER_CFLAGS := -DSURFACE_APP_PROCESSES=1
 $(BUILD)/test-task-manager $(BUILD)/test-task-manager-packages: tests/test_task_manager.c desktop/task_manager.c desktop/task_manager.h desktop/task_snapshot.h $(LIBS) | $(BUILD)
 	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) $(CFLAGS) $(TASK_MANAGER_CFLAGS) -std=gnu11 -Wall -Wextra -Werror \
