@@ -1387,6 +1387,8 @@ static int news_refresh_read(char *b, size_t c) { return ui_read(surface_ui_read
 static int news_refresh_write(const char *b, size_t l) { return ui_write(surface_ui_write_news_refresh_min, b, l); }
 static int news_large_read(char *b, size_t c) { return ui_read(surface_ui_read_news_large, b, c); }
 static int news_large_write(const char *b, size_t l) { return ui_write(surface_ui_write_news_large, b, l); }
+static int news_open_news_read(char *b, size_t c) { return ui_read(surface_ui_read_news_open_news, b, c); }
+static int news_open_news_write(const char *b, size_t l) { return ui_write(surface_ui_write_news_open_news, b, l); }
 static int news_reload_write(const char *b, size_t l) { return ui_write(surface_ui_write_news_reload, b, l); }
 static int news_launch_write(const char *b, size_t l) { return ui_write(surface_ui_write_news_launch, b, l); }
 static int news_status_read(char *b, size_t c) { return ui_read(surface_ui_read_news_status, b, c); }
@@ -1773,6 +1775,8 @@ static const tiku_vfs_node_t news_children[] = {
      .write = news_refresh_write, .desc = &desc_count, .req_cap = TIKU_VFS_CAP_SYS},
     {.name = "large", .type = TIKU_VFS_FILE, .read = news_large_read,
      .write = news_large_write, .desc = &desc_bool, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "open_news", .type = TIKU_VFS_FILE, .read = news_open_news_read,
+     .write = news_open_news_write, .desc = &desc_bool, .req_cap = TIKU_VFS_CAP_SYS},
     {.name = "reload", .type = TIKU_VFS_FILE, .write = news_reload_write,
      .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
     {.name = "launch", .type = TIKU_VFS_FILE, .write = news_launch_write,

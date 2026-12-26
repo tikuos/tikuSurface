@@ -466,6 +466,20 @@ static void click_in(tiku_window_t *win, int lx, int ly)
     (void)tiku_window_send(win, &ev);
 }
 
+/** @brief A button press or release at content point (@p lx, @p ly). */
+static void pointer(tiku_window_t *win, int type, int lx, int ly)
+{
+    tiku_rect_t c = tiku_window_content(win);
+    tiku_event_t ev;
+
+    memset(&ev, 0, sizeof ev);
+    ev.type = type;
+    ev.button = 1;
+    ev.x = c.x + lx;
+    ev.y = c.y + ly;
+    (void)tiku_window_send(win, &ev);
+}
+
 static void pump(int64_t *now, int steps)
 {
     for (int i = 0; i < steps; i++) {
@@ -684,6 +698,26 @@ int main(int argc, char **argv)
         render_dir = argv[2];
     }
 
+    /* The settings a board saved are read back: the address, the refresh
+     * time, the size and whether a headline opens TikuNews. */
+    if (argc >= 2 && strcmp(argv[1], "--saved") == 0) {
+        g_store_len = (size_t)snprintf(g_store_buf, sizeof g_store_buf,
+            "url=https://feeds.bbci.co.uk/news/world/rss.xml\n"
+            "refresh_min=30\nlarge=1\nopen_news=1\n");
+        surface_news_widget_status(&st);
+        CHECK(strcmp(st.url, "https://feeds.bbci.co.uk/news/world/rss.xml") == 0);
+        CHECK(st.refresh_min == 30u && st.large == 1u);
+        CHECK(st.open_news == 1u);
+        if (g_fails != 0) {
+            fprintf(stderr, "test_news_widget saved: %d/%d checks failed\n",
+                    g_fails, g_checks);
+            return 1;
+        }
+        printf("test_news_widget saved: %d/%d checks passed\n",
+               g_checks, g_checks);
+        return 0;
+    }
+
     memset(&mhttp, 0, sizeof mhttp);
     work_reset();
     mhttp.feed_a = feed_cna;
@@ -778,6 +812,93 @@ int main(int argc, char **argv)
             win->draw(win, &card, (tiku_rect_t){ 0, 0, c.w, c.h }, NULL);
             snprintf(path, sizeof path, "%s/news_widget_compact_light.png", render_dir);
             (void)tiku_png_write(path, card.px, card.w, card.h, 0);
+
+            tiku_theme_set(tiku_theme_dark());
+            win->draw(win, &card, (tiku_rect_t){ 0, 0, c.w, c.h }, NULL);
+            snprintf(path, sizeof path, "%s/news_widget_compact_dark.png", render_dir);
+            (void)tiku_png_write(path, card.px, card.w, card.h, 0);
+
+            tiku_theme_set(NULL);
+            free(cpx);
+        }
+    }
+
+    /* A tap on a story opens nothing until the setting asks for TikuNews:
+     * no program is started or raised, the press draws nothing and asks
+     * for no repaint, and no feed is fetched. */
+    {
+        uint32_t at_rest = region_hash(surf, c.x, c.y, c.w, c.h);
+        int damage = g_damage_calls;
+        int fetches = mhttp.feed_fetches;
+
+        surface_news_widget_status(&st);
+        CHECK(st.open_news == 0u);
+        g_launch_calls = g_embed_raise_calls = 0;
+        pointer(win, TIKU_EVENT_POINTER_DOWN, 160, 178);
+        tiku_workspace_draw(ws);
+        CHECK(region_hash(surf, c.x, c.y, c.w, c.h) == at_rest);
+        pointer(win, TIKU_EVENT_POINTER_UP, 160, 178);
+        click_in(win, 180, 96);
+        click_in(win, 60, 96);
+        for (int r = 0; r < 3; r++) click_in(win, 160, 155 + r * 54 + 26);
+        CHECK(g_launch_calls == 0 && g_embed_raise_calls == 0);
+        CHECK(g_damage_calls == damage);
+        CHECK(mhttp.feed_fetches == fetches);
+        tiku_workspace_draw(ws);
+        CHECK(region_hash(surf, c.x, c.y, c.w, c.h) == at_rest);
+
+        /* With the setting on a pressed story is drawn pressed, and the
+         * setting is saved. */
+        surface_news_widget_set_open_news(1);
+        surface_news_widget_status(&st);
+        CHECK(st.open_news == 1u);
+        CHECK(strstr(g_store_buf, "open_news=1") != NULL);
+        pointer(win, TIKU_EVENT_POINTER_DOWN, 160, 178);
+        CHECK(g_damage_calls == damage + 1);
+        tiku_workspace_draw(ws);
+        CHECK(region_hash(surf, c.x, c.y, c.w, c.h) != at_rest);
+
+        /* Turned off under a pressed story, the press is let go. */
+        surface_news_widget_set_open_news(0);
+        CHECK(strstr(g_store_buf, "open_news=0") != NULL);
+        tiku_workspace_draw(ws);
+        CHECK(region_hash(surf, c.x, c.y, c.w, c.h) == at_rest);
+        pointer(win, TIKU_EVENT_POINTER_UP, 160, 178);
+        CHECK(g_launch_calls == 0 && g_embed_raise_calls == 0);
+        surface_news_widget_set_open_news(1);
+    }
+
+    /* Each of the three headline rows has its accent mark at the left of
+     * the card, beside the title and not across the row's top edge. */
+    for (int r = 0; r < 3; r++) {
+        int top = c.y + 155 + r * 54;
+        tiku_rgb_t paper = tiku_peek(surf, c.x + 12, top + 26);
+
+        CHECK(tiku_peek(surf, c.x + 19, top + 26) != paper);
+        CHECK(tiku_peek(surf, c.x + 19, top + 1) == paper);
+    }
+
+    if (render_dir) {
+        char path[256];
+        tiku_rgb_t *cpx = calloc((size_t)c.w * (size_t)c.h, sizeof *cpx);
+        if (cpx) {
+            tiku_surface_t card = {
+                .px = cpx, .w = c.w, .h = c.h,
+                .clip = { 0, 0, c.w, c.h }, .scale = 1
+            };
+            win->draw(win, &card, (tiku_rect_t){ 0, 0, c.w, c.h }, NULL);
+            snprintf(path, sizeof path, "%s/news_widget_compact_light.png", render_dir);
+            (void)tiku_png_write(path, card.px, card.w, card.h, 0);
+
+            /* The source button held down, then let go without a tap. */
+            pointer(win, TIKU_EVENT_POINTER_DOWN, 50, 22);
+            win->draw(win, &card, (tiku_rect_t){ 0, 0, c.w, c.h }, NULL);
+            snprintf(path, sizeof path, "%s/news_widget_source_pressed.png", render_dir);
+            (void)tiku_png_write(path, card.px, card.w, card.h, 0);
+            {
+                tiku_event_t off = { .type = TIKU_EVENT_DEACTIVATED };
+                (void)tiku_window_send(win, &off);
+            }
 
             tiku_theme_set(tiku_theme_dark());
             win->draw(win, &card, (tiku_rect_t){ 0, 0, c.w, c.h }, NULL);
@@ -1090,6 +1211,14 @@ int main(int argc, char **argv)
     surface_news_widget_status(&st);
     CHECK(st.refresh_min == 30u);
     CHECK(strstr(g_store_buf, "refresh_min=30") != NULL);
+
+    /* With the setting off again a story's tap opens nothing. */
+    surface_news_widget_set_open_news(0);
+    g_launch_calls = g_embed_raise_calls = 0;
+    click_in(win, 180, 96);
+    click_in(win, 160, 178);
+    CHECK(g_launch_calls == 0 && g_embed_raise_calls == 0);
+    CHECK(strstr(g_store_buf, "open_news=0") != NULL);
 
     /* Close while a reload worker job is queued; stale job completion must not crash. */
     surface_news_widget_reload();

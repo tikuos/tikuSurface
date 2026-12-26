@@ -36,6 +36,7 @@ typedef struct {
     char     source_label[32];
     uint16_t refresh_min;
     uint8_t  large;
+    uint8_t  open_news;     /**< A tapped headline opens TikuNews */
     uint16_t item_count;
     uint8_t  loading;
     char     updated[16];
@@ -68,6 +69,10 @@ int surface_news_widget_set_refresh_min(int minutes);
 
 /** @brief Toggle between Compact (0) and screen-height Large (1) layout. */
 void surface_news_widget_set_large(int large);
+
+/** @brief Set and persist whether a tap on a headline opens it in TikuNews
+ *         (1) or does nothing (0, the default). */
+void surface_news_widget_set_open_news(int on);
 
 /** @brief Trigger an immediate feed refresh in the News widget. */
 void surface_news_widget_reload(void);

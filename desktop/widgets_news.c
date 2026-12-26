@@ -203,6 +203,7 @@ static char              nwg_url[SURFACE_RSS_LINK_MAX];
 static char              nwg_label[32];
 static uint16_t          nwg_refresh_min = 15u;
 static int               nwg_large;
+static int               nwg_open_news;     /**< A tapped headline opens TikuNews */
 
 static uint32_t          nwg_session_gen;
 static uint32_t          nwg_feed_gen;
@@ -315,8 +316,10 @@ static void nwg_cfg_save(void)
         (uintptr_t)tiku_posix_close == 0u) {
         return;
     }
-    n = snprintf(buf, sizeof buf, "url=%s\nrefresh_min=%u\nlarge=%d\n",
-                 nwg_url, (unsigned)nwg_refresh_min, nwg_large ? 1 : 0);
+    n = snprintf(buf, sizeof buf,
+                 "url=%s\nrefresh_min=%u\nlarge=%d\nopen_news=%d\n",
+                 nwg_url, (unsigned)nwg_refresh_min, nwg_large ? 1 : 0,
+                 nwg_open_news ? 1 : 0);
     if (n <= 0 || (size_t)n >= sizeof buf) return;
     fd = tiku_posix_open(nwg_store_path, O_WRONLY | O_CREAT | O_TRUNC);
     if (fd < 0) return;
@@ -344,6 +347,7 @@ static void nwg_ensure_cfg(void)
     }
     nwg_refresh_min = 15u;
     nwg_large = 0;
+    nwg_open_news = 0;
 
     if ((uintptr_t)tiku_posix_open == 0u ||
         (uintptr_t)tiku_posix_read == 0u ||
@@ -380,6 +384,8 @@ static void nwg_ensure_cfg(void)
             }
         } else if (strncmp(line, "large=", 6u) == 0) {
             nwg_large = (atoi(line + 6) != 0) ? 1 : 0;
+        } else if (strncmp(line, "open_news=", 10u) == 0) {
+            nwg_open_news = (atoi(line + 10) != 0) ? 1 : 0;
         }
         if (!nl) break;
         line = nl + 1;
@@ -1524,6 +1530,21 @@ static int nwg_hit_test(const nwg_layout_t *L, int x, int y)
     return NWG_HIT_NONE;
 }
 
+/**
+ * @brief Nonzero when a tap on @p hit does something.
+ *
+ * The two buttons always do. A story opens in TikuNews only with that
+ * setting on; without a feed the lead area asks for the feed again.
+ */
+static int nwg_hit_acts(int hit)
+{
+    if (hit == NWG_HIT_SOURCE || hit == NWG_HIT_SIZE) return 1;
+    if (hit == NWG_HIT_NONE) return 0;
+    if (nwg_open_news) return 1;
+    return hit == NWG_HIT_HERO && !nwg_has_feed &&
+           nwg_xfer_kind == NWG_XFER_NONE && !nwg_parse_pending;
+}
+
 /** @brief Open the selected item in the News application. */
 static void nwg_launch_story(int idx)
 {
@@ -1551,6 +1572,7 @@ static int nwg_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
 
     if (ev->type == TIKU_EVENT_POINTER_DOWN && ev->button == 1u) {
         nwg_press_hit = nwg_hit_test(&L, ev->x, ev->y);
+        if (!nwg_hit_acts(nwg_press_hit)) nwg_press_hit = NWG_HIT_NONE;
         if (nwg_press_hit != NWG_HIT_NONE) nwg_redraw();
     }
 
@@ -1792,6 +1814,7 @@ void surface_news_widget_status(surface_news_widget_status_t *out)
     snprintf(out->source_label, sizeof out->source_label, "%s", nwg_label);
     out->refresh_min = nwg_refresh_min;
     out->large = nwg_large ? 1u : 0u;
+    out->open_news = nwg_open_news ? 1u : 0u;
     out->item_count = (nwg_has_feed && nwg_feed) ? (uint16_t)nwg_feed->item_count : 0u;
     out->loading = (nwg_xfer_kind != NWG_XFER_NONE ||
                     nwg_parse_pending || nwg_decode_pending) ? 1u : 0u;
@@ -1877,6 +1900,20 @@ void surface_news_widget_set_large(int large)
     nwg_large = next;
     nwg_cfg_save();
     nwg_apply_height();
+}
+
+void surface_news_widget_set_open_news(int on)
+{
+    int next = on ? 1 : 0;
+
+    nwg_ensure_cfg();
+    if (nwg_open_news == next) return;
+    nwg_open_news = next;
+    nwg_cfg_save();
+    if (nwg_press_hit != NWG_HIT_NONE) {
+        nwg_press_hit = NWG_HIT_NONE;
+        nwg_redraw();
+    }
 }
 
 void surface_news_widget_reload(void)

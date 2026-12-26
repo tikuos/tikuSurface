@@ -757,6 +757,7 @@ $(BUILD)/test-news-widget: tests/test_news_widget.c desktop/widgets_news.c deskt
 .PHONY: news-widget-test
 news-widget-test: $(BUILD)/test-news-widget
 	$(BUILD)/test-news-widget
+	$(BUILD)/test-news-widget --saved
 test: news-widget-test
 
 $(BUILD)/test-weather-widget: tests/test_weather_widget.c desktop/widgets.c desktop/widgets.h \

@@ -211,6 +211,7 @@ typedef enum {
     UI_CMD_NEWS_SOURCE,
     UI_CMD_NEWS_REFRESH_MIN,
     UI_CMD_NEWS_LARGE,
+    UI_CMD_NEWS_OPEN_NEWS,
     UI_CMD_NEWS_RELOAD,
     UI_CMD_NEWS_LAUNCH
 #endif
@@ -953,6 +954,9 @@ static void exec_cmd(const ui_cmd_t *cmd)
         break;
     case UI_CMD_NEWS_LARGE:
         surface_news_widget_set_large(cmd->arg0);
+        break;
+    case UI_CMD_NEWS_OPEN_NEWS:
+        surface_news_widget_set_open_news(cmd->arg0);
         break;
     case UI_CMD_NEWS_RELOAD:
         surface_news_widget_reload();
@@ -4488,6 +4492,28 @@ int surface_ui_write_news_large(const char *buf, size_t len)
         return SURFACE_UI_EINVAL;
     }
     return push_int_cmd(UI_CMD_NEWS_LARGE, v);
+}
+
+int surface_ui_read_news_open_news(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), on;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    on = s->news.open_news ? 1 : 0;
+    snap_release(slot);
+    return snprintf(buf, cap, "%d\n", on);
+}
+
+int surface_ui_write_news_open_news(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    int v = 0;
+
+    if (!trim_text(buf, len, &n) || !parse_bool(buf, n, &v)) {
+        return SURFACE_UI_EINVAL;
+    }
+    return push_int_cmd(UI_CMD_NEWS_OPEN_NEWS, v);
 }
 
 int surface_ui_write_news_reload(const char *buf, size_t len)

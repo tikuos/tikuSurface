@@ -87,6 +87,8 @@ static char mock_news_url[224] = "https://www.channelnewsasia.com/api/v1/rss-out
 static char mock_news_source[32] = "CNA Singapore";
 static int  mock_news_refresh_min = 15;
 static int  mock_news_large = 0;
+static int  mock_news_open_news = 0;
+static int  mock_news_open_news_writes = 0;
 static int  mock_news_reload_count = 0;
 static int  mock_news_launch_count = 0;
 static char mock_dengue_postal[16] = "119077";
@@ -240,6 +242,8 @@ int tiku_posix_open(const char *path, int flags)
             snprintf(d, cap, "%d\n", mock_news_refresh_min);
         } else if (strcmp(path, "/surface/widgets/news/large") == 0) {
             snprintf(d, cap, "%d\n", mock_news_large);
+        } else if (strcmp(path, "/surface/widgets/news/open_news") == 0) {
+            snprintf(d, cap, "%d\n", mock_news_open_news);
         } else if (strcmp(path, "/surface/widgets/clock/open") == 0) {
             snprintf(d, cap, "%d\n", mock_open_clock);
         } else if (strcmp(path, "/surface/widgets/worldclock/open") == 0) {
@@ -380,6 +384,9 @@ ssize_t tiku_posix_write(int fd, const void *buf, size_t count)
         mock_news_refresh_min = atoi(val);
     } else if (strcmp(p, "/surface/widgets/news/large") == 0) {
         mock_news_large = (val[0] == '1');
+    } else if (strcmp(p, "/surface/widgets/news/open_news") == 0) {
+        mock_news_open_news = (val[0] == '1');
+        mock_news_open_news_writes++;
     } else if (strcmp(p, "/surface/widgets/news/reload") == 0) {
         mock_news_reload_count++;
     } else if (strcmp(p, "/surface/widgets/news/launch") == 0) {
@@ -636,20 +643,45 @@ int main(int argc, char **argv)
     click(state, gx + 114 + 55, gy + 98 + 13);
     CHECK(mock_web_launch_count == 1);
 
-    /* Next row: News widget (source preset, large view, refresh interval, toggle, reload, launch). */
+    /* Next row: News widget (source preset, large view, refresh interval,
+     * what a headline's tap does, toggle, reload, launch). */
     key_down(state, TIKU_KEY_DOWN);
-    click(state, gx + 68 + 130, gy + 52 + 12);
+    click(state, gx + 68 + 130, gy + 50 + 12);
     CHECK(strcmp(mock_news_source, "BBC World") == 0);
-    click(state, gx + 68 + 200, gy + 82 + 12);
+    click(state, gx + 68 + 200, gy + 77 + 12);
     CHECK(mock_news_large == 1);
-    click(state, gx + 68 + 230, gy + 112 + 12);
+    click(state, gx + 68 + 230, gy + 104 + 12);
     CHECK(mock_news_refresh_min == 30);
+    CHECK(mock_news_open_news == 0 && mock_news_open_news_writes == 0);
+    {
+        /* The option in force is the one drawn chosen, in the colour of
+         * the chosen size above it. */
+        tiku_rgb_t chosen;
+
+        h_redraw(&hc, 1u);
+        chosen = tiku_peek(&hc.surf, gx + 68 + 262, gy + 77 + 4);
+        CHECK(tiku_peek(&hc.surf, gx + 68 + 6, gy + 131 + 4) == chosen);
+        CHECK(tiku_peek(&hc.surf, gx + 68 + 262, gy + 131 + 4) != chosen);
+        click(state, gx + 68 + 200, gy + 131 + 12);
+        CHECK(mock_news_open_news == 1 && mock_news_open_news_writes == 1);
+        h_redraw(&hc, 1u);
+        CHECK(tiku_peek(&hc.surf, gx + 68 + 6, gy + 131 + 4) != chosen);
+        CHECK(tiku_peek(&hc.surf, gx + 68 + 262, gy + 131 + 4) == chosen);
+        click(state, gx + 68 + 40, gy + 131 + 12);
+        CHECK(mock_news_open_news == 0 && mock_news_open_news_writes == 2);
+    }
     click(state, 216 + 370 - 30, main_y + 24);
     CHECK(mock_open_news == 1);
-    click(state, gx + 10 + 48, gy + 146 + 13);
+    click(state, gx + 10 + 48, gy + 162 + 13);
     CHECK(mock_news_reload_count == 1);
-    click(state, gx + 114 + 60, gy + 146 + 13);
+    click(state, gx + 114 + 60, gy + 162 + 13);
     CHECK(mock_news_launch_count == 1);
+
+    if (preview_dir) {
+        char p[256];
+        snprintf(p, sizeof p, "%s/widgets_prefs_news_light.ppm", preview_dir);
+        save_ppm(&hc.surf, p);
+    }
 
     key_down(state, TIKU_KEY_DOWN);
     click(state, 226 + 82 + 200, gy + 24 + 12);
@@ -687,10 +719,15 @@ int main(int argc, char **argv)
 
     /* Row 3: News widget. */
     click(state, 50, list_y + 3 * 24 + 12);
-    click(state, gx + 68 + 130, gy + 52 + 12);
+    click(state, gx + 68 + 130, gy + 50 + 12);
     CHECK(strcmp(mock_news_source, "BBC World") == 0);
-    click(state, gx + 68 + 200, gy + 82 + 12);
+    click(state, gx + 68 + 200, gy + 77 + 12);
     CHECK(mock_news_large == 1);
+    CHECK(mock_news_open_news == 0 && mock_news_open_news_writes == 0);
+    click(state, gx + 68 + 200, gy + 131 + 12);
+    CHECK(mock_news_open_news == 1 && mock_news_open_news_writes == 1);
+    click(state, gx + 68 + 40, gy + 131 + 12);
+    CHECK(mock_news_open_news == 0 && mock_news_open_news_writes == 2);
     click(state, 216 + 370 - 30, main_y + 24);
     CHECK(mock_open_news == 1);
 
