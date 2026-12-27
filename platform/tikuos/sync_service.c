@@ -73,6 +73,9 @@
 #define SYNC_MB_BUF_SIZE       1024u
 #define SYNC_REQ_BUF_SIZE      2560u
 #define SYNC_WORKER_STACK_SIZE 16384u
+/* OpenStreetMap's tile server and Nominatim may refuse a request whose
+ * User-Agent does not name the application. */
+#define SYNC_USER_AGENT        "TikuSurface/0.06 (+https://tiku-os.org)"
 #define SYNC_FEED_BROWSER      ((int)SURFACE_SYNC_FEED_COUNT)
 #define SYNC_FEED_APP_HTTP     ((int)SURFACE_SYNC_FEED_COUNT + 1)
 #define APP_HTTP_PATH_MAX      2240u
@@ -910,7 +913,7 @@ static int start_net_request(const char *host, const char *path,
 #else
     const char *accept = "application/json,*/*";
 #endif
-    return start_net_request_ex(host, 443u, 1u, path, "TikuOS/0.06",
+    return start_net_request_ex(host, 443u, 1u, path, SYNC_USER_AGENT,
                                 accept, err_out, err_cap);
 }
 
@@ -1128,7 +1131,7 @@ static int start_app_http_hop(const char *path, char *err_out, size_t err_cap)
     tiku_atomic_exit();
 
     if (!start_net_request_ex(app_http_req.cur_host, port, use_tls, req_path,
-                              "TikuOS/0.06", "*/*", err_out, err_cap)) {
+                              SYNC_USER_AGENT, "*/*", err_out, err_cap)) {
         sync_sink_mode = SINK_BUF;
         return 0;
     }
