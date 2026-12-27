@@ -151,12 +151,19 @@ typedef struct {
     uint32_t    win_id;
     tiku_rect_t frame;
     tiku_rect_t dst;
-    int         screen;   /**< Screen of Widgets mode that shows it, from 0 */
+    int         from;     /**< Screen of Widgets mode it is on, from 0 */
+    int         screen;   /**< Screen it is given */
     uint8_t     placed;   /**< A free place was found for it */
 } ws_snap_item_t;
 
+typedef struct {
+    tiku_rect_t work;     /**< Space for widgets */
+    int         corners;  /**< Set when the pills take corners of @ref work */
+} ws_area_t;
+
 static tiku_rect_t       ws_free_rects[WS_FREE_MAX];
 static ws_snap_item_t    ws_snap_items[WS_SESSION_MAX];
+static ws_area_t         ws_areas[WS_SESSION_MAX];  /**< One for each screen */
 static tiku_trk_builtin_shell_snapshot_t ws_arrange_snap;
 
 /*---------------------------------------------------------------------------*/
@@ -851,8 +858,11 @@ static void ws_free_subtract(int *count, tiku_rect_t used)
     ws_free_prune(count);
 }
 
-/** @brief Collect the windows eligible for automatic placement. */
-static int ws_collect_snap_items(const tiku_trk_builtin_shell_snapshot_t *shell)
+/** @brief Collect the windows eligible for automatic placement.
+ *  @param shown Use the size a widget is shown in, which Weather's radar
+ *               enlarges, and not the size its saved layout has */
+static int ws_collect_snap_items(const tiku_trk_builtin_shell_snapshot_t *shell,
+                                 int shown)
 {
     int count = 0;
 
@@ -864,10 +874,11 @@ static int ws_collect_snap_items(const tiku_trk_builtin_shell_snapshot_t *shell)
         }
         if (ws_cat_find_title(w->title) < 0) continue;
         ws_snap_items[count].win_id = w->id;
-        ws_snap_items[count].frame = ws_layout_frame(w);
+        ws_snap_items[count].frame = shown ? w->frame : ws_layout_frame(w);
         ws_snap_items[count].dst = ws_snap_items[count].frame;
         /* The Desktop shows the widgets of every screen together. */
-        ws_snap_items[count].screen = shell->widget_mode ? w->screen : 0;
+        ws_snap_items[count].from = shell->widget_mode ? w->screen : 0;
+        ws_snap_items[count].screen = ws_snap_items[count].from;
         ws_snap_items[count].placed = 0u;
         count++;
     }
@@ -906,38 +917,34 @@ static tiku_rect_t ws_mode_pill_area(
                           WS_WIDGET_PILL_BOTTOM };
 }
 
-/** @brief Test for overlapping windows on one screen or frames outside the
+/** @brief Test for overlapping windows on one screen or frames outside its
  *         work area. */
 static int ws_has_overlap_or_oob(const tiku_trk_builtin_shell_snapshot_t *shell)
 {
-    int n, max_h = 0, use_pill_excl = 0;
-    tiku_rect_t work;
+    int n = ws_collect_snap_items(shell, 0);
 
-    n = ws_collect_snap_items(shell);
-    if (n <= 0) return 0;
     for (int i = 0; i < n; i++) {
-        if (ws_snap_items[i].frame.h > max_h) max_h = ws_snap_items[i].frame.h;
-    }
-    work = ws_compute_work_area(shell, max_h, &use_pill_excl);
-    for (int i = 0; i < n; i++) {
-        tiku_rect_t a = ws_snap_items[i].frame;
+        tiku_rect_t a = ws_snap_items[i].frame, work;
+        int max_h = 0, corners = 0;
+
+        for (int j = 0; j < n; j++) {
+            if (ws_snap_items[j].screen != ws_snap_items[i].screen) continue;
+            if (ws_snap_items[j].frame.h > max_h) {
+                max_h = ws_snap_items[j].frame.h;
+            }
+            if (j > i && ws_rects_overlap(a, ws_snap_items[j].frame)) return 1;
+        }
+        work = ws_compute_work_area(shell, max_h, &corners);
         if (a.x < work.x - 4 || a.y < work.y - 4 ||
             a.x + a.w > work.x + work.w + 4 ||
             a.y + a.h > work.y + work.h + 4) {
             return 1;
         }
-        if (use_pill_excl) {
-            if (ws_rects_overlap(a, ws_mode_pill_area(shell,
-                                                      ws_screen_count(n)))) {
-                return 1;
-            }
-            if (ws_rects_overlap(a, ws_theme_pill_area(shell))) return 1;
-        }
-        for (int j = i + 1; j < n; j++) {
-            if (ws_snap_items[i].screen == ws_snap_items[j].screen &&
-                ws_rects_overlap(a, ws_snap_items[j].frame)) {
-                return 1;
-            }
+        if (corners &&
+            (ws_rects_overlap(a, ws_mode_pill_area(shell,
+                                                   ws_screen_count(n))) ||
+             ws_rects_overlap(a, ws_theme_pill_area(shell)))) {
+            return 1;
         }
     }
     return 0;
@@ -949,77 +956,127 @@ static int ws_snap_before(const ws_snap_item_t *b, const ws_snap_item_t *a)
 {
     if (b->frame.h != a->frame.h) return b->frame.h > a->frame.h;
     if (b->frame.w != a->frame.w) return b->frame.w > a->frame.w;
-    if (b->screen != a->screen) return b->screen < a->screen;
+    if (b->from != a->from) return b->from < a->from;
     if (b->frame.x != a->frame.x) return b->frame.x < a->frame.x;
     return b->frame.y < a->frame.y;
 }
 
+/** @brief Give a widget the free place nearest the top left of @p work.
+ *  @return nonzero if it fits */
+static int ws_place(ws_snap_item_t *item, tiku_rect_t work, int *free_n)
+{
+    int iw = item->frame.w;
+    int ih = item->frame.h;
+    int best = -1;
+    int best_score = 0;
+
+    for (int f = 0; f < *free_n; f++) {
+        tiku_rect_t r = ws_free_rects[f];
+        int score;
+
+        if (r.w < iw + WS_SNAP_GAP || r.h < ih + WS_SNAP_GAP) continue;
+        if (r.x + iw > work.x + work.w || r.y + ih > work.y + work.h) continue;
+        score = (r.y - work.y) * 4 + (r.x - work.x);
+        if (best < 0 || score < best_score) {
+            best = f;
+            best_score = score;
+        }
+    }
+    if (best < 0) return 0;
+    item->dst = (tiku_rect_t){ ws_free_rects[best].x, ws_free_rects[best].y,
+                               iw, ih };
+    ws_free_subtract(free_n, (tiku_rect_t){
+        item->dst.x, item->dst.y, iw + WS_SNAP_GAP, ih + WS_SNAP_GAP
+    });
+    return 1;
+}
+
 /**
- * @brief Give the collected widgets places that do not overlap, each as near
- *        the top left of @p work as it fits.
+ * @brief Fill screen @p screen with the widgets that fit on it.
  *
- * In Widgets mode the widgets without a place start another screen, and one
- * larger than the work area has a screen of its own. On the Desktop they
- * keep placed at zero.
+ * The widgets that are on screen @p own come first, then those that did not
+ * fit on the screens before it. The first one sets the space there is for the
+ * others, and in Widgets mode it has a place even when it is larger than that
+ * space.
  *
- * @param pills  Screens to keep the corners of the pills free for, or zero
- *               when @p work leaves them out
+ * @param own   Screen the widgets are on, or -1 to take those of any screen
+ * @param pills Screens the screen pill has a number for
+ * @return How many widgets were placed
+ */
+static int ws_fill(const tiku_trk_builtin_shell_snapshot_t *shell, int n,
+                   int screen, int own, int pills)
+{
+    ws_area_t *area = &ws_areas[screen];
+    int free_n = 0, started = 0, placed = 0;
+
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < n; i++) {
+            ws_snap_item_t *item = &ws_snap_items[i];
+
+            if (item->placed || (own >= 0 && item->from > own)) continue;
+            if ((own < 0 || item->from == own) != (pass == 0)) continue;
+            if (!started) {
+                area->work = ws_compute_work_area(shell, item->frame.h,
+                                                  &area->corners);
+                ws_free_rects[0] = (tiku_rect_t){
+                    area->work.x, area->work.y, area->work.w + WS_SNAP_GAP,
+                    area->work.h + WS_SNAP_GAP
+                };
+                free_n = 1;
+                if (area->corners) {
+                    ws_free_subtract(&free_n, ws_mode_pill_area(shell, pills));
+                    ws_free_subtract(&free_n, ws_theme_pill_area(shell));
+                }
+            }
+            if (!ws_place(item, area->work, &free_n)) {
+                if (started || !shell->widget_mode) {
+                    started = 1;
+                    continue;
+                }
+                item->dst = (tiku_rect_t){ area->work.x, area->work.y,
+                                           item->frame.w, item->frame.h };
+                free_n = 0;
+            }
+            started = 1;
+            item->placed = 1u;
+            item->screen = screen;
+            placed++;
+        }
+    }
+    return placed;
+}
+
+/**
+ * @brief Give the collected widgets places that do not overlap.
+ *
+ * In Widgets mode a widget that does not fit on its screen goes to the next
+ * one with room for it, and a screen without widgets is left out. On the
+ * Desktop the widgets without a place keep placed at zero.
+ *
+ * @param gather Fill the screens in order with the widgets of all of them
+ * @param pills  Screens the screen pill has a number for
+ * @param shown  Receives the new number of the screen that is shown
  * @return How many screens there are
  */
 static int ws_pack(const tiku_trk_builtin_shell_snapshot_t *shell, int n,
-                   tiku_rect_t work, int pills)
+                   int gather, int pills, int *shown)
 {
-    int screen = 0, left = n;
+    int own = -1, left = n, screen = 0;
 
     for (int i = 0; i < n; i++) ws_snap_items[i].placed = 0u;
+    *shown = shell->widget_screen;
     for (;; screen++) {
-        int free_n = 1, first = 1;
+        if (!gather) {
+            int next = INT_MAX;
 
-        ws_free_rects[0] = (tiku_rect_t){
-            work.x, work.y, work.w + WS_SNAP_GAP, work.h + WS_SNAP_GAP
-        };
-        if (pills != 0) {
-            ws_free_subtract(&free_n, ws_mode_pill_area(shell, pills));
-            ws_free_subtract(&free_n, ws_theme_pill_area(shell));
-        }
-        for (int i = 0; i < n; i++) {
-            ws_snap_item_t *item = &ws_snap_items[i];
-            int iw = item->frame.w;
-            int ih = item->frame.h;
-            int best = -1;
-            int best_score = 0;
-
-            if (item->placed) continue;
-            for (int f = 0; f < free_n; f++) {
-                tiku_rect_t r = ws_free_rects[f];
-                int score;
-
-                if (r.w < iw + WS_SNAP_GAP || r.h < ih + WS_SNAP_GAP) continue;
-                if (r.x + iw > work.x + work.w || r.y + ih > work.y + work.h) {
-                    continue;
-                }
-                score = (r.y - work.y) * 4 + (r.x - work.x);
-                if (best < 0 || score < best_score) {
-                    best = f;
-                    best_score = score;
-                }
+            for (int i = 0; i < n; i++) {
+                int from = ws_snap_items[i].from;
+                if (from > own && from < next) next = from;
             }
-            if (best < 0 && (!first || !shell->widget_mode)) continue;
-            item->dst = (tiku_rect_t){ work.x, work.y, iw, ih };
-            if (best >= 0) {
-                item->dst.x = ws_free_rects[best].x;
-                item->dst.y = ws_free_rects[best].y;
-                ws_free_subtract(&free_n, (tiku_rect_t){
-                    item->dst.x, item->dst.y, iw + WS_SNAP_GAP, ih + WS_SNAP_GAP
-                });
-            } else {
-                free_n = 0;
-            }
-            item->placed = 1u;
-            item->screen = screen;
-            first = 0;
-            left--;
+            own = next;
+            if (own == shell->widget_screen) *shown = screen;
         }
+        left -= ws_fill(shell, n, screen, own, pills);
         if (left == 0 || !shell->widget_mode) return screen + 1;
     }
 }
@@ -1059,18 +1116,20 @@ static void ws_center(const tiku_trk_builtin_shell_snapshot_t *shell, int n,
     }
 }
 
-/*---------------------------------------------------------------------------*/
-/* PUBLIC FUNCTIONS                                                          */
-/*---------------------------------------------------------------------------*/
-
-int surface_widget_session_snap(const tiku_trk_builtin_shell_snapshot_t *shell)
+/**
+ * @brief Arrange the open widgets.
+ * @param gather Put them on as few screens as they fit on; without it each
+ *               keeps its screen while it fits there
+ * @return nonzero if at least one widget is open to arrange
+ */
+static int ws_arrange(const tiku_trk_builtin_shell_snapshot_t *shell,
+                      int gather)
 {
-    int n, max_h = 0, use_pill_excl = 0, overflow = 0, screens;
-    tiku_rect_t work;
+    int n, overflow = 0, pills = 1, screens, shown;
 
     if (!shell || shell->screen_w <= 0 || shell->screen_h <= 0) return 0;
     ws_refresh_catalog();
-    n = ws_collect_snap_items(shell);
+    n = ws_collect_snap_items(shell, 1);
     if (n <= 0) return 0;
 
     for (int i = 0; i < n; i++) {
@@ -1081,19 +1140,16 @@ int surface_widget_session_snap(const tiku_trk_builtin_shell_snapshot_t *shell)
                 ws_snap_items[j] = tmp;
             }
         }
-        if (ws_snap_items[i].frame.h > max_h) max_h = ws_snap_items[i].frame.h;
     }
 
-    work = ws_compute_work_area(shell, max_h, &use_pill_excl);
-    screens = ws_pack(shell, n, work, use_pill_excl);
-    /* The screen pill beside the others takes room that was given out. */
-    while (use_pill_excl && screens > use_pill_excl) {
-        use_pill_excl = screens;
-        screens = ws_pack(shell, n, work, use_pill_excl);
+    /* A number more in the screen pill takes room that was given out. */
+    while ((screens = ws_pack(shell, n, gather, pills, &shown)) > pills) {
+        pills = screens;
     }
 
     for (int i = 0; i < n; i++) {
         ws_snap_item_t *item = &ws_snap_items[i];
+        tiku_rect_t work = ws_areas[0].work;
         int step = (overflow % 6) * 28;
         int max_cx = work.x + work.w - item->frame.w;
         int max_cy = work.y + work.h - item->frame.h;
@@ -1108,8 +1164,8 @@ int surface_widget_session_snap(const tiku_trk_builtin_shell_snapshot_t *shell)
     }
 
     /* Center the packed blocks cleanly when all widgets have a place. */
-    for (int i = 0; i < screens && overflow == 0 && !use_pill_excl; i++) {
-        ws_center(shell, n, work, i);
+    for (int i = 0; i < screens && overflow == 0; i++) {
+        if (!ws_areas[i].corners) ws_center(shell, n, ws_areas[i].work, i);
     }
 
     for (int i = 0; i < n; i++) {
@@ -1124,9 +1180,21 @@ int surface_widget_session_snap(const tiku_trk_builtin_shell_snapshot_t *shell)
                                                        ws_snap_items[i].screen);
         }
     }
+    if (shown != shell->widget_screen) {
+        (void)tiku_trk_builtin_shell_show_widget_screen(shown);
+    }
     ws_record_env(shell);
     ws_drag_check_pending = 0;
     return 1;
+}
+
+/*---------------------------------------------------------------------------*/
+/* PUBLIC FUNCTIONS                                                          */
+/*---------------------------------------------------------------------------*/
+
+int surface_widget_session_snap(const tiku_trk_builtin_shell_snapshot_t *shell)
+{
+    return ws_arrange(shell, 0);
 }
 
 int tiku_trk_builtin_arrange_widgets(void)
@@ -1252,9 +1320,11 @@ void surface_widget_session_sync_at(const tiku_trk_builtin_shell_snapshot_t *she
         int shape_chg = !ws_shape_equal(&cur, &ws_last_obs);
 
         if (env_chg || shape_chg) {
+            int entered = ws_entered_widget_mode(shell);
+
             ws_record_env(shell);
             if (cur.count > 0) {
-                (void)surface_widget_session_snap(shell);
+                (void)ws_arrange(shell, entered);
                 ws_last_obs = cur;
                 ws_dirty_since_us = now_us;
                 ws_pending_save = 1;
@@ -1269,7 +1339,7 @@ void surface_widget_session_sync_at(const tiku_trk_builtin_shell_snapshot_t *she
         /* The frames this moves differ from the last ones observed, so the
          * next turn starts the wait before they are saved. */
         if (entered && ws_snap_on_enter) {
-            (void)surface_widget_session_snap(shell);
+            (void)ws_arrange(shell, 1);
         }
     }
 

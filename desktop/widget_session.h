@@ -34,6 +34,7 @@ void surface_widget_session_sync_at(const tiku_trk_builtin_shell_snapshot_t *she
                                     int64_t now_us);
 
 /** @brief Snap all open widgets into optimal non-overlapping placement now.
+ *         In Widgets mode a widget keeps its screen while it fits there.
  *  @return nonzero if at least one widget is open to arrange. */
 int surface_widget_session_snap(const tiku_trk_builtin_shell_snapshot_t *shell);
 
