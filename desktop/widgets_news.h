@@ -38,7 +38,8 @@ typedef struct {
     uint8_t  large;
     uint8_t  open_news;     /**< A tapped headline opens TikuNews */
     uint16_t item_count;
-    uint8_t  loading;
+    uint8_t  loading;       /**< The shown source is being fetched or drawn up;
+                                 0 while another source's copy is fetched */
     char     updated[16];
     char     status[80];
     char     featured_title[SURFACE_RSS_TITLE_MAX];
@@ -49,16 +50,21 @@ tiku_window_t *surface_news_widget_open(tiku_workspace_t *workspace,
                                         tiku_rect_t area, int *dirty,
                                         const char *path);
 
-/** @brief Periodic desktop turn hook for the News widget. */
+/** @brief Periodic desktop turn hook for the News widget: its transfers,
+ *         the shown source's refresh and the copies of the other sources. */
 void surface_news_widget_tick(int64_t now);
 
 /** @brief Copy live News widget state on the desktop thread. */
 void surface_news_widget_status(surface_news_widget_status_t *out);
 
-/** @brief Set and persist the configured RSS/Atom feed URL; return 1 on valid URL. */
+/** @brief Set and persist the configured RSS/Atom feed URL; return 1 on valid URL.
+ *         An open widget shows the copy it keeps of that source, or fetches
+ *         the source when it keeps none. */
 int surface_news_widget_set_url(const char *url);
 
-/** @brief Select built-in or custom TikuNews source @p idx; return 1 on success. */
+/** @brief Select built-in or custom TikuNews source @p idx; return 1 on success.
+ *         An open widget shows the source as surface_news_widget_set_url()
+ *         does. */
 int surface_news_widget_set_source_index(int idx);
 
 /** @brief Step to the next source in the TikuNews source list, from the

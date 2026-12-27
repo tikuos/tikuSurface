@@ -41,6 +41,14 @@
  * The widget shares the source list and parsers with News. A tap on the
  * lead story or one of the following headlines opens it in the reader.
  * Settings and /surface/widgets/news control the source and refresh rate.
+ *
+ * While the widget is open it fetches the sources of the list that are not
+ * shown and keeps a copy of each: the stories and the lead story's photo.
+ * A copy is fetched in one transfer at a time, when the widget and the
+ * shared HTTP client have been idle for NWG_SYNC_GAP_S, and with a refresh
+ * interval set it is fetched again when it is older than the interval. A
+ * step to a source with a copy shows the copy before any transfer. Closing
+ * the widget frees the copies.
  */
 
 extern uint32_t tiku_app_http_start_stream(const char *url) __attribute__((weak));
@@ -48,6 +56,7 @@ extern void     tiku_app_http_poll(uint32_t req_id, tiku_app_http_status_t *out)
     __attribute__((weak));
 extern void     tiku_app_http_cancel(uint32_t req_id) __attribute__((weak));
 extern int      surface_sync_app_http_busy(void) __attribute__((weak));
+extern int      surface_fixture_armed(void) __attribute__((weak));
 extern int      tiku_posix_open(const char *path, int flags, ...) __attribute__((weak));
 extern ssize_t  tiku_posix_read(int fd, void *buf, size_t n) __attribute__((weak));
 extern ssize_t  tiku_posix_write(int fd, const void *buf, size_t n) __attribute__((weak));
@@ -87,6 +96,9 @@ extern int      tiku_posix_close(int fd) __attribute__((weak));
 #define NWG_RETRY_MIN_SEC   15u
 #define NWG_RETRY_MAX_SEC   60u
 #define NWG_PREEMPT_DELAY_S 5u
+#define NWG_SYNC_GAP_S      2u
+#define NWG_SYNC_RETRY_MIN_S 30u
+#define NWG_SYNC_RETRY_MAX_S 900u
 #define NWG_SRC_PAD         8
 #define NWG_SRC_GAP         6
 #define NWG_SRC_GLYPH_W     11
@@ -103,8 +115,10 @@ static const char nwg_store_path[] = "/data/ts/news_widget";
 
 typedef enum {
     NWG_XFER_NONE = 0,
-    NWG_XFER_FEED,
-    NWG_XFER_IMG
+    NWG_XFER_FEED,      /**< The shown source's stories */
+    NWG_XFER_IMG,       /**< A photo of the shown source */
+    NWG_XFER_SYNC_FEED, /**< The stories of nwg_sync_url, a source not shown */
+    NWG_XFER_SYNC_IMG   /**< The lead photo of that source */
 } nwg_xfer_t;
 
 typedef enum {
@@ -171,9 +185,25 @@ typedef struct {
     nwg_item_t items[SURFACE_RSS_ITEMS_MAX];
 } nwg_feed_t;
 
+/** @brief A source of the TikuNews list and the copy kept of it while
+ *         another source is shown. */
+typedef struct {
+    char            url[SURFACE_RSS_LINK_MAX];
+    nwg_feed_t     *feed;        /**< Its stories; NULL without a copy */
+    int             featured;    /**< The lead story's index in @c feed */
+    tiku_image_t    photo;       /**< The lead photo when READY */
+    nwg_img_state_t photo_state; /**< NONE, PENDING, READY or FAILED */
+    char            updated[16]; /**< Local time of the fetch */
+    int64_t         fetched_us;  /**< Tick time of the fetch */
+    int64_t         retry_us;    /**< No transfer for it before this time */
+    uint32_t        retry_sec;   /**< Delay after its last failed fetch */
+} nwg_source_t;
+
 typedef struct {
     uint32_t     session_gen;
     uint32_t     feed_gen;
+    int          sync;        /**< For nwg_sync_url, not the shown source */
+    uint32_t     sync_gen;
     uint8_t     *raw;
     size_t       raw_len;
     uint16_t     status_code;
@@ -185,6 +215,8 @@ typedef struct {
 typedef struct {
     uint32_t     session_gen;
     uint32_t     feed_gen;
+    int          sync;        /**< For nwg_sync_url, not the shown source */
+    uint32_t     sync_gen;
     int          item_idx;
     tiku_rgb_t   bg_rgb;
     uint8_t     *raw;
@@ -220,6 +252,7 @@ static int               nwg_has_feed;
 static nwg_feed_t       *nwg_feed;
 static int               nwg_featured;
 static char              nwg_updated[16];
+static int64_t           nwg_fetched_us;    /**< Tick time the shown feed arrived */
 static char              nwg_status[80];
 static char              nwg_error[128];
 
@@ -233,6 +266,14 @@ static uint32_t          nwg_req_id;
 static surface_news_body_t nwg_body;
 static int               nwg_parse_pending;
 static int               nwg_decode_pending;
+
+static nwg_source_t      nwg_sources[SURFACE_NEWS_FEEDS_MAX];
+static int               nwg_source_n;
+static int               nwg_source_cur = -1; /**< The shown source; -1 off the list */
+static char              nwg_sync_url[SURFACE_RSS_LINK_MAX];
+static uint32_t          nwg_sync_gen;
+static int               nwg_sync_pending;  /**< A job for nwg_sync_url is posted */
+static int64_t           nwg_last_work_us;  /**< Last tick with a transfer or a job */
 
 static int64_t           nwg_last_poll_us;
 static int64_t           nwg_next_fetch_us;
@@ -346,23 +387,113 @@ static void nwg_set_source_place(int idx, int n)
     }
 }
 
+/** @brief Free the copy kept of @p src. */
+static void nwg_source_drop(nwg_source_t *src)
+{
+    free(src->feed);
+    src->feed = NULL;
+    tiku_image_free(&src->photo);
+    src->photo_state = NWG_IMG_NONE;
+    src->updated[0] = '\0';
+    src->fetched_us = 0;
+    src->retry_us = 0;
+    src->retry_sec = 0u;
+}
+
 /**
- * @brief Find the source's place in the TikuNews source list.
+ * @brief The first source of the list with address @p url, or NULL.
  *
- * An address that is not in the list has no place. The list is read
- * when the source is set, when the widget opens and when TikuNews hands
- * over a feed.
+ * An address the list has twice keeps one copy, at its first place.
  */
-static void nwg_find_source_place(void)
+static nwg_source_t *nwg_source_find(const char *url)
+{
+    for (int i = 0; i < nwg_source_n; i++) {
+        if (strcmp(nwg_sources[i].url, url) == 0) return &nwg_sources[i];
+    }
+    return NULL;
+}
+
+/** @brief Nonzero when @p url is an address of the list @p feeds. */
+static int nwg_listed(const surface_news_feed_entry_t *feeds, int n,
+                      const char *url)
+{
+    for (int i = 0; i < n; i++) {
+        if (strcmp(feeds[i].url, url) == 0) return 1;
+    }
+    return 0;
+}
+
+/**
+ * @brief Make nwg_sources the list @p feeds of @p n sources.
+ *
+ * A source that stays on the list keeps its copy, at its new place when
+ * the place changed, and the copy of one that left the list is freed.
+ *
+ * @param shown  The shown source's place, or -1 for the first source with
+ *               the widget's address
+ */
+static void nwg_sources_set(const surface_news_feed_entry_t *feeds, int n,
+                            int shown)
+{
+    nwg_source_t moved;
+
+    if (n > SURFACE_NEWS_FEEDS_MAX) n = SURFACE_NEWS_FEEDS_MAX;
+    for (int i = 0; i < n; i++) {
+        int k = i;
+
+        while (k < SURFACE_NEWS_FEEDS_MAX &&
+               strcmp(nwg_sources[k].url, feeds[i].url) != 0) {
+            k++;
+        }
+        if (k == i) continue;
+        moved = nwg_sources[i];
+        if (k < SURFACE_NEWS_FEEDS_MAX) {
+            nwg_sources[i] = nwg_sources[k];
+            nwg_sources[k] = moved;
+            continue;
+        }
+        /* A source new to the list. What stood in its place moves further
+         * on, to a free place or to the place of a source that left the
+         * list. */
+        for (k = i + 1; k < SURFACE_NEWS_FEEDS_MAX; k++) {
+            if (!nwg_listed(feeds, n, nwg_sources[k].url)) break;
+        }
+        if (k < SURFACE_NEWS_FEEDS_MAX) {
+            nwg_source_drop(&nwg_sources[k]);
+            nwg_sources[k] = moved;
+        } else {
+            nwg_source_drop(&moved);
+        }
+        memset(&nwg_sources[i], 0, sizeof nwg_sources[i]);
+        snprintf(nwg_sources[i].url, sizeof nwg_sources[i].url, "%s",
+                 feeds[i].url);
+    }
+    for (int k = n; k < SURFACE_NEWS_FEEDS_MAX; k++) {
+        nwg_source_drop(&nwg_sources[k]);
+        nwg_sources[k].url[0] = '\0';
+    }
+    nwg_source_n = n;
+
+    for (int i = 0; i < n && shown < 0; i++) {
+        if (strcmp(nwg_sources[i].url, nwg_url) == 0) shown = i;
+    }
+    nwg_source_cur = shown;
+    nwg_set_source_place(shown, n);
+}
+
+/**
+ * @brief Read the TikuNews source list.
+ *
+ * It is read when the source is set, when the widget opens and when
+ * TikuNews hands over a feed. An address that is not in the list has no
+ * place in it and keeps no copy.
+ */
+static void nwg_load_sources(void)
 {
     surface_news_feed_entry_t feeds[SURFACE_NEWS_FEEDS_MAX];
     int n = surface_news_load_feeds(feeds, SURFACE_NEWS_FEEDS_MAX);
-    int at = -1;
 
-    for (int i = 0; i < n && at < 0; i++) {
-        if (strcmp(feeds[i].url, nwg_url) == 0) at = i;
-    }
-    nwg_set_source_place(at, n);
+    nwg_sources_set(feeds, n, -1);
 }
 
 /** @brief Read the saved settings over the defaults. */
@@ -468,6 +599,26 @@ static void nwg_cancel_xfer(void)
     nwg_body = (surface_news_body_t){0};
 }
 
+/** @brief Stop the transfer and the posted jobs, for the shown source and
+ *         for the others. */
+static void nwg_stop_work(void)
+{
+    nwg_cancel_xfer();
+    (void)tiku_work_cancel(NWG_WORK_PARSE_KEY);
+    (void)tiku_work_cancel(NWG_WORK_IMG_KEY);
+    nwg_parse_pending = 0;
+    nwg_decode_pending = 0;
+    nwg_sync_pending = 0;
+    nwg_sync_gen++;
+}
+
+/** @brief Nonzero while the shown source's stories are in transfer or
+ *         being parsed. */
+static int nwg_feed_busy(void)
+{
+    return nwg_xfer_kind == NWG_XFER_FEED || nwg_parse_pending;
+}
+
 /** @brief Update the caption after a request completes. */
 static void nwg_update_idle_status(void)
 {
@@ -530,7 +681,7 @@ static void nwg_start_featured_image_if_needed(void)
     uint32_t id;
 
     if (!nwg_has_feed || !nwg_feed || nwg_xfer_kind != NWG_XFER_NONE ||
-        nwg_parse_pending || nwg_decode_pending ||
+        nwg_parse_pending || nwg_decode_pending || nwg_sync_pending ||
         surface_news_in_motion(nwg_last_now_us)) {
         return;
     }
@@ -619,10 +770,22 @@ static void nwg_copy_rss_feed(const surface_rss_feed_t *src, nwg_feed_t *dst)
     }
 }
 
+/** @brief The lead story of @p feed: its first story, or the first of the
+ *         next four with a photo when the first has none. */
+static int nwg_pick_featured(const nwg_feed_t *feed)
+{
+    if (feed->items[0].image_url[0] == '\0') {
+        for (int i = 1; i < feed->item_count && i < 5; i++) {
+            if (feed->items[i].image_url[0] != '\0') return i;
+        }
+    }
+    return 0;
+}
+
 /** @brief Update the headlines and featured story from a parsed feed. */
 static void nwg_apply_parsed_feed(nwg_feed_t *incoming)
 {
-    int new_featured = 0;
+    int new_featured;
     tiku_image_t kept_img;
     int kept_ready = 0;
 
@@ -631,16 +794,7 @@ static void nwg_apply_parsed_feed(nwg_feed_t *incoming)
         free(incoming);
         return;
     }
-
-    /* Always promote the newest story with a photo among the top stories. */
-    if (incoming->items[0].image_url[0] == '\0') {
-        for (int i = 1; i < incoming->item_count && i < 5; i++) {
-            if (incoming->items[i].image_url[0] != '\0') {
-                new_featured = i;
-                break;
-            }
-        }
-    }
+    new_featured = nwg_pick_featured(incoming);
 
     /* Reuse the decoded hero photo only when the highlighted story's photo URL
      * did not change; otherwise fetch and decode the new highlighted photo. */
@@ -666,6 +820,7 @@ static void nwg_apply_parsed_feed(nwg_feed_t *incoming)
     nwg_next_img_us = 0;
     nwg_cache.valid = 0;
     nwg_format_now_hhmm(nwg_updated, sizeof nwg_updated);
+    nwg_fetched_us = nwg_last_now_us;
 
     for (int i = 0; i < nwg_feed->item_count; i++) {
         nwg_img_state[i] = (nwg_feed->items[i].image_url[0] != '\0')
@@ -680,6 +835,51 @@ static void nwg_apply_parsed_feed(nwg_feed_t *incoming)
     nwg_update_idle_status();
     nwg_schedule_next_refresh();
     nwg_redraw();
+}
+
+/**
+ * @brief Keep @p incoming as the copy of @p src, a source that is not
+ *        shown.
+ *
+ * The copy's photo stays when the lead story's photo address is the same;
+ * a different lead photo is fetched after the stories.
+ */
+static void nwg_source_keep(nwg_source_t *src, nwg_feed_t *incoming)
+{
+    int featured = nwg_pick_featured(incoming);
+    const char *img = incoming->items[featured].image_url;
+
+    if (!(src->feed && src->photo_state == NWG_IMG_READY && img[0] != '\0' &&
+          strcmp(src->feed->items[src->featured].image_url, img) == 0)) {
+        tiku_image_free(&src->photo);
+        src->photo_state = img[0] != '\0' ? NWG_IMG_PENDING : NWG_IMG_NONE;
+    }
+    free(src->feed);
+    src->feed = incoming;
+    src->featured = featured;
+    src->fetched_us = nwg_last_now_us;
+    src->retry_us = 0;
+    src->retry_sec = 0u;
+    nwg_format_now_hhmm(src->updated, sizeof src->updated);
+}
+
+/** @brief Put off the next fetch of @p src after a failed one: by
+ *         NWG_SYNC_RETRY_MIN_S, then by twice the last delay up to
+ *         NWG_SYNC_RETRY_MAX_S. The copy it has stays. */
+static void nwg_sync_failed(nwg_source_t *src)
+{
+    uint32_t delay = src->retry_sec == 0u ? NWG_SYNC_RETRY_MIN_S
+                                          : src->retry_sec * 2u;
+
+    if (delay > NWG_SYNC_RETRY_MAX_S) delay = NWG_SYNC_RETRY_MAX_S;
+    src->retry_sec = delay;
+    src->retry_us = nwg_last_now_us + (int64_t)delay * 1000000LL;
+}
+
+/** @brief The source nwg_sync_url names, or NULL when it left the list. */
+static nwg_source_t *nwg_sync_source(void)
+{
+    return nwg_source_find(nwg_sync_url);
 }
 
 /** @brief Parse the downloaded feed on a worker. */
@@ -710,10 +910,26 @@ static void nwg_parse_job_done(void *ctx)
     nwg_parse_job_t *j = ctx;
 
     if (!j || !nwg_win || !nwg_win->open ||
-        nwg_session_gen != j->session_gen ||
-        nwg_feed_gen != j->feed_gen) {
+        nwg_session_gen != j->session_gen) {
         return;
     }
+    if (j->sync) {
+        nwg_source_t *src;
+
+        /* The stories of a source that is not shown become its copy. */
+        if (j->sync_gen != nwg_sync_gen) return;
+        nwg_sync_pending = 0;
+        src = nwg_sync_source();
+        if (!src) return;
+        if (!j->ok || !j->out_feed) {
+            nwg_sync_failed(src);
+            return;
+        }
+        nwg_source_keep(src, j->out_feed);
+        j->out_feed = NULL;
+        return;
+    }
+    if (nwg_feed_gen != j->feed_gen) return;
     nwg_parse_pending = 0;
     if (!j->ok || !j->out_feed) {
         snprintf(nwg_error, sizeof nwg_error, "No readable stories (HTTP %u)",
@@ -814,10 +1030,28 @@ static void nwg_img_job_done(void *ctx)
     int idx;
 
     if (!j || !nwg_win || !nwg_win->open ||
-        nwg_session_gen != j->session_gen ||
-        nwg_feed_gen != j->feed_gen) {
+        nwg_session_gen != j->session_gen) {
         return;
     }
+    if (j->sync) {
+        nwg_source_t *src;
+
+        /* The lead photo of a source that is not shown joins its copy. */
+        if (j->sync_gen != nwg_sync_gen) return;
+        nwg_sync_pending = 0;
+        src = nwg_sync_source();
+        if (!src) return;
+        if (j->ok && j->photo.px != NULL) {
+            tiku_image_free(&src->photo);
+            src->photo = j->photo;
+            j->photo.px = NULL;
+            src->photo_state = NWG_IMG_READY;
+        } else {
+            src->photo_state = NWG_IMG_FAILED;
+        }
+        return;
+    }
+    if (nwg_feed_gen != j->feed_gen) return;
     nwg_decode_pending = 0;
     idx = j->item_idx;
     if (nwg_feed && idx >= 0 && idx < nwg_feed->item_count) {
@@ -847,13 +1081,32 @@ static void nwg_img_job_free(void *ctx)
     free(j);
 }
 
+/** @brief Post @p job under @p key; a job the pool refuses is freed.
+ *  @return 1 when it is posted, else 0 */
+static int nwg_post_job(const char *key, void *job, void (*run)(void *),
+                        void (*done)(void *), void (*release)(void *))
+{
+    tiku_work_job_t work;
+
+    memset(&work, 0, sizeof work);
+    work.run = run;
+    work.done = done;
+    work.free = release;
+    work.ctx = job;
+    snprintf(work.key, sizeof work.key, "%s", key);
+    if (tiku_work_post_slow(&work) != 0) {
+        release(job);
+        return 0;
+    }
+    return 1;
+}
+
 /** @brief Queue the completed feed body for parsing. */
 static void nwg_finish_feed_xfer(const tiku_app_http_status_t *hs)
 {
     uint8_t *raw = nwg_body.data;
     size_t raw_len = nwg_body.len;
     nwg_parse_job_t *job;
-    tiku_work_job_t work;
 
     nwg_body = (surface_news_body_t){0};
     nwg_xfer_kind = NWG_XFER_NONE;
@@ -884,21 +1137,53 @@ static void nwg_finish_feed_xfer(const tiku_app_http_status_t *hs)
     snprintf(job->base_url, sizeof job->base_url, "%.319s",
              hs->final_url[0] ? hs->final_url : nwg_url);
 
-    memset(&work, 0, sizeof work);
-    work.run = nwg_parse_job_run;
-    work.done = nwg_parse_job_done;
-    work.free = nwg_parse_job_free;
-    work.ctx = job;
-    snprintf(work.key, sizeof work.key, "%s", NWG_WORK_PARSE_KEY);
-
-    if (tiku_work_post_slow(&work) != 0) {
-        nwg_parse_job_free(job);
+    if (!nwg_post_job(NWG_WORK_PARSE_KEY, job, nwg_parse_job_run,
+                      nwg_parse_job_done, nwg_parse_job_free)) {
         snprintf(nwg_status, sizeof nwg_status, "Worker busy");
         nwg_redraw();
         return;
     }
     nwg_parse_pending = 1;
     snprintf(nwg_status, sizeof nwg_status, "Parsing %s...", nwg_label);
+}
+
+/** @brief Queue the stories fetched for nwg_sync_url for parsing. A
+ *         failed transfer puts the source's next fetch off. */
+static void nwg_finish_sync_feed_xfer(const tiku_app_http_status_t *hs)
+{
+    uint8_t *raw = nwg_body.data;
+    size_t raw_len = nwg_body.len;
+    nwg_source_t *src = nwg_sync_source();
+    nwg_parse_job_t *job = NULL;
+
+    nwg_body = (surface_news_body_t){0};
+    nwg_xfer_kind = NWG_XFER_NONE;
+    nwg_req_id = 0u;
+
+    if (src && hs->state != TIKU_APP_HTTP_ERROR && raw != NULL &&
+        raw_len != 0u) {
+        job = calloc(1u, sizeof *job);
+    }
+    if (!job) {
+        free(raw);
+        if (src) nwg_sync_failed(src);
+        return;
+    }
+    job->session_gen = nwg_session_gen;
+    job->sync = 1;
+    job->sync_gen = nwg_sync_gen;
+    job->raw = raw;
+    job->raw_len = raw_len;
+    job->status_code = hs->status_code;
+    snprintf(job->base_url, sizeof job->base_url, "%.319s",
+             hs->final_url[0] ? hs->final_url : src->url);
+
+    if (!nwg_post_job(NWG_WORK_PARSE_KEY, job, nwg_parse_job_run,
+                      nwg_parse_job_done, nwg_parse_job_free)) {
+        nwg_sync_failed(src);
+        return;
+    }
+    nwg_sync_pending = 1;
 }
 
 /** @brief Submit the completed photo for decoding. */
@@ -908,7 +1193,6 @@ static void nwg_finish_img_xfer(const tiku_app_http_status_t *hs)
     uint8_t *raw = nwg_body.data;
     size_t raw_len = nwg_body.len;
     nwg_img_job_t *job;
-    tiku_work_job_t work;
 
     nwg_body = (surface_news_body_t){0};
     nwg_xfer_kind = NWG_XFER_NONE;
@@ -938,20 +1222,50 @@ static void nwg_finish_img_xfer(const tiku_app_http_status_t *hs)
     job->raw = raw;
     job->raw_len = raw_len;
 
-    memset(&work, 0, sizeof work);
-    work.run = nwg_img_job_run;
-    work.done = nwg_img_job_done;
-    work.free = nwg_img_job_free;
-    work.ctx = job;
-    snprintf(work.key, sizeof work.key, "%s", NWG_WORK_IMG_KEY);
-
-    if (tiku_work_post_slow(&work) != 0) {
-        nwg_img_job_free(job);
+    if (!nwg_post_job(NWG_WORK_IMG_KEY, job, nwg_img_job_run,
+                      nwg_img_job_done, nwg_img_job_free)) {
         nwg_photo_failed(idx);
         return;
     }
     nwg_decode_pending = 1;
     nwg_img_state[idx] = NWG_IMG_DECODING;
+}
+
+/** @brief Submit the lead photo fetched for nwg_sync_url for decoding. A
+ *         photo that did not arrive leaves the copy without one. */
+static void nwg_finish_sync_img_xfer(const tiku_app_http_status_t *hs)
+{
+    uint8_t *raw = nwg_body.data;
+    size_t raw_len = nwg_body.len;
+    nwg_source_t *src = nwg_sync_source();
+    nwg_img_job_t *job = NULL;
+
+    nwg_body = (surface_news_body_t){0};
+    nwg_xfer_kind = NWG_XFER_NONE;
+    nwg_req_id = 0u;
+
+    if (src && hs->state == TIKU_APP_HTTP_DONE && hs->status_code == 200u &&
+        raw != NULL && raw_len > 32u) {
+        job = calloc(1u, sizeof *job);
+    }
+    if (!job) {
+        free(raw);
+        if (src) src->photo_state = NWG_IMG_FAILED;
+        return;
+    }
+    job->session_gen = nwg_session_gen;
+    job->sync = 1;
+    job->sync_gen = nwg_sync_gen;
+    job->bg_rgb = TIKU_C_DOC;
+    job->raw = raw;
+    job->raw_len = raw_len;
+
+    if (!nwg_post_job(NWG_WORK_IMG_KEY, job, nwg_img_job_run,
+                      nwg_img_job_done, nwg_img_job_free)) {
+        src->photo_state = NWG_IMG_FAILED;
+        return;
+    }
+    nwg_sync_pending = 1;
 }
 
 /** @brief Begin a download from the selected source. */
@@ -961,11 +1275,7 @@ static void nwg_start_feed_fetch(int keep_existing)
 
     nwg_ensure_cfg();
     if (nwg_url[0] == '\0') return;
-    nwg_cancel_xfer();
-    (void)tiku_work_cancel(NWG_WORK_PARSE_KEY);
-    (void)tiku_work_cancel(NWG_WORK_IMG_KEY);
-    nwg_parse_pending = 0;
-    nwg_decode_pending = 0;
+    nwg_stop_work();
     nwg_feed_gen++;
     if (!keep_existing) {
         nwg_has_feed = 0;
@@ -993,6 +1303,172 @@ static void nwg_start_feed_fetch(int keep_existing)
     nwg_redraw();
 }
 
+/**
+ * @brief Before the widget's address changes: stop its work and keep the
+ *        shown stories and lead photo as their source's copy.
+ *
+ * A photo still on its way is fetched again for the copy. A source that
+ * is not on the list keeps no copy.
+ */
+static void nwg_leave_source(void)
+{
+    nwg_source_t *src;
+
+    if (!nwg_win || !nwg_win->open) return;
+    nwg_stop_work();
+    src = nwg_source_find(nwg_url);
+    if (src && nwg_has_feed && nwg_feed) {
+        nwg_img_state_t st = nwg_img_state[nwg_featured];
+
+        nwg_source_drop(src);
+        src->feed = nwg_feed;
+        nwg_feed = NULL;
+        src->featured = nwg_featured;
+        if (st == NWG_IMG_READY) {
+            src->photo = nwg_imgs[nwg_featured];
+            nwg_imgs[nwg_featured].px = NULL;
+            src->photo_state = NWG_IMG_READY;
+        } else if (st == NWG_IMG_NONE || st == NWG_IMG_FAILED) {
+            src->photo_state = st;
+        } else {
+            src->photo_state = NWG_IMG_PENDING;
+        }
+        snprintf(src->updated, sizeof src->updated, "%s", nwg_updated);
+        src->fetched_us = nwg_fetched_us;
+    }
+    nwg_feed_gen++;
+    nwg_has_feed = 0;
+    free(nwg_feed);
+    nwg_feed = NULL;
+    nwg_clear_images();
+    nwg_cache.valid = 0;
+}
+
+/**
+ * @brief Show the widget's source after its address changed.
+ *
+ * With a copy, the stories and the lead photo are on the card before any
+ * transfer. The source is then fetched again in place when the copy is
+ * older than the refresh interval, and with the refresh off; else its next
+ * refresh is one interval after the copy's fetch. A source without a copy
+ * is fetched.
+ */
+static void nwg_show_source(void)
+{
+    nwg_source_t *src = nwg_source_find(nwg_url);
+    int64_t due;
+
+    if (!src || !src->feed) {
+        nwg_start_feed_fetch(0);
+        return;
+    }
+    nwg_feed = src->feed;
+    src->feed = NULL;
+    nwg_has_feed = 1;
+    nwg_featured = src->featured;
+    for (int i = 0; i < nwg_feed->item_count; i++) {
+        nwg_img_state[i] = (nwg_feed->items[i].image_url[0] != '\0')
+                               ? NWG_IMG_PENDING : NWG_IMG_NONE;
+    }
+    if (src->photo_state == NWG_IMG_READY) {
+        nwg_imgs[nwg_featured] = src->photo;
+        src->photo.px = NULL;
+        nwg_img_state[nwg_featured] = NWG_IMG_READY;
+        nwg_img_loaded_count = 1;
+    } else if (src->photo_state == NWG_IMG_FAILED) {
+        nwg_img_state[nwg_featured] = NWG_IMG_FAILED;
+    }
+    src->photo_state = NWG_IMG_NONE;
+    snprintf(nwg_updated, sizeof nwg_updated, "%s", src->updated);
+    nwg_fetched_us = src->fetched_us;
+    nwg_error[0] = '\0';
+    nwg_retry_sec = 0u;
+    nwg_next_img_us = 0;
+    nwg_update_idle_status();
+
+    due = nwg_fetched_us + (int64_t)nwg_refresh_min * 60LL * 1000000LL;
+    if (nwg_refresh_min == 0u || nwg_last_now_us >= due) {
+        nwg_start_feed_fetch(1);
+        return;
+    }
+    nwg_next_fetch_us = due;
+    nwg_pending_delay_s = 0u;
+    nwg_start_featured_image_if_needed();
+    nwg_redraw();
+}
+
+/**
+ * @brief Choose the next transfer for a source that is not shown.
+ *
+ * A copy's lead photo comes first, then the stories of a source without a
+ * copy, then of the copy fetched longest ago among those older than the
+ * refresh interval; with the refresh off a copy is not fetched again.
+ * Sources are taken in list order from the one after the shown source.
+ *
+ * @param photo  Set to 1 when the transfer is a copy's lead photo
+ * @return The source's place in the list, or -1 when nothing is due
+ */
+static int nwg_sync_pick(int64_t now, int *photo)
+{
+    int64_t stale_us = (int64_t)nwg_refresh_min * 60LL * 1000000LL;
+    int missing = -1;
+    int oldest = -1;
+
+    *photo = 0;
+    for (int n = 0; n < nwg_source_n; n++) {
+        int i = (nwg_source_cur + 1 + n) % nwg_source_n;
+        const nwg_source_t *src = &nwg_sources[i];
+
+        if (strcmp(src->url, nwg_url) == 0 ||
+            nwg_source_find(src->url) != src || now < src->retry_us) {
+            continue;
+        }
+        if (!src->feed) {
+            if (missing < 0) missing = i;
+        } else if (src->photo_state == NWG_IMG_PENDING) {
+            *photo = 1;
+            return i;
+        } else if (nwg_refresh_min > 0u && now - src->fetched_us >= stale_us &&
+                   (oldest < 0 ||
+                    src->fetched_us < nwg_sources[oldest].fetched_us)) {
+            oldest = i;
+        }
+    }
+    return missing >= 0 ? missing : oldest;
+}
+
+/**
+ * @brief Start a transfer for a source that is not shown when one is due
+ *        and the widget and the shared HTTP client have been idle for
+ *        NWG_SYNC_GAP_S.
+ */
+static void nwg_sync_step(int64_t now)
+{
+    nwg_source_t *src;
+    const char *url;
+    uint32_t id;
+    int photo;
+    int idx;
+
+    if (now >= nwg_last_work_us &&
+        now - nwg_last_work_us < (int64_t)NWG_SYNC_GAP_S * 1000000LL) {
+        return;
+    }
+    idx = nwg_sync_pick(now, &photo);
+    if (idx < 0) return;
+    src = &nwg_sources[idx];
+    url = photo ? src->feed->items[src->featured].image_url : src->url;
+    id = nwg_http_start(url);
+    if (id == 0u) {
+        if (photo) src->photo_state = NWG_IMG_FAILED;
+        else nwg_sync_failed(src);
+        return;
+    }
+    nwg_xfer_kind = photo ? NWG_XFER_SYNC_IMG : NWG_XFER_SYNC_FEED;
+    nwg_req_id = id;
+    snprintf(nwg_sync_url, sizeof nwg_sync_url, "%s", src->url);
+}
+
 /** @brief Read available response chunks and handle completion. */
 static void nwg_poll_xfer(void)
 {
@@ -1008,6 +1484,15 @@ static void nwg_poll_xfer(void)
         int idx = nwg_xfer_item;
         nwg_req_id = 0u;
         nwg_cancel_xfer();
+        if (kind == NWG_XFER_SYNC_FEED || kind == NWG_XFER_SYNC_IMG) {
+            nwg_source_t *src = nwg_sync_source();
+
+            if (src) {
+                src->retry_us = nwg_last_now_us +
+                                (int64_t)NWG_PREEMPT_DELAY_S * 1000000LL;
+            }
+            return;
+        }
         if (kind == NWG_XFER_IMG) {
             if (nwg_feed && idx >= 0 && idx < nwg_feed->item_count) {
                 nwg_img_state[idx] = NWG_IMG_PENDING;
@@ -1028,6 +1513,15 @@ static void nwg_poll_xfer(void)
             nwg_http_cancel(nwg_req_id);
             hs.state = TIKU_APP_HTTP_DONE;
             nwg_finish_feed_xfer(&hs);
+        } else if (nwg_xfer_kind == NWG_XFER_SYNC_FEED) {
+            nwg_http_cancel(nwg_req_id);
+            hs.state = TIKU_APP_HTTP_DONE;
+            nwg_finish_sync_feed_xfer(&hs);
+        } else if (nwg_xfer_kind == NWG_XFER_SYNC_IMG) {
+            nwg_source_t *src = nwg_sync_source();
+
+            nwg_cancel_xfer();
+            if (src) src->photo_state = NWG_IMG_FAILED;
         } else {
             int idx = nwg_xfer_item;
             nwg_cancel_xfer();
@@ -1040,8 +1534,12 @@ static void nwg_poll_xfer(void)
 
     if ((hs.state == TIKU_APP_HTTP_DONE || hs.state == TIKU_APP_HTTP_ERROR) &&
         !pending) {
-        if (nwg_xfer_kind == NWG_XFER_FEED) nwg_finish_feed_xfer(&hs);
-        else nwg_finish_img_xfer(&hs);
+        switch (nwg_xfer_kind) {
+        case NWG_XFER_FEED:      nwg_finish_feed_xfer(&hs); break;
+        case NWG_XFER_IMG:       nwg_finish_img_xfer(&hs); break;
+        case NWG_XFER_SYNC_FEED: nwg_finish_sync_feed_xfer(&hs); break;
+        default:                 nwg_finish_sync_img_xfer(&hs); break;
+        }
         return;
     }
 
@@ -1451,7 +1949,7 @@ static void nwg_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t c,
     (void)ctx;
     nwg_ensure_cfg();
     nwg_compute_layout(c, &L);
-    busy = (nwg_xfer_kind == NWG_XFER_FEED || nwg_parse_pending);
+    busy = nwg_feed_busy();
 
     tiku_ui_panel(s, c);
     tiku_fill_round(s, L.card, 6, TIKU_CORNER_ALL, card_bg);
@@ -1632,8 +2130,7 @@ static int nwg_hit_acts(int hit)
     if (hit == NWG_HIT_SOURCE || hit == NWG_HIT_SIZE) return 1;
     if (hit == NWG_HIT_NONE) return 0;
     if (nwg_open_news) return 1;
-    return hit == NWG_HIT_HERO && !nwg_has_feed &&
-           nwg_xfer_kind == NWG_XFER_NONE && !nwg_parse_pending;
+    return hit == NWG_HIT_HERO && !nwg_has_feed && !nwg_feed_busy();
 }
 
 /** @brief Show button @p hit pressed for NWG_LIT_US after its tap. */
@@ -1699,8 +2196,7 @@ static int nwg_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
                 surface_news_widget_set_large(!nwg_large);
                 nwg_light(hit);
             } else if (hit == NWG_HIT_HERO) {
-                if (!nwg_has_feed && nwg_xfer_kind == NWG_XFER_NONE &&
-                    !nwg_parse_pending) {
+                if (!nwg_has_feed && !nwg_feed_busy()) {
                     nwg_start_feed_fetch(0);
                 } else {
                     nwg_launch_story(nwg_featured);
@@ -1732,16 +2228,15 @@ static void nwg_destroy(tiku_window_t *w, void *ctx)
     nwg_press_hit = NWG_HIT_NONE;
     nwg_lit_hit = NWG_HIT_NONE;
     nwg_feed_gen++;
-    nwg_cancel_xfer();
-    (void)tiku_work_cancel(NWG_WORK_PARSE_KEY);
-    (void)tiku_work_cancel(NWG_WORK_IMG_KEY);
-    nwg_parse_pending = 0;
-    nwg_decode_pending = 0;
+    nwg_stop_work();
     nwg_clear_images();
     free(nwg_feed);
     nwg_feed = NULL;
     nwg_has_feed = 0;
     nwg_cache.valid = 0;
+    for (int i = 0; i < SURFACE_NEWS_FEEDS_MAX; i++) {
+        nwg_source_drop(&nwg_sources[i]);
+    }
     nwg_win = NULL;
 }
 
@@ -1832,7 +2327,7 @@ tiku_window_t *surface_news_widget_open(tiku_workspace_t *workspace,
     if (nwg_session_gen == 0u) nwg_session_gen++;
     nwg_press_hit = NWG_HIT_NONE;
     nwg_lit_hit = NWG_HIT_NONE;
-    nwg_find_source_place();
+    nwg_load_sources();
 
     ch = nwg_target_content_h(area);
     frame = wmore_place(area, NWG_W, ch, 5);
@@ -1873,6 +2368,7 @@ void surface_news_widget_tick(int64_t now)
     }
 
     if (nwg_xfer_kind != NWG_XFER_NONE) {
+        nwg_last_work_us = now;
         if (now - nwg_last_poll_us < NWG_POLL_US && now >= nwg_last_poll_us) {
             return;
         }
@@ -1881,7 +2377,11 @@ void surface_news_widget_tick(int64_t now)
         return;
     }
 
-    if (nwg_parse_pending || nwg_decode_pending || surface_news_in_motion(now)) return;
+    if (nwg_parse_pending || nwg_decode_pending || nwg_sync_pending ||
+        surface_news_in_motion(now)) {
+        nwg_last_work_us = now;
+        return;
+    }
     if (now - nwg_last_poll_us < NWG_IDLE_POLL_US && now >= nwg_last_poll_us) {
         return;
     }
@@ -1889,6 +2389,12 @@ void surface_news_widget_tick(int64_t now)
 
     if ((uintptr_t)surface_sync_app_http_busy != 0u) {
         http_busy = surface_sync_app_http_busy();
+    }
+    if (http_busy) nwg_last_work_us = now;
+    /* An armed bench fixture answers app HTTP requests in place of the
+     * network: no other source is fetched while one is armed. */
+    if ((uintptr_t)surface_fixture_armed != 0u && surface_fixture_armed()) {
+        nwg_last_work_us = now;
     }
 
     if (nwg_has_feed && nwg_feed && nwg_featured >= 0 &&
@@ -1911,7 +2417,11 @@ void surface_news_widget_tick(int64_t now)
         } else {
             nwg_start_feed_fetch(nwg_has_feed);
         }
+        return;
     }
+
+    /* The shown source has nothing due: the other sources take their turn. */
+    nwg_sync_step(now);
 }
 
 void surface_news_widget_status(surface_news_widget_status_t *out)
@@ -1926,7 +2436,8 @@ void surface_news_widget_status(surface_news_widget_status_t *out)
     out->large = nwg_large ? 1u : 0u;
     out->open_news = nwg_open_news ? 1u : 0u;
     out->item_count = (nwg_has_feed && nwg_feed) ? (uint16_t)nwg_feed->item_count : 0u;
-    out->loading = (nwg_xfer_kind != NWG_XFER_NONE ||
+    out->loading = (nwg_xfer_kind == NWG_XFER_FEED ||
+                    nwg_xfer_kind == NWG_XFER_IMG ||
                     nwg_parse_pending || nwg_decode_pending) ? 1u : 0u;
     snprintf(out->updated, sizeof out->updated, "%s", nwg_updated);
     snprintf(out->status, sizeof out->status, "%s", nwg_status);
@@ -1941,6 +2452,7 @@ int surface_news_widget_set_url(const char *url)
 {
     surface_browser_url_t parsed;
     char norm[SURFACE_RSS_LINK_MAX];
+    int changed;
 
     nwg_ensure_cfg();
     if (!url || !surface_browser_url_parse(url, &parsed) ||
@@ -1949,12 +2461,15 @@ int surface_news_widget_set_url(const char *url)
         !surface_browser_url_format(&parsed, norm, sizeof norm)) {
         return 0;
     }
+    changed = strcmp(norm, nwg_url) != 0;
+    if (changed) nwg_leave_source();
     snprintf(nwg_url, sizeof nwg_url, "%s", norm);
     surface_news_resolve_label(nwg_url, nwg_label, sizeof nwg_label);
-    nwg_find_source_place();
+    nwg_load_sources();
     nwg_cfg_save();
     if (nwg_win && nwg_win->open) {
-        nwg_start_feed_fetch(0);
+        if (changed) nwg_show_source();
+        else nwg_start_feed_fetch(0);
     }
     return 1;
 }
@@ -1963,15 +2478,19 @@ int surface_news_widget_set_source_index(int idx)
 {
     surface_news_feed_entry_t feeds[SURFACE_NEWS_FEEDS_MAX];
     int n = surface_news_load_feeds(feeds, SURFACE_NEWS_FEEDS_MAX);
+    int changed;
 
     if (idx < 0 || idx >= n) return 0;
     nwg_ensure_cfg();
+    changed = strcmp(feeds[idx].url, nwg_url) != 0;
+    if (changed) nwg_leave_source();
     snprintf(nwg_url, sizeof nwg_url, "%s", feeds[idx].url);
     snprintf(nwg_label, sizeof nwg_label, "%s", feeds[idx].label);
-    nwg_set_source_place(idx, n);
+    nwg_sources_set(feeds, n, idx);
     nwg_cfg_save();
     if (nwg_win && nwg_win->open) {
-        nwg_start_feed_fetch(0);
+        if (changed) nwg_show_source();
+        else nwg_start_feed_fetch(0);
     }
     return 1;
 }
@@ -2046,18 +2565,14 @@ void surface_news_widget_on_feed_updated(const char *feed_url,
         return;
     }
     nwg_ensure_cfg();
-    nwg_find_source_place();
+    nwg_load_sources();
     if (strcmp(feed_url, nwg_url) != 0) return;
 
     incoming = calloc(1u, sizeof *incoming);
     if (!incoming) return;
     nwg_copy_rss_feed(feed, incoming);
 
-    nwg_cancel_xfer();
-    (void)tiku_work_cancel(NWG_WORK_PARSE_KEY);
-    (void)tiku_work_cancel(NWG_WORK_IMG_KEY);
-    nwg_parse_pending = 0;
-    nwg_decode_pending = 0;
+    nwg_stop_work();
     nwg_feed_gen++;
     /* TikuNews requests the selected photo after publishing the feed.
      * The widget's next idle tick checks the shared HTTP slot. */

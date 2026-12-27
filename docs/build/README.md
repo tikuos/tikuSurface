@@ -399,8 +399,9 @@ before they open Radar. A package built before a tag answers at once, and
 
 While a fixture package is armed, the image answers the Weather feed and each
 application HTTP request from the package when its map names the URL, refuses
-the others and starts no Stocks or Dengue feed. The built-in browser, DNS and
-the time service are not behind the fixture.
+the others and starts no Stocks or Dengue feed, and the News widget starts no
+fetch of a source it does not show. The built-in browser, DNS and the time
+service are not behind the fixture.
 
 On the EK-RA8P1 the suite has the categories `inventory`, `input`, `apps`,
 `drag`, `workload-drag` and `workload-modes`. The board is `ra8p1`,

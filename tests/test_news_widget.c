@@ -61,6 +61,7 @@ static int g_embed_raise_calls;
 static int g_launch_calls;
 static int g_frame_calls;
 static int g_http_busy;
+static int g_fixture_armed;
 static char g_last_launch[64];
 static char g_store_buf[512];
 static size_t g_store_len;
@@ -82,6 +83,11 @@ int tiku_trk_builtin_shell_window_frame(uint32_t id, tiku_rect_t frame)
 int surface_sync_app_http_busy(void)
 {
     return g_http_busy;
+}
+
+int surface_fixture_armed(void)
+{
+    return g_fixture_armed;
 }
 
 int tiku_trk_builtin_shell_embed_raise(const char *descriptor_id)
@@ -322,14 +328,41 @@ typedef struct {
     char           last_url[320];
     int            feed_fetches;
     int            img_fetches;
+    /* The cases of the kept copies: an address that holds a route's match
+     * is answered with its body, and refused without one. */
+    struct {
+        const char *match;
+        const char *body;
+        int         fetches;
+    } routes[16];
+    int            route_n;
+    int            started;     /* Requests begun, the refused ones too */
+    int            overlaps;    /* Begun while another was in transfer */
+    int            cancels;     /* Requests in transfer that were cancelled */
+    int            hold;        /* A request in transfer gets no bytes */
 } mock_http_t;
 
 static uint32_t mh_start(void *ctx, const char *url)
 {
     mock_http_t *m = ctx;
+    m->started++;
+    if (m->active_id != 0u && m->src_off < m->src_len) m->overlaps++;
     m->active_id = ++m->next_id;
     snprintf(m->last_url, sizeof m->last_url, "%s", url);
     m->src_off = 0u;
+    for (int i = 0; i < m->route_n; i++) {
+        if (strstr(url, m->routes[i].match) == NULL) continue;
+        m->routes[i].fetches++;
+        if (m->routes[i].body == NULL) {
+            m->active_id = 0u;
+            m->src_len = 0u;
+            return 0u;
+        }
+        m->feed_fetches++;
+        m->src = (const uint8_t *)m->routes[i].body;
+        m->src_len = strlen(m->routes[i].body);
+        return m->active_id;
+    }
     if (strstr(url, "photo_gone.png") != NULL) {
         m->img_fetches++;
         m->src = (const uint8_t *)"not a photo";
@@ -367,6 +400,10 @@ static void mh_poll(void *ctx, uint32_t req_id, tiku_app_http_status_t *out)
     out->is_tls = 1u;
     snprintf(out->final_url, sizeof out->final_url, "%.255s", m->last_url);
     out->body_len = (uint32_t)m->src_len;
+    if (m->hold) {
+        out->state = TIKU_APP_HTTP_READING;
+        return;
+    }
     out->avail_bytes = (uint32_t)(m->src_len - m->src_off);
     out->state = (m->src_off >= m->src_len)
                      ? TIKU_APP_HTTP_DONE : TIKU_APP_HTTP_READING;
@@ -389,7 +426,10 @@ static size_t mh_read(void *ctx, uint32_t req_id, void *buf, size_t cap)
 static void mh_cancel(void *ctx, uint32_t req_id)
 {
     mock_http_t *m = ctx;
-    if (req_id == m->active_id) m->active_id = 0u;
+    if (req_id == m->active_id) {
+        if (m->src_off < m->src_len) m->cancels++;
+        m->active_id = 0u;
+    }
 }
 
 static uint32_t region_hash(const tiku_surface_t *s, int x0, int y0, int w, int h)
@@ -563,6 +603,708 @@ static void nah_redraw(void *ctx, uint32_t id)
     news_app_host_t *h = ctx;
     (void)id;
     h->redraws++;
+}
+
+/*---------------------------------------------------------------------------*/
+/* THE COPIES KEPT OF THE SOURCES THAT ARE NOT SHOWN                         */
+/*---------------------------------------------------------------------------*/
+
+#define SYNC_PHOTO(file) \
+    "<media:thumbnail url=\"https://cdn.example.sg/" file "\"/>"
+#define SYNC_FEED(name, lead, photo)                                         \
+    "<?xml version=\"1.0\"?><rss version=\"2.0\" "                           \
+    "xmlns:media=\"http://search.yahoo.com/mrss/\"><channel>"                \
+    "<title>" name "</title>"                                                \
+    "<item><title>" lead "</title>"                                          \
+    "<pubDate>Thu, 17 Dec 2026 18:10:00 GMT</pubDate>"                       \
+    "<description>The lead story of " name " in the copy cases.</description>" \
+    photo "</item>"                                                          \
+    "<item><title>" name ": the second story</title></item>"                 \
+    "<item><title>" name ": the third story</title></item>"                  \
+    "</channel></rss>"
+
+/* The built-in sources in list order, the custom one of the cases, and
+ * the routes of seven more custom ones, "C1" to "C7". */
+enum { SRC_SG = 0, SRC_ASIA, SRC_WORLD, SRC_TECH, SRC_GUARDIAN, SRC_HN, SRC_N,
+       SRC_CUSTOM = SRC_N, SRC_C1, SRC_ROUTES = SRC_C1 + 7 };
+
+#define SYNC_C(n) "C" #n "\thttps://example.org/c" #n ".xml\n"
+
+#define SYNC_WORLD_URL  "https://feeds.bbci.co.uk/news/world/rss.xml"
+#define SYNC_CUSTOM_URL "https://example.org/feed.xml"
+#define SYNC_STEP_S     20          /* pump() steps in a second */
+
+static const char *const sync_match[SRC_ROUTES] = {
+    "category=10416", "category=6511", "news/world", "news/technology",
+    "theguardian", "ycombinator", "example.org/feed.xml",
+    "c1.xml", "c2.xml", "c3.xml", "c4.xml", "c5.xml", "c6.xml", "c7.xml"
+};
+
+/* Singapore and World have the same lead photo, Asia another one, the
+ * Guardian's does not decode, and the other three have none. */
+static const char *const sync_feed[SRC_ROUTES] = {
+    SYNC_FEED("Singapore", "Harbour pilots trial a tide model",
+              SYNC_PHOTO("photo_a.png")),
+    SYNC_FEED("Asia", "Rail link opens across the strait",
+              SYNC_PHOTO("photo_b.png")),
+    SYNC_FEED("World", "Observatory maps a southern aurora",
+              SYNC_PHOTO("photo_a.png")),
+    SYNC_FEED("Technology", "A compiler for very small boards", ""),
+    SYNC_FEED("Guardian", "Coastal towns plant a mangrove belt",
+              SYNC_PHOTO("photo_gone.png")),
+    SYNC_FEED("Hacker", "Notes on a file store in 4 KB", ""),
+    SYNC_FEED("Example", "A custom source keeps a copy too", ""),
+    SYNC_FEED("C1", "First of the custom sources", ""),
+    SYNC_FEED("C2", "Second of the custom sources", ""),
+    SYNC_FEED("C3", "Third of the custom sources", ""),
+    SYNC_FEED("C4", "Fourth of the custom sources", ""),
+    SYNC_FEED("C5", "Fifth of the custom sources", ""),
+    SYNC_FEED("C6", "Sixth of the custom sources", ""),
+    SYNC_FEED("C7", "Seventh of the custom sources", "")
+};
+
+static const char *const sync_lead[SRC_ROUTES] = {
+    "Harbour pilots", "Rail link", "Observatory maps", "A compiler",
+    "Coastal towns", "Notes on a file", "A custom source",
+    "First of", "Second of", "Third of", "Fourth of", "Fifth of",
+    "Sixth of", "Seventh of"
+};
+
+/* Later stories, each with the lead photo the other source had. */
+static const char sync_asia_later[] =
+    SYNC_FEED("Asia", "Night ferry adds a harbour stop",
+              SYNC_PHOTO("photo_a.png"));
+static const char sync_world_later[] =
+    SYNC_FEED("World", "Survey ship charts a new seamount",
+              SYNC_PHOTO("photo_b.png"));
+
+/** Answer each source with its feed and count from zero. */
+static void sync_routes(mock_http_t *m)
+{
+    m->route_n = SRC_ROUTES;
+    for (int i = 0; i < SRC_ROUTES; i++) {
+        m->routes[i].match = sync_match[i];
+        m->routes[i].body = sync_feed[i];
+        m->routes[i].fetches = 0;
+    }
+    m->feed_fetches = 0;
+    m->img_fetches = 0;
+    m->started = 0;
+    m->overlaps = 0;
+    m->cancels = 0;
+    m->hold = 0;
+    g_http_busy = 0;
+}
+
+/** Tick until the shown source has its stories and no longer loads. */
+static void settle(int64_t *now)
+{
+    surface_news_widget_status_t st;
+
+    for (int i = 0; i < 400; i++) {
+        pump(now, 1);
+        surface_news_widget_status(&st);
+        if (st.loading == 0u && st.item_count > 0u) return;
+    }
+}
+
+/** Tick, for at most @p seconds, until @p count is no longer @p was. */
+static void pump_until_changed(int64_t *now, const int *count, int was,
+                               int seconds)
+{
+    for (int i = 0; i < seconds * SYNC_STEP_S && *count == was; i++) {
+        pump(now, 1);
+    }
+}
+
+/**
+ * Tick for @p seconds and write to @p order the built-in sources in the
+ * order their fetch counts first pass @p base; @p imgs_at gets the photo
+ * requests made before each.  Returns how many sources were fetched.
+ */
+static int sync_order(int64_t *now, const mock_http_t *m, const int *base,
+                      int seconds, int *order, int *imgs_at)
+{
+    int seen = 0;
+
+    for (int i = 0; i < seconds * SYNC_STEP_S; i++) {
+        pump(now, 1);
+        for (int k = SRC_SG; k < SRC_N; k++) {
+            int known = 0;
+
+            for (int j = 0; j < seen; j++) known |= order[j] == k;
+            if (m->routes[k].fetches <= base[k] || known) continue;
+            order[seen] = k;
+            if (imgs_at) imgs_at[seen] = m->img_fetches;
+            seen++;
+        }
+    }
+    return seen;
+}
+
+/** Open the widget on built-in source @p shown with fresh counters. */
+static tiku_window_t *sync_open(tiku_workspace_t *ws, tiku_rect_t area,
+                                int *dirty, mock_http_t *m, int shown,
+                                int64_t *now)
+{
+    tiku_window_t *win;
+
+    surface_news_widget_close();
+    (void)work_drain();
+    sync_routes(m);
+    CHECK(surface_news_widget_set_source_index(shown) == 1);
+    CHECK(m->started == 0);
+    win = surface_news_widget_open(ws, area, dirty, NULL);
+    CHECK(win != NULL && win->open);
+    settle(now);
+    return win;
+}
+
+/** The pixels of the lead story's photo box. */
+static uint32_t photo_pixels(tiku_workspace_t *ws, const tiku_surface_t *surf,
+                             tiku_window_t *win)
+{
+    tiku_rect_t c = tiku_window_content(win);
+
+    tiku_workspace_draw(ws);
+    return region_hash(surf, c.x + 18, c.y + 52, 136, 90);
+}
+
+/** Nonzero when the shown source is @p src, drawn from stories it has. */
+static int shows(int src)
+{
+    surface_news_widget_status_t st;
+
+    surface_news_widget_status(&st);
+    return st.item_count == 3u && st.loading == 0u &&
+           strstr(st.featured_title, sync_lead[src]) != NULL;
+}
+
+static void sync_cases(tiku_workspace_t *ws, tiku_surface_t *surf,
+                       tiku_rect_t area, int *dirty, mock_http_t *m,
+                       int64_t *now)
+{
+    static surface_rss_feed_t handed;
+    surface_news_widget_status_t st;
+    tiku_window_t *win;
+    tiku_rect_t c;
+    char idle_status[80];
+    uint32_t photo_a, photo_b, card;
+    int order[SRC_N + 1], imgs_at[SRC_N + 1], seen = 0, changed = 0;
+    int damage, started, feeds, imgs, cancels, before[SRC_N + 1];
+    static const int moved[6] = { SRC_C1 + 1, SRC_C1, SRC_C1 + 6, SRC_C1 + 3,
+                                  SRC_C1 + 4, SRC_C1 + 5 };
+    static const int shifted[6] = { SRC_C1 + 2, SRC_C1 + 1, SRC_C1,
+                                    SRC_C1 + 6, SRC_C1 + 3, SRC_C1 + 4 };
+    int64_t first;
+
+    CHECK(surface_news_widget_set_refresh_min(15) == 1);
+    surface_news_widget_set_large(0);
+
+    /* The two photos as a source that is shown fetches them. */
+    win = sync_open(ws, area, dirty, m, SRC_ASIA, now);
+    CHECK(shows(SRC_ASIA) && m->started == 2);
+    photo_b = photo_pixels(ws, surf, win);
+
+    /* The other sources are fetched in list order from the one after the
+     * shown source, the first of the list after the last. */
+    memset(before, 0, sizeof before);
+    before[SRC_ASIA] = 1;
+    CHECK(sync_order(now, m, before, 60, order, NULL) == 5);
+    CHECK(order[0] == SRC_WORLD && order[1] == SRC_TECH);
+    CHECK(order[2] == SRC_GUARDIAN && order[3] == SRC_HN);
+    CHECK(order[4] == SRC_SG);
+
+    win = sync_open(ws, area, dirty, m, SRC_SG, now);
+    CHECK(shows(SRC_SG));
+    CHECK(m->routes[SRC_SG].fetches == 1 && m->img_fetches == 1);
+    CHECK(m->started == 2);
+    photo_a = photo_pixels(ws, surf, win);
+    CHECK(photo_a != photo_b);
+
+    /* No transfer for another source starts until the widget has been idle
+     * for two seconds; the first is for the source after the shown one. */
+    surface_news_widget_status(&st);
+    snprintf(idle_status, sizeof idle_status, "%s", st.status);
+    c = tiku_window_content(win);
+    card = region_hash(surf, c.x, c.y, c.w, c.h);
+    damage = g_damage_calls;
+    pump(now, 37);
+    CHECK(m->started == 2);
+    pump(now, 9);
+    CHECK(m->started == 3 && m->routes[SRC_ASIA].fetches == 1);
+
+    /* The other five sources are fetched one transfer at a time in list
+     * order, a source's lead photo before the next source's stories.  The
+     * card and its status do not change and the widget does not read as
+     * loading. */
+    memset(before, 0, sizeof before);
+    before[SRC_SG] = 1;
+    memset(imgs_at, 0, sizeof imgs_at);
+    for (int i = 0; i < 60; i++) {
+        int more = sync_order(now, m, before, 1, order + seen, imgs_at + seen);
+
+        for (int j = seen; j < seen + more; j++) before[order[j]] = 1;
+        seen += more;
+        surface_news_widget_status(&st);
+        if (st.loading != 0u || strcmp(st.status, idle_status) != 0) changed++;
+    }
+    CHECK(changed == 0);
+    CHECK(seen == 5);
+    for (int j = 0; j < 5; j++) CHECK(order[j] == SRC_ASIA + j);
+    /* Fetched before each source's stories: the photos of the shown source
+     * and of the sources before it that have one. */
+    CHECK(imgs_at[0] <= 1 && imgs_at[1] == 2 && imgs_at[2] == 3);
+    CHECK(imgs_at[3] == 3 && imgs_at[4] == 4);
+    for (int k = SRC_SG; k < SRC_N; k++) CHECK(m->routes[k].fetches == 1);
+    CHECK(m->feed_fetches == 6 && m->img_fetches == 4);
+    CHECK(m->started == 10 && m->overlaps == 0 && m->cancels == 0);
+    CHECK(g_damage_calls == damage);
+    tiku_workspace_draw(ws);
+    CHECK(region_hash(surf, c.x, c.y, c.w, c.h) == card);
+
+    /* A step to a source with a copy shows its stories and its lead photo
+     * with no transfer, and a copy younger than the refresh time is not
+     * fetched again. */
+    started = m->started;
+    click_in(win, 50, 22);
+    surface_news_widget_status(&st);
+    CHECK(strcmp(st.source_label, "CNA Asia") == 0);
+    CHECK(shows(SRC_ASIA));
+    CHECK(strstr(st.status, "3 stories") != NULL);
+    CHECK(m->started == started);
+    CHECK(photo_pixels(ws, surf, win) == photo_b);
+    pump(now, 5 * SYNC_STEP_S);
+    CHECK(m->started == started);
+    CHECK(shows(SRC_ASIA) && photo_pixels(ws, surf, win) == photo_b);
+
+    /* Each further step, and the one from the last source back to the
+     * first, whose stories were kept when the widget left it. */
+    for (int k = SRC_WORLD; k <= SRC_N; k++) {
+        click_in(win, 50, 22);
+        CHECK(shows(k % SRC_N));
+        CHECK(m->started == started);
+        if (k == SRC_WORLD || k == SRC_N) {
+            CHECK(photo_pixels(ws, surf, win) == photo_a);
+        }
+        pump(now, 10);
+    }
+    CHECK(m->started == started && m->cancels == 0);
+
+    /* A copy younger than the refresh time is not fetched again. */
+    *now += 8LL * 60LL * 1000000LL;
+    pump(now, 10 * SYNC_STEP_S);
+    CHECK(m->started == started);
+
+    /* Copies older than the refresh time are fetched again after the shown
+     * source, each source once and the copy fetched longest ago first:
+     * with World shown that is Singapore, whose stories were kept when the
+     * widget left it, then the others in the order they were fetched.  A
+     * lead photo is fetched when its address is another one (World, which
+     * is shown, and Asia's copy) or the last one did not decode (the
+     * Guardian); Singapore's is kept. */
+    click_in(win, 50, 22);
+    click_in(win, 50, 22);
+    CHECK(shows(SRC_WORLD) && m->started == started);
+    m->routes[SRC_ASIA].body = sync_asia_later;
+    m->routes[SRC_WORLD].body = sync_world_later;
+    for (int k = SRC_SG; k < SRC_N; k++) before[k] = m->routes[k].fetches;
+    feeds = m->feed_fetches;
+    imgs = m->img_fetches;
+    *now += 15LL * 60LL * 1000000LL + 1000000LL;
+    pump(now, 1);
+    CHECK(m->routes[SRC_WORLD].fetches == before[SRC_WORLD] + 1);
+    CHECK(m->feed_fetches == feeds + 1);
+    before[SRC_WORLD]++;
+    CHECK(sync_order(now, m, before, 90, order, NULL) == 5);
+    CHECK(order[0] == SRC_SG && order[1] == SRC_ASIA && order[2] == SRC_TECH);
+    CHECK(order[3] == SRC_GUARDIAN && order[4] == SRC_HN);
+    before[SRC_WORLD]--;
+    for (int k = SRC_SG; k < SRC_N; k++) {
+        CHECK(m->routes[k].fetches == before[k] + 1);
+    }
+    CHECK(m->feed_fetches == feeds + 6 && m->img_fetches == imgs + 3);
+    CHECK(m->overlaps == 0);
+    surface_news_widget_status(&st);
+    CHECK(st.item_count == 3u && st.loading == 0u);
+    CHECK(strstr(st.featured_title, "Survey ship") != NULL);
+    CHECK(photo_pixels(ws, surf, win) == photo_b);
+    started = m->started;
+    CHECK(surface_news_widget_set_source_index(SRC_ASIA) == 1);
+    surface_news_widget_status(&st);
+    CHECK(st.item_count == 3u && st.loading == 0u);
+    CHECK(strstr(st.featured_title, "Night ferry") != NULL);
+    CHECK(photo_pixels(ws, surf, win) == photo_a);
+    CHECK(surface_news_widget_set_source_index(SRC_SG) == 1);
+    CHECK(shows(SRC_SG) && photo_pixels(ws, surf, win) == photo_a);
+    CHECK(surface_news_widget_set_source_index(SRC_WORLD) == 1);
+    CHECK(m->started == started);
+
+    /* With the refresh off no copy is fetched on a timer; a step shows the
+     * copy at once and fetches that source again in place. */
+    CHECK(surface_news_widget_set_refresh_min(0) == 1);
+    *now += 2LL * 3600LL * 1000000LL;
+    pump(now, 30 * SYNC_STEP_S);
+    CHECK(m->started == started);
+    click_in(win, 50, 22);
+    surface_news_widget_status(&st);
+    CHECK(st.item_count == 3u && st.loading == 1u);
+    CHECK(strstr(st.featured_title, sync_lead[SRC_TECH]) != NULL);
+    CHECK(strstr(st.status, "Updating") != NULL);
+    CHECK(m->started == started + 1);
+    CHECK(m->routes[SRC_TECH].fetches == before[SRC_TECH] + 2);
+    pump(now, 30 * SYNC_STEP_S);
+    CHECK(shows(SRC_TECH) && m->started == started + 1);
+
+    /* With the refresh off an opened widget fetches each source once. */
+    win = sync_open(ws, area, dirty, m, SRC_SG, now);
+    pump(now, 60 * SYNC_STEP_S);
+    CHECK(m->feed_fetches == 6 && m->started == 10);
+    *now += 2LL * 3600LL * 1000000LL;
+    pump(now, 30 * SYNC_STEP_S);
+    CHECK(m->started == 10);
+    click_in(win, 50, 22);
+    CHECK(m->started == 11 && m->routes[SRC_ASIA].fetches == 2);
+    CHECK(surface_news_widget_set_refresh_min(15) == 1);
+
+    /* A closed widget fetches nothing. */
+    surface_news_widget_close();
+    (void)work_drain();
+    started = m->started;
+    *now += 20LL * 60LL * 1000000LL;
+    pump(now, 10 * SYNC_STEP_S);
+    CHECK(m->started == started);
+
+    /* A source the client refuses and one whose answer has no stories are
+     * tried again 30 seconds after the try, then 60 seconds after that.
+     * Neither shows on the card, and the sources after them are fetched. */
+    win = sync_open(ws, area, dirty, m, SRC_SG, now);
+    surface_news_widget_status(&st);
+    snprintf(idle_status, sizeof idle_status, "%s", st.status);
+    m->routes[SRC_ASIA].body = NULL;
+    m->routes[SRC_TECH].body = "not a feed";
+    m->routes[SRC_HN].body = "";
+    tiku_workspace_draw(ws);
+    damage = g_damage_calls;
+    pump_until_changed(now, &m->routes[SRC_ASIA].fetches, 0, 5);
+    CHECK(m->routes[SRC_ASIA].fetches == 1);
+    first = *now;
+    changed = 0;
+    while (*now < first + 29500000LL) {
+        pump(now, 1);
+        surface_news_widget_status(&st);
+        if (st.loading != 0u || strcmp(st.status, idle_status) != 0) changed++;
+    }
+    CHECK(changed == 0 && g_damage_calls == damage);
+    CHECK(m->routes[SRC_ASIA].fetches == 1);
+    CHECK(m->routes[SRC_WORLD].fetches == 1 && m->routes[SRC_HN].fetches == 1);
+    CHECK(m->routes[SRC_GUARDIAN].fetches == 1);
+    CHECK(m->routes[SRC_TECH].fetches == 1);
+    pump(now, 20);
+    CHECK(m->routes[SRC_ASIA].fetches == 2);
+    pump(now, 15 * SYNC_STEP_S);
+    CHECK(m->routes[SRC_TECH].fetches == 2 && m->routes[SRC_HN].fetches == 2);
+    while (*now < first + 89500000LL) pump(now, 1);
+    CHECK(m->routes[SRC_ASIA].fetches == 2);
+    pump(now, 40);
+    CHECK(m->routes[SRC_ASIA].fetches == 3);
+    CHECK(shows(SRC_SG));
+
+    /* After a fetch that brought stories the delays start at 30 seconds
+     * again: Technology's third try succeeds, and its next failed fetch,
+     * of a copy older than the refresh time, is tried again 30 seconds
+     * later. */
+    m->routes[SRC_TECH].body = sync_feed[SRC_TECH];
+    pump_until_changed(now, &m->routes[SRC_TECH].fetches, 2, 90);
+    CHECK(m->routes[SRC_TECH].fetches == 3);
+    pump(now, 10);
+    m->routes[SRC_TECH].body = "not a feed";
+    *now += 15LL * 60LL * 1000000LL + 1000000LL;
+    pump_until_changed(now, &m->routes[SRC_TECH].fetches, 3, 120);
+    CHECK(m->routes[SRC_TECH].fetches == 4);
+    first = *now;
+    while (*now < first + 29500000LL) pump(now, 1);
+    CHECK(m->routes[SRC_TECH].fetches == 4);
+    pump(now, 40);
+    CHECK(m->routes[SRC_TECH].fetches == 5);
+    CHECK(shows(SRC_SG));
+
+    /* A step to a source without a copy fetches it as a shown source. */
+    m->routes[SRC_ASIA].body = sync_feed[SRC_ASIA];
+    started = m->started;
+    click_in(win, 50, 22);
+    surface_news_widget_status(&st);
+    CHECK(st.item_count == 0u && st.loading == 1u);
+    CHECK(strstr(st.status, "Loading CNA Asia") != NULL);
+    CHECK(m->started == started + 1);
+    settle(now);
+    CHECK(shows(SRC_ASIA) && photo_pixels(ws, surf, win) == photo_b);
+
+    /* While a bench fixture is armed no source is fetched, and the two idle
+     * seconds count from the moment it is off. */
+    win = sync_open(ws, area, dirty, m, SRC_SG, now);
+    g_fixture_armed = 1;
+    pump(now, 10 * SYNC_STEP_S);
+    CHECK(m->started == 2);
+    g_fixture_armed = 0;
+    m->hold = 1;
+    pump(now, 35);
+    CHECK(m->started == 2);
+    pump(now, 11);
+    CHECK(m->started == 3 && m->routes[SRC_ASIA].fetches == 1);
+    m->hold = 0;
+
+    /* While another program uses the HTTP client no source is fetched, and
+     * the two idle seconds count from its last use. */
+    win = sync_open(ws, area, dirty, m, SRC_SG, now);
+    g_http_busy = 1;
+    pump(now, 10 * SYNC_STEP_S);
+    CHECK(m->started == 2);
+    g_http_busy = 0;
+    m->hold = 1;
+    pump(now, 35);
+    CHECK(m->started == 2);
+    pump(now, 11);
+    CHECK(m->started == 3 && m->routes[SRC_ASIA].fetches == 1);
+
+    /* A source whose transfer another program took over is fetched again
+     * five seconds later; the sources after it take their turn first. */
+    m->active_id = 0u;
+    m->hold = 0;
+    first = *now;
+    while (*now < first + 4900000LL) pump(now, 1);
+    CHECK(m->routes[SRC_ASIA].fetches == 1);
+    CHECK(m->routes[SRC_WORLD].fetches == 1);
+    pump(now, 5 * SYNC_STEP_S);
+    CHECK(m->routes[SRC_ASIA].fetches == 2 && m->cancels == 0);
+    pump(now, 40 * SYNC_STEP_S);
+    CHECK(m->feed_fetches == 7 && m->overlaps == 0);
+
+    /* A step ends the transfer in flight for another source.  That source
+     * is fetched later; a step to it fetches it as the shown source. */
+    win = sync_open(ws, area, dirty, m, SRC_SG, now);
+    pump_until_changed(now, &m->img_fetches, 1, 20);
+    pump_until_changed(now, &m->img_fetches, 2, 20);
+    pump(now, 10);
+    CHECK(m->routes[SRC_WORLD].fetches == 1 && m->img_fetches == 3);
+    c = tiku_window_content(win);
+    tiku_workspace_draw(ws);
+    card = region_hash(surf, c.x, c.y, c.w, c.h);
+    m->hold = 1;
+    pump_until_changed(now, &m->routes[SRC_TECH].fetches, 0, 5);
+    CHECK(m->routes[SRC_TECH].fetches == 1);
+
+    /* The card is the same with a transfer for another source in flight. */
+    tiku_workspace_draw(ws);
+    CHECK(region_hash(surf, c.x, c.y, c.w, c.h) == card);
+    started = m->started;
+    cancels = m->cancels;
+    click_in(win, 50, 22);
+    CHECK(shows(SRC_ASIA));
+    CHECK(m->started == started && m->cancels == cancels + 1);
+    pump_until_changed(now, &m->routes[SRC_TECH].fetches, 1, 5);
+    CHECK(m->routes[SRC_TECH].fetches == 2);
+    click_in(win, 50, 22);
+    CHECK(shows(SRC_WORLD) && m->cancels == cancels + 2);
+    pump_until_changed(now, &m->routes[SRC_TECH].fetches, 2, 5);
+    started = m->started;
+    click_in(win, 50, 22);
+    surface_news_widget_status(&st);
+    CHECK(st.item_count == 0u && st.loading == 1u);
+    CHECK(m->cancels == cancels + 3 && m->started == started + 1);
+    CHECK(m->routes[SRC_TECH].fetches == 4);
+    m->hold = 0;
+    settle(now);
+    CHECK(shows(SRC_TECH));
+
+    /* Stories parsed for a source the widget has since stepped past are
+     * not kept: the job posted for the Guardian finishes after the step,
+     * and the step to the Guardian fetches it. */
+    {
+        int jobs = g_parse_jobs;
+
+        for (int i = 0; i < 10 * SYNC_STEP_S && g_parse_jobs == jobs; i++) {
+            *now += 50000;
+            surface_news_widget_tick(*now);
+        }
+        CHECK(g_parse_jobs == jobs + 1);
+        CHECK(m->routes[SRC_GUARDIAN].fetches == 1);
+
+        /* No transfer starts while the job has not finished. */
+        started = m->started;
+        for (int i = 0; i < 5 * SYNC_STEP_S; i++) {
+            *now += 50000;
+            surface_news_widget_tick(*now);
+        }
+        CHECK(m->started == started);
+        CHECK(surface_news_widget_set_source_index(SRC_SG) == 1);
+        CHECK(shows(SRC_SG));
+        CHECK(work_finish_stale_one() == 1);
+        started = m->started;
+        CHECK(surface_news_widget_set_source_index(SRC_GUARDIAN) == 1);
+        surface_news_widget_status(&st);
+        CHECK(st.item_count == 0u && st.loading == 1u);
+        CHECK(m->started == started + 1);
+        settle(now);
+        CHECK(shows(SRC_GUARDIAN));
+    }
+
+    /* Closed with a job posted for another source: the job's end after the
+     * close touches nothing. */
+    {
+        int jobs = g_parse_jobs;
+
+        for (int i = 0; i < 10 * SYNC_STEP_S && g_parse_jobs == jobs; i++) {
+            *now += 50000;
+            surface_news_widget_tick(*now);
+        }
+        CHECK(g_parse_jobs == jobs + 1);
+        surface_news_widget_close();
+        CHECK(work_finish_stale_one() == 1);
+    }
+
+    /* Stories TikuNews hands over for a source that is not shown are not
+     * kept: that source's copy stays as the widget fetched it. */
+    win = sync_open(ws, area, dirty, m, SRC_SG, now);
+    pump(now, 60 * SYNC_STEP_S);
+    CHECK(m->feed_fetches == 6);
+    memset(&handed, 0, sizeof handed);
+    handed.item_count = 3;
+    snprintf(handed.items[0].title, sizeof handed.items[0].title,
+             "Handed over by the reader");
+    snprintf(handed.items[1].title, sizeof handed.items[1].title, "Second");
+    snprintf(handed.items[2].title, sizeof handed.items[2].title, "Third");
+    started = m->started;
+    surface_news_widget_on_feed_updated(SYNC_WORLD_URL, &handed);
+    CHECK(shows(SRC_SG) && m->started == started);
+    CHECK(surface_news_widget_set_source_index(SRC_WORLD) == 1);
+    CHECK(shows(SRC_WORLD) && m->started == started);
+
+    /* A source added to the list is fetched once the list is read again,
+     * and a step to it shows its copy. */
+    g_sources_added = "Example\t" SYNC_CUSTOM_URL "\n";
+    surface_news_widget_on_feed_updated("https://example.net/other.xml",
+                                        &handed);
+    CHECK(m->routes[SRC_CUSTOM].fetches == 0);
+    pump(now, 10 * SYNC_STEP_S);
+    CHECK(m->routes[SRC_CUSTOM].fetches == 1 && m->started == started + 1);
+    CHECK(surface_news_widget_set_source_index(SRC_CUSTOM) == 1);
+    CHECK(shows(SRC_CUSTOM) && m->started == started + 1);
+
+    /* An address that is not on the list keeps no copy; the sources of the
+     * list keep theirs while it is shown. */
+    CHECK(surface_news_widget_set_url("https://example.net/else.xml") == 1);
+    surface_news_widget_status(&st);
+    CHECK(st.item_count == 0u && st.loading == 1u);
+    CHECK(m->started == started + 2);
+    settle(now);
+    started = m->started;
+    CHECK(surface_news_widget_set_source_index(SRC_ASIA) == 1);
+    CHECK(shows(SRC_ASIA) && m->started == started);
+    CHECK(photo_pixels(ws, surf, win) == photo_b);
+    CHECK(surface_news_widget_set_url("https://example.net/else.xml") == 1);
+    CHECK(m->started == started + 1);
+    settle(now);
+
+    /* A source that left the list has no copy when it is back on it. */
+    CHECK(surface_news_widget_set_source_index(SRC_SG) == 1);
+    CHECK(shows(SRC_SG));
+    g_sources_added = "";
+    surface_news_widget_on_feed_updated("https://example.net/other.xml",
+                                        &handed);
+    pump(now, 5 * SYNC_STEP_S);
+    g_sources_added = "Example\t" SYNC_CUSTOM_URL "\n";
+    surface_news_widget_on_feed_updated("https://example.net/other.xml",
+                                        &handed);
+    pump(now, 10 * SYNC_STEP_S);
+    CHECK(m->routes[SRC_CUSTOM].fetches == 2);
+    CHECK(surface_news_widget_set_source_index(SRC_CUSTOM) == 1);
+    CHECK(shows(SRC_CUSTOM));
+    CHECK(surface_news_widget_set_source_index(SRC_HN) == 1);
+    CHECK(shows(SRC_HN));
+    g_sources_added = "";
+
+    /* A source added before one that has a copy: the copy stays with its
+     * source. */
+    g_sources_added = SYNC_C(1);
+    win = sync_open(ws, area, dirty, m, SRC_SG, now);
+    pump(now, 60 * SYNC_STEP_S);
+    CHECK(m->routes[SRC_C1].fetches == 1 && m->feed_fetches == 7);
+    g_sources_added = SYNC_C(7) SYNC_C(1);
+    surface_news_widget_on_feed_updated("https://example.net/other.xml",
+                                        &handed);
+    pump(now, 20 * SYNC_STEP_S);
+    CHECK(m->routes[SRC_C1 + 6].fetches == 1 && m->feed_fetches == 8);
+    started = m->started;
+    CHECK(surface_news_widget_set_source_index(7) == 1);
+    CHECK(shows(SRC_C1) && m->started == started);
+    CHECK(surface_news_widget_set_source_index(6) == 1);
+    CHECK(shows(SRC_C1 + 6) && m->started == started);
+
+    /* A full list of twelve: each source is fetched once. */
+    g_sources_added = SYNC_C(1) SYNC_C(2) SYNC_C(3) SYNC_C(4) SYNC_C(5)
+                      SYNC_C(6);
+    win = sync_open(ws, area, dirty, m, SRC_SG, now);
+    pump(now, 120 * SYNC_STEP_S);
+    CHECK(m->feed_fetches == 12 && m->img_fetches == 4);
+    CHECK(m->overlaps == 0);
+    for (int k = 0; k < 6; k++) CHECK(m->routes[SRC_C1 + k].fetches == 1);
+
+    /* Two of its sources change places and a new one takes the place of
+     * another: the new one is fetched and the rest keep their copies. */
+    g_sources_added = SYNC_C(2) SYNC_C(1) SYNC_C(7) SYNC_C(4) SYNC_C(5)
+                      SYNC_C(6);
+    surface_news_widget_on_feed_updated("https://example.net/other.xml",
+                                        &handed);
+    pump(now, 30 * SYNC_STEP_S);
+    CHECK(m->feed_fetches == 13 && m->routes[SRC_C1 + 6].fetches == 1);
+    started = m->started;
+    for (int k = 0; k < 6; k++) {
+        CHECK(surface_news_widget_set_source_index(SRC_N + k) == 1);
+        CHECK(shows(moved[k]));
+    }
+    for (int k = SRC_HN; k >= SRC_SG; k--) {
+        CHECK(surface_news_widget_set_source_index(k) == 1);
+        CHECK(shows(k));
+    }
+    CHECK(m->started == started);
+
+    /* A new first custom source moves the others one place on and the
+     * last one off the full list: the new one is fetched, and it is the
+     * source that lost its copy when it left the list. */
+    g_sources_added = SYNC_C(3) SYNC_C(2) SYNC_C(1) SYNC_C(7) SYNC_C(4)
+                      SYNC_C(5);
+    surface_news_widget_on_feed_updated("https://example.net/other.xml",
+                                        &handed);
+    pump(now, 30 * SYNC_STEP_S);
+    CHECK(m->feed_fetches == 14 && m->routes[SRC_C1 + 2].fetches == 2);
+    started = m->started;
+    for (int k = 0; k < 6; k++) {
+        CHECK(surface_news_widget_set_source_index(SRC_N + k) == 1);
+        CHECK(shows(shifted[k]));
+    }
+    CHECK(surface_news_widget_set_source_index(SRC_SG) == 1);
+    CHECK(shows(SRC_SG) && m->started == started);
+
+    /* An address the list has twice is fetched once and has one copy,
+     * shown at either place. */
+    g_sources_added = SYNC_C(1) SYNC_C(1);
+    win = sync_open(ws, area, dirty, m, SRC_SG, now);
+    pump(now, 90 * SYNC_STEP_S);
+    CHECK(m->feed_fetches == 7 && m->routes[SRC_C1].fetches == 1);
+    started = m->started;
+    CHECK(surface_news_widget_set_source_index(SRC_N + 1) == 1);
+    CHECK(shows(SRC_C1) && m->started == started);
+    CHECK(surface_news_widget_set_source_index(SRC_SG) == 1);
+    CHECK(surface_news_widget_set_source_index(SRC_N) == 1);
+    CHECK(shows(SRC_C1) && m->started == started);
+    pump(now, 30 * SYNC_STEP_S);
+    CHECK(m->started == started);
+    g_sources_added = "";
+
+    surface_news_widget_close();
+    (void)work_drain();
+    m->route_n = 0;
 }
 
 /*---------------------------------------------------------------------------*/
@@ -1403,6 +2145,8 @@ int main(int argc, char **argv)
     CHECK(st.open == 0);
     (void)work_finish_stale_one();
     (void)work_drain();
+
+    sync_cases(ws, surf, area, &dirty, &mhttp, &now);
 
     surface_news_set_http_ops(NULL, NULL);
     free(ws_storage);
