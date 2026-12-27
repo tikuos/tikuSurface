@@ -8,18 +8,25 @@
 #
 # test_desktop_build.py - Desktop build tests
 #
-# Checks the font data copied into the product when the desktop is built.
+# Checks the font data copied into the product when the desktop is built, and
+# the glyphs' coverage after it is overlapped.
 #
 # SPDX-License-Identifier: Apache-2.0
 
-"""The desktop build copies the font's sources again when any of them changes (tikuSurface#11)."""
+"""The desktop build copies the font's sources again when any of them changes
+(tikuSurface#11), and stores each glyph's coverage without its repeats."""
 import os
 from pathlib import Path
+import random
 import subprocess
+import sys
 import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / 'tools'))
+import desktop_fonts  # noqa: E402
+
 SOURCES = ('tiku_font.c', 'tiku_font_utf8.inl', 'tiku_font_blend.inl')
 
 
@@ -61,6 +68,59 @@ class FontCopy(unittest.TestCase):
         for name in SOURCES:
             with self.subTest(changed=name):
                 self.assertIn('cp ', plan(name))
+
+
+def face(pictures):
+    """Glyph rows and a coverage blob for (width, height, bytes) pictures."""
+    rows, blob = [], b''
+    for code, (w, h, bits) in enumerate(pictures):
+        rows.append((32 + code, w + 1, w, h, -1, -h, len(blob)))
+        blob += bytes(bits)
+    return rows, blob
+
+
+class FontOverlap(unittest.TestCase):
+    """Overlapped coverage is shorter and gives each glyph the same bytes."""
+
+    def check(self, rows, blob):
+        moved, out = desktop_fonts.overlap(rows, blob)
+        self.assertEqual([r[:6] for r in moved], [r[:6] for r in rows])
+        for old, new in zip(rows, moved):
+            size = old[2] * old[3]
+            self.assertEqual(out[new[6]:new[6] + size], blob[old[6]:old[6] + size])
+            self.assertLessEqual(new[6] + size, len(out))
+        return out
+
+    def test_repeats_and_shared_ends_are_stored_once(self):
+        same = (2, 2, (0, 7, 7, 0))
+        self.assertEqual(self.check(*face([same, same])), bytes((0, 7, 7, 0)))
+        inside = (2, 1, (7, 7))
+        self.assertEqual(self.check(*face([same, inside])), bytes((0, 7, 7, 0)))
+        after = (3, 1, (7, 0, 9))
+        self.assertEqual(self.check(*face([same, after])), bytes((0, 7, 7, 0, 9)))
+        self.assertEqual(self.check(*face([same, (0, 0, ()), (1, 1, (5,))])),
+                         bytes((0, 7, 7, 0, 5)))
+
+    def test_glyphs_with_blank_edges(self):
+        draw = random.Random(1)
+        pictures = []
+        for _ in range(200):
+            w, h = draw.randint(1, 9), draw.randint(1, 12)
+            pictures.append((w, h, [0] * w * (h > 1) + [
+                draw.choice((0, 255, draw.randrange(256)))
+                for _ in range(w * (h - (h > 1)))]))
+        rows, blob = face(pictures)
+        self.assertLess(len(self.check(rows, blob)), len(blob))
+
+    def test_text_is_rewritten(self):
+        rows, blob = face([(2, 2, (0, 7, 7, 0)), (3, 1, (7, 0, 9))])
+        text = ('static const tiku_glyph_t plain_glyphs[] = {\n    {32,3,2,2,-1,-2,0},\n};\n'
+                'static const unsigned char plain_bits[] = {\n    1,\n};\nend\n')
+        text = desktop_fonts.store(text, 'plain', *desktop_fonts.overlap(rows, blob))
+        self.assertEqual(desktop_fonts.glyph_table(text, 'plain')[1],
+                         [rows[0], rows[1][:6] + (2,)])
+        self.assertEqual(desktop_fonts.coverage(text, 'plain')[1], bytes((0, 7, 7, 0, 9)))
+        self.assertTrue(text.endswith('};\nend\n'))
 
 
 if __name__ == '__main__':

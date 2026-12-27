@@ -20,6 +20,10 @@ the Sans face of the same size, and each face's double-resolution link is
 cleared.  Monospaced sizes and styles map to the nearest kept face.  With
 --last-codepoint, each kept face keeps its glyphs up to that code point; the
 renderer already falls back for code points beyond a face's count.
+
+The coverage of the kept glyphs is stored overlapped: a glyph whose bytes
+occur in the blob names them there, and the end of the blob is the start of
+the next glyph as far as the two agree.  Each glyph reads the same bytes.
 """
 import argparse
 import re
@@ -49,29 +53,62 @@ def alias(name):
     return mono_alias(name)
 
 
+def glyph_table(text, face):
+    """The match of a face's glyph table and its rows of seven numbers."""
+    m = re.search(r'static const tiku_glyph_t ' + face + r'_glyphs\[\] = \{\n(.*?)\n\};', text, re.S)
+    rows = re.findall(r'\{(-?\d+),(-?\d+),(-?\d+),(-?\d+),(-?\d+),(-?\d+),(-?\d+)\}', m.group(1))
+    return m, [tuple(int(v) for v in r) for r in rows]
+
+
+def coverage(text, face):
+    """The match of a face's coverage blob and its bytes."""
+    m = re.search(r'static const unsigned char ' + face + r'_bits\[\] = \{\n(.*?)\n\};', text, re.S)
+    return m, bytes(int(v, 0) for v in re.split(r'[,\s]+', m.group(1)) if v)
+
+
+def store(text, face, rows, blob):
+    """Write one face's glyph table and coverage blob into the text."""
+    m, _ = glyph_table(text, face)
+    text = text[:m.start()] + 'static const tiku_glyph_t ' + face + '_glyphs[] = {\n' + \
+        '\n'.join('    {' + ','.join(map(str, r)) + '},' for r in rows) + '\n};' + text[m.end():]
+    m, _ = coverage(text, face)
+    lines = [','.join(map(str, blob[i:i + 24])) + ',' for i in range(0, len(blob), 24)]
+    return text[:m.start()] + 'static const unsigned char ' + face + '_bits[] = {\n    ' + \
+        '\n    '.join(lines) + '\n};' + text[m.end():]
+
+
+def overlap(rows, blob):
+    """The rows and the blob with the glyphs' coverage overlapped."""
+    out = bytearray()
+    moved = []
+    for r in rows:
+        bits = blob[r[6]:r[6] + r[2] * r[3]]
+        at = out.find(bits)
+        if at < 0:
+            shared = min(len(bits), len(out))
+            while shared and out[-shared:] != bits[:shared]:
+                shared -= 1
+            at = len(out) - shared
+            out += bits[shared:]
+        moved.append(r[:6] + (at,))
+    return moved, bytes(out)
+
+
 def truncate(text, face, last):
     """Cut one face's glyph table and coverage blob at code point @p last."""
-    gl = re.search(r'static const tiku_glyph_t ' + face + r'_glyphs\[\] = \{\n(.*?)\n\};', text, re.S)
-    rows = re.findall(r'\{(-?\d+),(-?\d+),(-?\d+),(-?\d+),(-?\d+),(-?\d+),(-?\d+)\}', gl.group(1))
-    keep = [r for r in rows if int(r[0]) <= last]
+    rows = glyph_table(text, face)[1]
+    keep = [r for r in rows if r[0] <= last]
     if len(keep) == len(rows):
         return text
-    end = max(int(r[6]) + int(r[2]) * int(r[3]) for r in keep)
-    glyphs = 'static const tiku_glyph_t ' + face + '_glyphs[] = {\n' + \
-        '\n'.join('    {' + ','.join(r) + '},' for r in keep) + '\n};'
-    text = text[:gl.start()] + glyphs + text[gl.end():]
-    bl = re.search(r'static const unsigned char ' + face + r'_bits\[\] = \{\n(.*?)\n\};', text, re.S)
-    values = [v for v in re.split(r'[,\s]+', bl.group(1)) if v][:end]
-    lines = [','.join(values[i:i + 24]) + ',' for i in range(0, len(values), 24)]
-    bits = 'static const unsigned char ' + face + '_bits[] = {\n    ' + '\n    '.join(lines) + '\n};'
-    text = text[:bl.start()] + bits + text[bl.end():]
+    end = max(r[6] + r[2] * r[3] for r in keep)
+    text = store(text, face, keep, coverage(text, face)[1][:end])
     head = re.compile(r'(static const tiku_font_t ' + face + r'_font = \{\n\s*' + face +
                       r'_glyphs, ' + face + r'_bits, )(\d+)')
     return head.sub(lambda m: m.group(1) + str(len(keep)), text, count=1)
 
 
 def select(text, last):
-    """Return the font data with only the kept faces and aliased tables."""
+    """Return the font data with the kept faces, overlapped, and aliased tables."""
     names = re.findall(r'^static const tiku_font_t (\w+)_font = \{', text, re.M)
     kept = set(SANS + MONO)
     if not kept <= set(names):
@@ -98,6 +135,8 @@ def select(text, last):
     if last is not None:
         for face in sorted(kept):
             text = truncate(text, face, last)
+    for face in sorted(kept):
+        text = store(text, face, *overlap(glyph_table(text, face)[1], coverage(text, face)[1]))
     return text
 
 
