@@ -161,6 +161,7 @@ static uint32_t g_next_wid = 100u;
 static char g_launched[16][64];
 static int  g_launch_count;
 static int  g_move_count;
+static int  g_screen_count;     /**< Changes of a widget's screen */
 static int  g_pending_dengue_turns;
 static int  g_pending_pomo_turns;
 
@@ -242,6 +243,18 @@ int tiku_trk_builtin_shell_window_frame(uint32_t id, tiku_rect_t frame)
     return 0;
 }
 
+int tiku_trk_builtin_shell_widget_screen(uint32_t id, int screen)
+{
+    for (int i = 0; i < g_shell.win_count; i++) {
+        if (g_shell.wins[i].id == id) {
+            g_screen_count += g_shell.wins[i].screen != screen;
+            g_shell.wins[i].screen = (uint8_t)screen;
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static void step_turn(int64_t *now, int64_t dt_us)
 {
     *now += dt_us;
@@ -266,12 +279,44 @@ static int rects_overlap(tiku_rect_t a, tiku_rect_t b)
            a.y < b.y + b.h && a.y + a.h > b.y;
 }
 
+/** @brief Clear the desktop and leave an empty screen in the given mode. */
+static void clear_shell(int widget_mode)
+{
+    memset(&g_shell, 0, sizeof g_shell);
+    g_shell.screen_w = 1024;
+    g_shell.screen_h = 600;
+    g_shell.widget_mode = widget_mode;
+}
+
+/** @brief Return the count of widgets on a screen, or -1 for one that is
+ *         partly outside the space above the pills. */
+static int widgets_on(int screen)
+{
+    int n = 0;
+
+    for (int i = 0; i < g_shell.win_count; i++) {
+        tiku_rect_t f = g_shell.wins[i].frame;
+        if (g_shell.wins[i].screen != screen) continue;
+        if (f.x < 12 || f.y < 12 || f.x + f.w > 1024 - 12 ||
+            f.y + f.h > 600 - 48) {
+            return -1;
+        }
+        n++;
+    }
+    return n;
+}
+
+/** @brief In Widgets mode, compare only the widgets of one screen. */
 static int no_widget_overlaps(void)
 {
     for (int i = 0; i < g_shell.win_count; i++) {
         if (strcmp(g_shell.wins[i].title, "TikuNews") == 0) continue;
         for (int j = i + 1; j < g_shell.win_count; j++) {
             if (strcmp(g_shell.wins[j].title, "TikuNews") == 0) continue;
+            if (g_shell.widget_mode &&
+                g_shell.wins[i].screen != g_shell.wins[j].screen) {
+                continue;
+            }
             if (rects_overlap(g_shell.wins[i].frame, g_shell.wins[j].frame)) {
                 return 0;
             }
@@ -672,7 +717,7 @@ int main(void)
     {
         char line[96];
         w = find_win("Weather");
-        snprintf(line, sizeof line, "widget=weather %d %d 288 236\n", w->frame.x,
+        snprintf(line, sizeof line, "widget=weather %d %d 288 236 0\n", w->frame.x,
                  w->frame.y);
         CHECK(strstr(g_store, line) != NULL);
     }
@@ -795,6 +840,167 @@ int main(void)
     step_turn(&now, 20000);
     CHECK(g_move_count > moves && no_widget_overlaps());
     CHECK(!surface_widget_session_snap_on_enter());
+
+    /* 10. In Widgets mode the widgets that do not fit above the pills get
+     *     another screen.  The tallest are on the first. */
+    clear_shell(1);
+    surface_widget_session_reset();
+    add_win("Clock",       10, 10, 238, 156, 0);
+    add_win("Weather",     20, 20, 296, 262, 0);
+    add_win("Dengue (SG)", 30, 30, 592, 384, 0);
+    add_win("News",        40, 40, 362, 536, 0);
+    add_win("Pomodoro",    50, 50, 592, 384, 0);
+    CHECK(tiku_trk_builtin_arrange_widgets() == 1);
+    CHECK(no_widget_overlaps());
+    CHECK(widgets_on(0) == 2 && widgets_on(1) == 3 && widgets_on(2) == 0);
+    CHECK(find_win("News")->screen == 0 && find_win("Dengue (SG)")->screen == 0);
+    CHECK(find_win("Pomodoro")->screen == 1 && find_win("Weather")->screen == 1);
+    /* Each screen's block is in the middle. */
+    CHECK(find_win("News")->frame.x == 1024 - find_win("Dengue (SG)")->frame.x -
+                                           592);
+    CHECK(find_win("Pomodoro")->frame.x ==
+          1024 - find_win("Weather")->frame.x - 296);
+
+    /* Arranging again changes nothing, two widgets of one size included. */
+    moves = g_move_count;
+    g_screen_count = 0;
+    CHECK(tiku_trk_builtin_arrange_widgets() == 1);
+    CHECK(g_move_count == moves && g_screen_count == 0);
+
+    /* With one of them closed there is room for another on the first. */
+    for (int i = 0; i < g_shell.win_count; i++) {
+        if (strcmp(g_shell.wins[i].title, "News") == 0) {
+            g_shell.wins[i] = g_shell.wins[--g_shell.win_count];
+        }
+    }
+    CHECK(tiku_trk_builtin_arrange_widgets() == 1);
+    CHECK(no_widget_overlaps());
+    CHECK(find_win("Dengue (SG)")->screen == 0 && find_win("Weather")->screen == 0);
+    CHECK(find_win("Pomodoro")->screen == 1 && widgets_on(2) == 0);
+
+    /* On the Desktop, which has one screen, the last ones overlap and keep
+     * the screen they have in Widgets mode. */
+    g_shell.widget_mode = 0;
+    g_screen_count = 0;
+    CHECK(tiku_trk_builtin_arrange_widgets() == 1);
+    CHECK(g_screen_count == 0 && !no_widget_overlaps());
+
+    /* There a widget larger than the space lies under the others, which do
+     * not overlap each other. */
+    clear_shell(0);
+    add_win("News",    40, 40, 1010, 560, 0);
+    add_win("Weather", 50, 50, 288, 236, 0);
+    add_win("Clock",   60, 60, 200, 216, 0);
+    CHECK(tiku_trk_builtin_arrange_widgets() == 1);
+    CHECK(find_win("News")->frame.x == 12 && find_win("News")->frame.y == 12);
+    CHECK(!rects_overlap(find_win("Weather")->frame, find_win("Clock")->frame));
+
+    /* A widget larger than the space has a screen of its own. */
+    clear_shell(1);
+    add_win("News",    10, 10, 1010, 536, 0);
+    add_win("Clock",   20, 20, 238, 156, 0);
+    add_win("Weather", 30, 30, 296, 262, 0);
+    CHECK(tiku_trk_builtin_arrange_widgets() == 1);
+    CHECK(find_win("News")->screen == 0 && find_win("News")->frame.x == 12);
+    CHECK(widgets_on(1) == 2 && no_widget_overlaps());
+
+    /* Beside a widget taller than the room above the pills, the others keep
+     * clear of the screen pill as well once there is a second screen: the
+     * pill and its margin end at 230 and 44 more for each screen. */
+    for (int second = 0; second < 2; second++) {
+        clear_shell(1);
+        add_win("News",     10, 10, 440, 560, 0);
+        add_win("Weather",  20, 20, 200, 320, 0);
+        add_win("Calendar", 30, 30, 180, 260, 0);
+        if (second) add_win("Stocks", 40, 40, 900, 300, 0);
+        CHECK(tiku_trk_builtin_arrange_widgets() == 1);
+        CHECK(no_widget_overlaps());
+        CHECK(find_win("News")->frame.x == (second ? 318 : 230));
+        CHECK(!second || find_win("Stocks")->screen == 1);
+    }
+
+    /* Auto-Snap leaves widgets at one place of two screens alone, and moves
+     * one that is dropped on another of its screen. */
+    clear_shell(1);
+    g_store_exists = 0;
+    g_store_len = 0u;
+    surface_widget_session_reset();
+    step_turn(&now, 20000);
+    step_turn(&now, 20000);
+    add_win("News",        10, 10, 592, 384, 0);
+    add_win("Dengue (SG)", 20, 20, 592, 384, 0);
+    add_win("Clock",       30, 30, 238, 156, 0);
+    surface_widget_session_set_auto_snap(1);
+    step_turn(&now, 20000);
+    step_turn(&now, 1500000);
+    step_turn(&now, 1500000);
+    CHECK(find_win("Dengue (SG)")->screen == 1 && no_widget_overlaps());
+    moves = g_move_count;
+    w = find_win("News");
+    w->frame.x -= 3;
+    CHECK(rects_overlap(w->frame, find_win("Dengue (SG)")->frame));
+    step_turn(&now, 50000);
+    step_turn(&now, 400000);
+    CHECK(g_move_count == moves);
+    find_win("Clock")->frame.x = w->frame.x + 20;
+    find_win("Clock")->frame.y = w->frame.y + 20;
+    step_turn(&now, 50000);
+    step_turn(&now, 400000);
+    CHECK(g_move_count > moves && no_widget_overlaps());
+
+    /* On the Desktop the screens do not keep two widgets apart. */
+    clear_shell(0);
+    add_win("Weather", 20, 20, 288, 236, 0);
+    add_win("Clock",   400, 20, 200, 216, 0)->screen = 1;
+    step_turn(&now, 20000);
+    step_turn(&now, 1500000);
+    step_turn(&now, 1500000);
+    CHECK(no_widget_overlaps());
+    find_win("Clock")->frame.x = find_win("Weather")->frame.x + 10;
+    find_win("Clock")->frame.y = find_win("Weather")->frame.y + 10;
+    step_turn(&now, 50000);
+    step_turn(&now, 400000);
+    CHECK(no_widget_overlaps() && find_win("Clock")->screen == 1);
+
+    /* The screens are saved and restored with the places. */
+    clear_shell(1);
+    add_win("News",        10, 10, 592, 384, 0);
+    add_win("Dengue (SG)", 20, 20, 592, 384, 0);
+    add_win("Clock",       30, 30, 238, 156, 0);
+    step_turn(&now, 20000);
+    step_turn(&now, 50000);
+    step_turn(&now, 1500000);
+    CHECK(strstr(g_store, " 592 384 1\n") != NULL);
+    CHECK(strstr(g_store, " 592 384 0\n") != NULL);
+    surface_widget_session_set_auto_snap(0);
+    surface_widget_session_set_snap_on_enter(0);
+    clear_shell(0);
+    surface_widget_session_reset();
+    for (int i = 0; i < 8; i++) step_turn(&now, 50000);
+    CHECK(find_win("News")->screen == 0 && find_win("Clock")->screen == 0);
+    CHECK(find_win("Dengue (SG)")->screen == 1);
+
+    /* A change of the screen alone is saved. */
+    step_turn(&now, 1500000);
+    writes = g_store_writes;
+    find_win("Clock")->screen = 1;
+    step_turn(&now, 50000);
+    step_turn(&now, 1500000);
+    CHECK(g_store_writes == writes + 1);
+
+    /* A layout saved without screens, or with numbers that are none, has
+     * each widget on the first. */
+    strcpy(g_store, "version=1\nsnap_on_enter=0\nwidget=weather 20 20 296 262\n"
+                    "widget=clock 30 30 238 156 99\n"
+                    "widget=news-widget 40 40 362 536 -1\n");
+    g_store_len = strlen(g_store);
+    clear_shell(0);
+    surface_widget_session_reset();
+    for (int i = 0; i < 8; i++) step_turn(&now, 50000);
+    CHECK(g_shell.win_count == 3 && find_win("News") != NULL);
+    for (int i = 0; i < g_shell.win_count; i++) {
+        CHECK(g_shell.wins[i].screen == 0);
+    }
 
     if (g_fails != 0) {
         fprintf(stderr, "test_widget_session: %d/%d checks failed\n",

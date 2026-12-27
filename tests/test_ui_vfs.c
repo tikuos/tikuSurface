@@ -44,6 +44,7 @@ struct tiku_process { int unused; };
 typedef struct {
     int theme;
     int widget_mode;
+    int widget_screen;
     int dock;
     int deskbar_clock;
     tiku_rect_t bar_frame;
@@ -282,6 +283,7 @@ int tiku_trk_builtin_shell_snapshot(tiku_trk_builtin_shell_snapshot_t *out)
     memset(out, 0, sizeof *out);
     out->theme = mock.theme;
     out->widget_mode = mock.widget_mode;
+    out->widget_screen = mock.widget_screen;
     out->deskbar_dock = mock.dock;
     out->deskbar_clock = mock.deskbar_clock;
     out->deskbar_frame = mock.bar_frame;
@@ -321,6 +323,14 @@ void surface_widget_session_set_snap_on_enter(int on) { snap_on_enter = on; }
 int tiku_trk_builtin_shell_set_widget_mode(int enabled)
 {
     mock.widget_mode = enabled != 0;
+    return 1;
+}
+
+/** @brief A shell in Widgets mode with widgets on two screens. */
+int tiku_trk_builtin_shell_show_widget_screen(int screen)
+{
+    if (!mock.widget_mode || screen < 0 || screen > 1) return 0;
+    mock.widget_screen = screen;
     return 1;
 }
 
@@ -1025,6 +1035,8 @@ int main(void)
     assert(strstr(manifest, "/surface/widgets/auto_snap") != NULL);
     assert(strstr(manifest, "/surface/widgets/snap_on_enter\tf\trw\tbool,bool,cached,free;"
                             "read=poll\tsys\t") != NULL);
+    assert(strstr(manifest, "/surface/widgets/screen\tf\trw\tu32,,cached,free;"
+                            "read=poll\tsys\t") != NULL);
     assert(strstr(manifest, "/surface/memory") != NULL);
     assert(strstr(manifest, "/surface/deskbar/tray") != NULL);
     assert(strstr(manifest, "/surface/font/size") != NULL);
@@ -1058,6 +1070,7 @@ int main(void)
     assert(tiku_vfs_write("/surface/widgets/snap_on_release", "0", 1u) == TIKU_VFS_EPERM);
     assert(tiku_vfs_write("/surface/widgets/auto_snap", "1", 1u) == TIKU_VFS_EPERM);
     assert(tiku_vfs_write("/surface/widgets/snap_on_enter", "0", 1u) == TIKU_VFS_EPERM);
+    assert(tiku_vfs_write("/surface/widgets/screen", "1", 1u) == TIKU_VFS_EPERM);
     assert(tiku_vfs_write("/surface/font/size", "14", 2u) == TIKU_VFS_EPERM);
     assert(tiku_vfs_write("/surface/windows/7/zoom", "1", 1u) == TIKU_VFS_EPERM);
     tiku_vfs_caller_cap_set(TIKU_VFS_CAP_ALL);
@@ -1125,6 +1138,20 @@ int main(void)
     tiku_trk_builtin_turn_hook();
     assert(tiku_vfs_read("/surface/widget_mode", buf, sizeof buf) > 0 && strcmp(buf, "1\n") == 0);
     assert(tiku_vfs_read("/surface/theme", buf, sizeof buf) > 0 && strcmp(buf, "light\n") == 0);
+    /* The screens of widgets are numbered from 1, and a number that has no
+     * widgets changes nothing. */
+    const char *screen = "/surface/widgets/screen";
+    assert(tiku_vfs_read(screen, buf, sizeof buf) > 0 && strcmp(buf, "1\n") == 0);
+    assert(tiku_vfs_write(screen, "0", 1u) == TIKU_VFS_EINVAL);
+    assert(tiku_vfs_write(screen, "two", 3u) == TIKU_VFS_EINVAL);
+    assert(tiku_vfs_write(screen, "99999", 5u) == TIKU_VFS_EINVAL);
+    assert(tiku_vfs_write(screen, "2", 1u) == TIKU_VFS_OK);
+    tiku_trk_builtin_turn_hook();
+    assert(mock.widget_screen == 1);
+    assert(tiku_vfs_read(screen, buf, sizeof buf) > 0 && strcmp(buf, "2\n") == 0);
+    assert(tiku_vfs_write(screen, "3", 1u) == TIKU_VFS_OK);
+    tiku_trk_builtin_turn_hook();
+    assert(tiku_vfs_read(screen, buf, sizeof buf) > 0 && strcmp(buf, "2\n") == 0);
     assert(tiku_vfs_write("/surface/theme", "dark", 4u) == TIKU_VFS_OK);
     tiku_trk_builtin_turn_hook();
     assert(tiku_vfs_read("/surface/theme", buf, sizeof buf) > 0 && strcmp(buf, "dark\n") == 0);

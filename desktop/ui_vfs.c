@@ -82,6 +82,7 @@ extern void surface_widget_session_set_snap_on_enter(int enabled) __attribute__(
 typedef enum {
     UI_CMD_THEME = 1,
     UI_CMD_WIDGET_MODE,
+    UI_CMD_WIDGETS_SCREEN,
     UI_CMD_WIDGETS_SNAP,
     UI_CMD_WIDGETS_AUTO_SNAP,
     UI_CMD_WIDGETS_SNAP_ON_RELEASE,
@@ -528,6 +529,9 @@ static void exec_cmd(const ui_cmd_t *cmd)
         break;
     case UI_CMD_WIDGET_MODE:
         (void)tiku_trk_builtin_shell_set_widget_mode(cmd->arg0);
+        break;
+    case UI_CMD_WIDGETS_SCREEN:
+        (void)tiku_trk_builtin_shell_show_widget_screen(cmd->arg0);
         break;
     case UI_CMD_WIDGETS_SNAP:
         if ((uintptr_t)surface_widget_session_request_snap != 0u) {
@@ -1135,6 +1139,7 @@ void surface_ui_vfs_reset(void)
 }
 
 static int cur_widget_mode(const ui_snapshot_t *s) { return s->shell.widget_mode; }
+static int cur_widget_screen(const ui_snapshot_t *s) { return s->shell.widget_screen + 1; }
 static int cur_snap_on_release(const ui_snapshot_t *s) { return s->widgets_snap_on_release; }
 static int cur_widgets_auto_snap(const ui_snapshot_t *s) { return s->widgets_auto_snap; }
 static int cur_snap_on_enter(const ui_snapshot_t *s) { return s->widgets_snap_on_enter; }
@@ -1230,7 +1235,7 @@ int surface_ui_write_widgets_snap(const char *buf, size_t len)
     return cmd_push(&cmd);
 }
 
-/** @brief Read a placement switch from the latest desktop snapshot. */
+/** @brief Read a placement setting from the latest desktop snapshot. */
 static int read_placement(char *buf, size_t cap, int (*value)(const ui_snapshot_t *))
 {
     const ui_snapshot_t *s;
@@ -1252,6 +1257,27 @@ int surface_ui_write_widgets_snap_on_release(const char *buf, size_t len)
 {
     return push_toggle_cmd(UI_CMD_WIDGETS_SNAP_ON_RELEASE, buf, len,
                            cur_snap_on_release);
+}
+
+int surface_ui_read_widgets_screen(char *buf, size_t cap)
+{
+    return read_placement(buf, cap, cur_widget_screen);
+}
+
+int surface_ui_write_widgets_screen(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    uint32_t screen = 0u;
+    ui_cmd_t cmd;
+
+    if (!trim_text(buf, len, &n) || !parse_u32(buf, n, TIKU_WINDOW_MAX, &screen) ||
+        screen == 0u) {
+        return SURFACE_UI_EINVAL;
+    }
+    memset(&cmd, 0, sizeof cmd);
+    cmd.kind = UI_CMD_WIDGETS_SCREEN;
+    cmd.arg0 = (int)screen - 1;
+    return cmd_push(&cmd);
 }
 
 int surface_ui_read_widgets_auto_snap(char *buf, size_t cap)
