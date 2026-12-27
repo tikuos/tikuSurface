@@ -680,10 +680,13 @@ test: widgets-preferences-test
 LOADABLE_WIDGET_SRCS := $(foreach manifest,$(wildcard packages/widgets/*/*.manifest),$(wildcard $(dir $(manifest))*.c))
 $(BUILD)/test-loadable-widgets: packages/widgets/tests/test_loadable_widgets.c $(LOADABLE_WIDGET_SRCS) \
         packages/widgets/widget_sdk_util.h packages/widgets/dengue/dengue_sg.h \
-        packages/widgets/flights/flights.h packages/widgets/widget_net.h packages/widgets/widget_feed.h \
+        packages/widgets/flights/flights.h packages/widgets/flights/flights_rain.h \
+        packages/widgets/widget_net.h packages/widgets/widget_feed.h \
         packages/widgets/widget_feedlist.h \
         product/include/tiku_app_http.h foundation/kits/translation/tiku_image.c \
         foundation/kits/translation/tiku_inflate.c foundation/kits/translation/tiku_jpeg.c \
+        foundation/kits/translation/tiku_png_write.c foundation/kits/translation/tiku_deflate.c \
+        foundation/kits/support/tiku_digest.c \
         $(LIBS) | $(BUILD)
 	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) $(CFLAGS) -std=gnu11 -Wall -Wextra -Werror \
 	    -DWSDK_HOST_TEST=1 -fsanitize=address,undefined -fno-omit-frame-pointer \
