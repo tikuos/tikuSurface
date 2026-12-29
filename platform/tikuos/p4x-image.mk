@@ -122,6 +122,15 @@ shell_commands += console mcp ask reboot toggle info basic every once jobs on ru
 P4_FLAGS += -DTIKU_MCP_ENABLE=1 -I$(TINYMCP) \
     -DTIKU_MCP_IN_CAP=2048u -DTIKU_MCP_OUT_CAP=8192u -DTIKU_MCP_SCRATCH=4098u
 endif
+# SURFACE_P4X_CARD=1 reads the SD card in the P4X's slot: the first FAT32
+# volume, read-only, as /Card. A path on it takes up to 191 bytes.
+SURFACE_P4X_CARD ?= $(if $(P4X_FLASH_BOOT),1,0)
+ifeq ($(filter $(SURFACE_P4X_CARD),0 1),)
+$(error SURFACE_P4X_CARD must be 0 or 1)
+endif
+ifeq ($(SURFACE_P4X_CARD),1)
+P4_FLAGS += -DSURFACE_CARD_FAT=1 -DTIKU_POSIX_MEDIA_NAME=192u
+endif
 # SURFACE_VIDEO=1 adds TikuVideo with the JPEG codec and Espressif's H.264
 # decoder library, which h264/fetch.sh fetches. The library uses the core's
 # hardware loops.
@@ -197,6 +206,11 @@ endif
 # The crypto kit's hashes, MACs and ciphers are names for kernel/crypto.
 include kernel/crypto/crypto.mk
 surface_src += $(KCRYPTO_SRCS)
+ifeq ($(SURFACE_P4X_CARD),1)
+surface_src += $(surface)/platform/tikuos/p4x_card.c services/storage/tiku_sd_volume.c \
+    arch/esp32p4/tiku_sdcard_arch.c kernel/fs/tiku_media_probe.c kernel/fs/tiku_fat.c \
+    compat/posix/tiku_posix_fat.c
+endif
 ifeq ($(SURFACE_VIDEO),1)
 surface_src += $(surface)/platform/tikuos/video_p4x.c $(surface)/platform/tikuos/video_yuv_p4x.S \
     arch/esp32p4/tiku_jpeg_arch.c
@@ -232,7 +246,7 @@ $(P4_OBJS) $(surface_objs): $(image_stamp) $(surface)/platform/tikuos/p4x-image.
 .PHONY: surface-p4x-ram desktop-ram-archive
 desktop-ram-archive:
 	$(MAKE) -f $(surface)/desktop/desktop.mk DESKTOP_BOARD=$(BOARD) SURFACE_TASK_MANAGER=$(if $(P4X_FLASH_BOOT),1,0) \
-	    SURFACE_WORK_WORKERS=$(SURFACE_WORK_WORKERS) SURFACE_NET_PREFS=$(SURFACE_P4X_NET) SURFACE_VIDEO=$(SURFACE_VIDEO) \
+	    SURFACE_WORK_WORKERS=$(SURFACE_WORK_WORKERS) SURFACE_NET_PREFS=$(SURFACE_P4X_NET) SURFACE_VIDEO=$(SURFACE_VIDEO) SURFACE_CARD_FAT=$(SURFACE_P4X_CARD) \
 	    $(if $(filter 1,$(SURFACE_APP_EXPORTS)),SURFACE_APP_JOBS=1) $(if $(filter 1,$(SURFACE_EXTERNAL_EDITOR)),SURFACE_EXTERNAL_EDITOR=1) $(if $(filter 1,$(SURFACE_EXTERNAL_WIDGETS)),SURFACE_EXTERNAL_WIDGETS=1) SURFACE_PACKAGES=$(SURFACE_PACKAGES) SURFACE_EXTERNAL_TERMINAL=$(SURFACE_EXTERNAL_TERMINAL) DESKTOP_BUILD=$(desktop_build) CROSS_COMPILE=$(P4_TOOL) desktop-archive
 $(desktop_archive): desktop-ram-archive
 	@test -s "$@"

@@ -134,6 +134,17 @@ returns `EROFS`. Tracker lists it as a volume in the root window.
 `/dev/urandom` and `/dev/random` read the S31's health-checked random source
 through TikuOS character devices. A read returns up to 64 bytes or `EIO` on a source fault. Tracker starts with image thumbnails off.
 
+The P4X reads a FAT32 card written on a computer. `/Card` shows the first
+FAT32 volume of the card in the slot and takes no changes: each one returns
+`EROFS`. `/home` stays in the tree. `/Card` is there without a card too, as
+an empty folder, and follows a card put in or taken out within about 3
+seconds; a file open on a card taken out returns an error at its next read
+past the bytes already kept. FAT32 files are smaller than 4 GiB, and a path on
+the card has up to 191 bytes. Cards sold as SDXC (64 GB and more) hold exFAT
+and need a new FAT32 volume. The radio and the card share the chip's SD
+controller, one transfer at a time. `SURFACE_P4X_CARD=0` builds the image
+without the card.
+
 ## Applications
 
 Open **Demos → Orbit** in the Deskbar to watch three satellites and measure

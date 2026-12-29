@@ -47,7 +47,7 @@ make MCU=esp32s31 BOARD=esp32s31_korvo1 \
 |--------|--------------|-----------------|------------------------|
 | **Renesas RA8**<br><sub>32-bit · Cortex-M85</sub> | EK-RA8P1 · 1 GHz | 1024 × 600 GLCDC · FT5316 touch | D/AVE 2D · SDRAM + OSPI NOR `/data` |
 | **Espressif**<br><sub>32-bit · RISC-V</sub> | ESP32-S31-Korvo-1 · 160/320 MHz | 800 × 480 RGB565 · GT1151 touch | PPA · PSRAM + SD card (`/home`, `/Card`) |
-| | ESP32-P4 Function EV Board · 400 MHz | 1024 × 600 MIPI-DSI · touch | PPA & DMA2D · PSRAM + microphone |
+| | ESP32-P4 Function EV Board · 400 MHz | 1024 × 600 MIPI-DSI · touch | PPA & DMA2D · PSRAM + SD card (`/Card`, read-only) + microphone |
 | **Host**<br><sub>Linux</sub> | X11 preview & test harness | 800 × 480 X11 window | Software rendering · fixture media & ASan/UBSan |
 
 ## 🖥️ Desktop and applications

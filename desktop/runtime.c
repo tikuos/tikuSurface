@@ -35,9 +35,13 @@
 #include "mouse.h"
 #include "timezone.h"
 #include "tiku_event.h"
+#if SURFACE_CARD_FAT
+#include <compat/posix/tiku_posix_fat.h>
+#endif
 #include "tiku_trk_deskbar.h"
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 /* The desktop keeps its state, desktop_t, in a local variable of
@@ -511,6 +515,13 @@ static uint32_t card_requests, card_polls, card_last_us, card_max_us; /* for the
 static uint64_t card_total_us;    /* time all finished requests took */
 #define CARD_TURN_US 2000u        /* time a card request may take per kernel
                                    * turn, after the presentation's */
+/* Its polls per turn while a frame is drawn or shown.  One of a FAT32 card
+ * reads 4 KB, and a JPEG video needs more than one of them a turn. */
+#if SURFACE_CARD_FAT
+#define CARD_STEPS 2u
+#else
+#define CARD_STEPS 1u
+#endif
 
 /** @brief Whether a card request waits for the kernel. */
 static int card_pending(void)
@@ -620,22 +631,67 @@ static void card_now(surface_media_io_t *io)
     }
 }
 
+/** @brief Run one bridge request to its end, from the desktop thread or the
+ *  job thread through the owner's turns, or on the kernel thread itself. */
+static void card_exchange(surface_media_io_t *io)
+{
+    if (surface_os_in_owner()) {
+        card_now(io);
+        return;
+    }
+    card_request_t request = {.io = io, .foreground = surface_os_in_desktop()};
+    if (surface_os_desktop_call(submit_card, &request) == 0) wait_request(&request.done);
+    else io->result = SURFACE_MEDIA_UNAVAILABLE;
+}
+
+#if SURFACE_CARD_FAT
+/* The card holds a FAT32 volume: the thread that asks walks its folders and
+ * files, and the bridge reads its sectors. */
+#define CARD_FAT_BYTES (TIKU_POSIX_FAT_BYTES + 131072u)
+static tiku_posix_fat_t card_fat;
+
+static int card_sectors(void *context, uint32_t lba, uint32_t sectors, void *data)
+{
+    surface_media_io_t io = {.operation = SURFACE_MEDIA_SECTORS, .offset = lba,
+                             .bytes = data, .length = (size_t)sectors * TIKU_FAT_SECTOR};
+
+    (void)context;
+    card_exchange(&io);
+    return io.result != SURFACE_MEDIA_OK;
+}
+
+static uint32_t card_volume(void *context)
+{
+    (void)context;
+    return surface_os_card_volume();
+}
+
+/** @brief Prepare the FAT32 reader; nonzero without memory for it. */
+static int card_fat_start(void)
+{
+    static const tiku_posix_fat_source_t source = {card_sectors, card_volume, NULL};
+
+    return tiku_posix_fat_init(&card_fat, &source, malloc(CARD_FAT_BYTES), CARD_FAT_BYTES);
+}
+#endif
+
 unsigned surface_desktop_card_foreign(void) { return surface_os_media_foreign(card_bridge); }
 
 void surface_desktop_card(surface_media_io_t *io)
 {
-    surface_desktop_bridge_t *b = &surface_desktop_bridge;
+    const int owner = surface_os_in_owner();
 
-    if (surface_os_in_owner()) {
-        if (!b->card_mounted) io->result = SURFACE_MEDIA_UNAVAILABLE;
-        else card_now(io);
+    if (!surface_desktop_bridge.card_mounted) {
+        io->result = SURFACE_MEDIA_UNAVAILABLE;
         return;
     }
-    (void)pthread_mutex_lock(&card_turn);
-    card_request_t request = {.io = io, .foreground = surface_os_in_desktop()};
-    if (surface_os_desktop_call(submit_card, &request) == 0) wait_request(&request.done);
-    else io->result = SURFACE_MEDIA_UNAVAILABLE;
-    (void)pthread_mutex_unlock(&card_turn);
+    if (!owner) (void)pthread_mutex_lock(&card_turn);
+#if SURFACE_CARD_FAT
+    tiku_posix_fat_request(&card_fat, io);
+#else
+    card_exchange(io);
+#endif
+    if (!owner) (void)pthread_mutex_unlock(&card_turn);
 }
 
 static int submit_map(void *arg)
@@ -1865,6 +1921,10 @@ int surface_runtime_start(void)
     if (surface_os_media_size() <= sizeof card_bridge) {
         surface_os_media_init(card_bridge);
         surface_desktop_bridge.card_mounted = surface_os_card_mount() == 0;
+#if SURFACE_CARD_FAT
+        surface_desktop_bridge.card_readonly = 1;
+        if (card_fat_start() != 0) surface_desktop_bridge.card_mounted = 0;
+#endif
     }
     if (surface_desktop_files() != 0) return 0;
     if (surface_desktop_views_load() != 0) {
@@ -2022,8 +2082,13 @@ int surface_runtime_poll(void)
     if (map_step()) woke = 1;
     if (camera_step()) woke = 1;
     if (camera_watch()) woke = 1;
-    /* A request that may not have the processor is polled once a turn. */
-    if (card_pending() && !card_urgent() && card_step()) woke = 1;
+    /* A request that may not have the processor gets CARD_STEPS polls a turn. */
+    for (unsigned n = 0; n < CARD_STEPS && card_pending() && !card_urgent(); n++) {
+        if (card_step()) {
+            woke = 1;
+            break;
+        }
+    }
     while (card_pending() && card_urgent() &&
            surface_os_time() - begin < PRESENT_TURN_US + CARD_TURN_US) {
         if (card_step()) {

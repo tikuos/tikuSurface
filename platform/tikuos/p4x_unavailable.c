@@ -24,6 +24,7 @@
 #include <kernel/cpu/tiku_rtc.h>
 
 /* Device adapters unavailable on the P4X return their normal absence result. */
+#if !SURFACE_CARD_FAT
 int tiku_media_card_mount(const uint32_t *cid, const uint8_t *uuid, uint32_t hz) { return -1; }
 size_t surface_os_media_size(void) { return SIZE_MAX; }
 void surface_os_media_init(void *s) {}
@@ -32,6 +33,7 @@ int surface_os_media_poll(void *s) { return 0; }
 int surface_os_media_cancel(void *s) { return 1; }
 int surface_os_media_idle(void *s) { return 0; }
 unsigned surface_os_media_foreign(const void *s) { return 0; }
+#endif
 int surface_os_camera_open(void) { return SURFACE_CAMERA_ERROR; }
 void surface_os_camera_close(void) {}
 int surface_os_camera_capture(void *p) { return SURFACE_CAMERA_ERROR; }

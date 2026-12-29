@@ -56,6 +56,9 @@ void surface_desktop_hash_file(const char *path);
 /** @brief Mount the SD card's native media volume without writing to it;
  *  zero when mounted.  Kernel context only. */
 int surface_os_card_mount(void);
+/** @brief The number of the FAT32 volume in the card slot, zero for none;
+ *  each volume that follows has another.  Any thread. */
+unsigned surface_os_card_volume(void);
 /** @brief Whether the caller is the desktop thread. */
 int surface_os_in_desktop(void);
 /** @brief Whether the desktop thread is blocked, in its wait or on a lock;

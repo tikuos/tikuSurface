@@ -377,11 +377,13 @@ int surface_os_desktop_blocked(void)
 #define SURFACE_CARD_HZ 20000000u
 #endif
 
+#if !SURFACE_CARD_FAT
 int surface_os_card_mount(void)
 {
     /* Mounting discovers the volume's UUID and writes nothing. */
     return tiku_media_card_mount(NULL, NULL, SURFACE_CARD_HZ);
 }
+#endif
 
 int surface_os_clock_state(void)
 {

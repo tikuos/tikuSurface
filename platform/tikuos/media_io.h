@@ -60,6 +60,10 @@ typedef tiku_posix_media_io_t surface_media_io_t;
 #define SURFACE_MEDIA_UNSUPPORTED TIKU_POSIX_MEDIA_UNSUPPORTED
 #define SURFACE_MEDIA_LIMIT TIKU_POSIX_MEDIA_LIMIT
 #define SURFACE_MEDIA_FULL TIKU_POSIX_MEDIA_FULL
+#define SURFACE_MEDIA_DENIED TIKU_POSIX_MEDIA_DENIED
+/** @brief The one operation of a FAT32 card's bridge: read length bytes, whole
+ *  sectors, from volume sector offset on. */
+#define SURFACE_MEDIA_SECTORS 64u
 
 /*---------------------------------------------------------------------------*/
 /* FUNCTIONS                                                                 */

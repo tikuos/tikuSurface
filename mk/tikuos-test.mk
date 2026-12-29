@@ -93,10 +93,11 @@ MEDIA_CORE := $(TIKUOS_ROOT)/compat/posix/tiku_posix_media_io.c $(TIKUOS_ROOT)/k
 $(BUILD)/test-media: tests/tikuos/test_media.c platform/tikuos/media.c platform/tikuos/media_io.c $(MEDIA_CORE) $(HOST) $(PRODUCT) $(HEADERS) $(TIKUOS_ROOT)/kernel/fs/tiku_mfs.h $(TIKUOS_ROOT)/services/storage/tiku_media_store.h $(TIKUOS_ROOT)/services/storage/tiku_media_async.h $(TIKUOS_ROOT)/services/storage/tiku_media_card.h $(TIKUOS_ROOT)/kernel/fs/tiku_mfs_query.h mk/tikuos-test.mk | $(BUILD)
 	$(CC) $(FLAGS) -DTIKU_MEDIA_DIRECTORIES_ENABLE=$(SURFACE_DIRECTORIES) -DTIKU_MEDIA_NAMES_ENABLE=1 -DTIKU_MEDIA_ASYNC_ENABLE=1 -Iplatform/tikuos -I$(TIKUOS_ROOT) $(filter %.c,$^) $(SDK_LIBRARIES) -o $@
 .PHONY: media-test
-media-test: $(BUILD)/test-media $(BUILD)/test-media-transfer-browser $(BUILD)/test-posix-card
+media-test: $(BUILD)/test-media $(BUILD)/test-media-transfer-browser $(BUILD)/test-posix-card $(BUILD)/test-posix-card-fat
 	$(BUILD)/test-media
 	$(BUILD)/test-media-transfer-browser
 	$(BUILD)/test-posix-card
+	$(BUILD)/test-posix-card-fat
 
 # The desktop's file layer writing to the card: desktop/posix.c built as for
 # test-posix-layer, over the real bridge, media service and MFS on a RAM disk
@@ -112,6 +113,20 @@ $(BUILD)/test-posix-card: tests/test_posix_card.c desktop/posix.c $(MEDIA_CLIENT
 	$(foreach f,$(MEDIA_CORE),$(CC) $(CARD_FIXTURE_FLAGS) -c $(f) -o $(BUILD)/card-$(notdir $(f:.c=.o)) &&) true
 	$(CC) $(POSIX_LAYER_FLAGS) -DSURFACE_APP_PROCESSES=1 -DTIKU_SHELL_PACKAGE_HOST=1 -Wl,--wrap=calloc -Itests tests/test_posix_card.c desktop/posix.c $(MEDIA_CLIENT) $(BUILD)/card-fixture.o \
 	    $(BUILD)/card-media-io.o $(foreach f,$(MEDIA_CORE),$(BUILD)/card-$(notdir $(f:.c=.o))) -o $@
+
+# The same layer over a FAT32 card: the P4X's bridge and TikuOS's FAT32
+# client, over a volume in memory (tests/tikuos/card_fat_fixture.c).
+CARD_FAT_CORE := $(TIKUOS_ROOT)/compat/posix/tiku_posix_fat.c $(TIKUOS_ROOT)/kernel/fs/tiku_fat.c
+CARD_FAT_FLAGS := -std=gnu11 -Wall -Wextra -Werror -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined \
+    -DSURFACE_CARD_FAT=1 -DTIKU_POSIX_MEDIA_NAME=192u -Iplatform/tikuos -Idesktop -I$(TIKUOS_ROOT)
+$(BUILD)/test-posix-card-fat: tests/test_posix_card_fat.c desktop/posix.c $(MEDIA_CLIENT) $(MEDIA_HEADERS) desktop/bridge.h \
+    tests/tikuos/card_fat_fixture.c tests/tikuos/card_fat_fixture.h tests/tikuos/fat_image.h platform/tikuos/p4x_card.c \
+    platform/tikuos/media_io.h $(CARD_FAT_CORE) $(CARD_FAT_CORE:.c=.h) $(TIKUOS_ROOT)/services/storage/tiku_sd_volume.h \
+    $(wildcard tests/posix_host/*.h) mk/tikuos-test.mk | $(BUILD)
+	$(CC) $(CARD_FAT_FLAGS) -c tests/tikuos/card_fat_fixture.c -o $(BUILD)/card-fat-fixture.o
+	$(foreach f,$(CARD_FAT_CORE),$(CC) $(CARD_FAT_FLAGS) -c $(f) -o $(BUILD)/card-fat-$(notdir $(f:.c=.o)) &&) true
+	$(CC) $(POSIX_LAYER_FLAGS) -DTIKU_POSIX_MEDIA_NAME=192u -Itests tests/test_posix_card_fat.c desktop/posix.c $(MEDIA_CLIENT) \
+	    $(BUILD)/card-fat-fixture.o $(foreach f,$(CARD_FAT_CORE),$(BUILD)/card-fat-$(notdir $(f:.c=.o))) -o $@
 
 $(BUILD)/test-media-transfer-browser: tests/tikuos/test_media_transfer_browser.c tests/tikuos/test_media.c platform/tikuos/media.c platform/tikuos/media_io.c $(MEDIA_CORE) $(TIKUOS_ROOT)/services/storage/tiku_media_transfer.c $(TIKUOS_ROOT)/services/storage/tiku_media_transfer.h $(HOST) $(PRODUCT) $(HEADERS) mk/tikuos-test.mk | $(BUILD)
 	$(CC) $(FLAGS) -DTIKU_MEDIA_DIRECTORIES_ENABLE=$(SURFACE_DIRECTORIES) -DTIKU_MEDIA_NAMES_ENABLE=1 -DTIKU_MEDIA_ASYNC_ENABLE=1 -Iplatform/tikuos -I$(TIKUOS_ROOT) $(filter-out tests/tikuos/test_media.c,$(filter %.c,$^)) $(SDK_LIBRARIES) -o $@
@@ -604,16 +619,22 @@ $(BUILD)/test-local-programs: tests/tikuos/test_local_programs.c platform/tikuos
 	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -include $(BENCH)/include/tiku.h -I$(TIKUOS_ROOT)/applications/board/gui -I$(TIKUOS_ROOT) $(filter %.c,$^) -o $@
 
 .PHONY: desktop-requests-test
-desktop-requests-test: $(BUILD)/test-desktop-requests
+desktop-requests-test: $(BUILD)/test-desktop-requests $(BUILD)/test-desktop-requests-fat
 	$<
+	$(BUILD)/test-desktop-requests-fat
 	python3 tests/tikuos/test_desktop_hash.py "$(TIKUOS_ROOT)"
 
-$(BUILD)/test-desktop-requests: tests/tikuos/test_desktop_requests.c desktop/runtime.c desktop/host.c desktop/mouse_motion.c desktop/mouse.h desktop/bridge.h desktop/bridge_os.h shell/settings.c | $(BUILD)
-	$(CC) $(MEDIA_INCLUDES) -std=gnu11 -Wall -Wextra -Werror $(CFLAGS) -ffunction-sections -fdata-sections \
-	    -DSURFACE_NATIVE_DESKTOP=1 -DSURFACE_DESKTOP=1 -DSURFACE_LCD_ENABLE=1 -DTIKU_WORK_WORKERS=4 \
-	    -I$(SDK_ROOT)/include -Ifoundation/packages/shell/system/deskbar -Ifoundation/packages/shell/system/shared/ui \
-	    $(addprefix -Ifoundation/kits/,storage support interface device) \
-	    $< desktop/host.c desktop/mouse_motion.c shell/settings.c -Wl,--gc-sections -pthread -o $@
+DESKTOP_REQUESTS := tests/tikuos/test_desktop_requests.c desktop/host.c desktop/mouse_motion.c shell/settings.c
+DESKTOP_REQUESTS_BUILD = $(CC) $(MEDIA_INCLUDES) -std=gnu11 -Wall -Wextra -Werror $(CFLAGS) -ffunction-sections -fdata-sections \
+    -DSURFACE_NATIVE_DESKTOP=1 -DSURFACE_DESKTOP=1 -DSURFACE_LCD_ENABLE=1 -DTIKU_WORK_WORKERS=4 \
+    -I$(SDK_ROOT)/include -Ifoundation/packages/shell/system/deskbar -Ifoundation/packages/shell/system/shared/ui \
+    $(addprefix -Ifoundation/kits/,storage support interface device) $(DESKTOP_REQUESTS) -Wl,--gc-sections -pthread -o $@
+$(BUILD)/test-desktop-requests: $(DESKTOP_REQUESTS) desktop/runtime.c desktop/mouse.h desktop/bridge.h desktop/bridge_os.h | $(BUILD)
+	$(DESKTOP_REQUESTS_BUILD)
+# The same requests with a FAT32 card, whose files TikuOS's client reads.
+$(BUILD)/test-desktop-requests-fat: $(DESKTOP_REQUESTS) desktop/runtime.c desktop/mouse.h desktop/bridge.h desktop/bridge_os.h \
+    tests/tikuos/fat_image.h $(CARD_FAT_CORE) $(CARD_FAT_CORE:.c=.h) | $(BUILD)
+	$(DESKTOP_REQUESTS_BUILD) -DSURFACE_CARD_FAT=1 -DTIKU_POSIX_MEDIA_NAME=192u $(CARD_FAT_CORE)
 
 P4X_STORE_SRC := platform/tikuos/p4x_store.c $(TIKUOS_ROOT)/kernel/fs/tiku_tfs.c
 P4X_STORE_FLAGS := $(KERNEL_FLAGS) -DTIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD=1 -DTIKU_TFS_NAME_MAX=64 \

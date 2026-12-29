@@ -47,6 +47,7 @@ typedef struct {
     volatile int exited, exit_code;
     volatile uint32_t frames, waits, turns;
     int card_mounted;   /**< fixed at desktop startup */
+    int card_readonly;  /**< a FAT32 card: /Card takes no changes, /home is not on it */
 } surface_desktop_bridge_t;
 
 /** @brief What the desktop asks of the touch map. */

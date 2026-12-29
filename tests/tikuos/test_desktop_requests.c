@@ -23,6 +23,9 @@
 #include <string.h>
 #include "../../desktop/runtime.c"
 #include "tiku_host.h"
+#if SURFACE_CARD_FAT
+#include "fat_image.h"
+#endif
 
 /*---------------------------------------------------------------------------*/
 /* PRIVATE STATE                                                             */
@@ -41,6 +44,7 @@ static int refuse_frame;
 /* What the panel answers to the converted frame's submission, then to the
  * poll for it. */
 static tiku_present_result_t panel_submit = TIKU_PRESENT_OK, panel_poll = TIKU_PRESENT_OK;
+static unsigned panel_polls, panel_us;  /* polls of the panel, and the time each takes */
 static unsigned char settings_record[SURFACE_SETTINGS_BYTES];
 
 /*---------------------------------------------------------------------------*/
@@ -73,7 +77,8 @@ static size_t printed;
 void surface_os_desktop_print(const void *bytes, size_t length) { (void)bytes; printed += length; }
 int surface_os_desktop_blocked(void) { return 0; }
 int surface_ui_vfs_pending(void) { return 0; }
-int surface_os_in_owner(void) { return 0; }
+static int in_owner;
+int surface_os_in_owner(void) { return in_owner; }
 int surface_os_in_desktop(void) { return 1; }
 /* The host clock, and the time it reads from the conversion of a frame on. */
 static uint64_t clock_us = 8, complete_us;
@@ -121,6 +126,8 @@ tiku_present_result_t surface_presentation_poll(surface_presentation_t *p)
         return TIKU_PRESENT_BUSY;
     }
     result = p->phase == 2 ? panel_submit : panel_poll;
+    panel_polls++;
+    clock_us += panel_us;
     if (result == TIKU_PRESENT_BUSY) return result;
     if (p->phase == 2 && result == TIKU_PRESENT_OK) {
         p->phase = 3;
@@ -220,6 +227,146 @@ static void advance_frame(void)
     while (rt.presentation.phase) (void)present_step();
 }
 
+#if SURFACE_CARD_FAT
+static fat_image_t card;
+static unsigned card_number, card_fails;
+
+unsigned surface_os_card_volume(void) { return card_number; }
+
+int surface_os_media_submit(void *bridge, surface_media_io_t *io)
+{
+    (void)bridge;
+    assert(!dispatching && !media_io && io->operation == SURFACE_MEDIA_SECTORS);
+    if (++media_attempts % 3u == 1u) return SURFACE_MEDIA_BUSY;
+    media_io = io;
+    return SURFACE_MEDIA_OK;
+}
+
+int surface_os_media_poll(void *bridge)
+{
+    (void)bridge;
+    assert(!dispatching);
+    if (!media_io || ++media_polls % 2u) return 0;
+    assert(media_io->offset + media_io->length / 512u <= FAT_IMAGE_SECTORS);
+    memcpy(media_io->bytes, card.bytes + media_io->offset * 512u, media_io->length);
+    media_io->result = card_fails ? SURFACE_MEDIA_UNAVAILABLE : SURFACE_MEDIA_OK;
+    media_io = NULL;
+    return 1;
+}
+
+/** @brief One owner turn; the next request of the same call waits anew. */
+static void advance_sectors(void)
+{
+    if (card_step()) waits = 0;
+}
+
+/* What a whole kernel turn asks beside the card and the panel: nothing. */
+unsigned long surface_board_lost(void) { return 0; }
+void surface_desktop_write_stats(uint32_t *console, uint32_t *files, uint32_t *calls, const char **last)
+{ (void)console; (void)files; (void)calls; (void)last; }
+int surface_gesture_contact(surface_gesture_t *g, int x, int y, uint64_t now, int *px, int *py)
+{ (void)g; (void)x; (void)y; (void)now; (void)px; (void)py; return 0; }
+int surface_gesture_lift(surface_gesture_t *g, uint64_t now, int *px, int *py)
+{ (void)g; (void)now; (void)px; (void)py; return 0; }
+void surface_os_camera_drop(void *frame, unsigned half) { (void)frame; (void)half; }
+uint32_t surface_os_camera_newest(unsigned *half) { (void)half; return 0; }
+unsigned surface_os_desktop_canary_faults(void) { return 0; }
+void surface_os_desktop_lock_use(unsigned *mutexes, unsigned *conds, unsigned *refused)
+{ (void)mutexes; (void)conds; (void)refused; }
+size_t surface_os_desktop_sample(uintptr_t *out, size_t capacity, size_t scan_words)
+{ (void)out; (void)capacity; (void)scan_words; return 0; }
+void surface_os_display_convert_stats(uint32_t *jobs, uint32_t *failed, uint32_t *wakes, uint32_t *last_us)
+{ (void)jobs; (void)failed; (void)wakes; (void)last_us; }
+int surface_os_display_convert_wakes(void) { return 1; }
+int surface_os_input_poll(surface_touch_report_t *report) { (void)report; return SURFACE_OS_INPUT_NONE; }
+int surface_os_media_idle(void *bridge) { (void)bridge; return 0; }
+int surface_os_psram_extent(size_t *size, size_t *below, size_t *tier, size_t *spare)
+{ (void)size; (void)below; (void)tier; (void)spare; return -1; }
+void surface_presentation_mark(surface_presentation_t *p, int on, int x, int y)
+{ (void)p; (void)on; (void)x; (void)y; }
+int tiku_posix_mutations(uint64_t *count) { (void)count; return 0; }
+
+/** @brief A frame waits for the panel's switch and the next one behind it.
+ *  Each turn then polls the panel for its share of time and gives a
+ *  background card request CARD_STEPS polls: here the bridge refuses the
+ *  first, and the sector arrives on the third. */
+static void turn_pace(void)
+{
+    static unsigned char bytes[512];
+    surface_media_io_t io = {.operation = SURFACE_MEDIA_SECTORS, .bytes = bytes, .length = sizeof bytes};
+    card_request_t request = {.io = &io};
+    frame_request_t frame = {0};
+
+    rt.last_status = clock_us;
+    rt.presentation.phase = 3;
+    panel_poll = TIKU_PRESENT_BUSY;
+    panel_us = 10;
+    panel_polls = media_attempts = media_polls = 0;
+    devices.frame = &frame;
+    devices.card = &request;
+    assert(surface_runtime_poll() && panel_polls == PRESENT_TURN_US / panel_us);
+    assert(media_attempts == CARD_STEPS && media_polls == CARD_STEPS - 1u && !request.done);
+    assert(surface_runtime_poll() && media_polls == CARD_STEPS && request.done);
+    assert(io.result == SURFACE_MEDIA_OK && !devices.card && devices.frame == &frame);
+    devices.frame = NULL;
+    panel_us = 0;
+    panel_poll = TIKU_PRESENT_OK;
+    assert(present_step() == TIKU_PRESENT_OK);
+}
+
+/** @brief A FAT32 card: one request of a file's client becomes the sector
+ *  requests of the walk, in the owner's turns or on the owner itself. */
+static void fat_card(void)
+{
+    /* A path longer than the native card's 63 bytes. */
+    static const char leaf[] = "a long name for a clip that a camera or a computer wrote.avi";
+    static const char path[] = "Videos/a long name for a clip that a camera or a computer wrote.avi";
+    static unsigned char text[9000], got[4096];
+    surface_media_io_t io = {.operation = SURFACE_MEDIA_ENUMERATE};
+    uint64_t reader;
+
+    for (size_t i = 0; i < sizeof text; i++) text[i] = (unsigned char)(i * 11u + (i >> 9));
+    advance = advance_sectors;
+    surface_desktop_card(&io);
+    assert(io.result == SURFACE_MEDIA_UNAVAILABLE && !media_attempts);      /* not mounted */
+    assert(card_fat_start() == 0);
+    surface_desktop_bridge.card_mounted = 1;
+    surface_desktop_card(&io);
+    assert(io.result == SURFACE_MEDIA_END && !media_attempts);              /* no card */
+    fat_image_new(&card);
+    fat_image_file(&card, fat_image_folder(&card, FAT_IMAGE_ROOT, "Videos"), leaf, text, sizeof text, 5);
+    card_number = 1;
+    memcpy(io.name, "Videos/", 8);
+    surface_desktop_card(&io);
+    assert(io.result == SURFACE_MEDIA_OK && !strcmp(io.found, path) && io.size == sizeof text);
+    io = (surface_media_io_t){.operation = SURFACE_MEDIA_OPEN};
+    memcpy(io.name, path, sizeof path);
+    surface_desktop_card(&io);
+    assert(io.result == SURFACE_MEDIA_OK && io.reader);
+    reader = io.reader;
+    for (in_owner = 0; in_owner < 2; in_owner++) {
+        waits = 0;
+        io = (surface_media_io_t){.operation = SURFACE_MEDIA_READ, .reader = reader,
+                                  .offset = 1000u + 4000u * (unsigned)in_owner, .bytes = got, .length = 4000};
+        surface_desktop_card(&io);
+        assert(io.result == SURFACE_MEDIA_OK && io.count == 4000);
+        assert(!memcmp(got, text + 1000u + 4000u * (unsigned)in_owner, 4000));
+    }
+    in_owner = 0;
+    card_number = 2;            /* its sectors are read again, and fail */
+    card_fails = 1;
+    io = (surface_media_io_t){.operation = SURFACE_MEDIA_OPEN};
+    memcpy(io.name, path, sizeof path);
+    surface_desktop_card(&io);
+    assert(io.result != SURFACE_MEDIA_OK && !devices.card);
+    card_fails = 0;
+    card_number = 3;
+    io = (surface_media_io_t){.operation = SURFACE_MEDIA_OPEN};
+    memcpy(io.name, path, sizeof path);
+    surface_desktop_card(&io);
+    assert(io.result == SURFACE_MEDIA_OK && card_requests > 3u);
+}
+#else
 int surface_os_media_submit(void *bridge, surface_media_io_t *io)
 {
     (void)bridge;
@@ -237,9 +384,12 @@ int surface_os_media_poll(void *bridge)
     media_io->result = SURFACE_MEDIA_OK;
     return 1;
 }
+#endif
 
 int surface_os_media_cancel(void *bridge) { (void)bridge; return 1; }
+#if !SURFACE_CARD_FAT
 static void advance_media(void) { (void)card_step(); }
+#endif
 
 /* The desktop stack and the job stacks for the high-water scans. */
 static uint32_t scan_stack[STACK_BYTES / 4u], scan_jobs[JOBS_BYTES / 4u];
@@ -969,14 +1119,20 @@ int main(void)
     assert(mouse_input(11) && rt.presentation.mark_on == 0);
     assert(tiku_host_poll(host, &event) && event.type == TIKU_EVENT_POINTER_UP && event.button == 3);
 
+    waits = 0;
+#if SURFACE_CARD_FAT
+    fat_card();
+    turn_pace();
+    free(card.bytes);
+#else
     surface_media_io_t io = {0};
     surface_desktop_card(&io);
     assert(io.result == SURFACE_MEDIA_UNAVAILABLE);
     surface_desktop_bridge.card_mounted = 1;
-    waits = 0;
     advance = advance_media;
     surface_desktop_card(&io);
     assert(io.result == SURFACE_MEDIA_OK && media_attempts == 2 && media_polls == 2);
+#endif
 
     rt.map = (surface_touch_map_t){0, 799, 0, 479, 0, 0, 0};
     advance = advance_map;

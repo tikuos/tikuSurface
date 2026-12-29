@@ -55,10 +55,14 @@
  */
 
 #define NAME_MAX_BYTES 128
-/* Without a card, Desktop and Documents take nothing new and hold this file. */
+/* Without a home on a card, Desktop and Documents take nothing new and hold
+ * one of these files. */
 #define SURFACE_HOME_NOTE "No SD card - nothing is saved here.txt"
 #define SURFACE_HOME_NOTE_TEXT "The home is on the SD card, and no card was in the board\n" \
     "when it started. Insert a card and restart the board to save files.\n"
+#define SURFACE_READONLY_NOTE "Nothing is saved here.txt"
+#define SURFACE_READONLY_NOTE_TEXT "This folder takes no files. The files of the SD card are in /Card,\n" \
+    "which is read-only.\n"
 #define SURFACE_HOME_CARD "home"        /* the home's folder on the card */
 #define FDS 48
 #define FIRST_FD 3
@@ -76,7 +80,8 @@ typedef struct rnode {
     ino_t ino;
     time_t mtime;
     int opened, unlinked;
-    int frozen;   /**< without a card, a home folder that takes nothing new */
+    int frozen;   /**< a folder that takes no changes: a home folder without a card's home,
+                       * a read-only card's */
     struct card_node *card;   /**< set for nodes on the card: /Card and the home */
     struct xattr *attrs;      /**< its extended attributes */
     uint32_t born, counted;   /**< observation window it was created in, and */
@@ -374,8 +379,9 @@ static rnode_t *child_named(rnode_t *dir, const char *name, size_t len)
  * name.  /Card shows each prefix as a directory, listed when a
  * path walks into it after a change by another client, and each object
  * as a file whose bytes come through the
- * kernel's media bridge; the prefix "home" is /home, not shown in /Card.  A
- * file opened to write holds its bytes in its node and publishes them whole
+ * kernel's media bridge; the prefix "home" is /home, not shown in /Card.
+ * A FAT32 card is read-only: its folders are frozen, and /home stays in the
+ * tree.  A file opened to write holds its bytes in its node and publishes them whole
  * at fsync() or close(), one atomic replacement of at most CARD_WRITE_MAX
  * bytes; a larger one streams (LARGE FILES below).  A folder made here keeps
  * a hidden empty object, CARD_FOLDER, so it is still there after a restart. */
@@ -424,6 +430,12 @@ typedef struct card_node {
  * each new count starts a generation, and a file is found on the card again
  * by name before its first use in a new generation. */
 static unsigned card_foreign_seen, card_generation, card_local_generation;
+/* The card's space as last asked: Tracker asks for every volume's space each
+ * time it looks at the volumes, and each answer is a card request.  It is
+ * asked again after a change to the card, or after CARD_SPACE_US. */
+#define CARD_SPACE_US 10000000u
+static uint64_t card_space_bytes, card_space_free, card_space_at;
+static int card_space_known;
 #if TIKU_SHELL_PACKAGE_HOST
 static unsigned package_publications;
 
@@ -444,6 +456,7 @@ static unsigned card_observe(void)
 
         if (foreign != card_foreign_seen) {
             card_foreign_seen = foreign;
+            card_space_known = 0;
             card_generation++;
             change_in(root);
             mutations++;
@@ -554,7 +567,8 @@ static int card_entries(const char *prefix, int trash, card_entry_t **entries,
             return 0;
         }
         const char *leaf = item.name + n;
-        if (!n && item.directory && !strcmp(leaf, SURFACE_HOME_CARD)) continue;
+        if (!n && item.directory && !strcmp(leaf, SURFACE_HOME_CARD) &&
+            !surface_desktop_bridge.card_readonly) continue;
         if (!n && !item.directory && !strncmp(leaf, CARD_STREAM, CARD_STREAM_LEN) &&
             leaf[CARD_STREAM_LEN]) continue;
         if (trash && !item.directory && !strcmp(leaf, CARD_ORIGINS)) {
@@ -607,6 +621,7 @@ static int card_merge(rnode_t *dir, size_t prefix, card_entry_t *entries)
         c->card->epoch = e->epoch;
         c->card->rank = e->rank;
         c->size = c->card->stored = (size_t)e->size;
+        c->frozen = surface_desktop_bridge.card_readonly && S_ISDIR(e->mode);
     }
     for (rnode_t *c = dir->child; c != NULL; c = c->next)
         if (c->card != NULL) c->card->present = 0;
@@ -756,13 +771,6 @@ static uint64_t card_open(rnode_t *n)
  * no parent. */
 static int card_changing;
 static int reserve(rnode_t *n, size_t need);
-
-/* The card's space as last asked: Tracker asks for every volume's space each
- * time it looks at the volumes, and each answer is a card request.  It is
- * asked again after the layer changes the card, or after CARD_SPACE_US. */
-#define CARD_SPACE_US 10000000u
-static uint64_t card_space_bytes, card_space_free, card_space_at;
-static int card_space_known;
 
 static void card_change_begin(void)
 {
@@ -1337,6 +1345,8 @@ static int widget_store_key(const char *path, char key[PATH_MAX])
 
 static int surface_desktop_files_locked(void)
 {
+    const int card_home = surface_desktop_bridge.card_mounted && !surface_desktop_bridge.card_readonly;
+    const char *mounts = "tikufs / ramfs rw 0 0\n";
     rnode_t *home;
 
     environ = desktop_environment;
@@ -1348,17 +1358,17 @@ static int surface_desktop_files_locked(void)
         rnode_t *card = node_new(root, "Card", S_IFDIR | 0755);
 
         if (card == NULL || card_mark(card, "", 0) != 0) return -1;
-        /* The home is the card's home folder; the desktop's own state
-         * folders in it stay in this tree, its settings in the store. */
-        if (card_mark(home, SURFACE_HOME_CARD, sizeof SURFACE_HOME_CARD - 1u) != 0 ||
-            node_new(home, ".config", S_IFDIR | 0755) == NULL ||
-            node_new(home, ".local", S_IFDIR | 0755) == NULL)
-            return -1;
-        seed("/proc/self/mounts",
-             "tikufs / ramfs rw 0 0\ncard /Card mfs rw 0 0\n", 0644);
-    } else {
-        seed("/proc/self/mounts", "tikufs / ramfs rw 0 0\n", 0644);
+        card->frozen = surface_desktop_bridge.card_readonly;
+        mounts = card->frozen ? "tikufs / ramfs rw 0 0\ncard /Card vfat ro 0 0\n" :
+                                "tikufs / ramfs rw 0 0\ncard /Card mfs rw 0 0\n";
     }
+    /* The home is the card's home folder; the desktop's own state
+     * folders in it stay in this tree, its settings in the store. */
+    if (card_home && (card_mark(home, SURFACE_HOME_CARD, sizeof SURFACE_HOME_CARD - 1u) != 0 ||
+                      node_new(home, ".config", S_IFDIR | 0755) == NULL ||
+                      node_new(home, ".local", S_IFDIR | 0755) == NULL))
+        return -1;
+    seed("/proc/self/mounts", mounts, 0644);
     (void)make_dirs("/home/.config/tracker/Desktop");
     (void)make_dirs("/system/deskbar");
 #ifdef SURFACE_NATIVE_DESKTOP
@@ -1376,7 +1386,7 @@ static int surface_desktop_files_locked(void)
         seed(tracker_settings_path, tracker_settings_defaults, 0644);
     }
 #endif
-    if (surface_desktop_bridge.card_mounted) {
+    if (card_home) {
         /* Desktop and Documents are made on the card the first time. */
         if (card_ready(home) == 0) {
             if (child_named(home, "Documents", 9u) == NULL && mkdir_locked("/home/Documents", 0755) == 0)
@@ -1384,7 +1394,9 @@ static int surface_desktop_files_locked(void)
             if (child_named(home, "Desktop", 7u) == NULL) (void)mkdir_locked("/home/Desktop", 0755);
         }
     } else {
-        /* No card: Desktop and Documents say so and take nothing new. */
+        /* No home on a card: Desktop and Documents say so and take nothing new. */
+        const int slot = surface_desktop_bridge.card_mounted;
+        const char *text = slot ? SURFACE_READONLY_NOTE_TEXT : SURFACE_HOME_NOTE_TEXT;
         rnode_t *n;
 
         if (surface_os_documents_ready()) {
@@ -1392,8 +1404,9 @@ static int surface_desktop_files_locked(void)
             document_dir = lookup("/home/Documents");
         }
         else seed("/home/Documents/Welcome.txt", "TikuSurface runs TikuDesktop's shell on TikuOS.\n", 0644);
-        seed("/home/Desktop/" SURFACE_HOME_NOTE, SURFACE_HOME_NOTE_TEXT, 0444);
-        if (!document_dir) seed("/home/Documents/" SURFACE_HOME_NOTE, SURFACE_HOME_NOTE_TEXT, 0444);
+        seed(slot ? "/home/Desktop/" SURFACE_READONLY_NOTE : "/home/Desktop/" SURFACE_HOME_NOTE, text, 0444);
+        if (!document_dir)
+            seed(slot ? "/home/Documents/" SURFACE_READONLY_NOTE : "/home/Documents/" SURFACE_HOME_NOTE, text, 0444);
         if ((n = lookup("/home/Desktop")) != NULL) n->frozen = 1;
         if ((n = lookup("/home/Documents")) != NULL) n->frozen = 1;
     }
@@ -3434,6 +3447,7 @@ static int statvfs_node(const rnode_t *n, struct statvfs *sv)
         /* The card's own space: its volume, and what its writers may use. */
         uint64_t now = surface_desktop_now_us();
 
+        (void)card_observe();
         if (!card_space_known || now - card_space_at > CARD_SPACE_US) {
             if (tiku_posix_media_space(&volume, &card_space_bytes, &card_space_free) < 0) return -1;
             card_space_at = now;
@@ -3444,6 +3458,7 @@ static int statvfs_node(const rnode_t *n, struct statvfs *sv)
         sv->f_blocks = card_space_bytes / 4096u;
         sv->f_bfree = sv->f_bavail = card_space_free / 4096u;
         sv->f_namemax = CARD_NAME - 1u;
+        if (surface_desktop_bridge.card_readonly) sv->f_flag = ST_RDONLY;
         return 0;
     }
     errno = ENOTSUP;
