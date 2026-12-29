@@ -161,7 +161,7 @@ int surface_os_desktop_authority(void)
 {
     if (!tiku_thread_in_kernel()) return -1;
     uint8_t cap = TIKU_VFS_CAP_SYS | TIKU_VFS_CAP_FS;
-#if TIKU_MIC_ENABLE || defined(TIKU_BOARD_EK_RA8P1)
+#if TIKU_MIC_ENABLE || TIKU_SPEAKER_ENABLE || defined(TIKU_BOARD_EK_RA8P1)
     /* Sound Recorder and VFS Explorer actuate hardware nodes (LEDs, GPIO, mic). */
     cap |= TIKU_VFS_CAP_HW;
 #endif
