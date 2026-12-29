@@ -657,8 +657,9 @@ test: data-sources-test
 WIFI_CRYPTO_SRCS := $(addprefix $(TIKUOS_ROOT)/tikukits/crypto/, \
     aes128/tiku_kits_crypto_aes128.c gcm/tiku_kits_crypto_gcm.c \
     hmac/tiku_kits_crypto_hmac.c sha256/tiku_kits_crypto_sha256.c)
-# The crypto kit's hashes, MACs and ciphers are names for kernel/crypto.
-WIFI_CRYPTO_SRCS += $(filter-out %_random.c,$(wildcard $(TIKUOS_ROOT)/kernel/crypto/*.c $(TIKUOS_ROOT)/kernel/crypto/sw/*.c))
+# The crypto kit's hashes, MACs and ciphers are names for kernel/crypto; the
+# random generator and the keys made with it need an entropy source.
+WIFI_CRYPTO_SRCS += $(filter-out %_random.c %_keys.c,$(wildcard $(TIKUOS_ROOT)/kernel/crypto/*.c $(TIKUOS_ROOT)/kernel/crypto/sw/*.c))
 $(BUILD)/test-timezone-wifi-store: tests/test_timezone_wifi_store.c desktop/timezone.c desktop/timezone.h \
         platform/tikuos/wifi_store.c platform/tikuos/wifi_store.h $(WIFI_CRYPTO_SRCS) | $(BUILD)
 	$(CC) -std=gnu11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
