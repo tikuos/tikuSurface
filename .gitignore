@@ -2,6 +2,7 @@
 /out/
 /temp/
 /foundation.local.mk
+/platform/tikuos/h264/vendor/
 __pycache__/
 *.py[cod]
 *.o

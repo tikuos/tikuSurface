@@ -291,7 +291,7 @@ LCD_TEST_RUNTIME := $(if $(filter 1,$(SURFACE_IMAGE)),tests/runtime_image.c,$(if
 
 $(BUILD)/test-runtime-lcd: platform/tikuos/media.c platform/tikuos/media.h tests/test_runtime_lcd.c tests/heap_trap.c $(PRODUCT) $(LCD_TEST_RUNTIME) platform/tikuos/runtime.c platform/tikuos/runtime.h platform/tikuos/presentation.c platform/tikuos/presentation.h platform/tikuos/display.h $(HEADERS) $(LIBS) mk/host.mk | $(BUILD)
 	$(CC) $(FLAGS) -DSURFACE_LCD_ENABLE=1 -Iplatform/tikuos tests/test_runtime_lcd.c tests/heap_trap.c $(PRODUCT) $(LCD_TEST_RUNTIME) platform/tikuos/presentation.c platform/tikuos/media.c $(SDK_LIBRARIES) -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free,--wrap=strdup -o $@
-test: $(BUILD)/test-settings $(BUILD)/test-touch $(BUILD)/test-gesture $(BUILD)/test-sync-roots $(BUILD)/test-posix-layer $(BUILD)/test-board $(BUILD)/test-sys $(BUILD)/test-sys-ra8p1 $(BUILD)/test-camera $(BUILD)/test-recorder $(BUILD)/test-posix-threads-tsan $(BUILD)/test-posix-threads-asan $(BUILD)/test-surface $(BUILD)/test-runtime $(BUILD)/test-presentation $(BUILD)/test-runtime-lcd
+test: $(BUILD)/test-settings $(BUILD)/test-touch $(BUILD)/test-gesture $(BUILD)/test-sync-roots $(BUILD)/test-posix-layer $(BUILD)/test-board $(BUILD)/test-sys $(BUILD)/test-sys-ra8p1 $(BUILD)/test-camera $(BUILD)/test-recorder $(BUILD)/test-video-file $(BUILD)/test-video-player $(BUILD)/test-video-player-tsan $(BUILD)/test-video $(BUILD)/test-posix-threads-tsan $(BUILD)/test-posix-threads-asan $(BUILD)/test-surface $(BUILD)/test-runtime $(BUILD)/test-presentation $(BUILD)/test-runtime-lcd
 	$(BUILD)/test-product-acceptance theme
 	$(BUILD)/test-product-acceptance reset
 	$(BUILD)/test-product-acceptance states
@@ -306,6 +306,10 @@ test: $(BUILD)/test-settings $(BUILD)/test-touch $(BUILD)/test-gesture $(BUILD)/
 	$(BUILD)/test-sys-ra8p1
 	$(BUILD)/test-camera
 	$(BUILD)/test-recorder
+	$(BUILD)/test-video-file
+	$(BUILD)/test-video-player
+	setarch $(HOST_MACHINE) -R $(BUILD)/test-video-player-tsan
+	$(BUILD)/test-video
 	setarch $(HOST_MACHINE) -R $(BUILD)/test-posix-threads-tsan
 	$(BUILD)/test-posix-threads-asan
 	$(BUILD)/test-surface
@@ -367,6 +371,27 @@ $(BUILD)/test-recorder: tests/test_recorder.c desktop/recorder.c desktop/recorde
 	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g \
 	    -fsanitize=address,undefined -Idesktop $(addprefix -Ifoundation/kits/,support storage interface) \
 	    tests/test_recorder.c $(SDK_LIBRARIES) -lm -o $@
+# TikuVideo's file reader over MP4 and AVI files built in memory, whole and
+# damaged.
+$(BUILD)/test-video-file: tests/test_video_file.c desktop/video_file.c desktop/video_file.h mk/host.mk | $(BUILD)
+	$(CC) -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined tests/test_video_file.c -o $@
+# Its player over made-up videos and a job runner the test steps, then over a
+# thread, with address and thread sanitizers.
+VIDEO_PLAYER := tests/test_video_player.c desktop/video_player.c desktop/video_render.c
+VIDEO_HEADERS := tests/video_fixture.h desktop/video_player.h desktop/video_decoder.h desktop/video_file.h
+VIDEO_PLAYER_BUILD = $(CC) -std=gnu11 -Wall -Wextra -Werror -O1 -g -Idesktop -Ifoundation/kits/support \
+    $(VIDEO_PLAYER) -pthread -o $@
+$(BUILD)/test-video-player: $(VIDEO_PLAYER) $(VIDEO_HEADERS) mk/host.mk | $(BUILD)
+	$(VIDEO_PLAYER_BUILD) -fsanitize=address,undefined
+$(BUILD)/test-video-player-tsan: $(VIDEO_PLAYER) $(VIDEO_HEADERS) mk/host.mk | $(BUILD)
+	$(VIDEO_PLAYER_BUILD) -fsanitize=thread
+# TikuVideo's window over a folder of made-up videos, drawn with the SDK's
+# interface kit.
+$(BUILD)/test-video: tests/test_video.c desktop/video.c desktop/video.h desktop/video_player.c \
+    desktop/video_render.c $(VIDEO_HEADERS) $(HEADERS) $(LIBS) mk/host.mk | $(BUILD)
+	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g \
+	    -fsanitize=address,undefined -Idesktop $(addprefix -Ifoundation/kits/,support storage interface) \
+	    tests/test_video.c desktop/video_player.c desktop/video_render.c $(SDK_LIBRARIES) -lm -o $@
 # The system facts the desktop's kits ask of TikuOS, over fake kernel nodes;
 # the kits' headers come from the pinned foundation.
 $(BUILD)/test-sys-ra8p1: private SYS_TEST_FLAGS := -DTIKU_BOARD_EK_RA8P1=1

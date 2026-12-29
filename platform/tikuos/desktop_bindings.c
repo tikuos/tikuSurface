@@ -79,6 +79,7 @@ int surface_os_desktop_start(void (*entry)(void *), void *arg, void *stack, size
     surface_desktop_worker.stack_base = stack;
     surface_desktop_worker.stack_size = bytes;
     surface_desktop_worker.name = "desktop";
+    tiku_thread_pin_kernel(&surface_desktop_worker);
     return tiku_thread_start(&surface_desktop_worker, entry, arg);
 }
 

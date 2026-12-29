@@ -34,8 +34,13 @@ DESKTOP_SHELL_SRCS := $(shell python3 $(DESKTOP_ROOT)/desktop/sources.py --found
 DESKTOP_KIT_SRCS := $(filter-out interface/tiku_font.c,$(shell python3 $(DESKTOP_ROOT)/desktop/sources.py --foundation $(F) --kind kits))
 SURFACE_TASK_MANAGER ?= 0
 SURFACE_NET_PREFS ?= 0
+# TikuVideo; the image supplies surface_video_decoder() (video_decoder.h).
+SURFACE_VIDEO ?= 0
 SURFACE_EXTERNAL_WIDGETS ?= 0
 DESKTOP_PLATFORM_SRCS := $(wildcard $(DESKTOP_ROOT)/desktop/*.c)
+ifneq ($(SURFACE_VIDEO),1)
+DESKTOP_PLATFORM_SRCS := $(filter-out $(DESKTOP_ROOT)/desktop/video%.c,$(DESKTOP_PLATFORM_SRCS))
+endif
 ifeq ($(SURFACE_TASK_MANAGER),0)
 DESKTOP_PLATFORM_SRCS := $(filter-out %/task_manager.c,$(DESKTOP_PLATFORM_SRCS))
 endif
@@ -111,7 +116,7 @@ DESKTOP_CFLAGS := $(DESKTOP_BOARD_FLAGS) $(DESKTOP_ARCH) -Os -g -std=gnu11 -D_DE
     -ffunction-sections -fdata-sections -fstack-usage -Wall -Wno-unused-parameter \
     -DTIKU_SURFACE_TIKUOS=1 -DSURFACE_NATIVE_DESKTOP=1 -DSURFACE_LCD_ENABLE=1 -DTIKU_WORK_WORKERS=$(SURFACE_WORK_WORKERS) \
     -DSURFACE_TOUCH_MODE=$(SURFACE_TOUCH_MODE) -DSURFACE_TASK_MANAGER=$(SURFACE_TASK_MANAGER) \
-    -DSURFACE_NET_PREFS=$(SURFACE_NET_PREFS) -DSURFACE_EXTERNAL_WIDGETS=$(SURFACE_EXTERNAL_WIDGETS) -DTIKU_STATE_XATTR=1 \
+    -DSURFACE_NET_PREFS=$(SURFACE_NET_PREFS) -DSURFACE_VIDEO=$(SURFACE_VIDEO) -DSURFACE_EXTERNAL_WIDGETS=$(SURFACE_EXTERNAL_WIDGETS) -DTIKU_STATE_XATTR=1 \
     -I$(DESKTOP_ROOT)/product/include \
     -include $(DESKTOP_ROOT)/desktop/tikuos_libc.h \
     -include $(DESKTOP_GEN)/tiku_sdk_identity.h $(DESKTOP_LIMITS) $(DESKTOP_INCLUDES)
@@ -134,7 +139,8 @@ ifeq ($(DESKTOP_BOARD),esp32_p4x_function_ev_board)
 # flash-boot and process builds, with opaque-band overdraw avoidance.
 P4X_RASTER_OBJECTS := $(addprefix $(DESKTOP_BUILD)/,kits/interface/tiku_gfx.o \
     kits/interface/tiku_window.o kits/translation/tiku_iconpaint.o \
-    shell/system/deskbar/bar/tiku_trk_deskbar_draw.o)
+    shell/system/deskbar/bar/tiku_trk_deskbar_draw.o \
+    platform/video.o platform/video_render.o)
 $(P4X_RASTER_OBJECTS): private DESKTOP_CFLAGS += -O2
 $(P4X_RASTER_OBJECTS): $(DESKTOP_ROOT)/desktop/desktop.mk
 $(DESKTOP_BUILD)/kits/interface/tiku_window.o: private DESKTOP_CFLAGS += -DTIKU_WINDOW_OPAQUE_BANDS=1

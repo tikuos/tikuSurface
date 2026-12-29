@@ -84,6 +84,7 @@ _Static_assert(TIKU_WORK_WORKERS < 31, "a scan round keeps one bit per job stack
 #define REPLAY_PERIOD_MS 1000u   /* the longest time between two replayed moves */
 #define STACK_DEPTH 16u          /* words per stack sample: pc, ra, then code addresses */
 #define STACK_SCAN 4096u         /* stack words examined per stack sample */
+#define PICTURE_TRIES 12u       /* milliseconds to wait for the pixel engine */
 #define PRESENT_TURN_US 3000u   /* presentation work per kernel turn: about three
                                  * 4096-pixel conversions, or many 1,600-byte
                                  * rows of the cache write-back */
@@ -352,6 +353,8 @@ typedef struct {
     uint32_t *first, color;
     const uint32_t *source;
     unsigned stride, src_stride, width, height;
+    const uint16_t *picture;    /**< RGB565, enlarged to (x, y) by scale / 16 */
+    unsigned x, y, rows, scale;
     int done, result;
 } paint_request_t;
 
@@ -363,6 +366,12 @@ static int start_paint(void *arg)
     paint_request_t *r = arg;
 
     if (active_paint || rt.presenting || !rt.running) return 0;
+#if (SURFACE_VIDEO + 0)
+    if (r->picture) {
+        if (!surface_os_display_picture(r->first, r->stride, r->rows, r->x, r->y, r->picture,
+                                        r->src_stride, r->width, r->height, r->scale)) return 0;
+    } else
+#endif
     if (!surface_os_display_paint(r->first, r->stride, r->source, r->src_stride,
                                   r->width, r->height, r->color)) return 0;
     active_paint = r;
@@ -441,6 +450,32 @@ int tiku_gfx_native_blit(uint32_t *to, unsigned dst_stride, const uint32_t *from
 {
     return paint_block(to, dst_stride, from, src_stride, width, height, 0);
 }
+
+#if (SURFACE_VIDEO + 0)
+/** @brief For surface_os_desktop_wait(): nothing to wait for but the time. */
+static int not_ready(void *arg)
+{
+    (void)arg;
+    return 0;
+}
+
+int surface_desktop_picture(tiku_surface_t *to, int x, int y, const uint16_t *px, uint32_t w,
+                            uint32_t h, uint32_t pitch, uint32_t sixteenths)
+{
+    paint_request_t r = {.first = to->px, .stride = (unsigned)tiku_surface_stride(to),
+                        .rows = (unsigned)to->h, .x = (unsigned)x, .y = (unsigned)y, .picture = px,
+                        .src_stride = pitch, .width = w, .height = h, .scale = sixteenths};
+
+    if (to->record || to->scale > 1 || x < 0 || y < 0 || !surface_os_in_desktop()) return 0;
+    /* A video codec takes turns with it on the 2D-DMA. */
+    for (unsigned tries = 0; surface_os_desktop_call(start_paint, &r) != 1; tries++) {
+        if (tries == PICTURE_TRIES) return 0;
+        surface_os_desktop_wait(not_ready, NULL, 1000u);
+    }
+    wait_request(&r.done);
+    return r.result;
+}
+#endif
 
 static int submit_frame(void *arg)
 {

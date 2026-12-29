@@ -174,6 +174,38 @@ int surface_os_display_paint(uint32_t *pixels, unsigned stride, const uint32_t *
 #endif
 }
 
+#if (SURFACE_VIDEO + 0)
+int surface_os_display_picture(uint32_t *pixels, unsigned stride, unsigned rows, unsigned x,
+                               unsigned y, const uint16_t *source, unsigned src_stride, unsigned w,
+                               unsigned h, unsigned scale)
+{
+#if SURFACE_P4X_PPA
+    /* The engine checks the blocks against both pictures. It writes back and
+     * drops the lines the block shares with its neighbours before it starts,
+     * and nothing touches them until paint_ended(). */
+    if (!ppa_notified || !surface_os_in_owner() || !opened || !pixels || !source ||
+        __atomic_load_n(&paint_state, __ATOMIC_ACQUIRE) != SURFACE_SCANOUT_REFUSED ||
+        __atomic_load_n(&conversion, __ATOMIC_ACQUIRE) != SURFACE_SCANOUT_REFUSED ||
+        ((uintptr_t)pixels & 3u) || ((uintptr_t)source & 63u) || stride > 16383u || rows > 16383u ||
+        src_stride > 16383u || h > 16383u || w > src_stride || x >= stride || y >= rows ||
+        scale > 0xFFFu) return 0;
+    tiku_p4_picture_t out = {pixels, (uint16_t)stride, (uint16_t)rows, 4};
+    tiku_p4_picture_t in = {(void *)source, (uint16_t)src_stride, (uint16_t)h, 2};
+
+    paint_start = (uint32_t)surface_os_time();
+    __atomic_store_n(&paint_state, SURFACE_SCANOUT_BUSY, __ATOMIC_RELEASE);
+    if (tiku_p4_ppa_srm_async(&out, (uint16_t)x, (uint16_t)y, &in, 0, 0, (uint16_t)w, (uint16_t)h,
+                              (uint16_t)scale, (uint16_t)scale, TIKU_P4_PPA_ROT_0, 0, paint_ended,
+                              NULL) == TIKU_P4_PPA_OK) return 1;
+    __atomic_store_n(&paint_state, SURFACE_SCANOUT_REFUSED, __ATOMIC_RELEASE);
+#else
+    (void)pixels; (void)stride; (void)rows; (void)x; (void)y; (void)source;
+    (void)src_stride; (void)w; (void)h; (void)scale;
+#endif
+    return 0;
+}
+#endif
+
 int surface_os_display_paint_poll(void)
 {
 #if !SURFACE_P4X_PPA

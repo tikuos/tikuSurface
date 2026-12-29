@@ -36,6 +36,9 @@
 #include "widgets_news.h"
 #endif
 #include "recorder.h"
+#if SURFACE_VIDEO
+#include "video.h"
+#endif
 #include "orbit.h"
 #include "timezone.h"
 #include "widgets.h"
@@ -141,6 +144,14 @@ static tiku_window_t *camera_entry(tiku_workspace_t *workspace, tiku_rect_t area
     last_dirty = dirty;
     return surface_camera_open(workspace, area, dirty, tiku_trk_builtin_damage, review);
 }
+#if SURFACE_VIDEO
+/** @brief Open TikuVideo, playing the file at @p path unless it is NULL. */
+static tiku_window_t *video_entry(tiku_workspace_t *workspace, tiku_rect_t area,
+                                  int *dirty, const char *path)
+{
+    return surface_video_app_open(workspace, area, dirty, tiku_trk_builtin_damage, path);
+}
+#endif
 /** @brief Open Sound Recorder; a recording opened from Tracker opens it too. */
 static tiku_window_t *recorder_entry(tiku_workspace_t *workspace, tiku_rect_t area,
                                      int *dirty, const char *path)
@@ -515,6 +526,12 @@ const tiku_trk_builtin_t *tiku_trk_builtins(int *count)
         {.id = "camera", .name = "Camera", .icon = "camera",
          .category = "graphics", .open = camera_entry,
          .tick = surface_camera_tick},
+#if SURFACE_VIDEO
+        {.id = "video", .name = "TikuVideo",
+         .types = "video/mp4,video/quicktime,video/x-msvideo", .icon = "camera",
+         .category = "audio", .open = video_entry,
+         .tick = surface_video_app_tick},
+#endif
         {.id = "recorder", .name = "Sound Recorder",
          .types = "audio/wav,audio/x-wav", .icon = "sound_recorder",
          .category = "audio", .open = recorder_entry,

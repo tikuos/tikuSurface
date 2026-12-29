@@ -122,6 +122,18 @@ shell_commands += console mcp ask reboot toggle info basic every once jobs on ru
 P4_FLAGS += -DTIKU_MCP_ENABLE=1 -I$(TINYMCP) \
     -DTIKU_MCP_IN_CAP=2048u -DTIKU_MCP_OUT_CAP=8192u -DTIKU_MCP_SCRATCH=4098u
 endif
+# SURFACE_VIDEO=1 adds TikuVideo with the JPEG codec and Espressif's H.264
+# decoder library, which h264/fetch.sh fetches. The library uses the core's
+# hardware loops.
+SURFACE_VIDEO ?= 0
+ifeq ($(SURFACE_VIDEO),1)
+p4x_h264 := $(surface)/platform/tikuos/h264/vendor/libtinyh264.a
+ifeq ($(wildcard $(p4x_h264)),)
+$(error SURFACE_VIDEO=1 needs the H.264 library: sh $(surface)/platform/tikuos/h264/fetch.sh)
+endif
+P4_FLAGS += -DTIKU_P4_HWLOOP_ENABLE=1 -DSURFACE_VIDEO=1
+$(BUILD_DIR)/$(surface)/platform/tikuos/video_p4x.o: private P4_FLAGS += -I$(dir $(p4x_h264))
+endif
 shell_flags := $(shell awk '$$1 == sprintf("%cifndef",35) && $$2 ~ /^TIKU_SHELL_CMD_/ {print $$2}' shell/tiku_shell_config.h)
 shell_enabled := HELP $(shell echo $(shell_commands) | tr a-z A-Z)
 P4_FLAGS += -DTIKU_SHELL_ENABLE=1 -DTIKU_SHELL_ALIASES_ENABLE=0 -DTIKU_CONSOLE_JTAG=1 \
@@ -182,13 +194,17 @@ surface_src += arch/esp32p4/tiku_hosted_wifi_arch.c arch/esp32p4/tiku_hosted_wif
     $(surface)/platform/tikuos/sync_service.c \
     $(surface)/platform/tikuos/wifi_store.c
 endif
+ifeq ($(SURFACE_VIDEO),1)
+surface_src += $(surface)/platform/tikuos/video_p4x.c $(surface)/platform/tikuos/video_yuv_p4x.S \
+    arch/esp32p4/tiku_jpeg_arch.c
+endif
 ifeq ($(SURFACE_P4X_MCP),1)
 surface_src += $(addprefix $(TINYMCP)/,tinymcp.c tinymcp_json.c tinymcp_http.c) \
     $(addprefix services/tinymcp/tiku_mcp,.c _console.c _vfs.c _ask.c _consent.c _job.c _tcp.c) \
     $(if $(filter 1,$(SURFACE_APP_PROCESSES)),,services/link/tiku_link.c) services/link/tiku_link_console.c \
     shell/tiku_shell_vfs.c shell/tiku_shell_jobs.c shell/tiku_shell_rules.c
 endif
-surface_objs := $(patsubst %.c,$(BUILD_DIR)/%.o,$(surface_src))
+surface_objs := $(patsubst %.S,$(BUILD_DIR)/%.o,$(patsubst %.c,$(BUILD_DIR)/%.o,$(surface_src)))
 P4_OBJS := $(filter-out $(surface_objs),$(P4_OBJS))
 ifeq ($(SURFACE_APP_EXPORTS),1)
 # The loadable profile enables TFS read leases and places file operations in PSRAM.
@@ -213,7 +229,7 @@ $(P4_OBJS) $(surface_objs): $(image_stamp) $(surface)/platform/tikuos/p4x-image.
 .PHONY: surface-p4x-ram desktop-ram-archive
 desktop-ram-archive:
 	$(MAKE) -f $(surface)/desktop/desktop.mk DESKTOP_BOARD=$(BOARD) SURFACE_TASK_MANAGER=$(if $(P4X_FLASH_BOOT),1,0) \
-	    SURFACE_WORK_WORKERS=$(SURFACE_WORK_WORKERS) SURFACE_NET_PREFS=$(SURFACE_P4X_NET) \
+	    SURFACE_WORK_WORKERS=$(SURFACE_WORK_WORKERS) SURFACE_NET_PREFS=$(SURFACE_P4X_NET) SURFACE_VIDEO=$(SURFACE_VIDEO) \
 	    $(if $(filter 1,$(SURFACE_APP_EXPORTS)),SURFACE_APP_JOBS=1) $(if $(filter 1,$(SURFACE_EXTERNAL_EDITOR)),SURFACE_EXTERNAL_EDITOR=1) $(if $(filter 1,$(SURFACE_EXTERNAL_WIDGETS)),SURFACE_EXTERNAL_WIDGETS=1) SURFACE_PACKAGES=$(SURFACE_PACKAGES) SURFACE_EXTERNAL_TERMINAL=$(SURFACE_EXTERNAL_TERMINAL) DESKTOP_BUILD=$(desktop_build) CROSS_COMPILE=$(P4_TOOL) desktop-archive
 $(desktop_archive): desktop-ram-archive
 	@test -s "$@"
@@ -330,11 +346,11 @@ $(build_record): FORCE $(BUILD_DIR)/.flags $(desktop_archive) $(surface)/tools/b
 
 p4x_layout := arch/esp32p4/flash_layout_p4x.def
 $(p4x_linked): $(P4_OBJS) $(surface_objs) $(desktop_archive) $(surface)/platform/tikuos/p4x.ld $(surface)/platform/tikuos/p4x-image.mk \
-        $(p4x_layout) tools/esp32p4_layout.py
+        $(p4x_layout) tools/esp32p4_layout.py $(p4x_h264)
 	$(P4_CC) $(P4_ARCH) -nostdlib -Wl,--gc-sections,-Map=$(BUILD_DIR)/native.map \
 	    -Wl,--defsym=__p4x_desktop_slot=$$($(PYTHON) tools/esp32p4_layout.py DESKTOP) \
 	    -T$(surface)/platform/tikuos/p4x.ld -Wl,-u,tiku_trk_builtins,-u,_open $(session_wrap) \
-	    $(P4_OBJS) $(surface_objs) -Wl,--start-group $(desktop_archive) -lc -lm -lnosys -lgcc -Wl,--end-group -o $@
+	    $(P4_OBJS) $(surface_objs) $(p4x_h264) -Wl,--start-group $(desktop_archive) -lc -lm -lnosys -lgcc -Wl,--end-group -o $@
 	$(P4_SIZE) $@
 
 surface-p4x-ram: $(BUILD_DIR)/native.elf

@@ -62,6 +62,14 @@ int surface_os_display_convert(unsigned back, const void *pixels, unsigned strid
  * @return Nonzero when the job retains its pixels until paint_poll finishes. */
 int surface_os_display_paint(uint32_t *pixels, unsigned stride, const uint32_t *source,
                              unsigned src_stride, unsigned width, unsigned height, uint32_t color);
+#if (SURFACE_VIDEO + 0)
+/** @brief Start drawing the @p w by @p h RGB565 pixels at @p source, enlarged
+ *  by @p scale / 16, at (@p x, @p y) of the 32-bit @p pixels, @p rows high.
+ * @return Nonzero as surface_os_display_paint(), with the same poll. */
+int surface_os_display_picture(uint32_t *pixels, unsigned stride, unsigned rows, unsigned x,
+                               unsigned y, const uint16_t *source, unsigned src_stride, unsigned w,
+                               unsigned h, unsigned scale);
+#endif
 int surface_os_display_paint_poll(void);
 /** @brief The conversion's state: BUSY, OK, or ERROR once it failed. */
 int surface_os_display_convert_poll(void);

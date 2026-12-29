@@ -194,6 +194,26 @@ builds the service and its nodes into the S31 image. The P4X RAM desktop
 selects the ES8311 with `P4X_MIC=1`. Its `~/Recordings` directory lives in
 RAM and holds the WAV files until reset.
 
+TikuVideo (`desktop/video.c`) plays MP4, MOV and AVI files on the P4X. Fetch
+Espressif's H.264 decoder library with `sh platform/tikuos/h264/fetch.sh` and
+build with `SURFACE_VIDEO=1`. The window lists `~/Videos` with a picture, the
+length and the size of each file, and plays one with Play, Loop, a track to
+drag and a view as large as the screen allows. It keeps where a video was left
+in `~/Videos/.places`. It plays JPEG video in all three kinds of file and
+H.264 constrained baseline in MP4 and MOV; a file it cannot play shows the
+reason in its place. There is no sound.
+
+The player (`desktop/video_player.c`) reads and decodes on a job thread into a
+ring of four RGB565 pictures. The PPA draws the one that is due, enlarged in
+steps of a sixteenth. The pictures lie in external memory outside the
+desktop's heap and are given back when the video closes. JPEG frames go
+through the chip's codec. H.264 is decoded in software; a thread on the
+kernel's core turns each picture into RGB565 with the vector unit while the
+next is decoded. A JPEG video of 640 by 360 pixels and 24 frames a second
+shows about 20 a second. An H.264 one shows about 12, and one of 848 by 480
+about 8: decoding takes longer than the frame's time, so pictures are passed
+over and the video keeps its speed.
+
 The viewer's window fills the screen below the bar, and it decodes each
 picture no larger than its view, after letting the one shown go: a baseline
 JPEG of one scan is converted a row of MCUs at a time, its planes reduced to

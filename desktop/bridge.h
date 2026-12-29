@@ -104,6 +104,11 @@ unsigned surface_desktop_card_foreign(void);
 /** @brief Invalidate card listings after the package store publishes or
  * removes a file through the desktop's media client. Any worker may notify. */
 void surface_desktop_card_published(void);
+/** @brief Have the pixel engine draw @p w by @p h RGB565 pixels at @p px,
+ *  @p pitch apart from row to row, at (@p x, @p y) of @p to, enlarged by
+ *  @p sixteenths / 16; wholly inside it.  @return 0 when it did not. */
+int surface_desktop_picture(tiku_surface_t *to, int x, int y, const uint16_t *px, uint32_t w,
+                            uint32_t h, uint32_t pitch, uint32_t sixteenths);
 /** @brief Monotonic microseconds since boot. */
 uint64_t surface_desktop_now_us(void);
 /** @brief Whether the desktop has handled a drag or wheel event in the last 120 ms. */
