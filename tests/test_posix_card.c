@@ -205,6 +205,23 @@ static unsigned current_app;
 unsigned surface_app_worker_id(void) { return current_app; }
 void surface_desktop_retire_handles(void);
 
+/** @brief A file that another client replaces while it is open and unread
+ *  reads as one file, though its first bytes were kept from an earlier read. */
+static void replaced_while_open(void)
+{
+    static char text[3000];
+    int fd;
+
+    card_fixture_put("notes/swap", memset(text, 'a', sizeof text), sizeof text);
+    assert(slurp("/Card/notes/swap", buf, sizeof buf) == 3000 && buf[0] == 'a');
+    assert((fd = _open("/Card/notes/swap", O_RDONLY, 0)) >= 0);
+    card_fixture_delete("notes/swap");
+    card_fixture_put("notes/swap", memset(text, 'b', sizeof text), sizeof text);
+    for (ssize_t n, got = 0; got < 3000; got += n) assert((n = _read(fd, buf + got, 3000u - (size_t)got)) > 0);
+    assert(!memcmp(buf, text, sizeof text) && _close(fd) == 0);
+    card_fixture_delete("notes/swap");
+}
+
 static void retire_files(void)
 {
     char b;
@@ -660,6 +677,8 @@ int main(void)
         assert(_rename("/Card/k4-test/mover.txt", "/Card/k4-test/target.txt") == 0 &&
                card_has("k4-test/target.txt", "mover") && card_fixture_get("k4-test/mover.txt", buf, sizeof buf) == -1);
     }
+
+    replaced_while_open();
 
     /* The files that were on the card are as they were. */
     assert(card_fixture_get("audio/big.wav", buf, sizeof buf) == (long)sizeof big && memcmp(buf, big, sizeof big) == 0);

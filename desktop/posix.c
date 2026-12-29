@@ -460,6 +460,14 @@ static void card_forget(rnode_t *n)
     n->card = NULL;
 }
 
+/** @brief Forget the first bytes kept of card file @p n. */
+static void card_head_drop(rnode_t *n)
+{
+    free(n->card->head);
+    n->card->head = NULL;
+    n->card->head_len = 0;
+}
+
 /** @brief Give @p n card information named @p name; zero, or -1. */
 static int card_mark(rnode_t *n, const char *name, size_t len)
 {
@@ -1008,9 +1016,7 @@ static int card_publish(rnode_t *n)
     n->card->id = id;
     n->card->stored = n->size;
     n->card->epoch = 0;              /* found again by name at the next open */
-    free(n->card->head);
-    n->card->head = NULL;
-    n->card->head_len = 0;
+    card_head_drop(n);
     if (n->card->version == version) n->card->dirty = 0;
     return 0;
 }
@@ -1078,9 +1084,7 @@ static int card_fresh(rnode_t *n, int strict)
     uint64_t id = n->card->id;
 
     if (!card_unchecked(n)) return 0;
-    free(n->card->head);
-    n->card->head = NULL;
-    n->card->head_len = 0;
+    card_head_drop(n);
     if (card_locate(n) != 0) {
         if (errno == ENOENT) card_remove_node(n);
         return -1;
@@ -2186,6 +2190,9 @@ static _ssize_t card_file_read(fd_t *f, unsigned gen, unsigned char *buf, size_t
         goto done;
     }
     if (n > node->size - (size_t)pos) n = node->size - (size_t)pos;
+    /* Without a reader the file is found by its name below: after a change to
+     * the card, the bytes kept may be another file's. */
+    if (f->reader == 0 && card_unchecked(node)) card_head_drop(node);
     if (c->head == NULL && pos == 0) {
         /* The first bytes are kept: type checks and value columns read
          * them again and again, and each card request is slow. */
@@ -2699,9 +2706,7 @@ static int card_rename_file(rnode_t *from, rnode_t *to, rnode_t *parent, const c
             to->card->id = id;
             to->card->epoch = 0;
             to->size = from->size;
-            free(to->card->head);
-            to->card->head = NULL;
-            to->card->head_len = 0;
+            card_head_drop(to);
             to->mtime = from->mtime;
             changed(to);
             if (from->card->id != 0 && card_move(from->card->id, from->card->name, NULL) != 0) {
