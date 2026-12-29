@@ -197,7 +197,7 @@ link, and a `candidate.json` that names the board:
 ```
 
 The suite reports each region's used, limit and remaining bytes. The flash
-slots come from `tools/install_p4x.py`, the `.surface_assets` bound from the
+ranges come from TikuOS's `arch/esp32p4/flash_layout_p4x.def`, the `.surface_assets` bound from the
 map's `SIZEOF` assertion, the `.surface_zero` bound from the `ZEROS` region and
 the HP SRAM tier from `__tier_sram_start` and `__tier_sram_end`, which
 `worker.elf` and the map must agree on. A region fails when it uses more than

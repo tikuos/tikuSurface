@@ -271,7 +271,7 @@ class CandidateTests(unittest.TestCase):
     def candidate(self, *extra):
         return subprocess.run(
             [sys.executable, str(TOOL), 'candidate', '--build', str(self.image.dir), '--inputs', str(self.inputs),
-             '--installer', str(self.image.installer), '--output', str(self.output), *extra],
+             '--flash-layout', str(self.image.layout), '--output', str(self.output), *extra],
             capture_output=True, text=True)
 
     def test_manifest_names_files_packages_and_parent(self):
@@ -338,7 +338,7 @@ class CandidateTests(unittest.TestCase):
 
     def test_manifest_of_an_ek_ra8p1_image(self):
         """The inputs' board chooses the files and the regions: native.elf and
-        main.map, measured without an installer."""
+        main.map, measured without a flash layout."""
         (Path(self.tmp.name) / 'arm').mkdir()
         image = size_fixture.Ra8p1Candidate(Path(self.tmp.name) / 'arm')
         (image.dir / 'packages').mkdir()

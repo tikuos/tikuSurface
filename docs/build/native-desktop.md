@@ -394,7 +394,7 @@ It closes and reopens Terminal and reads the CPU clock from the board.
 
 On the ESP32-P4X-Function-EV-Board with silicon revision 3.2 and 16 MiB
 flash, the ROM loads TikuOS from offset `0x2000`. TikuOS initializes
-PSRAM, copies the desktop from offset `0x50000` and checks its SHA-256
+PSRAM, copies the desktop from offset `0x400000` and checks its SHA-256
 before starting TikuSurface. Power or reset starts the desktop without a
 host computer. The kernel registers TikuSurface and runs its event process
 and desktop worker through the scheduler. USB and the graphical Terminal
@@ -402,10 +402,12 @@ share the TikuOS shell. Run `ps` to find TikuSurface's PID and
 `read /proc/<pid>/resources` to inspect the desktop worker and its PSRAM
 reservations.
 
-Use `SURFACE_PACKAGES=1` to keep the networked desktop within the flash
-region below the package store. This profile loads Editor and the twelve
-installable widgets from packages. The firmware installer leaves the
-package store in place. [Build and install the packages](#p4x-application-sdk)
+The desktop occupies flash offsets `0x400000` through `0x7fffff`; TikuOS's
+`arch/esp32p4/flash_layout_p4x.def` holds every range of this image. Plain
+TikuOS keeps its files in the same flash, so installing the desktop over it
+replaces them. `SURFACE_PACKAGES=1` loads Editor and the installable widgets
+from packages instead of linking them into the desktop. The firmware
+installer leaves the package store in place. [Build and install the packages](#p4x-application-sdk)
 with the SDK for that firmware.
 
 From the matching TikuOS checkout, with the Espressif RISC-V toolchain on
@@ -427,8 +429,8 @@ The desktop's onboard TFS occupies flash offsets `0x380000` through
 `0x3fffff`. Each logical page uses two erase sectors. TikuOS publishes
 a new copy after writing its payload and checks the CRC when mounting.
 A blank extent is provisioned on first boot. An unrecognized extent
-leaves its contents in place and the kernel shell available over USB. The normal installer bounds its
-payload below this extent and preserves both documents and Bluetooth bonds.
+leaves its contents in place and the kernel shell available over USB. The normal installer writes
+the boot image below this extent and the desktop above it, and preserves both documents and Bluetooth bonds.
 The installer's explicit `--erase-all` option erases the entire chip.
 
 ## Bluetooth input on the ESP32-P4X

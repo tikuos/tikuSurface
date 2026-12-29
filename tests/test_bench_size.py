@@ -8,7 +8,7 @@
 # test_bench_size.py - Candidate region size tests
 #
 # Checks how tikusurface-size reads a P4X candidate's files, boot ELF, link
-# map and installer slots, an EK-RA8P1 candidate's ELF and link map, and an
+# map and flash layout, an EK-RA8P1 candidate's ELF and link map, and an
 # S31 candidate's image, partition table, ELF and link map, refuses inputs
 # from different links and judges each region against its limits.
 #
@@ -36,16 +36,14 @@ ASSETS = 0x224d00
 ZERO = 0xebc7c
 TIER = (0x4ff86340, 0x4ff8d000)
 
-INSTALLER = '''import hashlib
-
-BOOT = 0x2000
-ASSETS = 0x50000
-PACKAGES = 0x280000
-CAPACITY = 16 * 1024**2
+LAYOUT = '''/* ranges */
+TIKU_P4_FLASH_RANGE(RESERVED, 0x000000, 0x002000)
+TIKU_P4_FLASH_RANGE(BOOT, 0x002000, 0x100000)
+TIKU_P4_FLASH_RANGE(DESKTOP, 0x400000, 0x800000)
 '''
 
 
-def link_map(zeros_length=0x100000, assets=ASSETS, assets_limit=0x230000, tier=TIER,
+def link_map(zeros_length=0x100000, assets=ASSETS, assets_limit=0x400000, tier=TIER,
              zero_at=0x49c00000):
     """Return map text laid out as GNU ld writes it, with the given sizes."""
     return f'''Archive member included to satisfy reference by file (symbol)
@@ -272,7 +270,7 @@ def s31_limits(**reserves):
 
 
 class Candidate:
-    """Write a candidate directory, an installer and limits into a temporary directory."""
+    """Write a candidate directory, a flash layout and limits into a temporary directory."""
 
     def __init__(self, tmp, worker=WORKER, assets=ASSETS, elf_tier=TIER, **map_args):
         self.dir = Path(tmp) / 'build'
@@ -284,11 +282,11 @@ class Candidate:
         (self.dir / 'worker.elf').write_bytes(elf32({'__tier_sram_start': elf_tier[0],
                                                        '__tier_sram_end': elf_tier[1]}))
         (self.dir / 'native.map').write_text(link_map(assets=assets, **map_args))
-        self.installer = Path(tmp) / 'install_p4x.py'
-        self.installer.write_text(INSTALLER)
+        self.layout = Path(tmp) / 'flash_layout_p4x.def'
+        self.layout.write_text(LAYOUT)
 
     def measure(self):
-        return size.measure_p4x(str(self.dir), str(self.installer))
+        return size.measure_p4x(str(self.dir), str(self.layout))
 
 
 def limits(**reserves):
@@ -308,18 +306,18 @@ class MeasureTests(unittest.TestCase):
     def test_recorded_link_reproduces_each_row(self):
         rows = {r['name']: r for r in Candidate(self.tmp.name).measure()}
         self.assertEqual(list(size.P4X_REGIONS), list(rows))
-        self.assertEqual((184496, 319488, 134992), tuple(rows['worker.bin'][k] for k in ('used', 'limit', 'remaining')))
-        self.assertEqual((2247936, 2293760, 45824), tuple(rows['assets.bin'][k] for k in ('used', 'limit', 'remaining')))
+        self.assertEqual((184496, 1040384, 855888), tuple(rows['worker.bin'][k] for k in ('used', 'limit', 'remaining')))
+        self.assertEqual((2247936, 4194304, 1946368), tuple(rows['assets.bin'][k] for k in ('used', 'limit', 'remaining')))
         self.assertEqual((965756, 1048576, 82820), tuple(rows['.surface_zero'][k] for k in ('used', 'limit', 'remaining')))
         self.assertEqual((None, None, 27840), tuple(rows['HP SRAM tier'][k] for k in ('used', 'limit', 'remaining')))
-        self.assertEqual('0x2000 to 0x50000', rows['worker.bin']['span'])
-        self.assertEqual('0x50000 to 0x280000', rows['assets.bin']['span'])
+        self.assertEqual('0x2000 to 0x100000', rows['worker.bin']['span'])
+        self.assertEqual('0x400000 to 0x800000', rows['assets.bin']['span'])
         self.assertEqual('0x4ff8d000 - 0x4ff86340', rows['HP SRAM tier']['span'])
 
     def test_render_prints_the_table_with_grouped_digits(self):
         text = size.render(Candidate(self.tmp.name).measure())
-        self.assertIn('| worker.bin, 0x2000 to 0x50000 | 184,496 | 319,488 | 134,992 |', text)
-        self.assertIn('| assets.bin, 0x50000 to 0x280000 | 2,247,936 | 2,293,760 | 45,824 |', text)
+        self.assertIn('| worker.bin, 0x2000 to 0x100000 | 184,496 | 1,040,384 | 855,888 |', text)
+        self.assertIn('| assets.bin, 0x400000 to 0x800000 | 2,247,936 | 4,194,304 | 1,946,368 |', text)
         self.assertIn('| .surface_zero, ZEROS 0x49c00000 + 0x100000 | 965,756 | 1,048,576 | 82,820 |', text)
         self.assertIn('| HP SRAM tier, 0x4ff8d000 - 0x4ff86340 |  |  | 27,840 |', text)
 
@@ -335,10 +333,22 @@ class MeasureTests(unittest.TestCase):
         with self.assertRaisesRegex(size.SizeError, '__tier_sram_start'):
             cand.measure()
 
-    def test_link_and_installer_must_agree_on_the_desktop_slot(self):
+    def test_link_and_flash_layout_must_agree_on_the_desktop_range(self):
         cand = Candidate(self.tmp.name, assets_limit=0x220000)
-        with self.assertRaisesRegex(size.SizeError, 'installer'):
+        with self.assertRaisesRegex(size.SizeError, 'flash range holds'):
             cand.measure()
+
+    def test_desktop_limit_may_be_a_symbol_of_the_map(self):
+        cand = Candidate(self.tmp.name)
+        text = (cand.dir / 'native.map').read_text()
+        bounded = text.replace('(.surface_assets) <= 0x400000)', '(.surface_assets) <= __slot)')
+        self.assertNotEqual(text, bounded)
+        (cand.dir / 'native.map').write_text(bounded)
+        with self.assertRaisesRegex(size.SizeError, '__slot, which the map does not define'):
+            cand.measure()
+        (cand.dir / 'native.map').write_text(bounded.replace(
+            'LOAD build/p4x', '                0x00400000                        __slot = 0x400000\nLOAD build/p4x', 1))
+        self.assertEqual(0x400000, cand.measure()[1]['limit'])
 
     def test_missing_file_is_named(self):
         for name in size.P4X_FILES:
@@ -367,9 +377,9 @@ class MeasureTests(unittest.TestCase):
         with self.assertRaisesRegex(size.SizeError, 'ZEROS'):
             cand.measure()
 
-    def test_installer_needs_one_assignment_of_each_slot(self):
+    def test_flash_layout_needs_each_range_once(self):
         cand = Candidate(self.tmp.name)
-        cand.installer.write_text(INSTALLER + 'BOOT = 0x3000\n')
+        cand.layout.write_text(LAYOUT + 'TIKU_P4_FLASH_RANGE(BOOT, 0x3000, 0x4000)\n')
         with self.assertRaisesRegex(size.SizeError, 'BOOT'):
             cand.measure()
 
@@ -680,17 +690,17 @@ class JudgeTests(unittest.TestCase):
         self.assertIn('over its limit', zero['reason'])
 
     def test_desktop_slot_reserve_fails_when_headroom_is_short(self):
-        rows = size.judge(Candidate(self.tmp.name).measure(), limits(**{'assets.bin': 45825}))
+        rows = size.judge(Candidate(self.tmp.name).measure(), limits(**{'assets.bin': 1946369}))
         assets = next(r for r in rows if r['name'] == 'assets.bin')
         self.assertEqual('failed', assets['status'])
-        self.assertIn('45,825', assets['reason'])
+        self.assertIn('1,946,369', assets['reason'])
 
     def test_tier_reserve_fails_when_the_tier_is_smaller(self):
         rows = size.judge(Candidate(self.tmp.name).measure(), limits(HP_SRAM_tier=27841))
         self.assertEqual('failed', next(r for r in rows if r['name'] == 'HP SRAM tier')['status'])
 
     def test_difference_from_the_parent_is_the_change_in_remaining_bytes(self):
-        parent = {'worker.bin': {'remaining': 135000}, '.surface_zero': {'remaining': 82820}}
+        parent = {'worker.bin': {'remaining': 855896}, '.surface_zero': {'remaining': 82820}}
         rows = {r['name']: r for r in size.judge(Candidate(self.tmp.name).measure(), limits(), parent)}
         self.assertEqual(-8, rows['worker.bin']['difference'])
         self.assertEqual(0, rows['.surface_zero']['difference'])
@@ -775,7 +785,7 @@ class CandidateTests(unittest.TestCase):
         read = size.read_candidate(str(cand.dir / 'sub' / '..' / 'candidate.json'))
         self.assertEqual(('p4x_function_ev', str(cand.dir)), (read['board'], read['directory']))
         self.assertEqual({'worker.bin': {'remaining': 1}}, read['parent'])
-        rows = size.measure(read['board'], read['directory'], str(cand.installer))
+        rows = size.measure(read['board'], read['directory'], str(cand.layout))
         self.assertEqual(list(size.P4X_REGIONS), [r['name'] for r in rows])
 
     def test_manifest_without_a_board_or_with_a_bad_parent_is_refused(self):

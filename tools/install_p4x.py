@@ -28,10 +28,10 @@ from serial.tools import list_ports
 
 sys.path.insert(0, str(Path("tools").resolve()))
 import esp32p4_ram as ram
+from esp32p4_layout import P4X_LAYOUT
 
-BOOT = 0x2000
-ASSETS = 0x50000
-PACKAGES = 0x280000
+BOOT, BOOT_END = P4X_LAYOUT["BOOT"]
+DESKTOP, DESKTOP_END = P4X_LAYOUT["DESKTOP"]
 CAPACITY = 16 * 1024**2
 
 
@@ -40,7 +40,7 @@ def image_pair(build):
     assets = (build / "assets.bin").read_bytes()
     image = ram.validate_image(boot, revision=302)
     ram.validate_elf((build / "worker.elf").read_bytes(), image)
-    if not 0 < len(assets) <= PACKAGES - ASSETS or len(assets) % 4 or BOOT + len(boot) > ASSETS:
+    if not 0 < len(assets) <= DESKTOP_END - DESKTOP or len(assets) % 4 or BOOT + len(boot) > BOOT_END:
         raise ValueError("image exceeds the P4X boot or desktop region")
     payloads = [part for _, part in image["segments"]]
     for marker in (b"TikuSurface flash frames=", hashlib.sha256(assets).digest()):
@@ -91,7 +91,7 @@ def main():
         chip.flash_set_parameters(CAPACITY)
         if args.erase_all:
             cmds.erase_flash(chip)
-        for addr, data in ((ASSETS, assets), (BOOT, boot)):
+        for addr, data in ((DESKTOP, assets), (BOOT, boot)):
             cmds.write_flash(chip, [(addr, data)], flash_mode="keep", flash_size="keep",
                              flash_freq="keep")
             cmds.verify_flash(chip, [(addr, data)], flash_mode="keep", flash_size="keep",

@@ -89,7 +89,7 @@ SECTIONS
         . = ALIGN(4);
         __assets_end = .;
     } > ASSETS
-    ASSERT(SIZEOF(.surface_assets) <= 0x230000, "desktop payload overlaps onboard packages")
+    ASSERT(SIZEOF(.surface_assets) <= __p4x_desktop_slot, "desktop payload exceeds its flash range")
     .surface_zero (NOLOAD) : ALIGN(64) {
         __p4x_psram_bss_start = .;
         *tiku_shell_cmd_read.o(.bss* .sbss*)

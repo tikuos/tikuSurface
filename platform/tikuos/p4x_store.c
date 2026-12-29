@@ -22,6 +22,7 @@
 #include <kernel/threads/tiku_thread.h>
 #include <kernel/vfs/tree/tiku_vfs_tree_data.h>
 #include <arch/esp32p4/tiku_boot_arch.h>
+#include <arch/esp32p4/tiku_p4x_flash_layout.h>
 #include <kernel/memory/tiku_nvm_mirror.h>
 #include <string.h>
 
@@ -30,11 +31,11 @@
 /*---------------------------------------------------------------------------*/
 
 #if SURFACE_P4X_PACKAGE_STORE
-#define START 0x280000u
-#define END   0x380000u
+#define START ((uint32_t)TIKU_P4X_FLASH_PACKAGES_START)
+#define END   ((uint32_t)TIKU_P4X_FLASH_PACKAGES_END)
 #else
-#define START 0x380000u
-#define END   0x400000u
+#define START ((uint32_t)TIKU_P4X_FLASH_DOCUMENTS_START)
+#define END   ((uint32_t)TIKU_P4X_FLASH_DOCUMENTS_END)
 #endif
 #define SECTOR 4096u
 #define PAIRS ((END - START) / (2u * SECTOR))

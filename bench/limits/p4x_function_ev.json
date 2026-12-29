@@ -4,11 +4,11 @@
   "regions": {
     "worker.bin": {
       "min_remaining": 0,
-      "reason": "The boot image fits the flash slot from 0x2000 to the desktop slot."
+      "reason": "The boot image fits the flash range BOOT of flash_layout_p4x.def."
     },
     "assets.bin": {
       "min_remaining": 32768,
-      "reason": "The desktop slot keeps 32 KiB free for changes that follow."
+      "reason": "The desktop range keeps 32 KiB free for changes that follow."
     },
     ".surface_zero": {
       "min_remaining": 0,

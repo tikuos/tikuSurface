@@ -297,8 +297,11 @@ $(build_record): FORCE $(BUILD_DIR)/.flags $(desktop_archive) $(surface)/tools/b
 	    --flags $(BUILD_DIR)/.flags --named '$(desktop_build)/flags-*' --feature $(notdir $(image_stamp)) \
 	    $(if $(filter 1,$(SURFACE_APP_EXPORTS)),--sdk $(app_sdk_archive)) --output $@ --inputs $(build_inputs)
 
-$(p4x_linked): $(P4_OBJS) $(surface_objs) $(desktop_archive) $(surface)/platform/tikuos/p4x.ld $(surface)/platform/tikuos/p4x-image.mk
+p4x_layout := arch/esp32p4/flash_layout_p4x.def
+$(p4x_linked): $(P4_OBJS) $(surface_objs) $(desktop_archive) $(surface)/platform/tikuos/p4x.ld $(surface)/platform/tikuos/p4x-image.mk \
+        $(p4x_layout) tools/esp32p4_layout.py
 	$(P4_CC) $(P4_ARCH) -nostdlib -Wl,--gc-sections,-Map=$(BUILD_DIR)/native.map \
+	    -Wl,--defsym=__p4x_desktop_slot=$$($(PYTHON) tools/esp32p4_layout.py DESKTOP) \
 	    -T$(surface)/platform/tikuos/p4x.ld -Wl,-u,tiku_trk_builtins,-u,_open $(session_wrap) \
 	    $(P4_OBJS) $(surface_objs) -Wl,--start-group $(desktop_archive) -lc -lm -lnosys -lgcc -Wl,--end-group -o $@
 	$(P4_SIZE) $@
@@ -324,6 +327,7 @@ candidate_packages := $(if $(filter 1,$(SURFACE_PACKAGES)),surface-p4x-editor-pa
 .PHONY: surface-p4x-candidate
 surface-p4x-candidate: surface-p4x-ram $(candidate_packages)
 	$(PYTHON) $(surface)/tools/build_identity.py candidate --build $(BUILD_DIR) --inputs $(build_inputs) \
+	    --flash-layout $(p4x_layout) \
 	    $(if $(CANDIDATE_PARENT),--parent "$(CANDIDATE_PARENT)") --output $(BUILD_DIR)/candidate.json
 .DEFAULT_GOAL := surface-p4x-ram
 

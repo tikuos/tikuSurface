@@ -236,11 +236,11 @@ def load_size():
     return size
 
 
-def regions(size, board, directory, installer):
+def regions(size, board, directory, layout):
     """Return each region's used and remaining bytes in the candidate for
     board at directory."""
     return {row['name']: {'used': row['used'], 'remaining': row['remaining']}
-            for row in size.measure(board, str(directory), str(installer))}
+            for row in size.measure(board, str(directory), str(layout))}
 
 
 def candidate(args):
@@ -271,7 +271,7 @@ def candidate(args):
         'input_id': inputs['input_id'],
         'sdk_abi': sdk,
         'files': size.file_digests(str(args.build), size.files(inputs['board'])),
-        'regions': regions(size, inputs['board'], args.build, args.installer),
+        'regions': regions(size, inputs['board'], args.build, args.flash_layout),
         'repositories': {name: state and {'revision': state['revision'],
                                           'modified': state['changes'] is not None}
                          for name, state in inputs['repositories'].items()},
@@ -284,7 +284,7 @@ def candidate(args):
         manifest['parent'] = hashlib.sha256(Path(args.parent).read_bytes()).hexdigest()
         manifest['parent_regions'] = {name: {'remaining': row['remaining']} for name, row in
                                       regions(size, parent['board'], parent['directory'],
-                                              args.installer).items()}
+                                              args.flash_layout).items()}
     text = json.dumps(manifest, indent=1, sort_keys=True) + '\n'
     write_text(args.output, text)
     print(f'{args.output}: candidate_id {hashlib.sha256(text.encode()).hexdigest()} '
@@ -319,7 +319,8 @@ def main():
     p.add_argument('--build', type=Path, required=True, help='the build directory')
     p.add_argument('--inputs', type=Path, required=True, help='the input manifest the record wrote')
     p.add_argument('--parent', type=Path, help="the parent candidate's manifest")
-    p.add_argument('--installer', type=Path, default=ROOT / 'tools/install_p4x.py')
+    p.add_argument('--flash-layout', type=Path,
+                   help="TikuOS's flash_layout_p4x.def; needed for the P4X")
     p.add_argument('--output', type=Path, required=True)
     p.set_defaults(run=candidate)
     args = parser.parse_args()

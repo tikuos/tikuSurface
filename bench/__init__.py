@@ -116,11 +116,11 @@ def run_size(ctx):
     if not ctx.target_manifest:
         ctx.report.fail('inputs', 'tikusurface-size needs --target-manifest')
         return 1
-    installer = str(SURFACE / 'tools/install_p4x.py')
+    layout = os.path.join(board.PROJ_DIR, 'arch/esp32p4/flash_layout_p4x.def')
     try:
         candidate = size.read_candidate(ctx.target_manifest)
         limits_path = str(SURFACE / 'bench/limits' / (candidate['board'] + '.json'))
-        rows = size.measure(candidate['board'], candidate['directory'], installer)
+        rows = size.measure(candidate['board'], candidate['directory'], layout)
         limits = size.load_limits(limits_path, candidate['board'])
         digests = size.file_digests(candidate['directory'], size.files(candidate['board']))
     except size.SizeError as e:
@@ -137,7 +137,7 @@ def run_size(ctx):
             'status', 'span', 'used', 'limit', 'remaining', 'min_remaining', 'difference')}}
             for row in rows],
         provenance={'target_manifest': ctx.target_manifest, 'board': candidate['board'],
-                    'files': digests, 'installer': installer, 'limits': limits_path})
+                    'files': digests, 'flash_layout': layout, 'limits': limits_path})
     for row in rows:
         text = (f'{row["remaining"]:,} bytes remaining of {row["span"]}, '
                 f'{row["min_remaining"]:,} required')

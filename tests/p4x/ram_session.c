@@ -37,6 +37,7 @@
 #include <kernel/vfs/tree/tiku_vfs_tree_random.h>
 #include <arch/esp32p4/tiku_trng_arch.h>
 #include <arch/esp32p4/tiku_boot_arch.h>
+#include <arch/esp32p4/tiku_p4x_flash_layout.h>
 #include <arch/esp32p4/tiku_systimer_arch.h>
 #include <kernel/timers/tiku_clock.h>
 #include <kernel/process/tiku_process.h>
@@ -101,7 +102,7 @@ static int receive_assets(void)
     if ((uintptr_t)__assets_start != 0x49800000u || !n || n > 4u * 1024u * 1024u) return 0;
     uint8_t digest[32];
 #ifdef P4X_FLASH_BOOT
-    if (tiku_p4x_boot_read(0x50000u, __assets_start, n)) return 0;
+    if (tiku_p4x_boot_read(TIKU_P4X_FLASH_DESKTOP_START, __assets_start, n)) return 0;
 #else
     message("P4X SEGMENT READY\r\n");
     uint64_t start = surface_os_time();

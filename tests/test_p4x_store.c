@@ -18,6 +18,7 @@
 /*---------------------------------------------------------------------------*/
 
 #include "p4x_store.h"
+#include <arch/esp32p4/tiku_p4x_flash_layout.h>
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -27,9 +28,9 @@
 /* CONSTANTS                                                                 */
 /*---------------------------------------------------------------------------*/
 
-#define FIRST 0x280000u
-#define DOCUMENTS 0x380000u
-#define BYTES (0x400000u - FIRST)
+#define FIRST ((uint32_t)TIKU_P4X_FLASH_PACKAGES_START)
+#define DOCUMENTS ((uint32_t)TIKU_P4X_FLASH_DOCUMENTS_START)
+#define BYTES ((uint32_t)TIKU_P4X_FLASH_DOCUMENTS_END - FIRST)
 
 /*---------------------------------------------------------------------------*/
 /* PRIVATE STATE                                                             */

@@ -8,7 +8,7 @@
 # size.py - Candidate region sizes
 #
 # Measures the regions of a P4X candidate from its deployable files, boot ELF,
-# link map and the installer's flash slots, those of an EK-RA8P1 candidate
+# link map and the board's flash layout, those of an EK-RA8P1 candidate
 # from its ELF and link map, and those of an S31 candidate from its image,
 # partition table, ELF and link map, and judges each region against the
 # committed limits.
@@ -50,7 +50,7 @@ _HEX = r'0x[0-9a-fA-F]+'
 _SECTION = re.compile(rf'^(\.[\w.$]+)(?:\s+({_HEX})\s+({_HEX}))?\s*$')
 _PLACEMENT = re.compile(rf'^\s+({_HEX})\s+({_HEX})\s*$')
 _ASSIGNMENT = re.compile(rf'^\s+({_HEX})\s+([A-Za-z_$][\w.$]*)\s+=\s')
-_SIZEOF_LIMIT = re.compile(rf'ASSERT \(\(SIZEOF \((\.[\w.$]+)\) <= ({_HEX}|\d+)\)')
+_SIZEOF_LIMIT = re.compile(rf'ASSERT \(\(SIZEOF \((\.[\w.$]+)\) <= ({_HEX}|\d+|[A-Za-z_$][\w.$]*)\)')
 
 
 class SizeError(ValueError):
@@ -65,15 +65,16 @@ def _read_text(path):
         raise SizeError(f'{path}: {e.strerror or e}') from e
 
 
-def installer_slots(path):
-    """Return the BOOT, ASSETS and PACKAGES flash offsets the installer at ``path`` assigns."""
+def flash_slots(path):
+    """Return the (start, end) of BOOT and DESKTOP in the flash layout at ``path``,
+    TikuOS's arch/esp32p4/flash_layout_p4x.def."""
     text = _read_text(path)
     slots = {}
-    for name in ('BOOT', 'ASSETS', 'PACKAGES'):
-        found = re.findall(rf'^{name} = ({_HEX}|\d+)\s*$', text, re.M)
+    for name in ('BOOT', 'DESKTOP'):
+        found = re.findall(rf'^TIKU_P4_FLASH_RANGE\({name}, ({_HEX}), ({_HEX})\)\s*$', text, re.M)
         if len(found) != 1:
-            raise SizeError(f'{path}: expected one assignment of {name}, found {len(found)}')
-        slots[name] = int(found[0], 0)
+            raise SizeError(f'{path}: expected one range {name}, found {len(found)}')
+        slots[name] = tuple(int(end, 0) for end in found[0])
     return slots
 
 
@@ -83,7 +84,8 @@ def read_map(path):
     Returns ``memory`` (region name to origin and length), ``sections`` (output
     section name to address and size), ``symbols`` (symbol assignment name to
     value; a later assignment replaces an earlier one) and ``sizeof_limits``
-    (section name to the bound of an ``ASSERT (SIZEOF (...) <= n)``).
+    (section name to the bound of an ``ASSERT (SIZEOF (...) <= n)``, where n is a
+    number or a symbol of the map).
     """
     lines = _read_text(path).splitlines()
     memory, sections, symbols, sizeof_limits = {}, {}, {}, {}
@@ -115,7 +117,14 @@ def read_map(path):
             symbols[found.group(2)] = int(found.group(1), 16)
         found = _SIZEOF_LIMIT.search(line)
         if found:
-            sizeof_limits[found.group(1)] = int(found.group(2), 0)
+            sizeof_limits[found.group(1)] = found.group(2)
+    for section, bound in sizeof_limits.items():
+        if bound[0].isdigit():
+            sizeof_limits[section] = int(bound, 0)
+        elif bound in symbols:
+            sizeof_limits[section] = symbols[bound]
+        else:
+            raise SizeError(f'{path}: {section} is bounded by {bound}, which the map does not define')
     return {'memory': memory, 'sections': sections, 'symbols': symbols,
             'sizeof_limits': sizeof_limits}
 
@@ -151,19 +160,19 @@ def read_elf_symbols(path):
     return symbols
 
 
-def measure_p4x(directory, installer):
-    """Measure the P4X candidate in ``directory`` against the slots of ``installer``.
+def measure_p4x(directory, layout):
+    """Measure the P4X candidate in ``directory`` against the flash ranges of ``layout``.
 
     Returns one dict per name in P4X_REGIONS with ``name``, ``span``, ``used``,
     ``limit`` and ``remaining``; the SRAM tier has no used or limit figure, and
     its remaining bytes are its size.  Raises SizeError when a file is missing
-    or unreadable, or when the files, the map and the installer disagree.
+    or unreadable, or when the files, the map and the layout disagree.
     """
     paths = {name: os.path.join(directory, name) for name in P4X_FILES}
     for name, path in paths.items():
         if not os.path.isfile(path):
             raise SizeError(f'{path}: missing; a P4X candidate needs {", ".join(P4X_FILES)}')
-    slots = installer_slots(installer)
+    slots = flash_slots(layout)
     link = read_map(paths['native.map'])
     elf = read_elf_symbols(paths['worker.elf'])
     worker = os.path.getsize(paths['worker.bin'])
@@ -179,9 +188,10 @@ def measure_p4x(directory, installer):
     assets_limit = link['sizeof_limits'].get('.surface_assets')
     if assets_limit is None:
         raise SizeError(f'{paths["native.map"]}: no SIZEOF (.surface_assets) assertion')
-    if assets_limit != slots['PACKAGES'] - slots['ASSETS']:
-        raise SizeError(f'the link allows {assets_limit} bytes for .surface_assets but the '
-                        f'installer slot holds {slots["PACKAGES"] - slots["ASSETS"]}')
+    boot, desktop = slots['BOOT'], slots['DESKTOP']
+    if assets_limit != desktop[1] - desktop[0]:
+        raise SizeError(f'the link allows {assets_limit} bytes for .surface_assets but its '
+                        f'flash range holds {desktop[1] - desktop[0]}')
     if 'ZEROS' not in link['memory']:
         raise SizeError(f'{paths["native.map"]}: no ZEROS memory region')
     zeros_origin, zeros_length = link['memory']['ZEROS']
@@ -196,9 +206,9 @@ def measure_p4x(directory, installer):
         tier.append(elf[name])
 
     rows = [
-        {'name': 'worker.bin', 'span': f'{slots["BOOT"]:#x} to {slots["ASSETS"]:#x}',
-         'used': worker, 'limit': slots['ASSETS'] - slots['BOOT']},
-        {'name': 'assets.bin', 'span': f'{slots["ASSETS"]:#x} to {slots["PACKAGES"]:#x}',
+        {'name': 'worker.bin', 'span': f'{boot[0]:#x} to {boot[1]:#x}',
+         'used': worker, 'limit': boot[1] - boot[0]},
+        {'name': 'assets.bin', 'span': f'{desktop[0]:#x} to {desktop[1]:#x}',
          'used': assets, 'limit': assets_limit},
         {'name': '.surface_zero', 'span': f'ZEROS {zeros_origin:#x} + {zeros_length:#x}',
          'used': zero_used, 'limit': zeros_origin + zeros_length - zero_address},
@@ -388,9 +398,9 @@ def files(board):
     return FILES[board]
 
 
-def measure(board, directory, installer):
+def measure(board, directory, layout):
     """Measure the candidate for ``board`` in ``directory``; see measure_p4x(),
-    measure_ra8p1() and measure_s31().  ``installer`` is read for the P4X
+    measure_ra8p1() and measure_s31().  ``layout`` is read for the P4X
     alone.
 
     Raises SizeError for a board without a size profile.
@@ -400,7 +410,7 @@ def measure(board, directory, installer):
         return measure_ra8p1(directory)
     if board == 'esp32s31_korvo1':
         return measure_s31(directory)
-    return measure_p4x(directory, installer)
+    return measure_p4x(directory, layout)
 
 
 def read_candidate(path):
