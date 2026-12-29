@@ -644,7 +644,9 @@ $(BUILD)/test-module-lifetime: $(module_sources) platform/tikuos/app_module.h pl
 module-lifetime-test: $(BUILD)/test-module-lifetime
 	$<
 
-catalog_sources := tests/p4x/test_app_catalog.c platform/tikuos/app_catalog.c platform/tikuos/app_package.c \
+# The crypto kit's hashes, MACs and ciphers are names for kernel/crypto.
+catalog_sources := $(filter-out %_random.c,$(wildcard $(TIKUOS_ROOT)/kernel/crypto/*.c $(TIKUOS_ROOT)/kernel/crypto/sw/*.c)) \
+    tests/p4x/test_app_catalog.c platform/tikuos/app_catalog.c platform/tikuos/app_package.c \
     platform/tikuos/app_module.c foundation/kits/support/tiku_manifest.c $(TIKUOS_ROOT)/kernel/fs/tiku_tfs.c \
     $(TIKUOS_ROOT)/tikukits/crypto/sha256/tiku_kits_crypto_sha256.c
 $(BUILD)/test-app-catalog: $(catalog_sources) platform/tikuos/app_catalog.h platform/tikuos/app_package.h \

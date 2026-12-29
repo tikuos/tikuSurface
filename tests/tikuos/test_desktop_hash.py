@@ -34,6 +34,8 @@ def main():
         subprocess.run([*shlex.split(os.environ.get("CC", "cc")), "-I.", "-I" + str(root),
                         "platform/tikuos/desktop_hash.c",
                         root / "tikukits/crypto/sha256/tiku_kits_crypto_sha256.c",
+                        root / "kernel/crypto/tiku_crypto.c",
+                        *sorted((root / "kernel/crypto/sw").glob("*.c")),
                         "-x", "c", "-", "-o", tool], input=main, text=True, check=True)
         paths = []
         expected = []

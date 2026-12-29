@@ -194,6 +194,9 @@ surface_src += arch/esp32p4/tiku_hosted_wifi_arch.c arch/esp32p4/tiku_hosted_wif
     $(surface)/platform/tikuos/sync_service.c \
     $(surface)/platform/tikuos/wifi_store.c
 endif
+# The crypto kit's hashes, MACs and ciphers are names for kernel/crypto.
+include kernel/crypto/crypto.mk
+surface_src += $(KCRYPTO_SRCS)
 ifeq ($(SURFACE_VIDEO),1)
 surface_src += $(surface)/platform/tikuos/video_p4x.c $(surface)/platform/tikuos/video_yuv_p4x.S \
     arch/esp32p4/tiku_jpeg_arch.c

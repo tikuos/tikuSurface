@@ -65,6 +65,12 @@ SECTIONS
         *tiku_console.o(.text* .rodata* .srodata*)
         *console_io.o(.text* .rodata* .srodata*)
         *terminal_io.o(.text* .rodata* .srodata*)
+        /* SHA-256 stays in SRAM: the boot checks this section with it. */
+        *tiku_crypto.o(.text.tiku_crypto_aead_* .text.aead_* .text.aes_key_ok)
+        *tiku_crypto_sw_hash.o(.text.tiku_crypto_sw_sha512_blocks)
+        *tiku_crypto_mac.o(.text* .rodata* .srodata*)
+        *tiku_crypto_sw_aes.o(.text* .rodata* .srodata*)
+        *tiku_crypto_sw_chacha.o(.text* .rodata* .srodata*)
         *tiku_kits_crypto_p256.o(.text* .rodata* .srodata*)
         *tiku_kits_crypto_p384.o(.text* .rodata* .srodata*)
         *tiku_kits_crypto_aes128.o(.text* .rodata* .srodata*)
