@@ -28,6 +28,8 @@ SECTIONS
         __assets_start = .;
         *process_io.o(.text* .rodata* .srodata*)
         *tiku_shell*.o(.text* .rodata* .srodata*)
+        *tinymcp*.o(.text* .rodata* .srodata*)
+        *tiku_mcp*.o(.text* .rodata* .srodata*)
         *surface_app_exports.o(.rodata* .srodata*)
         *tiku_elf32.o(.text* .rodata* .srodata*)
         *app_file.o(.text* .rodata* .srodata*)
@@ -93,6 +95,11 @@ SECTIONS
     .surface_zero (NOLOAD) : ALIGN(64) {
         __p4x_psram_bss_start = .;
         *tiku_shell_cmd_read.o(.bss* .sbss*)
+        *tiku_shell_jobs.o(.bss* .sbss*)
+        *tiku_shell_rules.o(.bss* .sbss*)
+        *tinymcp*.o(.bss* .sbss* COMMON)
+        *tiku_mcp*.o(.bss* .sbss* COMMON)
+        *tiku_mcp_tcp.o(.persistent .persistent.*)
         *tiku_nvm_arch.o(.bss.snapshot .bss.mirror)
         *tiku_hog.o(.bss* .sbss* COMMON)
         *editor_basic.o(.bss* .sbss* COMMON)

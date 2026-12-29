@@ -97,6 +97,30 @@ P4_FLAGS += -DTIKU_NET_MGR_ENABLE=1 -DTIKU_NET_SLIP_DISABLE=1 \
     -DTIKU_KITS_NET_HTTP_ENABLE=1 -DTIKU_KITS_NET_HTTP_CERT_ENABLE=1 \
     -DTIKU_KIT_CRYPTO_ENABLE=1 -DSURFACE_NET_PREFS=1
 endif
+# SURFACE_P4X_MCP=1 adds the board's MCP server on the console line
+# (services/tinymcp, from the checkout TINYMCP) and the shell commands an
+# agent and a person at the console share: jobs, rules, reboot and BASIC.
+# TCP and HTTPS listeners are left out: the server answers on the cable only.
+SURFACE_P4X_MCP ?= 0
+TINYMCP ?= tinymcp
+TINYMCP_API_BOUND ?= 4
+ifeq ($(filter $(SURFACE_P4X_MCP),0 1),)
+$(error SURFACE_P4X_MCP must be 0 or 1)
+endif
+ifeq ($(SURFACE_P4X_MCP),1)
+ifneq ($(P4X_FLASH_BOOT)$(SURFACE_P4X_NET),11)
+$(error SURFACE_P4X_MCP requires the P4X production desktop with its network services)
+endif
+ifeq ($(wildcard $(TINYMCP)/tinymcp.h),)
+$(error SURFACE_P4X_MCP=1 needs the tinymcp library at $(TINYMCP)/)
+endif
+ifneq ($(shell awk '$$2 == "TINYMCP_API" && $$1 ~ /define/ { print $$3 }' $(TINYMCP)/tinymcp.h),$(TINYMCP_API_BOUND))
+$(error services/tinymcp binds tinymcp API $(TINYMCP_API_BOUND): update the checkout at $(TINYMCP) or the binding)
+endif
+shell_commands += console mcp ask reboot toggle info basic every once jobs on rules
+P4_FLAGS += -DTIKU_MCP_ENABLE=1 -I$(TINYMCP) \
+    -DTIKU_MCP_IN_CAP=2048u -DTIKU_MCP_OUT_CAP=8192u -DTIKU_MCP_SCRATCH=4098u
+endif
 shell_flags := $(shell awk '$$1 == sprintf("%cifndef",35) && $$2 ~ /^TIKU_SHELL_CMD_/ {print $$2}' shell/tiku_shell_config.h)
 shell_enabled := HELP $(shell echo $(shell_commands) | tr a-z A-Z)
 P4_FLAGS += -DTIKU_SHELL_ENABLE=1 -DTIKU_SHELL_ALIASES_ENABLE=0 -DTIKU_CONSOLE_JTAG=1 \
@@ -156,6 +180,12 @@ surface_src += arch/esp32p4/tiku_hosted_wifi_arch.c arch/esp32p4/tiku_hosted_wif
     tikukits/crypto/pbkdf2/tiku_kits_crypto_pbkdf2_sha256.c \
     $(surface)/platform/tikuos/sync_service.c \
     $(surface)/platform/tikuos/wifi_store.c
+endif
+ifeq ($(SURFACE_P4X_MCP),1)
+surface_src += $(addprefix $(TINYMCP)/,tinymcp.c tinymcp_json.c tinymcp_http.c) \
+    $(addprefix services/tinymcp/tiku_mcp,.c _console.c _vfs.c _ask.c _consent.c _job.c _tcp.c) \
+    $(if $(filter 1,$(SURFACE_APP_PROCESSES)),,services/link/tiku_link.c) services/link/tiku_link_console.c \
+    shell/tiku_shell_vfs.c shell/tiku_shell_jobs.c shell/tiku_shell_rules.c
 endif
 surface_objs := $(patsubst %.c,$(BUILD_DIR)/%.o,$(surface_src))
 P4_OBJS := $(filter-out $(surface_objs),$(P4_OBJS))
