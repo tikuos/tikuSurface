@@ -7,8 +7,8 @@
  *
  * test_video.c - TikuVideo window tests
  *
- * Opens the window over a folder of made-up videos and uses it by pointer
- * and keys, with a job runner the test steps.
+ * Opens the window over two folders of made-up videos and uses it by
+ * pointer and keys, with a job runner the test steps.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -17,6 +17,7 @@
 /* INCLUDES                                                                  */
 /*---------------------------------------------------------------------------*/
 
+#define CARD_ROOT "card"        /* in the test's folder, where it works */
 #include "../desktop/video.c"
 #include "video_fixture.h"
 #include <unistd.h>
@@ -76,6 +77,9 @@ int surface_desktop_picture(tiku_surface_t *to, int x, int y, const uint16_t *px
     to->px[y * to->w + x] = px[0];
     return 1;
 }
+
+static unsigned card_changes;
+unsigned surface_desktop_card_foreign(void) { return card_changes; }
 
 static void turn(int ms)
 {
@@ -145,7 +149,7 @@ static void video(const char *name, unsigned frames, unsigned w, unsigned h, int
 {
     char path[TIKU_PATH_MAX];
 
-    in_folder(path, sizeof path, name);
+    in_folder(path, sizeof path, AT_HOME, name);
     fix_video(path, frames, 25, 40, w, h, codec);
 }
 
@@ -161,7 +165,7 @@ static int places(const char *want)
     char path[TIKU_PATH_MAX], text[256] = {0};
     FILE *f;
 
-    in_folder(path, sizeof path, ".places");
+    in_folder(path, sizeof path, AT_HOME, ".places");
     if ((f = fopen(path, "r")) == NULL) return want == NULL;
     (void)!fread(text, 1, sizeof text - 1, f);
     fclose(f);
@@ -178,7 +182,7 @@ static void test_library(tiku_workspace_t *ws)
 
     assert(vid.files == 0 && vid.listing);
     (void)at(ws, 1, 1);
-    assert(!strcmp(said, "Reading ~/Videos..."));
+    assert(!strcmp(said, "Reading the videos..."));
     turns(40);
     assert(!vid.listing && vid.files == 4 && !vid.reader && fix_open == 0);
     assert(!strcmp(vid.file[0].name, "a long one.mp4") && !strcmp(vid.file[1].name, "Broken.MOV") &&
@@ -201,6 +205,78 @@ static void test_library(tiku_workspace_t *ws)
     pointer(TIKU_EVENT_POINTER_DOWN, card(r, 0).x + 20, card(r, 0).y + 20);
     pointer(TIKU_EVENT_POINTER_UP, card(r, 2).x + 20, card(r, 2).y + 20);
     assert(!vid.player && vid.pressed == -1);
+}
+
+/** @brief The entry of @p name in @p folder, which must be listed. */
+static int entry_of(int folder, const char *name)
+{
+    for (int i = 0; i < vid.files; i++)
+        if (vid.file[i].folder == folder && !strcmp(vid.file[i].name, name)) return i;
+    assert(!"listed");
+    return -1;
+}
+
+/** @brief A card put in while the library shows: its videos join the list,
+ *  one of them with the name of a file in ~/Videos, and leave with it. */
+static void test_card(tiku_workspace_t *ws)
+{
+    char want[64];
+    int i, own;
+
+    assert(mkdir("card", 0755) == 0 && mkdir("card/Videos", 0755) == 0);
+    fix_video("card/Videos/clip.avi", 500, 25, 40, 32, 16, SURFACE_VIDEO_JPEG);
+    fix_video("card/Videos/on the card.mp4", 50, 25, 40, 64, 48, SURFACE_VIDEO_H264);
+    turns(5);
+    assert(vid.files == 4);     /* nothing said that the card changed */
+    card_changes++;
+    turns(20);
+    assert(vid.files == 6 && !vid.reader && !vid.listing && fix_open == 0);
+    i = entry_of(AT_CARD, "clip.avi");
+    own = entry_of(AT_HOME, "clip.avi");
+    assert(vid.file[i].width == 32 && vid.file[own].width == 60 && vid.file[own].thumb);
+    /* The place in a card's file is kept in ~/Videos under the card's name. */
+    (void)at(ws, 1, 1);
+    tap(card(tiku_window_content(vid.window), i));
+    turns(4);
+    assert(vid.playing_entry == i && playing().state == SURFACE_VIDEO_READY && playing().duration == 20000);
+    surface_video_player_seek(vid.player, 10000, 1);
+    turns(4);
+    key(' ');
+    turns(2);
+    snprintf(want, sizeof want, "%lu card/clip.avi\n", (unsigned long)playing().position);
+    press(VID_BACK);
+    turns(12);
+    assert(places(want) && vid.file[entry_of(AT_CARD, "clip.avi")].resume / 1000u == 10u &&
+           vid.file[entry_of(AT_HOME, "clip.avi")].resume == 0);
+    /* One of the two files goes: the other keeps its own picture. */
+    assert(rename("Videos/clip.avi", "clip.avi") == 0);
+    card_changes++;
+    turns(3);
+    assert(vid.files == 5 && vid.file[entry_of(AT_CARD, "clip.avi")].width == 32);
+    assert(rename("clip.avi", "Videos/clip.avi") == 0);
+    /* Taken out while the library reads a file of it. */
+    vid.file[entry_of(AT_CARD, "on the card.mp4")].state = SURFACE_VIDEO_OPENING;
+    turn(1);
+    assert(vid.reader);
+    assert(rename("card", "drawer") == 0);
+    card_changes++;
+    turns(20);
+    assert(vid.files == 4 && !vid.reader && fix_open == 0 && places(want));
+    assert(vid.file[entry_of(AT_HOME, "clip.avi")].width == 60);
+    /* A minimized window waits with the new list. */
+    vid.window->minimized = 1;
+    assert(rename("drawer", "card") == 0);
+    card_changes++;
+    turns(5);
+    assert(vid.files == 4 && !vid.listing);
+    vid.window->minimized = 0;
+    turns(20);
+    assert(vid.files == 6 && vid.file[entry_of(AT_CARD, "clip.avi")].resume / 1000u == 10u);
+    assert(rename("card", "drawer") == 0);
+    card_changes++;
+    turns(12);
+    assert(vid.files == 4 && unlink("drawer/Videos/clip.avi") == 0 &&
+           unlink("drawer/Videos/on the card.mp4") == 0 && rmdir("drawer/Videos") == 0 && rmdir("drawer") == 0);
 }
 
 static void test_playing(tiku_workspace_t *ws)
@@ -430,18 +506,19 @@ int main(void)
     uint32_t w, h, pitch;
     FILE *f;
 
-    assert(ws && mkdtemp(home) && !setenv("HOME", home, 1));
-    in_folder(path, sizeof path, "");
+    assert(ws && mkdtemp(home) && !setenv("HOME", home, 1) && !chdir(home));
+    in_folder(path, sizeof path, AT_HOME, "");
     assert(mkdir(path, 0755) == 0);
     video("clip.avi", 50, 60, 44, SURFACE_VIDEO_JPEG);
     video("a long one.mp4", 1000, 312, 180, SURFACE_VIDEO_H264);
     video("odd.m4v", 10, 64, 48, 9);
     video("notes.txt", 10, 900, 500, SURFACE_VIDEO_JPEG);
     video(".hidden.mp4", 10, 64, 48, SURFACE_VIDEO_JPEG);
-    in_folder(path, sizeof path, "Broken.MOV");
+    in_folder(path, sizeof path, AT_HOME, "Broken.MOV");
     assert((f = fopen(path, "wb")) != NULL && fputs("x", f) >= 0 && fclose(f) == 0);
     assert(surface_video_app_open(ws, (tiku_rect_t){20, 20, 700, 480}, &dirty, damage, NULL));
     test_library(ws);
+    test_card(ws);
     test_playing(ws);
     test_track(ws);
     test_places(ws);
@@ -450,7 +527,7 @@ int main(void)
     test_again(ws);
     test_put();
     /* A file from elsewhere, then the window closes while it plays. */
-    in_folder(path, sizeof path, "notes.txt");
+    in_folder(path, sizeof path, AT_HOME, "notes.txt");
     assert(surface_video_app_open(ws, (tiku_rect_t){0}, &dirty, damage, path) == vid.window);
     turns(3);
     assert(vid.playing_entry == -1 && playing().state == SURFACE_VIDEO_READY);

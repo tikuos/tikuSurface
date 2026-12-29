@@ -205,10 +205,11 @@ builds the service and its nodes into the S31 image. The P4X RAM desktop
 selects the ES8311 with `P4X_MIC=1`. Its `~/Recordings` directory lives in
 RAM and holds the WAV files until reset.
 
-TikuVideo (`desktop/video.c`) plays MP4, MOV and AVI files on the P4X. Fetch
+TikuVideo (`desktop/video.c`) plays MP4, MOV and AVI files on the P4X, from an
+SD card or from `~/Videos`. Fetch
 Espressif's H.264 decoder library with `sh platform/tikuos/h264/fetch.sh` and
-build with `SURFACE_VIDEO=1`. The window lists `~/Videos` with a picture, the
-length and the size of each file, and plays one with Play, Loop, a track to
+build with `SURFACE_VIDEO=1`. The window lists `/Card/Videos` and `~/Videos`
+with a picture, the length and the size of each file, and plays one with Play, Loop, a track to
 drag and a view as large as the screen allows. It keeps where a video was left
 in `~/Videos/.places`. It plays JPEG video in all three kinds of file and
 H.264 constrained baseline in MP4 and MOV; a file it cannot play shows the

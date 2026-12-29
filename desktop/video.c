@@ -7,8 +7,9 @@
  *
  * video.c - TikuVideo
  *
- * Shows the videos in ~/Videos with a picture, length and size of each, and
- * plays one in the same window. Where a video was left is kept beside them.
+ * Shows the videos in ~/Videos and in the SD card's folder Videos with a
+ * picture, length and size of each, and plays one in the same window. Where
+ * a video was left is kept in ~/Videos.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -52,6 +53,9 @@
 #define STRIP_H 40              /* the shell's strip at the screen's foot */
 #define EDGE_MS 5000u           /* nearer to an end, a video starts over */
 #define BLACK 0xFF000000u
+#ifndef CARD_ROOT
+#define CARD_ROOT "/Card"
+#endif
 
 /*---------------------------------------------------------------------------*/
 /* PRIVATE TYPES                                                             */
@@ -59,9 +63,13 @@
 
 enum { VID_BACK = 1, VID_PLAY, VID_LOOP, VID_FULL };
 
-/** @brief One file in ~/Videos. */
+/** @brief The folders that hold videos. */
+enum { AT_HOME, AT_CARD, FOLDERS };
+
+/** @brief One file in a folder of videos. */
 typedef struct {
     char name[NAME_MAX_BYTES], why[128];
+    int folder;
     int state;                  /* SURFACE_VIDEO_OPENING until it was read */
     uint32_t width, height, duration, resume;
     uint16_t *thumb;
@@ -87,17 +95,21 @@ typedef struct {
     int shown_state, shown_playing;
     entry_t file[MAX_FILES];
     int files, listing, first, pressed;
+    unsigned card;              /* the card's changes when the list was asked for */
 } video_t;
 
-/** @brief The folder's files and places, read on a worker. */
+/** @brief The folders' files and places, read on a worker. */
 typedef struct {
-    char name[MAX_FILES][NAME_MAX_BYTES];
-    uint32_t resume[MAX_FILES];
+    struct {
+        char name[NAME_MAX_BYTES];
+        int folder;
+        uint32_t resume;
+    } file[MAX_FILES];
     int files;
 } listing_t;
 
 /** @brief The places' file on its way to storage. */
-typedef struct { char text[MAX_FILES * (NAME_MAX_BYTES + 12)]; } places_t;
+typedef struct { char text[MAX_FILES * (NAME_MAX_BYTES + 32)]; } places_t;
 
 /*---------------------------------------------------------------------------*/
 /* STATIC DATA                                                               */
@@ -106,15 +118,16 @@ typedef struct { char text[MAX_FILES * (NAME_MAX_BYTES + 12)]; } places_t;
 static video_t vid;
 
 /*---------------------------------------------------------------------------*/
-/* THE FOLDER                                                                */
+/* THE FOLDERS                                                               */
 /*---------------------------------------------------------------------------*/
 
-/** @brief @p name in $HOME/Videos, or the folder itself when it is empty. */
-static void in_folder(char *out, size_t max, const char *name)
+/** @brief @p name in @p folder, or the folder itself when it is empty. */
+static void in_folder(char *out, size_t max, int folder, const char *name)
 {
     const char *home = getenv("HOME");
 
-    snprintf(out, max, "%s/Videos%s%s", home && home[0] ? home : "/home", name[0] ? "/" : "", name);
+    snprintf(out, max, "%s/Videos%s%s", folder == AT_CARD ? CARD_ROOT : home && home[0] ? home : "/home",
+             name[0] ? "/" : "", name);
 }
 
 static int is_video(const char *name)
@@ -128,35 +141,52 @@ static int is_video(const char *name)
     return 0;
 }
 
+/* The name comes first in an entry of the list. */
 static int by_name(const void *a, const void *b) { return strcasecmp(a, b); }
+
+/** @brief The entry of @p job that a line of the places' file names: the
+ *  name, after the folder and a slash for a file on the card. */
+static int placed(const listing_t *job, const char *name)
+{
+    const int folder = !strncmp(name, CARD_ROOT "/", sizeof CARD_ROOT) ? AT_CARD : AT_HOME;
+
+    if (folder == AT_CARD) name += sizeof CARD_ROOT;
+    for (int i = 0; i < job->files; i++)
+        if (job->file[i].folder == folder && !strcmp(job->file[i].name, name)) return i;
+    return -1;
+}
 
 /** @brief On a worker: the names in order, and where each was left. A line
  *  of the places' file is milliseconds, a space and a name. */
 static void list_run(void *ctx)
 {
     listing_t *job = ctx;
-    char path[TIKU_PATH_MAX], line[NAME_MAX_BYTES + 16];
+    char path[TIKU_PATH_MAX], line[NAME_MAX_BYTES + 32];
     struct dirent *d;
     DIR *dp;
     FILE *f;
 
-    in_folder(path, sizeof path, "");
-    if ((dp = opendir(path)) == NULL) return;
-    while ((d = readdir(dp)) != NULL && job->files < MAX_FILES)
-        if (is_video(d->d_name))
-            snprintf(job->name[job->files++], NAME_MAX_BYTES, "%.*s", NAME_MAX_BYTES - 1, d->d_name);
-    (void)closedir(dp);
-    qsort(job->name, (size_t)job->files, NAME_MAX_BYTES, by_name);
-    in_folder(path, sizeof path, ".places");
+    for (int folder = 0; folder < FOLDERS; folder++) {
+        in_folder(path, sizeof path, folder, "");
+        if ((dp = opendir(path)) == NULL) continue;
+        while ((d = readdir(dp)) != NULL && job->files < MAX_FILES)
+            if (is_video(d->d_name)) {
+                snprintf(job->file[job->files].name, NAME_MAX_BYTES, "%.*s", NAME_MAX_BYTES - 1, d->d_name);
+                job->file[job->files++].folder = folder;
+            }
+        (void)closedir(dp);
+    }
+    qsort(job->file, (size_t)job->files, sizeof job->file[0], by_name);
+    in_folder(path, sizeof path, AT_HOME, ".places");
     if ((f = fopen(path, "r")) == NULL) return;
     while (fgets(line, sizeof line, f) != NULL) {
         char *name;
         unsigned long at = strtoul(line, &name, 10);
+        int i;
 
         if (*name++ != ' ') continue;
         name[strcspn(name, "\n")] = 0;
-        for (int i = 0; i < job->files; i++)
-            if (!strcmp(job->name[i], name)) job->resume[i] = (uint32_t)at;
+        if ((i = placed(job, name)) >= 0) job->file[i].resume = (uint32_t)at;
     }
     (void)fclose(f);
 }
@@ -186,13 +216,14 @@ static void list_done(void *ctx)
         entry_t *e = &vid.file[i];
 
         for (int k = 0; k < count; k++)
-            if (!strcmp(old[k].name, job->name[i])) {
+            if (old[k].folder == job->file[i].folder && !strcmp(old[k].name, job->file[i].name)) {
                 *e = old[k];
                 memset(&old[k], 0, sizeof old[k]);
                 break;
             }
-        memcpy(e->name, job->name[i], sizeof e->name);
-        e->resume = job->resume[i];
+        memcpy(e->name, job->file[i].name, sizeof e->name);
+        e->folder = job->file[i].folder;
+        e->resume = job->file[i].resume;
     }
     for (int k = 0; k < count; k++) forget(&old[k]);
     free(old);
@@ -207,6 +238,7 @@ static void list_free(void *ctx)
 
 static void refresh(void)
 {
+    const unsigned card = surface_desktop_card_foreign();   /* before the folders are read */
     listing_t *job;
     tiku_work_job_t work = {list_run, list_done, list_free, NULL, "video"};
 
@@ -217,16 +249,20 @@ static void refresh(void)
         return;
     }
     vid.listing = 1;
+    vid.card = card;
 }
 
+/** @brief On a worker: write the places, with ~/Videos made for them. */
 static void places_run(void *ctx)
 {
     const places_t *job = ctx;
     char path[TIKU_PATH_MAX];
     FILE *f;
 
-    in_folder(path, sizeof path, ".places");
-    if ((f = fopen(path, "w")) == NULL) return;     /* a card that is read only */
+    in_folder(path, sizeof path, AT_HOME, "");
+    (void)mkdir(path, 0755);
+    in_folder(path, sizeof path, AT_HOME, ".places");
+    if ((f = fopen(path, "w")) == NULL) return;
     (void)fputs(job->text, f);
     (void)fclose(f);
 }
@@ -247,8 +283,9 @@ static void remember(void)
     if ((job = calloc(1, sizeof *job)) == NULL) return;
     for (int i = 0; i < vid.files; i++)
         if (vid.file[i].resume)
-            used += (size_t)snprintf(job->text + used, sizeof job->text - used, "%lu %s\n",
-                                     (unsigned long)vid.file[i].resume, vid.file[i].name);
+            used += (size_t)snprintf(job->text + used, sizeof job->text - used, "%lu %s%s\n",
+                                     (unsigned long)vid.file[i].resume,
+                                     vid.file[i].folder == AT_CARD ? CARD_ROOT "/" : "", vid.file[i].name);
     work.ctx = job;
     if (tiku_work_post(&work) != 0) free(job);
 }
@@ -272,7 +309,7 @@ static void read_next(int64_t now)
         if (vid.file[i].state == SURFACE_VIDEO_OPENING) e = &vid.file[i];
     if (!e) return;
     if (!vid.reader) {
-        in_folder(path, sizeof path, e->name);
+        in_folder(path, sizeof path, e->folder, e->name);
         vid.reader = surface_video_player_open(path, THUMB_W, THUMB_H, 0);
         vid.reader_sought = 0;
         return;
@@ -520,8 +557,9 @@ static void draw_library(tiku_surface_t *s, tiku_rect_t r)
 {
     tiku_ui_panel(s, r);
     if (vid.files == 0) {
-        tiku_text_block_draw(s, tiku_inset(r, 16), 0, vid.listing ? "Reading ~/Videos..." :
-                             "No videos yet. Put MP4, MOV or AVI files in ~/Videos.", TIKU_C_TEXT, 4);
+        tiku_text_block_draw(s, tiku_inset(r, 16), 0, vid.listing ? "Reading the videos..." :
+                             "No videos yet. Put MP4, MOV or AVI files in a folder named Videos on an SD card "
+                             "formatted as FAT32, or in ~/Videos.", TIKU_C_TEXT, 4);
         return;
     }
     for (int i = 0; i < vid.files; i++) {
@@ -741,7 +779,7 @@ static int library_event(tiku_rect_t r, const tiku_event_t *ev)
     }
     if (vid.pressed < 0) return 0;
     if (hit == vid.pressed) {
-        in_folder(path, sizeof path, vid.file[hit].name);
+        in_folder(path, sizeof path, vid.file[hit].folder, vid.file[hit].name);
         layout(r);
         start(path, hit, vid.file[hit].resume);
     }
@@ -772,7 +810,12 @@ void surface_video_app_tick(int64_t now)
 
     if (!vid.window) return;
     if (!vid.player) {
-        if (!vid.window->minimized) read_next(now);
+        if (vid.window->minimized) return;
+        if (!vid.listing && vid.card != surface_desktop_card_foreign()) {
+            stop_reading();
+            refresh();
+        }
+        read_next(now);
         return;
     }
     layout(tiku_window_content(vid.window));
