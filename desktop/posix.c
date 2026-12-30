@@ -36,6 +36,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
@@ -201,6 +202,7 @@ typedef struct {
     int wrote;   /**< 0 unwritten, 1 its first write counted, 2 written since */
     int stored;   /**< a settings file's index + 1 when on the store, else 0 */
     int stored_main;   /**< the settings file itself, opened to write */
+    int lock;          /**< LOCK_SH or LOCK_EX while it holds its file's, or 0 */
 #if SURFACE_APP_PROCESSES
     unsigned owner;
 #endif
@@ -1441,7 +1443,7 @@ static void fd_fill(int fd, rnode_t *n, int flags, uint64_t reader)
     fds[fd] = (fd_t){ .node = n, .flags = flags, .reader = reader, .gen = gen,
                       .owner = surface_app_worker_id() };
 #else
-    fds[fd] = (fd_t){ n, 0, flags, reader, gen, 0, 0, 0, 0 };
+    fds[fd] = (fd_t){ n, 0, flags, reader, gen, 0, 0, 0, 0, 0 };
 #endif
 }
 
@@ -2120,6 +2122,10 @@ static int _close_locked(int fd)
 
     if (fd >= 0 && fd < FIRST_FD) return 0;
     if (f == NULL || fd_idle(f, f->gen) != 0) return -1;
+    if (f->lock) {
+        f->lock = 0;
+        announce_change();
+    }
     if (f->node == &kernel_file) {
         int r;
 
@@ -3338,6 +3344,38 @@ static int fchmod_locked(int fd, mode_t mode)
     return 0;
 }
 
+/** @brief Whether another descriptor's lock on @p f's file refuses @p want. */
+static int lock_refused(const fd_t *f, int want)
+{
+    for (int i = 0; i < FDS; i++) {
+        if (&fds[i] != f && fds[i].node == f->node && fds[i].lock &&
+            (want == LOCK_EX || fds[i].lock == LOCK_EX)) return 1;
+    }
+    return 0;
+}
+
+/** @brief A lock belongs to the descriptor it was taken on, whose close gives
+ *  it back; a duplicate has none.  The files of TikuOS's store take none. */
+static int flock_locked(int fd, int operation)
+{
+    fd_t *f = fd_of(fd);
+    int want = operation & ~LOCK_NB;
+    unsigned gen;
+
+    if (f == NULL) return -1;
+    if (want != LOCK_SH && want != LOCK_EX && want != LOCK_UN) { errno = EINVAL; return -1; }
+    if (f->node == &kernel_file) { errno = EOPNOTSUPP; return -1; }
+    gen = f->gen;
+    while (want != LOCK_UN && lock_refused(f, want)) {
+        if (operation & LOCK_NB) { errno = EWOULDBLOCK; return -1; }
+        await_change();
+        if (f->node == NULL || f->gen != gen) { errno = EBADF; return -1; }
+    }
+    f->lock = want == LOCK_UN ? 0 : want;
+    announce_change();
+    return 0;
+}
+
 static int chown_locked(const char *path, uid_t uid, gid_t gid) { (void)uid; (void)gid; return lookup(path) ? 0 : -1; }
 int lchown(const char *path, uid_t uid, gid_t gid) { return chown(path, uid, gid); }
 mode_t umask(mode_t mask) { (void)mask; return 022; }
@@ -4019,6 +4057,16 @@ int fchmod(int fd, mode_t mode)
 
     enter();
     r = fchmod_locked(fd, mode);
+    leave();
+    return r;
+}
+
+int flock(int fd, int operation)
+{
+    int r;
+
+    enter();
+    r = flock_locked(fd, operation);
     leave();
     return r;
 }

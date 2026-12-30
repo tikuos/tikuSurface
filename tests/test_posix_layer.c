@@ -22,8 +22,10 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <sys/xattr.h>
 #include <time.h>
@@ -323,6 +325,51 @@ static void test_settings_store(void)
     assert(_rename("/home/.local/share/tracker/devices/local.state.new",
                    "/home/.local/share/tracker/devices/local.state") == 0);
     assert(fake_holds("ts/session", "state") && slurp("/home/.local/share/tracker/devices/local.state", buf, sizeof buf) == 5);
+}
+
+static int locker_fd, locker_done;
+
+/** @brief A thread that waits for the lock on locker_fd. */
+static void *locker(void *arg)
+{
+    (void)arg;
+    assert(flock(locker_fd, LOCK_EX) == 0);
+    __atomic_store_n(&locker_done, 1, __ATOMIC_RELEASE);
+    return NULL;
+}
+
+/** @brief A file's locks: shared ones together, an exclusive one alone, each
+ *  given back by its descriptor's close. */
+static void test_flock(void)
+{
+    const char *path = "/tmp/lock-me";
+    int a = _open(path, O_CREAT | O_RDWR, 0600), b = _open(path, O_RDWR, 0);
+    int other = _open("/tmp/lock-other", O_CREAT | O_RDWR, 0600);
+    pthread_t thread;
+
+    assert(a >= 0 && b >= 0 && other >= 0);
+    assert(flock(a, LOCK_SH) == 0 && flock(b, LOCK_SH | LOCK_NB) == 0);
+    errno = 0;
+    assert(flock(b, LOCK_EX | LOCK_NB) == -1 && errno == EWOULDBLOCK);
+    assert(flock(a, LOCK_UN) == 0 && flock(b, LOCK_EX | LOCK_NB) == 0);
+    errno = 0;
+    assert(flock(a, LOCK_SH | LOCK_NB) == -1 && errno == EWOULDBLOCK);
+    assert(flock(other, LOCK_EX | LOCK_NB) == 0);
+
+    locker_fd = a;
+    assert(pthread_create(&thread, NULL, locker, NULL) == 0);
+    usleep(20000);
+    assert(!__atomic_load_n(&locker_done, __ATOMIC_ACQUIRE));
+    assert(_close(b) == 0 && pthread_join(thread, NULL) == 0 && locker_done);
+
+    errno = 0;
+    assert(flock(b, LOCK_SH) == -1 && errno == EBADF);
+    errno = 0;
+    assert(flock(a, 0) == -1 && errno == EINVAL);
+    b = _open(path, O_RDWR, 0);
+    assert(b >= 0 && flock(b, LOCK_SH | LOCK_NB) == -1 && _close(a) == 0 &&
+           flock(b, LOCK_SH | LOCK_NB) == 0);
+    assert(_close(b) == 0 && _close(other) == 0 && _unlink(path) == 0 && _unlink("/tmp/lock-other") == 0);
 }
 
 /** @brief Whether the store's record @p name holds the bytes of @p text. */
@@ -706,6 +753,7 @@ int main(int argc, char **argv)
     sys_cpu_cores_text = NULL;
 
     test_settings_store();
+    test_flock();
     test_attributes();
     test_write_stats();
     test_changes();
