@@ -24,6 +24,7 @@
 #include <kernel/threads/tiku_thread.h>
 #include <basetype.h>
 #include <h264bsd_decoder.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -40,6 +41,7 @@
 #define BLOCK_ID 0xE0u
 #define HELPER_STACK 8192u
 #define CHROMA_BYTES 96u        /* of colour terms for 16 columns */
+#define INSIDE 0x800u           /* the library's flag for memory inside the chip */
 
 /*---------------------------------------------------------------------------*/
 /* VECTOR ROWS                                                               */
@@ -99,6 +101,38 @@ void *surface_video_take(size_t bytes)
 void surface_video_give(void *memory)
 {
     if (memory && surface_os_desktop_call(give_back, memory) != 0) free(memory);
+}
+
+/* The H.264 library asks for part of its memory inside the chip.  p4x.ld
+ * leaves a span of HP SRAM for it, handed out in order and taken back whole
+ * when the last piece returns.  The kernel thread owns the arena. */
+extern uint8_t __video_pool_start[], __video_pool_end[];
+static tiku_arena_t inside;
+static uint32_t inside_held;
+
+static int inside_take(void *arg)
+{
+    borrow_t *b = arg;
+
+    if (!inside.active &&
+        tiku_arena_create_raw(&inside, __video_pool_start,
+                              (tiku_mem_arch_size_t)(__video_pool_end - __video_pool_start)) != TIKU_MEM_OK)
+        return -1;
+    if (!(b->memory = tiku_arena_alloc(&inside, (tiku_mem_arch_size_t)b->bytes))) return -1;
+    inside_held++;
+    return 0;
+}
+
+static int inside_give(void *arg)
+{
+    (void)arg;
+    if (inside_held && --inside_held == 0u) (void)tiku_arena_reset(&inside);
+    return 0;
+}
+
+static int is_inside(const void *memory)
+{
+    return (const uint8_t *)memory >= __video_pool_start && (const uint8_t *)memory < __video_pool_end;
 }
 
 /*---------------------------------------------------------------------------*/
@@ -363,8 +397,9 @@ static int h264_decode(void *state, uint8_t *frame, uint32_t frame_bytes, uint16
 /* WHAT THE H.264 LIBRARY ASKS OF ITS SYSTEM                                 */
 /*---------------------------------------------------------------------------*/
 
-/* Its memory comes from surface_video_take(). With one task it starts no
- * other and waits for none; it still makes an event group. */
+/* Its memory comes from the span inside the chip when it asks for that and
+ * the span has room, else from surface_video_take(). With one task it starts
+ * no other and waits for none; it still makes an event group. */
 void *heap_caps_malloc_prefer(size_t bytes, size_t count, ...);
 void *heap_caps_calloc_prefer(size_t n, size_t bytes, size_t count, ...);
 void heap_caps_free(void *p);
@@ -382,21 +417,44 @@ uint32_t xEventGroupSetBits(void *group, uint32_t bits);
 uint32_t xEventGroupClearBits(void *group, uint32_t bits);
 uint32_t xEventGroupWaitBits(void *group, uint32_t bits, int clear, int all, uint32_t ticks);
 
+/* The first of the count kinds of memory the caller listed is its choice. */
+static void *library_take(size_t bytes, uint32_t kind)
+{
+    borrow_t b = {(bytes + LINE - 1u) & ~(size_t)(LINE - 1u), NULL};
+
+    if ((kind & INSIDE) && surface_os_desktop_call(inside_take, &b) == 0) return b.memory;
+    return surface_video_take(bytes);
+}
+
 void *heap_caps_malloc_prefer(size_t bytes, size_t count, ...)
 {
-    (void)count;
-    return surface_video_take(bytes);
+    va_list kinds;
+    uint32_t kind;
+
+    va_start(kinds, count);
+    kind = count ? va_arg(kinds, uint32_t) : 0u;
+    va_end(kinds);
+    return library_take(bytes, kind);
 }
 
 void *heap_caps_calloc_prefer(size_t n, size_t bytes, size_t count, ...)
 {
-    void *p = heap_caps_malloc_prefer(n * bytes, count);
+    va_list kinds;
+    uint32_t kind;
+    void *p;
 
-    if (p) memset(p, 0, n * bytes);
+    va_start(kinds, count);
+    kind = count ? va_arg(kinds, uint32_t) : 0u;
+    va_end(kinds);
+    if ((p = library_take(n * bytes, kind))) memset(p, 0, n * bytes);
     return p;
 }
 
-void heap_caps_free(void *p) { surface_video_give(p); }
+void heap_caps_free(void *p)
+{
+    if (is_inside(p)) (void)surface_os_desktop_call(inside_give, NULL);
+    else surface_video_give(p);
+}
 uint32_t esp_log_timestamp(void) { return 0; }
 void esp_log_write(int level, const char *tag, const char *format, ...)
 { (void)level; (void)tag; (void)format; }

@@ -27,7 +27,8 @@ PROCESSES = ("tiku_shell_process", "p4x_hid", "tiku_bt_runner",
              "surface_process", "terminal_process")
 REQUIRED_PROCESSES = {"tiku_shell_process", "surface_process", "terminal_process"}
 PSRAM = {".surface_assets", ".surface_zero"}
-SRAM = {".text", ".p4x_hash", ".process_image", ".rodata", ".data", ".bss", ".fault_record"}
+SRAM = {".text", ".p4x_hash", ".process_image", ".rodata", ".data", ".bss", ".fault_record",
+        ".video_inside", ".video_pool"}
 
 
 def owner(entry):

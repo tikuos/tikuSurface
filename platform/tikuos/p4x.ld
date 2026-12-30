@@ -10,6 +10,9 @@
  * The image links into the board-selected span of HP SRAM with a 12 KiB
  * stack at its top; the 64-byte fault record sits below the LP ROM data at
  * 0x5010fa80.  Any other .persistent or .retained section fails the link.
+ * The 128 KiB of HP SRAM below the image hold the H.264 decoder's code and
+ * tables, the colour conversion, and in the rest a pool for the memory the
+ * decoder asks to have inside the chip.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -17,6 +20,7 @@ ENTRY(tiku_esp32p4_reset_handler)
 
 
 MEMORY {
+    VIDEO (rwx) : ORIGIN = 0x4ff30000, LENGTH = 128K
     SRAM (rwx) : ORIGIN = 0x4ff50000, LENGTH = 256K
     ASSETS (rwx) : ORIGIN = 0x49800000, LENGTH = 4M
     ZEROS (rw) : ORIGIN = 0x49c00000, LENGTH = 1M
@@ -24,6 +28,16 @@ MEMORY {
 }
 SECTIONS
 {
+    .video_inside : ALIGN(64) {
+        *libtinyh264.a:*(.text* .iram1 .rodata* .srodata*)
+        *video_yuv_p4x.o(.text* .rodata*)
+        . = ALIGN(64);
+    } > VIDEO
+    .video_pool (NOLOAD) : ALIGN(64) {
+        __video_pool_start = .;
+        . += ORIGIN(VIDEO) + LENGTH(VIDEO) - ABSOLUTE(.);
+        __video_pool_end = .;
+    } > VIDEO
     .surface_assets : ALIGN(64) {
         __assets_start = .;
         *process_io.o(.text* .rodata* .srodata*)
