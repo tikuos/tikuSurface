@@ -37,7 +37,7 @@ PAGE_TRIES = 3
 HOLD_SECONDS = 5.0
 REFERENCE_VERSION = 1
 
-_HEAD = re.compile(r'schema=1 held=([01]) width=(\d+) height=(\d+) front=([01]) row=(\d+)')
+_HEAD = re.compile(r'schema=1 held=([01]) width=(\d+) height=(\d+) front=([0-2]) row=(\d+)')
 _ROW = re.compile(r'F(\d{3}) ((?:[0-9a-f]{6})+)')
 _SHA = re.compile(r'[0-9a-f]{64}')
 

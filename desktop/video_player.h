@@ -74,6 +74,16 @@ int surface_video_player_tick(surface_video_player_t *player, int64_t now);
 const uint16_t *surface_video_player_picture(const surface_video_player_t *player,
                                              uint32_t *w, uint32_t *h, uint32_t *stride);
 
+/** @brief The number of the picture surface_video_player_picture() returns;
+ *  each later picture has a higher one. */
+uint32_t surface_video_player_serial(const surface_video_player_t *player);
+
+/** @brief Leave the picture numbered @p serial and every later one unchanged
+ *  past the next ticks, until this is called with another number.
+ *  UINT32_MAX, the state after opening, keeps none but the one
+ *  surface_video_player_picture() returns. */
+void surface_video_player_keep(surface_video_player_t *player, uint32_t serial);
+
 void surface_video_player_status(const surface_video_player_t *player,
                                  surface_video_status_t *out);
 

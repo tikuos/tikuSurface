@@ -37,14 +37,22 @@ enum { SURFACE_SCANOUT_OK = 0, SURFACE_SCANOUT_BUSY = 1,
 
 /** @brief Open a paired board display; caller retains buffers until close succeeds. */
 int surface_os_display_open(uint16_t *front, uint16_t *back);
-/** @brief Submit the named back buffer; refusal retains no new request. */
+/** @brief Add a third scanout buffer, index 2, to the opened display; the
+ *  caller retains it until close succeeds.
+ * @return Nonzero when it is added; zero while a buffer is submitted. */
+int surface_os_display_third(uint16_t *third);
+/** @brief Submit buffer @p back, which the panel neither shows nor waits
+ *  for; refusal retains no new request. */
 int surface_os_display_submit(unsigned back, unsigned x, unsigned y,
     unsigned w, unsigned h, uint64_t token);
+/** @brief Nonzero once the buffer submitted with @p token has been handed to
+ *  the panel and the polls left only wait for it to switch. */
+int surface_os_display_queued(uint64_t token);
 /**
  * @brief Write back a rectangle of the buffer on show after drawing into it.
  * @return Nonzero once the rectangle's cache lines reached PSRAM; zero for the
  *         back buffer, a rectangle off the screen or a failed write-back.
- * @note Call only between a completed submission and the next one.
+ * @note Call only while no submitted buffer waits for the panel.
  */
 int surface_os_display_amend(unsigned buffer, unsigned x, unsigned y,
     unsigned w, unsigned h);
@@ -59,6 +67,23 @@ int surface_os_display_amend(unsigned buffer, unsigned x, unsigned y,
  */
 int surface_os_display_convert(unsigned back, const void *pixels, unsigned stride,
     unsigned x, unsigned y, unsigned w, unsigned h);
+/**
+ * @brief Start scaling the @p w by @p h RGB565 pixels at @p source, in rows
+ *        of @p src_stride pixels, by @p scale / 16 into buffer @p back at
+ *        (@p x, @p y) using the drawing hardware.
+ * @return As surface_os_display_convert(), with the same poll.
+ * @note The source and the buffer stay unchanged until the poll ends it.
+ */
+int surface_os_display_put(unsigned back, unsigned x, unsigned y, const uint16_t *source,
+                           unsigned src_stride, unsigned w, unsigned h, unsigned scale);
+/**
+ * @brief Start copying the @p w x @p h rectangle at (@p x, @p y) of buffer
+ *        @p from into the same rectangle of buffer @p back using the
+ *        drawing hardware.
+ * @return As surface_os_display_convert(), with the same poll.
+ */
+int surface_os_display_copy(unsigned back, unsigned from, unsigned x, unsigned y, unsigned w,
+                            unsigned h);
 /** @brief Start a 32-bit copy or, with a NULL source, a solid fill.
  * @return Nonzero when the job retains its pixels until paint_poll finishes. */
 int surface_os_display_paint(uint32_t *pixels, unsigned stride, const uint32_t *source,

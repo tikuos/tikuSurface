@@ -45,7 +45,9 @@
 /*---------------------------------------------------------------------------*/
 
 static tiku_display_t display;
-static uint16_t *buffers[2];
+static uint16_t *buffers[3];
+static unsigned count;      /* buffers bound */
+static int flight = -1;     /* the buffer submitted and not on show yet */
 static int opened;
 static uint32_t ppa_jobs, ppa_failed;
 static volatile uint32_t ppa_wakes, ppa_last_us;
@@ -113,7 +115,9 @@ int surface_os_display_open(uint16_t *front, uint16_t *back)
     if (!surface_os_in_owner() || opened || !front || !back || front == back) return 0;
     if (tiku_display_init(&display, front, SURFACE_DESKTOP_W, SURFACE_DESKTOP_H) != TIKU_DISPLAY_OK) return 0;
     opened = 1;
-    buffers[0] = front; buffers[1] = back;
+    buffers[0] = front; buffers[1] = back; buffers[2] = NULL;
+    count = 2;
+    flight = -1;
 #if !SURFACE_P4X_PPA
     ppa_notified = SURFACE_PPA && tiku_s31_ppa_notify(ppa_ended) == 0;
 #else
@@ -128,15 +132,41 @@ int surface_os_display_open(uint16_t *front, uint16_t *back)
         tiku_display_set_buffers(&display, front, back) == TIKU_DISPLAY_OK;
 }
 
+int surface_os_display_third(uint16_t *third)
+{
+    if (!surface_os_in_owner() || !opened || count != 2u || flight >= 0 || !third ||
+        third == buffers[0] || third == buffers[1]) return 0;
+    buffers[2] = third;
+    count = 3;
+    return 1;
+}
+
+/** @brief Whether @p back names a buffer the panel neither shows nor waits for. */
+static int writable(unsigned back)
+{
+    return back < count && buffers[back] != display.front && (int)back != flight;
+}
+
 int surface_os_display_submit(unsigned back, unsigned x, unsigned y,
     unsigned w, unsigned h, uint64_t token)
 {
-    if (!surface_os_in_owner() || !opened || back > 1 || display.fb != buffers[back] ||
+    if (!surface_os_in_owner() || !opened || !writable(back) || flight >= 0 ||
         x >= SURFACE_DESKTOP_W || y >= SURFACE_DESKTOP_H || !w || !h || w > SURFACE_DESKTOP_W - x || h > SURFACE_DESKTOP_H - y)
+        return SURFACE_SCANOUT_ERROR;
+    /* With three buffers the one to show is paired with the one on show. */
+    if (display.fb != buffers[back] &&
+        tiku_display_set_buffers(&display, display.front, buffers[back]) != TIKU_DISPLAY_OK)
         return SURFACE_SCANOUT_ERROR;
     int result = tiku_display_submit(&display, token, (uint16_t)x, (uint16_t)y,
         (uint16_t)w, (uint16_t)h);
-    return result == TIKU_DISPLAY_PENDING ? SURFACE_SCANOUT_OK : SURFACE_SCANOUT_ERROR;
+    if (result != TIKU_DISPLAY_PENDING) return SURFACE_SCANOUT_ERROR;
+    flight = (int)back;
+    return SURFACE_SCANOUT_OK;
+}
+
+int surface_os_display_queued(uint64_t token)
+{
+    return surface_os_in_owner() && opened && tiku_display_queued(&display, token);
 }
 
 #if SURFACE_NATIVE_DESKTOP
@@ -235,8 +265,8 @@ int surface_os_display_paint_poll(void)
 int surface_os_display_convert(unsigned back, const void *pixels, unsigned stride,
     unsigned x, unsigned y, unsigned w, unsigned h)
 {
-    if (!SURFACE_PPA || !surface_os_in_owner() || !opened || back > 1 ||
-        display.fb != buffers[back] || !pixels || stride < 4u * SURFACE_DESKTOP_W || (stride & 3u) ||
+    if (!SURFACE_PPA || !surface_os_in_owner() || !opened || !writable(back) ||
+        !pixels || stride < 4u * SURFACE_DESKTOP_W || (stride & 3u) ||
         stride > 4u * 16383u || x >= SURFACE_DESKTOP_W || y >= SURFACE_DESKTOP_H || !w || !h || w > SURFACE_DESKTOP_W - x || h > SURFACE_DESKTOP_H - y)
         return SURFACE_SCANOUT_REFUSED;
 #if SURFACE_P4X_PPA
@@ -267,6 +297,67 @@ int surface_os_display_convert(unsigned back, const void *pixels, unsigned strid
 #endif
     ppa_jobs++;
     return SURFACE_SCANOUT_OK;
+}
+
+/** @brief Start the scaler on a scanout buffer for the presentation; its
+ *  end is conversion_ended()'s. */
+#if SURFACE_P4X_PPA
+static int scale_into(unsigned back, unsigned x, unsigned y, const tiku_p4_picture_t *in, unsigned ix,
+                      unsigned iy, unsigned w, unsigned h, unsigned scale)
+{
+    tiku_p4_picture_t out = {buffers[back], SURFACE_DESKTOP_W, SURFACE_DESKTOP_H, 2};
+    int started;
+
+    if (!ppa_notified || __atomic_load_n(&conversion, __ATOMIC_ACQUIRE) != SURFACE_SCANOUT_REFUSED)
+        return SURFACE_SCANOUT_REFUSED;
+    conversion_start = (uint32_t)surface_os_time();
+    __atomic_store_n(&conversion, SURFACE_SCANOUT_BUSY, __ATOMIC_RELEASE);
+    started = tiku_p4_ppa_srm_async(&out, (uint16_t)x, (uint16_t)y, in, (uint16_t)ix, (uint16_t)iy,
+                                    (uint16_t)w, (uint16_t)h, (uint16_t)scale, (uint16_t)scale,
+                                    TIKU_P4_PPA_ROT_0, 0, conversion_ended, NULL);
+    if (started != TIKU_P4_PPA_OK) {
+        __atomic_store_n(&conversion, SURFACE_SCANOUT_REFUSED, __ATOMIC_RELEASE);
+        if (started == TIKU_P4_PPA_ERR_BUSY) return SURFACE_SCANOUT_BUSY;
+        ppa_failed++;
+        return SURFACE_SCANOUT_REFUSED;
+    }
+    ppa_jobs++;
+    return SURFACE_SCANOUT_OK;
+}
+#endif
+
+int surface_os_display_put(unsigned back, unsigned x, unsigned y, const uint16_t *source,
+                           unsigned src_stride, unsigned w, unsigned h, unsigned scale)
+{
+#if SURFACE_P4X_PPA
+    tiku_p4_picture_t in = {(void *)source, (uint16_t)src_stride, (uint16_t)h, 2};
+
+    if (!SURFACE_PPA || !surface_os_in_owner() || !opened || !writable(back) || !source ||
+        ((uintptr_t)source & 63u) || src_stride > 16383u || h > 16383u || !w || !h || w > src_stride ||
+        !scale || scale > 0xFFFu || x >= SURFACE_DESKTOP_W || y >= SURFACE_DESKTOP_H ||
+        w * scale / 16u > SURFACE_DESKTOP_W - x || h * scale / 16u > SURFACE_DESKTOP_H - y)
+        return SURFACE_SCANOUT_REFUSED;
+    return scale_into(back, x, y, &in, 0, 0, w, h, scale);
+#else
+    (void)back; (void)x; (void)y; (void)source; (void)src_stride; (void)w; (void)h; (void)scale;
+    return SURFACE_SCANOUT_REFUSED;
+#endif
+}
+
+int surface_os_display_copy(unsigned back, unsigned from, unsigned x, unsigned y, unsigned w,
+                            unsigned h)
+{
+#if SURFACE_P4X_PPA
+    if (!SURFACE_PPA || !surface_os_in_owner() || !opened || !writable(back) || from >= count ||
+        from == back || x >= SURFACE_DESKTOP_W || y >= SURFACE_DESKTOP_H || !w || !h ||
+        w > SURFACE_DESKTOP_W - x || h > SURFACE_DESKTOP_H - y) return SURFACE_SCANOUT_REFUSED;
+    tiku_p4_picture_t in = {buffers[from], SURFACE_DESKTOP_W, SURFACE_DESKTOP_H, 2};
+
+    return scale_into(back, x, y, &in, x, y, w, h, TIKU_P4_PPA_SCALE_1);
+#else
+    (void)back; (void)from; (void)x; (void)y; (void)w; (void)h;
+    return SURFACE_SCANOUT_REFUSED;
+#endif
 }
 
 int surface_os_display_convert_poll(void)
@@ -302,7 +393,7 @@ void surface_os_display_convert_stats(uint32_t *jobs, uint32_t *failed, uint32_t
 int surface_os_display_amend(unsigned buffer, unsigned x, unsigned y,
     unsigned w, unsigned h)
 {
-    if (!surface_os_in_owner() || !opened || buffer > 1 || display.front != buffers[buffer] ||
+    if (!surface_os_in_owner() || !opened || buffer >= count || display.front != buffers[buffer] ||
         x >= SURFACE_DESKTOP_W || y >= SURFACE_DESKTOP_H || !w || !h || w > SURFACE_DESKTOP_W - x || h > SURFACE_DESKTOP_H - y)
         return 0;
     /* Each row's cache lines go to PSRAM; scanout only reads this buffer,
@@ -325,8 +416,9 @@ int surface_os_display_poll(uint64_t token)
 {
     if (!surface_os_in_owner() || !opened) return SURFACE_SCANOUT_REFUSED;
     int result = tiku_display_poll(&display, token);
-    if (result == TIKU_DISPLAY_OK) return SURFACE_SCANOUT_OK;
     if (result == TIKU_DISPLAY_PENDING) return SURFACE_SCANOUT_BUSY;
+    if (result == TIKU_DISPLAY_OK || result == TIKU_DISPLAY_ERR_RETIRED) flight = -1;
+    if (result == TIKU_DISPLAY_OK) return SURFACE_SCANOUT_OK;
     if (result == TIKU_DISPLAY_ERR_RETIRED) return SURFACE_SCANOUT_ERROR;
     return SURFACE_SCANOUT_REFUSED;
 }
@@ -356,7 +448,8 @@ int surface_os_display_close(void)
 #endif
     ppa_notified = 0;
     opened = 0;
-    buffers[0] = buffers[1] = NULL;
+    flight = -1;
+    buffers[0] = buffers[1] = buffers[2] = NULL;
     display = (tiku_display_t){0};
     return 1;
 }

@@ -155,7 +155,7 @@ struct tiku_framebuffer { int unused; };
 static struct {
     int running, failed;
     void *span;
-    uint16_t *rgb[2];
+    uint16_t *rgb[SURFACE_PRESENT_BUFFERS];
     surface_presentation_t presentation;
     uint64_t sequence, presenting;
     struct tiku_framebuffer owner;
@@ -308,6 +308,7 @@ typedef struct {
     const tiku_surface_t *surface;
     tiku_rect_t damage;
     int result, done;
+    surface_plane_t plane;      /**< the picture this frame leaves room for; no pixels: none */
 } frame_request_t;
 
 typedef struct {
@@ -485,6 +486,246 @@ int surface_desktop_picture(tiku_surface_t *to, int x, int y, const uint16_t *px
 }
 #endif
 
+#if SURFACE_PLANE
+#include "tiku_window.h"
+
+/* The picture a window shows through the scanout buffers.  The window
+ * fills its place in the frame with SURFACE_PLANE_KEY; whatever else the
+ * frame holds there shows above the picture.  wanted is the desktop
+ * thread's, with in base the serial it had when the window began to ask.
+ * posted, the kernel thread's, is a picture given since the last frame.
+ * plane_serial is one more than the serial of the picture the presentation
+ * reads, 0 while it has none. */
+static struct {
+    const struct tiku_window *window;
+    int dx, dy, on;
+    uint32_t base;
+    surface_plane_t plane;
+} wanted;
+static struct {
+    const uint16_t *px;
+    uint32_t stride, serial;
+    int on;
+} posted;
+static uint32_t plane_serial;
+static uint32_t plane_refused;      /* the presentation took a plane for unfit: no window is given one */
+static const uint32_t *screen_px;   /* the pixels of the frame presented last */
+
+int surface_desktop_plane(tiku_surface_t *to, const struct tiku_window *window, int dx, int dy,
+                          const uint16_t *px, uint32_t w, uint32_t h, uint32_t pitch,
+                          uint32_t sixteenths, uint32_t serial, uint32_t *key)
+{
+    tiku_rect_t c;
+    int was;
+
+    /* The frame the panel shows has the plane; drawn elsewhere, a window draws its picture. */
+    if (!surface_os_in_desktop() || !window || to->px != screen_px ||
+        (wanted.on && wanted.window != window)) return 0;
+    if (__atomic_load_n(&plane_refused, __ATOMIC_ACQUIRE)) {
+        wanted.on = 0;
+        return 0;
+    }
+    c = tiku_window_content(window);
+    was = wanted.on;
+    wanted.on = 0;
+    if (wanted.window != window) wanted.plane = (surface_plane_t){0};
+    if (to->record || to->scale > 1 || !px || ((uintptr_t)px & 63u) || !w || !h || pitch < w ||
+        pitch > 16383u || h > 16383u || !sixteenths || sixteenths > 0xFFFu || c.x + dx < 0 ||
+        c.y + dy < 0 || c.x + dx + (int)(w * sixteenths / 16u) > SURFACE_DESKTOP_W ||
+        c.y + dy + (int)(h * sixteenths / 16u) > SURFACE_DESKTOP_H) return 0;
+    wanted.window = window;
+    wanted.dx = dx; wanted.dy = dy;
+    wanted.plane.pixels = px; wanted.plane.stride = pitch;
+    wanted.plane.w = w; wanted.plane.h = h; wanted.plane.scale = sixteenths;
+    wanted.plane.serial = serial;
+    if (!was) wanted.base = serial;
+    wanted.on = 1;
+    *key = 0xFF000000u | SURFACE_PLANE_KEY;
+    return 1;
+}
+
+/** @brief Where the wanted plane stands in the frame about to be shown and
+ *  what of the frame lies above it, into @p out; no pixels when it has
+ *  left the screen or nothing of it is left in the frame. */
+static void plane_frame(const tiku_surface_t *s, tiku_rect_t damage, surface_plane_t *out)
+{
+    tiku_rect_t c, at, q, over = {0};
+    uint32_t keys = 0;
+    int whole;
+
+    *out = (surface_plane_t){0};
+    screen_px = s->px;
+    if (!wanted.on) return;
+    c = tiku_window_content(wanted.window);
+    at = (tiku_rect_t){c.x + wanted.dx, c.y + wanted.dy, (int)(wanted.plane.w * wanted.plane.scale / 16u),
+                       (int)(wanted.plane.h * wanted.plane.scale / 16u)};
+    if (s->scale > 1 || at.x < 0 || at.y < 0 || at.x + at.w > SURFACE_DESKTOP_W ||
+        at.y + at.h > SURFACE_DESKTOP_H) {
+        wanted.on = 0;
+        return;
+    }
+    /* A plane that stands where it stood is looked at where the frame changed. */
+    whole = at.x != wanted.plane.at.x || at.y != wanted.plane.at.y || at.w != wanted.plane.at.w ||
+            at.h != wanted.plane.at.h;
+    q = whole ? at : tiku_rect_intersect(at, damage);
+    if (q.w == at.w && q.h == at.h) whole = 1;
+    for (int y = q.y; q.w > 0 && y < q.y + q.h; y++) {
+        const uint32_t *row = s->px + (size_t)y * (size_t)s->w + q.x;
+        int first = -1, last = -1;
+
+        for (int x = 0; x < q.w; x++) {
+            if ((row[x] & 0xffffffu) == SURFACE_PLANE_KEY) {
+                keys++;
+                continue;
+            }
+            if (first < 0) first = x;
+            last = x;
+        }
+        if (first < 0) continue;
+        if (!over.w) over = (tiku_rect_t){q.x + first, y, last - first + 1, 1};
+        else {
+            int x0 = over.x < q.x + first ? over.x : q.x + first;
+            int x1 = over.x + over.w > q.x + last + 1 ? over.x + over.w : q.x + last + 1;
+
+            over = (tiku_rect_t){x0, over.y, x1 - x0, y - over.y + 1};
+        }
+    }
+    if (whole && !keys) {
+        /* The window drew none of it into this frame. */
+        wanted.on = 0;
+        wanted.plane.at = (tiku_rect_t){0};
+        return;
+    }
+    if (!whole && wanted.plane.over.w &&
+        !(q.w > 0 && q.x <= wanted.plane.over.x && q.y <= wanted.plane.over.y &&
+          q.x + q.w >= wanted.plane.over.x + wanted.plane.over.w &&
+          q.y + q.h >= wanted.plane.over.y + wanted.plane.over.h)) {
+        /* What lay above it outside the change may still do. */
+        tiku_rect_t was = wanted.plane.over;
+
+        if (!over.w) over = was;
+        else {
+            int x0 = over.x < was.x ? over.x : was.x, y0 = over.y < was.y ? over.y : was.y;
+            int x1 = over.x + over.w > was.x + was.w ? over.x + over.w : was.x + was.w;
+            int y1 = over.y + over.h > was.y + was.h ? over.y + over.h : was.y + was.h;
+
+            over = (tiku_rect_t){x0, y0, x1 - x0, y1 - y0};
+        }
+    }
+    wanted.plane.at = at;
+    wanted.plane.over = over;
+    *out = wanted.plane;
+}
+
+/** @brief On the kernel thread: keep the picture in @p arg for the plane. */
+static int post_plane(void *arg)
+{
+    posted = *(const __typeof__(posted) *)arg;
+    surface_os_desktop_kick();
+    return 1;
+}
+
+int surface_desktop_plane_picture(const uint16_t *px, uint32_t w, uint32_t h, uint32_t pitch,
+                                  uint32_t serial)
+{
+    __typeof__(posted) post = {px, pitch, serial, 1};
+
+    if (!surface_os_in_desktop() || !wanted.on || wanted.plane.over.w || !px || ((uintptr_t)px & 63u) ||
+        w != wanted.plane.w || h != wanted.plane.h || pitch != wanted.plane.stride ||
+        surface_os_desktop_call(post_plane, &post) != 1) return 0;
+    wanted.plane.pixels = px;
+    wanted.plane.serial = serial;
+    return 1;
+}
+
+int surface_desktop_plane_above(void)
+{
+    return wanted.on && wanted.plane.over.w != 0;
+}
+
+int surface_desktop_plane_serial(uint32_t *serial)
+{
+    uint32_t held = __atomic_load_n(&plane_serial, __ATOMIC_ACQUIRE);
+
+    /* Until a frame has brought the plane, each picture the window named may yet be read. */
+    if (held) *serial = held - 1u;
+    else if (wanted.on) *serial = wanted.base;
+    else return 0;
+    return 1;
+}
+
+/** @brief On the kernel thread, with no frame in work: give the plane the
+ *  posted picture when it is a later one of the plane's row pitch. */
+static void take_post(void)
+{
+    surface_plane_t plane = rt.presentation.plane;
+
+    if (!posted.on || rt.presentation.phase) return;
+    if (plane.pixels && posted.stride == plane.stride && (int32_t)(posted.serial - plane.serial) > 0) {
+        plane.pixels = posted.px;
+        plane.serial = posted.serial;
+        if (surface_presentation_plane(&rt.presentation, &plane))
+            __atomic_store_n(&plane_serial, plane.serial + 1u, __ATOMIC_RELEASE);
+    }
+    posted.on = 0;
+}
+
+/** @brief Whether the plane's picture can go out without a frame now. */
+static int plane_due(void)
+{
+    return !rt.presenting && !rt.presentation.phase && !rt.presentation.failed && !devices.frame &&
+           !rt.capturing && !rt.presentation.plane.over.w && !rt.presentation.needs_frame &&
+           surface_presentation_stale(&rt.presentation);
+}
+
+/** @brief On the kernel thread: take the plane away between frames.
+ *  @return 1 done, 2 while a frame is in work. */
+static int drop_plane(void *arg)
+{
+    (void)arg;
+    if (!rt.presentation.failed && (rt.presentation.phase || devices.frame)) return 2;
+    (void)surface_presentation_plane(&rt.presentation, NULL);
+    posted.on = 0;
+    __atomic_store_n(&plane_serial, 0u, __ATOMIC_RELEASE);
+    return 1;
+}
+
+void surface_desktop_plane_end(const struct tiku_window *window)
+{
+    if (!surface_os_in_desktop() || (wanted.window != window && wanted.on)) return;
+    wanted.on = 0;
+    wanted.plane = (surface_plane_t){0};
+    if (!__atomic_load_n(&plane_serial, __ATOMIC_ACQUIRE)) return;
+    while (surface_os_desktop_call(drop_plane, NULL) == 2) surface_os_desktop_wait(not_ready, NULL, 1000u);
+}
+#elif (SURFACE_VIDEO + 0)
+int surface_desktop_plane(tiku_surface_t *to, const struct tiku_window *window, int dx, int dy,
+                          const uint16_t *px, uint32_t w, uint32_t h, uint32_t pitch,
+                          uint32_t sixteenths, uint32_t serial, uint32_t *key)
+{
+    (void)to; (void)window; (void)dx; (void)dy; (void)px; (void)w; (void)h; (void)pitch;
+    (void)sixteenths; (void)serial; (void)key;
+    return 0;
+}
+
+int surface_desktop_plane_picture(const uint16_t *px, uint32_t w, uint32_t h, uint32_t pitch,
+                                  uint32_t serial)
+{
+    (void)px; (void)w; (void)h; (void)pitch; (void)serial;
+    return 0;
+}
+
+int surface_desktop_plane_above(void) { return 0; }
+
+int surface_desktop_plane_serial(uint32_t *serial)
+{
+    (void)serial;
+    return 0;
+}
+
+void surface_desktop_plane_end(const struct tiku_window *window) { (void)window; }
+#endif
+
 static int submit_frame(void *arg)
 {
     if (devices.frame) return -1;
@@ -497,6 +738,9 @@ static int submit_frame(void *arg)
 int surface_desktop_present(const tiku_surface_t *surface, tiku_rect_t damage)
 {
     frame_request_t request = {.surface = surface, .damage = damage};
+#if SURFACE_PLANE
+    plane_frame(surface, damage, &request.plane);
+#endif
     if (surface_os_desktop_call(submit_frame, &request) < 0) return -1;
     wait_request(&request.done);
     return request.result;
@@ -1576,8 +1820,58 @@ static int scan_amend(void *context, unsigned buffer, tiku_rect_t r)
                                     (unsigned)r.w, (unsigned)r.h);
 }
 
-static const surface_scanout_ops_t scanout = { scan_submit, scan_poll, scan_amend, scan_convert,
-                                                scan_convert_poll };
+#if SURFACE_SCANOUT_BUFFERS > 2u
+/** @brief Whether the panel has the buffer submitted with @p ticket. */
+static int scan_queued(void *context, uint64_t ticket)
+{
+    (void)context;
+    return surface_os_display_queued(ticket);
+}
+#endif
+
+#if SURFACE_PLANE
+/** @brief A hardware step other than a conversion, by the rule of scan_convert(). */
+static int scan_step(int result)
+{
+    uint64_t now = surface_os_time();
+
+    if (result == SURFACE_SCANOUT_BUSY && (!rt.convert_asked || now - rt.convert_since < CONVERT_WAIT_US)) {
+        if (!rt.convert_asked) rt.convert_since = now;
+        rt.convert_asked = 1;
+        return 1;
+    }
+    rt.convert_asked = 0;
+    return result == SURFACE_SCANOUT_OK ? 0 : -1;
+}
+
+/** @brief Start scaling the plane's picture into buffer @p back. */
+static int scan_picture(void *context, unsigned back, const surface_plane_t *plane)
+{
+    (void)context;
+    return scan_step(surface_os_display_put(back, (unsigned)plane->at.x, (unsigned)plane->at.y,
+                                            plane->pixels, plane->stride, plane->w, plane->h,
+                                            plane->scale));
+}
+
+/** @brief Start copying a rectangle of buffer @p from into buffer @p back. */
+static int scan_copy(void *context, unsigned back, unsigned from, tiku_rect_t r)
+{
+    (void)context;
+    return scan_step(surface_os_display_copy(back, from, (unsigned)r.x, (unsigned)r.y,
+                                             (unsigned)r.w, (unsigned)r.h));
+}
+#endif
+
+static const surface_scanout_ops_t scanout = {
+    .submit = scan_submit, .poll = scan_poll, .amend = scan_amend, .convert = scan_convert,
+    .convert_poll = scan_convert_poll,
+#if SURFACE_SCANOUT_BUFFERS > 2u
+    .queued = scan_queued,
+#endif
+#if SURFACE_PLANE
+    .picture = scan_picture, .copy = scan_copy,
+#endif
+};
 
 
 /** @brief The presentation lease ends: the frame is on the panel, or failed. */
@@ -1708,7 +2002,7 @@ static void sample_line(void)
 int surface_runtime_capture(void)
 {
     if (!rt.running || rt.capturing || rt.presenting || rt.presentation.phase ||
-        rt.sample_dump != UINT32_MAX) return 0;
+        rt.presentation.flying || rt.sample_dump != UINT32_MAX) return 0;
     rt.capturing = 1;
     rt.capture_row = rt.capture_x = 0;
     {
@@ -1730,7 +2024,7 @@ int surface_runtime_capture_hold(int on)
         surface_os_desktop_kick();
         return 1;
     }
-    if (rt.capturing || rt.presenting || rt.presentation.phase ||
+    if (rt.capturing || rt.presenting || rt.presentation.phase || rt.presentation.flying ||
         rt.sample_dump != UINT32_MAX) return 0;
     rt.capturing = CAPTURE_HELD;
     rt.capture_row = 0;
@@ -1806,6 +2100,15 @@ static void take_frame(void)
     rt.frame.requested++;
     rt.frame_started = surface_os_time();
     rt.presenting = token;
+#if SURFACE_PLANE
+    /* The frame was drawn for this plane; one that does not fit goes. */
+    if (!surface_presentation_plane(&rt.presentation, &request->plane)) {
+        (void)surface_presentation_plane(&rt.presentation, NULL);
+        __atomic_store_n(&plane_refused, 1u, __ATOMIC_RELEASE);
+    }
+    __atomic_store_n(&plane_serial, rt.presentation.plane.pixels ? rt.presentation.plane.serial + 1u : 0u,
+                     __ATOMIC_RELEASE);
+#endif
     if (surface_presentation_submit(&rt.presentation, &view) != TIKU_PRESENT_OK) {
         rt.presenting = 0;
         rt.display_errors++;
@@ -1890,9 +2193,9 @@ int surface_runtime_start(void)
     rt.pointer = (surface_mouse_position_t){.x = SURFACE_DESKTOP_W / 2, .y = SURFACE_DESKTOP_H / 2};
     rt.sample_dump = UINT32_MAX;
     rt.stacks_dump = UINT32_MAX;
-    rt.rgb[0] = (uint16_t *)frames;
-    rt.rgb[1] = (uint16_t *)(frames + SURFACE_SCANOUT_BYTES);
-    memset(rt.rgb[0], 0, 2u * SURFACE_SCANOUT_BYTES);
+    for (unsigned i = 0; i < SURFACE_SCANOUT_BUFFERS; i++)
+        rt.rgb[i] = (uint16_t *)(frames + i * SURFACE_SCANOUT_BYTES);
+    memset(rt.rgb[0], 0, SURFACE_FRAMES_BYTES);
     /* The panel opens on the frames before the rest is reserved: its
      * driver returns its own scan-out buffer to the PSRAM tier when it is
      * handed them, and the rest takes that room. */
@@ -1902,6 +2205,13 @@ int surface_runtime_start(void)
         rt.failed = 1;
         return 0;
     }
+#if SURFACE_SCANOUT_BUFFERS > 2u
+    if (!surface_os_display_third(rt.rgb[2]) ||
+        !surface_presentation_third(&rt.presentation, rt.rgb[2], SURFACE_SCANOUT_BYTES)) {
+        rt.failed = 1;
+        return 0;
+    }
+#endif
     /* take_frame() and the poll loop follow the presentation's phase, so
      * the desktop has its surface back as soon as it is converted. */
     rt.presentation.early = 1;
@@ -2053,6 +2363,13 @@ int surface_runtime_poll(void)
     woke |= replay_due(begin);
     woke |= poll_paint();
     take_frame();
+    /* A buffer on its way to the panel with no frame in work is asked after. */
+    if (!rt.presentation.phase && rt.presentation.flying) (void)surface_presentation_poll(&rt.presentation);
+#if SURFACE_PLANE
+    /* A picture posted since the last frame goes out on its own. */
+    take_post();
+    if (plane_due()) (void)surface_presentation_refresh(&rt.presentation);
+#endif
     while ((rt.presenting || rt.presentation.phase) &&
            surface_os_time() - begin < PRESENT_TURN_US) {
         unsigned before = rt.presentation.phase;
@@ -2207,6 +2524,9 @@ int surface_runtime_continue(void)
         rt.stacks_dump != UINT32_MAX || (card_pending() && card_urgent()) ||
         (rt.presentation.phase == 1u && !rt.presentation.hw && !rt.convert_asked) ||
         rt.presentation.phase == 2u ||
+#if SURFACE_PLANE
+        (posted.on && !rt.presentation.phase) || plane_due() ||
+#endif
          (rt.presenting == 0 && devices.frame != NULL && rt.capturing != CAPTURE_HELD));
 
     if (!work) {

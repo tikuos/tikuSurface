@@ -67,9 +67,10 @@ hardware drawing and conversion.
 
 ## Runtime
 
-Start reserves two RGB565 frame buffers in the PSRAM tier and opens the panel
-on them; the display driver then returns its own 768,000-byte scan-out
-buffer. Start reserves the rest after that, in the room the driver left: the
+Start reserves the RGB565 frame buffers in the PSRAM tier, three on the P4X
+and two on the other boards, and opens the panel
+on the first two; the S31's display driver then returns its own 768,000-byte
+scan-out buffer. Start reserves the rest after that, in the room the driver left: the
 desktop thread's 2.75 MiB stack, the job thread's 384 KiB stack, the settings
 files' stages and the C library's heap, 9,275,392 bytes. It mounts the SD
 card without writing, opens touch, and
@@ -216,15 +217,25 @@ H.264 constrained baseline in MP4 and MOV; a file it cannot play shows the
 reason in its place. There is no sound.
 
 The player (`desktop/video_player.c`) reads and decodes on a job thread into a
-ring of four RGB565 pictures. The PPA draws the one that is due, enlarged in
-steps of a sixteenth. The pictures lie in external memory outside the
+ring of four RGB565 pictures. The PPA puts the one that is due into the
+scan-out buffers, enlarged in steps of a sixteenth. The window fills the
+picture's place in the desktop's frame with one colour,
+`SURFACE_PLANE_KEY`, and each later picture goes to the panel without a
+desktop frame. While the window moves, changes size, or lies under another
+window or its shadow, it draws the picture into its own frames, and the
+buffers take the picture again when the window has stood uncovered for
+300 ms. A pixel of that colour drawn above the picture shows the video, and
+a reader of the desktop's frame finds the colour in the picture's place.
+The pictures lie in external memory outside the
 desktop's heap and are given back when the video closes. JPEG frames go
-through the chip's codec. H.264 is decoded in software; a thread on the
-kernel's core turns each picture into RGB565 with the vector unit while the
-next is decoded. A JPEG video of 640 by 360 pixels and 24 frames a second
-shows about 20 a second. An H.264 one shows about 12, and one of 848 by 480
-about 8: decoding takes longer than the frame's time, so pictures are passed
-over and the video keeps its speed.
+through the chip's codec. H.264 is decoded in software: the decoder's code
+and tables, the colour conversion and a pool for the memory the decoder asks
+to have inside the chip take the 128 KiB of HP SRAM below the image, and a
+thread on the kernel's core turns each picture into RGB565 with the vector
+unit while the next is decoded. A JPEG video of 640 by 360 pixels and 24
+frames a second shows about 24 a second. An H.264 one shows about 18, and
+one of 848 by 480 about 11: decoding takes longer than the frame's time, so
+pictures are passed over and the video keeps its speed.
 
 The viewer's window fills the screen below the bar, and it decodes each
 picture no larger than its view, after letting the one shown go: a baseline
@@ -352,7 +363,9 @@ The archive lands in `build/desktop-p4x/libsurface_desktop.a`. TikuOS's
 `arch/esp32p4/README.md` describes the separate RAM image for display,
 touch and external memory. The display adapter uses the kernel’s paired
 submission API at 1024 by 600. Each RGB565 scanout buffer occupies
-1,228,800 bytes. The native runtime reserves 2,457,600 bytes for the pair.
+1,228,800 bytes. The native runtime reserves 3,686,400 bytes for three of
+them: a frame is converted into the third while the one before it waits for
+the panel to switch.
 The GT911 default maps raw (0, 0) to screen (1023, 599). A saved calibration
 overrides the board default.
 

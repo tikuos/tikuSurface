@@ -619,9 +619,10 @@ $(BUILD)/test-local-programs: tests/tikuos/test_local_programs.c platform/tikuos
 	$(CC) -std=c11 -Wall -Wextra -Werror $(CFLAGS) -include $(BENCH)/include/tiku.h -I$(TIKUOS_ROOT)/applications/board/gui -I$(TIKUOS_ROOT) $(filter %.c,$^) -o $@
 
 .PHONY: desktop-requests-test
-desktop-requests-test: $(BUILD)/test-desktop-requests $(BUILD)/test-desktop-requests-fat
+desktop-requests-test: $(BUILD)/test-desktop-requests $(BUILD)/test-desktop-requests-fat $(BUILD)/test-desktop-requests-plane
 	$<
 	$(BUILD)/test-desktop-requests-fat
+	$(BUILD)/test-desktop-requests-plane
 	python3 tests/tikuos/test_desktop_hash.py "$(TIKUOS_ROOT)"
 
 DESKTOP_REQUESTS := tests/tikuos/test_desktop_requests.c desktop/host.c desktop/mouse_motion.c shell/settings.c
@@ -635,6 +636,11 @@ $(BUILD)/test-desktop-requests: $(DESKTOP_REQUESTS) desktop/runtime.c desktop/mo
 $(BUILD)/test-desktop-requests-fat: $(DESKTOP_REQUESTS) desktop/runtime.c desktop/mouse.h desktop/bridge.h desktop/bridge_os.h \
     tests/tikuos/fat_image.h $(CARD_FAT_CORE) $(CARD_FAT_CORE:.c=.h) | $(BUILD)
 	$(DESKTOP_REQUESTS_BUILD) -DSURFACE_CARD_FAT=1 -DTIKU_POSIX_MEDIA_NAME=192u $(CARD_FAT_CORE)
+# And with three scanout buffers and the picture plane a video window asks for.
+$(BUILD)/test-desktop-requests-plane: $(DESKTOP_REQUESTS) desktop/runtime.c desktop/mouse.h desktop/bridge.h desktop/bridge_os.h \
+    platform/tikuos/presentation.h platform/tikuos/runtime.h tests/tikuos/fat_image.h $(CARD_FAT_CORE) $(CARD_FAT_CORE:.c=.h) | $(BUILD)
+	$(DESKTOP_REQUESTS_BUILD) -DSURFACE_CARD_FAT=1 -DTIKU_POSIX_MEDIA_NAME=192u -DSURFACE_SCANOUT_BUFFERS=3u \
+	    -DSURFACE_VIDEO=1 -DSURFACE_PLANE=1 $(CARD_FAT_CORE)
 
 P4X_STORE_SRC := platform/tikuos/p4x_store.c $(TIKUOS_ROOT)/kernel/fs/tiku_tfs.c
 P4X_STORE_FLAGS := $(KERNEL_FLAGS) -DTIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD=1 -DTIKU_TFS_NAME_MAX=64 \

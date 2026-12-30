@@ -8,7 +8,8 @@
  * presentation.c - Frame conversion and damage tracking
  *
  * Converts changed regions in chunks and accumulates damage separately for
- * each scanout buffer.
+ * each scanout buffer. A plane's picture goes into the buffers in place of
+ * the frame's pixels.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -27,6 +28,10 @@
 /*---------------------------------------------------------------------------*/
 
 enum { IDLE, CONVERT, SUBMIT, WAIT };
+
+/* Where a step's pixels come from: the frame, the buffer submitted last, the
+ * plane's picture, or the frame's pixels that show above the picture. */
+enum { FROM_FRAME, FROM_BUFFER, PICTURE, ABOVE };
 
 /*---------------------------------------------------------------------------*/
 /* FUNCTIONS                                                                 */
@@ -194,15 +199,53 @@ static void mark_front(surface_presentation_t *p)
     if (changed.w) (void)p->ops->amend(p->context, f, changed);
 }
 
+/** @brief Whether the buffer on show may change in place: none is on its
+ *  way to the panel, none is being submitted and no step reads the front. */
+static int settled(const surface_presentation_t *p)
+{
+    return !p->flying && p->phase != SUBMIT && !(p->phase == CONVERT && p->copies);
+}
+
+/** @brief Draw a mark that waited for the panel, once the front may change. */
+static void follow(surface_presentation_t *p)
+{
+    if (!p->failed && p->ops->amend && settled(p)) mark_front(p);
+}
+
+/**
+ * @brief Ask the panel once after the flight.
+ * @return OK when no buffer is on its way or the flight is on show from now,
+ * BUSY while it is on its way, ERROR when the transport retired it.
+ */
+static tiku_present_result_t look(surface_presentation_t *p)
+{
+    tiku_present_result_t result;
+
+    if (!p->flying) return TIKU_PRESENT_OK;
+    result = p->ops->poll(p->context, p->flight_ticket);
+    if (result == TIKU_PRESENT_OK) {
+        p->front = p->flight;
+        p->flying = 0;
+    } else if (result == TIKU_PRESENT_ERROR) {
+        p->flying = 0;
+        p->failed = 1;
+    } else {
+        result = TIKU_PRESENT_BUSY;
+    }
+    return result;
+}
+
 static void set_mark(surface_presentation_t *p, int on, int shape, int size, int x, int y)
 {
     if (!p || !p->ops || !p->ops->amend || p->failed) return;
-    if (on == p->mark_on && (!on || (shape == p->cursor_shape && size == p->cursor_size &&
-        x == p->mark_x && y == p->mark_y))) return;
-    p->cursor_shape = shape; p->cursor_size = size;
-    p->mark_on = on; p->mark_x = x; p->mark_y = y; ++p->mark_seq;
-    /* A submission keeps both buffers as they are until it completes. */
-    if (p->phase == IDLE || p->phase == CONVERT) mark_front(p);
+    if (p->phase != WAIT && p->phase != SUBMIT) (void)look(p);
+    if (!(on == p->mark_on && (!on || (shape == p->cursor_shape && size == p->cursor_size &&
+        x == p->mark_x && y == p->mark_y)))) {
+        p->cursor_shape = shape; p->cursor_size = size;
+        p->mark_on = on; p->mark_x = x; p->mark_y = y; ++p->mark_seq;
+    }
+    /* A buffer on its way to the panel keeps the front as it is until it lands. */
+    follow(p);
 }
 
 void surface_presentation_mark(surface_presentation_t *p, int on, int x, int y)
@@ -217,18 +260,173 @@ void surface_presentation_cursor(surface_presentation_t *p, int shape, int size,
     set_mark(p, shape < 0 ? 0 : 2, shape, size, x, y);
 }
 
-/** @brief Step past converted parts of @p back; zero once none remains. */
-static int next_part(surface_presentation_t *p, unsigned back)
+static int same_rect(tiku_rect_t a, tiku_rect_t b)
 {
-    while (p->part < SURFACE_PRESENT_PARTS && p->pending[back][p->part].w) {
-        tiku_rect_t r = p->pending[back][p->part];
-        if (p->y < (unsigned)(r.y + r.h)) return 1;
-        if (++p->part < SURFACE_PRESENT_PARTS) {
-            p->x = (unsigned)p->pending[back][p->part].x;
-            p->y = (unsigned)p->pending[back][p->part].y;
+    return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h;
+}
+
+static int overlap(tiku_rect_t a, tiku_rect_t b)
+{
+    return a.w > 0 && b.w > 0 && a.x < b.x + b.w && b.x < a.x + a.w &&
+        a.y < b.y + b.h && b.y < a.y + a.h;
+}
+
+/** @brief The pieces of @p a outside @p b: the bands above and below @p b
+ *  across @p a, then what lies left and right of @p b between them.
+ *  @return How many of @p out are set, 0 when @p b covers @p a. */
+static unsigned outside(tiku_rect_t a, tiku_rect_t b, tiku_rect_t out[4])
+{
+    int ax = a.x + a.w, ay = a.y + a.h, bx = b.x + b.w, by = b.y + b.h;
+    int top = b.y > a.y ? b.y : a.y, bottom = by < ay ? by : ay;
+    unsigned n = 0;
+
+    if (!overlap(a, b)) {
+        out[0] = a;
+        return 1;
+    }
+    if (b.y > a.y) out[n++] = (tiku_rect_t){a.x, a.y, a.w, b.y - a.y};
+    if (by < ay) out[n++] = (tiku_rect_t){a.x, by, a.w, ay - by};
+    if (b.x > a.x) out[n++] = (tiku_rect_t){a.x, top, b.x - a.x, bottom - top};
+    if (bx < ax) out[n++] = (tiku_rect_t){bx, top, ax - bx, bottom - top};
+    return n;
+}
+
+/** @brief A copy takes the mark of the buffer it reads with it: put the
+ *  pixels under that mark in its place inside @p r. */
+static void lift(surface_presentation_t *p, unsigned to, unsigned from, tiku_rect_t r)
+{
+    tiku_rect_t m = p->marked[from];
+    int x0 = r.x > m.x ? r.x : m.x, y0 = r.y > m.y ? r.y : m.y;
+    int x1 = r.x + r.w < m.x + m.w ? r.x + r.w : m.x + m.w;
+    int y1 = r.y + r.h < m.y + m.h ? r.y + r.h : m.y + m.h;
+
+    if (!m.w) return;
+    for (int y = y0; y < y1; ++y)
+        for (int x = x0; x < x1; ++x)
+            p->buffers[to][y * SURFACE_DESKTOP_W + x] = p->under[from][(y - m.y) * m.w + (x - m.x)];
+}
+
+/** @brief Step past the steps that are done; zero once none remains. */
+static int next_step(surface_presentation_t *p)
+{
+    while (p->step < p->steps_n) {
+        const surface_step_t *s = &p->steps[p->step];
+
+        if (p->y < (unsigned)(s->rect.y + s->rect.h)) return 1;
+        if (s->kind == FROM_BUFFER) lift(p, p->back, p->from, s->rect);
+        if (s->kind == PICTURE) p->shown[p->back] = p->plane_seq;
+        if (++p->step < p->steps_n) {
+            p->x = (unsigned)p->steps[p->step].rect.x;
+            p->y = (unsigned)p->steps[p->step].rect.y;
         }
     }
     return 0;
+}
+
+static uint16_t rgb565(uint32_t color)
+{
+    return (uint16_t)(((color >> 8) & 0xf800u) | ((color >> 5) & 0x07e0u) | ((color >> 3) & 0x001fu));
+}
+
+/** @brief Do at most @p remaining pixels of the step's current row on the CPU. */
+static void row(surface_presentation_t *p, unsigned *remaining)
+{
+    const surface_step_t *s = &p->steps[p->step];
+    unsigned right = (unsigned)(s->rect.x + s->rect.w), count = right - p->x;
+    uint16_t *to = p->buffers[p->back] + p->y * SURFACE_DESKTOP_W + p->x;
+    const uint32_t *source = NULL;
+
+    if (count > *remaining) count = *remaining;
+    if (s->kind == FROM_FRAME || s->kind == ABOVE)
+        source = (const uint32_t *)((const unsigned char *)p->source.pixels + p->y * p->source.stride) + p->x;
+    if (s->kind == FROM_FRAME) {
+        for (unsigned i = 0; i < count; ++i) to[i] = rgb565(source[i]);
+    } else if (s->kind == FROM_BUFFER) {
+        memcpy(to, p->buffers[p->from] + p->y * SURFACE_DESKTOP_W + p->x, count * sizeof *to);
+    } else if (s->kind == PICTURE) {
+        const surface_plane_t *plane = &p->plane;
+        const uint16_t *from = plane->pixels +
+            (size_t)((p->y - (unsigned)plane->at.y) * 16u / plane->scale) * plane->stride;
+
+        for (unsigned i = 0; i < count; ++i)
+            to[i] = from[(p->x + i - (unsigned)plane->at.x) * 16u / plane->scale];
+    } else {
+        for (unsigned i = 0; i < count; ++i)
+            if ((source[i] & 0xffffffu) != SURFACE_PLANE_KEY) to[i] = rgb565(source[i]);
+    }
+    p->x += count;
+    *remaining -= count;
+    if (p->x == right) { p->x = (unsigned)s->rect.x; ++p->y; }
+}
+
+/** @brief Start the step at its corner in hardware.
+ *  @return 0 started, 1 ask again, -1 refused, -2 without hardware for it. */
+static int start(surface_presentation_t *p)
+{
+    const surface_step_t *s = &p->steps[p->step];
+
+    if (s->kind == FROM_FRAME && p->ops->convert)
+        return p->ops->convert(p->context, p->back, &p->source, s->rect);
+    if (s->kind == FROM_BUFFER && p->ops->copy)
+        return p->ops->copy(p->context, p->back, p->from, s->rect);
+    if (s->kind == PICTURE && p->ops->picture)
+        return p->ops->picture(p->context, p->back, &p->plane);
+    return -2;
+}
+
+static void add_step(surface_presentation_t *p, unsigned kind, tiku_rect_t r)
+{
+    if (r.w <= 0 || r.h <= 0 || p->steps_n == SURFACE_PRESENT_STEPS) return;
+    p->steps[p->steps_n++] = (surface_step_t){r, kind};
+    p->region = unite(p->region, r);
+    p->convert_px += area(r);
+}
+
+/** @brief Choose the buffer to work on and list what it lacks. */
+static void begin(surface_presentation_t *p)
+{
+    int framed = p->source.owner != NULL;
+    int due;
+
+    p->back = p->front ^ 1u;
+    if (p->count > 2u) {
+        /* Of the buffers neither on show nor on their way, the one that lacks least. */
+        uint32_t least = UINT32_MAX;
+
+        for (unsigned b = 0; b < p->count; ++b) {
+            uint32_t lacks = 0;
+
+            if (b == p->front || (p->flying && b == p->flight)) continue;
+            for (unsigned i = 0; i < SURFACE_PRESENT_PARTS; ++i) lacks += area(p->pending[b][i]);
+            if (lacks < least) { least = lacks; p->back = b; }
+        }
+    }
+    p->from = p->newest;
+    p->region = (tiku_rect_t){0};
+    p->convert_px = 0;
+    p->steps_n = p->step = 0;
+    p->copies = 0;
+    due = p->plane.pixels && p->shown[p->back] != p->plane_seq;
+    for (unsigned i = 0; i < SURFACE_PRESENT_PARTS; ++i) {
+        tiku_rect_t part = p->pending[p->back][i], pieces[4];
+        unsigned n;
+
+        if (!part.w) continue;
+        n = outside(part, p->plane.pixels ? p->plane.at : (tiku_rect_t){0}, pieces);
+        /* A part of the frame that changed under the picture puts it again. */
+        if (p->plane.pixels && overlap(part, p->plane.at)) due = 1;
+        for (unsigned k = 0; k < n; ++k) add_step(p, framed ? FROM_FRAME : FROM_BUFFER, pieces[k]);
+        if (!framed && n) p->copies = 1;
+    }
+    if (due) {
+        add_step(p, PICTURE, p->plane.at);
+        if (framed) add_step(p, ABOVE, p->plane.over);
+    }
+    p->cpu = 0;
+    p->x = (unsigned)p->steps[0].rect.x; p->y = (unsigned)p->steps[0].rect.y;
+    /* The back buffer is brought up to date without the mark it held when shown. */
+    unmark(p, p->back);
+    p->phase = CONVERT;
 }
 
 int surface_presentation_init(surface_presentation_t *p, uint16_t *a, size_t an,
@@ -239,10 +437,61 @@ int surface_presentation_init(surface_presentation_t *p, uint16_t *a, size_t an,
         ((uintptr_t)a & 63u) || ((uintptr_t)b & 63u) ||
         !disjoint(a, SURFACE_SCANOUT_BYTES, b, SURFACE_SCANOUT_BYTES) || front > 1 || !budget || budget > 4096 ||
         !sequence || !ops || !ops->submit || !ops->poll) return 0;
-    *p = (surface_presentation_t){.buffers = {a, b}, .front = front,
+    *p = (surface_presentation_t){.buffers = {a, b}, .count = 2, .front = front,
         .pixel_budget = budget, .sequence = sequence, .ops = ops, .context = context,
         .pending = {{{0, 0, SURFACE_DESKTOP_W, SURFACE_DESKTOP_H}}, {{0, 0, SURFACE_DESKTOP_W, SURFACE_DESKTOP_H}}}};
     return 1;
+}
+
+int surface_presentation_third(surface_presentation_t *p, uint16_t *c, size_t cn)
+{
+    if (!p || !p->ops || !p->ops->queued || p->count != 2u || p->phase || p->flying || p->failed ||
+        !c || cn < SURFACE_SCANOUT_BYTES || ((uintptr_t)c & 63u) ||
+        !disjoint(c, SURFACE_SCANOUT_BYTES, p->buffers[0], SURFACE_SCANOUT_BYTES) ||
+        !disjoint(c, SURFACE_SCANOUT_BYTES, p->buffers[1], SURFACE_SCANOUT_BYTES)) return 0;
+    p->buffers[2] = c;
+    p->pending[2][0] = (tiku_rect_t){0, 0, SURFACE_DESKTOP_W, SURFACE_DESKTOP_H};
+    p->count = 3;
+    return 1;
+}
+
+int surface_presentation_plane(surface_presentation_t *p, const surface_plane_t *plane)
+{
+    static const surface_plane_t none;
+
+    if (!p || !p->ops || p->phase || p->failed) return 0;
+    if (!plane || !plane->pixels) {
+        plane = &none;
+    } else {
+        tiku_rect_t at = plane->at, over = plane->over;
+
+        if (((uintptr_t)plane->pixels & 1u) || !plane->w || !plane->h || plane->stride < plane->w ||
+            !plane->scale || plane->scale > 0xfffu || plane->w > 16383u || plane->h > 16383u ||
+            at.x < 0 || at.y < 0 || at.w <= 0 || at.h <= 0 || at.w > SURFACE_DESKTOP_W - at.x ||
+            at.h > SURFACE_DESKTOP_H - at.y || (unsigned)at.w != plane->w * plane->scale / 16u ||
+            (unsigned)at.h != plane->h * plane->scale / 16u ||
+            (over.w && (over.w < 0 || over.h <= 0 || over.x < at.x || over.y < at.y ||
+                        over.x + over.w > at.x + at.w || over.y + over.h > at.y + at.h))) return 0;
+        for (unsigned i = 0; i < p->count; ++i)
+            if (!disjoint(plane->pixels, (size_t)plane->stride * plane->h * sizeof(uint16_t),
+                          p->buffers[i], SURFACE_SCANOUT_BYTES)) return 0;
+    }
+    if (plane->pixels == p->plane.pixels && plane->stride == p->plane.stride && plane->w == p->plane.w &&
+        plane->h == p->plane.h && plane->scale == p->plane.scale && plane->serial == p->plane.serial &&
+        same_rect(plane->at, p->plane.at) && same_rect(plane->over, p->plane.over)) return 1;
+    if (p->plane.pixels && !same_rect(plane->at, p->plane.at)) {
+        /* Where the picture was, every buffer lacks the frame. */
+        for (unsigned i = 0; i < p->count; ++i) add_part(p->pending[i], p->plane.at);
+        p->needs_frame = 1;
+    }
+    p->plane = *plane;
+    if (++p->plane_seq == 0u) ++p->plane_seq;
+    return 1;
+}
+
+int surface_presentation_stale(const surface_presentation_t *p)
+{
+    return p && p->plane.pixels && p->valid && p->shown[p->newest] != p->plane_seq;
 }
 
 tiku_present_result_t surface_presentation_submit(void *context, const tiku_present_view_t *v)
@@ -256,25 +505,29 @@ tiku_present_result_t surface_presentation_submit(void *context, const tiku_pres
         (v->stride & 3u) || v->stride > SIZE_MAX / SURFACE_DESKTOP_H || v->bytes < v->stride * SURFACE_DESKTOP_H ||
         v->damage.x < 0 || v->damage.y < 0 || v->damage.x >= SURFACE_DESKTOP_W || v->damage.y >= SURFACE_DESKTOP_H ||
         v->damage.w <= 0 || v->damage.h <= 0 || v->damage.w > SURFACE_DESKTOP_W - v->damage.x ||
-        v->damage.h > SURFACE_DESKTOP_H - v->damage.y ||
-        !disjoint(v->pixels, v->bytes, p->buffers[0], SURFACE_SCANOUT_BYTES) ||
-        !disjoint(v->pixels, v->bytes, p->buffers[1], SURFACE_SCANOUT_BYTES)) return TIKU_PRESENT_ERROR;
+        v->damage.h > SURFACE_DESKTOP_H - v->damage.y) return TIKU_PRESENT_ERROR;
+    for (unsigned i = 0; i < p->count; ++i)
+        if (!disjoint(v->pixels, v->bytes, p->buffers[i], SURFACE_SCANOUT_BYTES)) return TIKU_PRESENT_ERROR;
+    if (look(p) == TIKU_PRESENT_ERROR) return TIKU_PRESENT_ERROR;
     p->source = *v;
-    for (unsigned i = 0; i < 2; ++i) add_part(p->pending[i], v->damage);
-    const tiku_rect_t *parts = p->pending[p->front ^ 1u];
-    p->region = (tiku_rect_t){0}; p->convert_px = 0;
-    for (unsigned i = 0; i < SURFACE_PRESENT_PARTS; ++i)
-        if (parts[i].w) { p->region = unite(p->region, parts[i]); p->convert_px += area(parts[i]); }
-    p->part = 0;
-    p->cpu = 0;
-    p->x = (unsigned)parts[0].x; p->y = (unsigned)parts[0].y;
-    /* The back buffer is converted without the mark it held when shown. */
-    unmark(p, p->front ^ 1u);
-    p->phase = CONVERT;
+    for (unsigned i = 0; i < p->count; ++i) add_part(p->pending[i], v->damage);
+    p->needs_frame = 0;
+    begin(p);
     return TIKU_PRESENT_OK;
 }
 
-/** @brief End the submission, completing the source lease if conversion
+tiku_present_result_t surface_presentation_refresh(surface_presentation_t *p)
+{
+    if (!p || !p->ops || p->failed) return TIKU_PRESENT_ERROR;
+    if (p->phase) return TIKU_PRESENT_BUSY;
+    if (look(p) == TIKU_PRESENT_ERROR || !surface_presentation_stale(p) || p->plane.over.w ||
+        p->needs_frame) return TIKU_PRESENT_ERROR;
+    p->source = (tiku_present_view_t){0};
+    begin(p);
+    return TIKU_PRESENT_OK;
+}
+
+/** @brief End the frame, completing the source lease if conversion
  *  has not; a rejected completion retains provider state. */
 static tiku_present_result_t complete(surface_presentation_t *p, tiku_present_result_t result)
 {
@@ -284,100 +537,119 @@ static tiku_present_result_t complete(surface_presentation_t *p, tiku_present_re
         return TIKU_PRESENT_BUSY;
     }
     p->source = (tiku_present_view_t){0};
-    p->phase = IDLE; p->ticket = 0;
+    p->phase = IDLE; p->ticket = 0; p->submitted = 0; p->copies = 0;
     return result;
 }
 
 tiku_present_result_t surface_presentation_poll(surface_presentation_t *p)
 {
+    tiku_present_result_t result;
+
     if (!p || !p->ops) return TIKU_PRESENT_ERROR;
-    if (!p->phase) return p->failed ? TIKU_PRESENT_ERROR : TIKU_PRESENT_OK;
+    if (!p->phase) {
+        /* A buffer on its way with no frame in work is looked after here. */
+        if (!p->failed && look(p) == TIKU_PRESENT_OK) follow(p);
+        return p->failed ? TIKU_PRESENT_ERROR : TIKU_PRESENT_OK;
+    }
     if (p->failed) return TIKU_PRESENT_BUSY;
-    unsigned back = p->front ^ 1u;
     if (p->phase == CONVERT) {
         unsigned remaining = p->pixel_budget;
+
+        if (p->flying) {
+            result = look(p);
+            if (result == TIKU_PRESENT_ERROR) return complete(p, result);
+            /* Landed: a mark that waited for it is drawn on the new front. */
+            if (result == TIKU_PRESENT_OK) follow(p);
+        }
         if (p->hw) {
             int state = p->ops->convert_poll(p->context);
             if (state > 0) return TIKU_PRESENT_BUSY;
             p->hw = 0;
-            /* A part done moves on; a failed one the CPU converts again. */
-            if (state == 0) p->y = (unsigned)(p->pending[back][p->part].y + p->pending[back][p->part].h);
+            /* A step done moves on; a failed one the CPU does again. */
+            if (state == 0) p->y = (unsigned)(p->steps[p->step].rect.y + p->steps[p->step].rect.h);
             else p->cpu = 1;
         }
-        /* Each part starts at its corner here: the hardware takes it whole. */
-        if (p->ops->convert && !p->cpu && next_part(p, back)) {
-            int started = p->ops->convert(p->context, back, &p->source, p->pending[back][p->part]);
+        while (remaining && next_step(p)) {
+            const tiku_rect_t r = p->steps[p->step].rect;
 
-            p->hw = started == 0;
-            if (started >= 0) return TIKU_PRESENT_BUSY;
-            p->cpu = 1;
-        }
-        while (remaining && next_part(p, back)) {
-            tiku_rect_t r = p->pending[back][p->part];
-            unsigned right = (unsigned)(r.x + r.w);
-            const uint32_t *row = (const uint32_t *)((const unsigned char *)p->source.pixels + p->y * p->source.stride);
-            unsigned count = right - p->x;
-            if (count > remaining) count = remaining;
-            const uint32_t *source = row + p->x;
-            uint16_t *destination = p->buffers[back] + p->y * SURFACE_DESKTOP_W + p->x;
-            for (unsigned i = 0; i < count; ++i) {
-                uint32_t color = source[i];
-                destination[i] = (uint16_t)(((color >> 8) & 0xf800u) |
-                    ((color >> 5) & 0x07e0u) | ((color >> 3) & 0x001fu));
+            /* Each step starts at its corner here: the hardware takes it whole. */
+            if (!p->cpu && p->x == (unsigned)r.x && p->y == (unsigned)r.y) {
+                int started = start(p);
+
+                if (started == 0) p->hw = 1;
+                if (started == 0 || started == 1) return TIKU_PRESENT_BUSY;
+                if (started == -1) p->cpu = 1;
             }
-            p->x += count;
-            remaining -= count;
-            if (p->x == right) { p->x = (unsigned)r.x; ++p->y; }
+            row(p, &remaining);
         }
-        if (!next_part(p, back)) {
+        if (!next_step(p)) {
             /* The frame goes out with the mark, so a flip never hides it. */
             if (p->ops->amend) {
-                mark(p, back);
-                p->region = unite(p->region, p->marked[back]);
+                mark(p, p->back);
+                p->region = unite(p->region, p->marked[p->back]);
             }
+            p->copies = 0;
             /* The source is not read again.  An early lease ends here, and
              * its owner draws the next frame while this one goes to the panel. */
-            if (p->early) {
+            if (p->early && p->source.owner) {
                 if (!tiku_framebuffer_complete(p->source.owner, p->source.token, TIKU_PRESENT_OK)) {
                     p->failed = 1;
                     return TIKU_PRESENT_BUSY;
                 }
                 p->source = (tiku_present_view_t){0};
             }
-            p->phase = SUBMIT;
+            /* The panel takes one buffer at a time: a flight lands first. */
+            p->phase = p->flying ? WAIT : SUBMIT;
         }
         return TIKU_PRESENT_BUSY;
     }
-    if (p->phase == SUBMIT) {
+    if (p->phase == WAIT) {
+        result = look(p);
+        if (result == TIKU_PRESENT_BUSY) return result;
+        if (p->submitted || result == TIKU_PRESENT_ERROR) {
+            result = complete(p, result);
+            /* A mark moved or lifted while the buffer was on its way follows now. */
+            if (result == TIKU_PRESENT_OK) follow(p);
+            return result;
+        }
+        follow(p);
+        p->phase = SUBMIT;
+        return TIKU_PRESENT_BUSY;
+    }
+    if (!p->submitted) {
         if (!p->ticket) {
             if (*p->sequence == UINT64_MAX) return complete(p, TIKU_PRESENT_ERROR);
             p->ticket = ++*p->sequence;
         }
-        tiku_present_result_t result = p->ops->submit(p->context, back, p->region, p->ticket);
+        result = p->ops->submit(p->context, p->back, p->region, p->ticket);
         if (result == TIKU_PRESENT_ERROR) return complete(p, result);
-        if (result == TIKU_PRESENT_OK) p->phase = WAIT;
+        if (result == TIKU_PRESENT_OK) {
+            p->submitted = 1;
+            p->flying = 1; p->flight = p->back; p->flight_ticket = p->ticket;
+            p->newest = p->back; p->valid = 1;
+            for (unsigned i = 0; i < SURFACE_PRESENT_PARTS; ++i) p->pending[p->back][i] = (tiku_rect_t){0};
+            if (p->count == 2u) p->phase = WAIT;
+        }
         return TIKU_PRESENT_BUSY;
     }
-    tiku_present_result_t result = p->ops->poll(p->context, p->ticket);
-    if (result == TIKU_PRESENT_OK) {
-        p->front = back;
-        for (unsigned i = 0; i < SURFACE_PRESENT_PARTS; ++i) p->pending[back][i] = (tiku_rect_t){0};
-    }
-    if (result != TIKU_PRESENT_OK && result != TIKU_PRESENT_ERROR) return TIKU_PRESENT_BUSY;
-    tiku_present_result_t done = complete(p, result);
-    /* A mark moved or lifted during the submission follows now. */
-    if (result == TIKU_PRESENT_OK && !p->failed && p->ops->amend) mark_front(p);
-    return done;
+    /* With a third buffer the frame ends when the panel has this one. */
+    result = look(p);
+    if (result == TIKU_PRESENT_ERROR) return complete(p, result);
+    if (result == TIKU_PRESENT_BUSY && !p->ops->queued(p->context, p->flight_ticket)) return result;
+    result = complete(p, TIKU_PRESENT_OK);
+    if (result == TIKU_PRESENT_OK) follow(p);
+    return result;
 }
 
 int surface_presentation_closed(surface_presentation_t *p)
 {
     if (!p) return 0;
     p->failed = 1;
-    /* A hardware conversion still writing the back buffer ends first. */
+    /* A hardware step still writing the back buffer ends first. */
     while (p->hw && p->ops->convert_poll(p->context) > 0) {
     }
     p->hw = 0;
+    p->flying = 0;
     if (!p->phase) return 1;
     return complete(p, TIKU_PRESENT_ERROR) == TIKU_PRESENT_ERROR;
 }

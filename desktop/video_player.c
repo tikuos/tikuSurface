@@ -72,8 +72,10 @@ struct surface_video_player {
     slot_t slot[SLOTS];
 
     /* Shared, read and written whole through load() and store(). Pictures
-     * [taken - 1, made) are in use, the first of them on the screen. */
+     * [taken - 1, made) are in use, the first of them on the screen, and
+     * with them every picture from keep on. */
     uint32_t made, taken;       /* the decoder's count, the loop's count */
+    uint32_t keep;              /* UINT32_MAX: none but those */
     uint32_t stop, clock;       /* clock: milliseconds, 0 while none runs */
     uint32_t skipped;
 
@@ -93,6 +95,14 @@ struct surface_video_player {
 
 static uint32_t load(const uint32_t *word) { return __atomic_load_n(word, __ATOMIC_ACQUIRE); }
 static void store(uint32_t *word, uint32_t v) { __atomic_store_n(word, v, __ATOMIC_RELEASE); }
+
+/** @brief The oldest picture in use when the loop has taken @p taken. */
+static uint32_t oldest(const surface_video_player_t *p, uint32_t taken)
+{
+    uint32_t shown = taken ? taken - 1u : 0u, keep = load(&p->keep);
+
+    return keep < shown ? keep : shown;
+}
 
 /*---------------------------------------------------------------------------*/
 /* THE WORKER                                                                */
@@ -282,7 +292,7 @@ static void run(void *ctx)
     while (!p->broken && !load(&p->stop)) {
         uint32_t taken = load(&p->taken);
 
-        if (p->asked - (taken ? taken - 1u : 0u) >= SLOTS) break;
+        if (p->asked - oldest(p, taken) >= SLOTS) break;
         if (p->next >= p->file.frames) {
             p->over = 1;
             break;
@@ -353,6 +363,7 @@ surface_video_player_t *surface_video_player_open(const char *path, uint32_t w, 
     p->waiting = 1;
     p->base = p->go_at = at;
     p->go = p->go_exact = 1;
+    p->keep = UINT32_MAX;
     post(p);
     return p;
 }
@@ -464,7 +475,7 @@ int surface_video_player_tick(surface_video_player_t *p, int64_t now)
     if (p->broken) {            /* after the pictures it did give */
         if (p->taken == p->made && (p->playing || p->waiting)) give_up(p, p->why);
     } else if (!p->over && !p->go) {
-        if (p->made - (p->taken ? p->taken - 1u : 0u) < SLOTS) post(p);
+        if (p->made - oldest(p, p->taken) < SLOTS) post(p);
     } else if (p->go) {
         post(p);
     } else if (p->taken == p->made && (p->waiting || (p->playing && position(p) >= p->info.duration))) {
@@ -484,6 +495,16 @@ const uint16_t *surface_video_player_picture(const surface_video_player_t *p,
     *h = p->h;
     *stride = s->stride;
     return s->px;
+}
+
+uint32_t surface_video_player_serial(const surface_video_player_t *p)
+{
+    return p->taken - 1u;
+}
+
+void surface_video_player_keep(surface_video_player_t *p, uint32_t serial)
+{
+    store(&p->keep, serial);
 }
 
 void surface_video_player_status(const surface_video_player_t *p, surface_video_status_t *out)

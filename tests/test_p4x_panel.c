@@ -33,7 +33,7 @@
 
 enum { W = 1024, H = 600 };
 _Static_assert(SURFACE_SCANOUT_BYTES == W * H * sizeof(uint16_t), "P4X scanout allocation");
-_Static_assert(SURFACE_FRAMES_BYTES == 2 * SURFACE_SCANOUT_BYTES, "native desktop frame reservation");
+_Static_assert(SURFACE_FRAMES_BYTES == 3 * SURFACE_SCANOUT_BYTES, "native desktop frame reservation");
 static _Alignas(64) uint16_t scan[2][W * H];
 
 /*---------------------------------------------------------------------------*/

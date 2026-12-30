@@ -41,6 +41,7 @@ static void (*advance)(void);
 static surface_media_io_t *media_io;
 static unsigned media_attempts, media_polls;
 static int refuse_frame;
+static int any_damage;          /* frames need not be the four columns the host clips to */
 /* What the panel answers to the converted frame's submission, then to the
  * poll for it. */
 static tiku_present_result_t panel_submit = TIKU_PRESENT_OK, panel_poll = TIKU_PRESENT_OK;
@@ -92,6 +93,59 @@ void surface_os_desktop_heap_use(size_t *used, size_t *total, uint32_t *refused,
     if (largest) *largest = 0;
 }
 
+#if SURFACE_PLANE
+/* The window whose content the plane follows; what the presentation is
+ * given, whether it takes a plane for unfit and whether the buffer shown
+ * lacks the plane's picture. */
+static const struct tiku_window *asked_window;
+static tiku_rect_t content = {100, 60, 400, 300};
+static unsigned plane_sets, refreshes;
+static int plane_unfit, stale_now;
+
+tiku_rect_t tiku_window_content(const tiku_window_t *window)
+{
+    assert(window == asked_window);
+    return content;
+}
+
+int surface_presentation_plane(surface_presentation_t *p, const surface_plane_t *plane)
+{
+    int set = plane && plane->pixels;
+
+    assert(p == &rt.presentation && !p->phase);
+    plane_sets++;
+    if (set && plane_unfit) return 0;
+    if (set && (plane->pixels != p->plane.pixels || plane->serial != p->plane.serial)) stale_now = 1;
+    if (!set) stale_now = 0;
+    p->plane = set ? *plane : (surface_plane_t){0};
+    return 1;
+}
+
+int surface_presentation_stale(const surface_presentation_t *p)
+{
+    assert(p == &rt.presentation);
+    return stale_now;
+}
+
+tiku_present_result_t surface_presentation_refresh(surface_presentation_t *p)
+{
+    assert(!dispatching && p == &rt.presentation && !p->phase && stale_now && !p->plane.over.w);
+    refreshes++;
+    stale_now = 0;
+    return TIKU_PRESENT_OK;
+}
+
+/* No picture is drawn into a frame here. */
+int surface_os_display_picture(uint32_t *pixels, unsigned stride, unsigned rows, unsigned x,
+                               unsigned y, const uint16_t *source, unsigned src_stride, unsigned w,
+                               unsigned h, unsigned scale)
+{
+    (void)pixels; (void)stride; (void)rows; (void)x; (void)y; (void)source; (void)src_stride;
+    (void)w; (void)h; (void)scale;
+    abort();
+}
+#endif
+
 /** @brief Take the frame as presentation.c does: refused after a failed
  *  presentation, else held until surface_presentation_poll() converts it. */
 tiku_present_result_t surface_presentation_submit(void *ctx, const tiku_present_view_t *view)
@@ -99,11 +153,14 @@ tiku_present_result_t surface_presentation_submit(void *ctx, const tiku_present_
     surface_presentation_t *p = ctx;
 
     assert(!dispatching && ctx == &rt.presentation);
-    assert(view->damage.x == 0 && view->damage.w == 4);
+    assert(any_damage || (view->damage.x == 0 && view->damage.w == 4));
     if (p->failed) return TIKU_PRESENT_ERROR;
     if (refuse_frame) return TIKU_PRESENT_BUSY;
     p->source = *view;
     p->phase = 1;
+#if SURFACE_PLANE
+    stale_now = 0;              /* a frame brings the plane's picture */
+#endif
     return TIKU_PRESENT_OK;
 }
 
@@ -844,6 +901,231 @@ static unsigned decode_page(const char *page, unsigned first, uint16_t *out)
     return rows;
 }
 
+#if SURFACE_PLANE
+static int same_rect(tiku_rect_t a, tiku_rect_t b)
+{ return a.x == b.x && a.y == b.y && a.w == b.w && a.h == b.h; }
+
+static void paint(uint32_t *screen, tiku_rect_t r, uint32_t color)
+{
+    for (int y = r.y; y < r.y + r.h; y++)
+        for (int x = r.x; x < r.x + r.w; x++) screen[y * SURFACE_DESKTOP_W + x] = color;
+}
+
+/* Ends the frame that plane_requests() left in work; the plane is not
+ * taken away under it. */
+static void end_work(void)
+{
+    assert(rt.presentation.plane.pixels && rt.presentation.phase == 3);
+    rt.presentation.phase = 0;
+}
+
+/** @brief A window's plane from its drawing to the presentation: asked for
+ *  while drawing, carried by the frame with what the frame holds above it,
+ *  given later pictures between frames, dropped when the frame no longer
+ *  shows its key, and taken away between frames. */
+static void plane_requests(void)
+{
+    static _Alignas(64) uint32_t screen[SURFACE_DESKTOP_W * SURFACE_DESKTOP_H];
+    static _Alignas(64) uint16_t film[2][64 * 40];
+    static const char tag[2];
+    const struct tiku_window *w = (const void *)&tag[0], *other = (const void *)&tag[1];
+    tiku_surface_t s = {.w = SURFACE_DESKTOP_W, .h = SURFACE_DESKTOP_H, .scale = 1, .px = screen}, off = s;
+    const tiku_rect_t corner = {0, 0, 4, 4}, box = {150, 100, 20, 10};
+    const uint32_t keyed = 0xFF000000u | SURFACE_PLANE_KEY;
+    const surface_plane_t *held = &rt.presentation.plane;
+    tiku_rect_t at = {110, 80, 120, 80};
+    uint32_t key = 0, serial = 0;
+    unsigned before;
+
+    asked_window = w;
+    advance = advance_frame;
+    rt.capturing = 0;
+    assert(!rt.presentation.failed && !rt.presentation.phase && !devices.frame);
+    paint(screen, (tiku_rect_t){0, 0, SURFACE_DESKTOP_W, SURFACE_DESKTOP_H}, 0xFFFFFFFFu);
+    /* Before a frame was presented no surface is known for the screen's. */
+    assert(!surface_desktop_plane(&s, w, 10, 20, film[0], 60, 40, 64, 32, 7, &key));
+    waits = 0;
+    assert(surface_desktop_present(&s, corner) == 0 && !held->pixels);
+    assert(!surface_desktop_plane_serial(&serial));
+    /* Refused: drawn elsewhere, a picture not aligned or wider than its
+     * rows, no size, a place off the screen. */
+    off.px = screen + SURFACE_DESKTOP_W;
+    assert(!surface_desktop_plane(&off, w, 10, 20, film[0], 60, 40, 64, 32, 7, &key));
+    assert(!surface_desktop_plane(&s, w, 10, 20, film[0] + 1, 60, 40, 64, 32, 7, &key));
+    assert(!surface_desktop_plane(&s, w, 10, 20, film[0], 60, 40, 59, 32, 7, &key));
+    assert(!surface_desktop_plane(&s, w, 10, 20, film[0], 60, 40, 64, 0, 7, &key));
+    assert(!surface_desktop_plane(&s, w, -101, 20, film[0], 60, 40, 64, 32, 7, &key));
+    assert(!surface_desktop_plane(&s, w, 10, 20, film[0], 60, 40, 64, 256, 7, &key));
+    assert(!surface_desktop_plane_serial(&serial) && !key && !surface_desktop_plane_above());
+    waits = 0;
+    assert(surface_desktop_present(&s, corner) == 0 && !held->pixels);
+
+    /* Asked for while drawing: the window is told the key, another window
+     * is refused, and each picture from this one on may yet be read. */
+    assert(surface_desktop_plane(&s, w, 10, 20, film[0], 60, 40, 64, 32, 7, &key) && key == keyed);
+    assert(!surface_desktop_plane(&s, other, 10, 20, film[0], 60, 40, 64, 32, 7, &key));
+    assert(surface_desktop_plane_serial(&serial) && serial == 7);
+    /* The frame holds the key there: it brings the plane, nothing above it. */
+    paint(screen, at, keyed);
+    waits = 0;
+    before = plane_sets;
+    assert(surface_desktop_present(&s, corner) == 0 && plane_sets == before + 1);
+    assert(held->pixels == film[0] && held->stride == 64 && held->w == 60 && held->h == 40 &&
+           held->scale == 32 && held->serial == 7 && same_rect(held->at, at) && !held->over.w);
+    assert(surface_desktop_plane_serial(&serial) && serial == 7 && !surface_desktop_plane_above());
+
+    /* A later picture of the same size is posted and goes out by itself in
+     * the kernel's next turn; until then the buffers read the one before. */
+    assert(!surface_desktop_plane_picture(film[1], 60, 40, 60, 8));
+    assert(!surface_desktop_plane_picture(film[1], 60, 41, 64, 8));
+    assert(!surface_desktop_plane_picture(film[1] + 1, 60, 40, 64, 8));
+    before = kicks;
+    assert(surface_desktop_plane_picture(film[1], 60, 40, 64, 8) && kicks == before + 1);
+    assert(held->serial == 7 && surface_desktop_plane_serial(&serial) && serial == 7);
+    assert(surface_runtime_continue());
+    before = refreshes;
+    assert(surface_runtime_poll() && held->pixels == film[1] && held->serial == 8 && refreshes == before + 1);
+    assert(same_rect(held->at, at) && surface_desktop_plane_serial(&serial) && serial == 8);
+    /* Of two posted the later one is given; one posted while a frame is in
+     * work waits for its end; an earlier picture is not given. */
+    assert(surface_desktop_plane_picture(film[0], 60, 40, 64, 9));
+    assert(surface_desktop_plane_picture(film[1], 60, 40, 64, 10));
+    rt.presentation.phase = 3;
+    take_post();
+    assert(held->serial == 8 && posted.on);
+    rt.presentation.phase = 0;
+    take_post();
+    assert(held->pixels == film[1] && held->serial == 10 && !posted.on);
+    posted = (__typeof__(posted)){film[0], 64, 9, 1};
+    take_post();
+    assert(held->pixels == film[1] && held->serial == 10 && !posted.on);
+    posted = (__typeof__(posted)){film[0], 60, 11, 1};
+    take_post();
+    assert(held->pixels == film[1] && held->serial == 10 && !posted.on);
+    stale_now = 0;
+
+    /* Pixels the frame holds above the picture are bounded for the
+     * presentation, and a picture needs a frame while they are there. */
+    paint(screen, box, 0xFF0000FFu);
+    assert(surface_desktop_plane(&s, w, 10, 20, film[0], 60, 40, 64, 32, 11, &key));
+    waits = 0;
+    assert(surface_desktop_present(&s, (tiku_rect_t){0, 0, 4, SURFACE_DESKTOP_H}) == 0);
+    assert(held->serial == 11 && !held->over.w);        /* the change did not reach them */
+    waits = 0;
+    assert(surface_desktop_present(&s, (tiku_rect_t){0, 0, 4, 4}) == 0 && !held->over.w);
+    at.x = 0;                   /* the window moved: the whole place is looked at */
+    content.x = -10;
+    paint(screen, (tiku_rect_t){0, 0, SURFACE_DESKTOP_W, SURFACE_DESKTOP_H}, 0xFFFFFFFFu);
+    paint(screen, at, keyed);
+    paint(screen, (tiku_rect_t){2, 100, 20, 10}, 0xFF0000FFu);
+    waits = 0;
+    assert(surface_desktop_present(&s, corner) == 0);
+    assert(same_rect(held->at, at) && same_rect(held->over, (tiku_rect_t){2, 100, 20, 10}));
+    assert(!surface_desktop_plane_picture(film[1], 60, 40, 64, 12) && surface_desktop_plane_above());
+    /* A change beside them adds to the bounds; one that covers them all
+     * replaces the bounds. */
+    paint(screen, (tiku_rect_t){0, 150, 3, 2}, 0xFF00FF00u);
+    waits = 0;
+    assert(surface_desktop_present(&s, (tiku_rect_t){0, 140, 4, 20}) == 0);
+    assert(same_rect(held->over, (tiku_rect_t){0, 100, 22, 52}));
+    paint(screen, (tiku_rect_t){0, 80, 4, 80}, keyed);
+    waits = 0;
+    assert(surface_desktop_present(&s, (tiku_rect_t){0, 80, 4, 80}) == 0);
+    assert(same_rect(held->over, (tiku_rect_t){0, 100, 22, 52}));       /* the box reaches past the change */
+    paint(screen, at, keyed);
+    waits = 0;
+    assert(surface_desktop_present(&s, (tiku_rect_t){0, 0, 4, 4}) == 0 && held->over.w);
+    /* While they are bounded no picture goes out by itself, nor after a move. */
+    stale_now = 1;
+    assert(!plane_due());
+    /* A change that covers the bounds replaces them: by none, then by the
+     * pixels it holds. */
+    any_damage = 1;
+    waits = 0;
+    assert(surface_desktop_present(&s, (tiku_rect_t){0, 90, 60, 70}) == 0 && !held->over.w);
+    paint(screen, (tiku_rect_t){30, 120, 5, 5}, 0xFF00FF00u);
+    waits = 0;
+    assert(surface_desktop_present(&s, (tiku_rect_t){20, 110, 30, 30}) == 0);
+    assert(same_rect(held->over, (tiku_rect_t){30, 120, 5, 5}));
+    paint(screen, (tiku_rect_t){30, 120, 5, 5}, keyed);
+    paint(screen, (tiku_rect_t){100, 81, 2, 2}, 0xFF00FF00u);
+    waits = 0;
+    assert(surface_desktop_present(&s, (tiku_rect_t){20, 110, 30, 30}) == 0 && !held->over.w);
+    assert(!surface_desktop_plane_above());
+    /* The window draws its view again: the whole place is looked at. */
+    waits = 0;
+    assert(surface_desktop_present(&s, at) == 0 && same_rect(held->over, (tiku_rect_t){100, 81, 2, 2}));
+    paint(screen, at, keyed);
+    stale_now = 1;
+    waits = 0;
+    assert(surface_desktop_present(&s, at) == 0 && !held->over.w && !stale_now);
+    stale_now = 1;
+    assert(plane_due());
+    rt.presentation.needs_frame = 1;
+    assert(!plane_due());
+    rt.presentation.needs_frame = 0;
+    devices.frame = (frame_request_t *)(void *)screen;
+    assert(!plane_due());
+    devices.frame = NULL;
+    stale_now = 0;
+
+    /* Taken away between frames: asked while one is in work, it waits. */
+    assert(surface_desktop_plane_picture(film[1], 60, 40, 64, 12) == 1 && posted.on);
+    rt.presentation.phase = 3;
+    advance = end_work;
+    waits = 0;
+    surface_desktop_plane_end(other);
+    assert(held->pixels && waits == 0);
+    surface_desktop_plane_end(w);
+    assert(!held->pixels && waits == 2 && !posted.on && !surface_desktop_plane_serial(&serial));
+    assert(!surface_desktop_plane_above());
+    advance = advance_frame;
+
+    /* A frame that shows none of the key over the whole place drops it. */
+    content.x = 100;
+    at.x = 110;
+    paint(screen, (tiku_rect_t){0, 0, SURFACE_DESKTOP_W, SURFACE_DESKTOP_H}, 0xFFFFFFFFu);
+    paint(screen, at, keyed);
+    assert(surface_desktop_plane(&s, w, 10, 20, film[0], 60, 40, 64, 32, 20, &key));
+    waits = 0;
+    assert(surface_desktop_present(&s, corner) == 0 && held->pixels == film[0] && held->serial == 20);
+    paint(screen, at, 0xFF202020u);
+    waits = 0;
+    assert(surface_desktop_present(&s, corner) == 0 && held->pixels);   /* seen in part: kept */
+    assert(same_rect(held->over, (tiku_rect_t){0}));
+    at.y = 90;                  /* seen whole, as after a move */
+    content.y = 70;
+    waits = 0;
+    assert(surface_desktop_present(&s, corner) == 0 && !held->pixels);
+    assert(!surface_desktop_plane_serial(&serial) && !surface_desktop_plane_picture(film[1], 60, 40, 64, 21));
+    /* And one that changed the whole place and left none of the key. */
+    paint(screen, at, keyed);
+    assert(surface_desktop_plane(&s, w, 10, 20, film[0], 60, 40, 64, 32, 22, &key));
+    waits = 0;
+    assert(surface_desktop_present(&s, corner) == 0 && held->serial == 22);
+    paint(screen, (tiku_rect_t){at.x + 4, at.y + 4, 6, 6}, 0xFF00FF00u);
+    waits = 0;
+    assert(surface_desktop_present(&s, (tiku_rect_t){at.x, at.y, 20, 20}) == 0 && surface_desktop_plane_above());
+    paint(screen, at, 0xFF202020u);
+    waits = 0;
+    assert(surface_desktop_present(&s, (tiku_rect_t){100, 80, 200, 100}) == 0 && !held->pixels);
+    assert(!surface_desktop_plane_serial(&serial) && !surface_desktop_plane_above());
+
+    /* A plane the presentation takes for unfit goes, and no window is given one after it. */
+    paint(screen, at, keyed);
+    assert(surface_desktop_plane(&s, w, 10, 20, film[0], 60, 40, 64, 32, 30, &key));
+    plane_unfit = 1;
+    waits = 0;
+    assert(surface_desktop_present(&s, corner) == 0 && !held->pixels);
+    plane_unfit = 0;
+    assert(!surface_desktop_plane(&s, w, 10, 20, film[0], 60, 40, 64, 32, 31, &key));
+    assert(!surface_desktop_plane_serial(&serial));
+    waits = 0;
+    assert(surface_desktop_present(&s, corner) == 0 && !held->pixels);
+    any_damage = 0;
+}
+#endif
+
 /** @brief capture=hold keeps the front buffer with new frames waiting, and
  *  the capture reads it in pages of whole rows from a row the host can set. */
 static void held_capture(void)
@@ -1188,6 +1470,9 @@ int main(void)
     raster_edges();
     replay_trace(host);
     held_capture();
+#if SURFACE_PLANE
+    plane_requests();
+#endif
     puts("Native device requests passed");
     return 0;
 }

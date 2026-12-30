@@ -87,7 +87,7 @@ int surface_runtime_touch_log(char *buffer, size_t capacity);
 #ifndef SURFACE_NATIVE_DESKTOP
 #define SURFACE_NATIVE_DESKTOP 0
 #endif
-/* The native desktop: its two RGB565 frame buffers, reserved first, then
+/* The native desktop: its RGB565 frame buffers, reserved first, then
  * the desktop thread's stack, its job thread's stack, the settings stages
  * and the C-library heap the shell allocates from.  The rest is reserved
  * after the panel opens, so it takes the 768,000 bytes the display driver
@@ -95,7 +95,23 @@ int surface_runtime_touch_log(char *buffer, size_t capacity);
  * allowance for the interpreter and local program services. */
 #if SURFACE_NATIVE_DESKTOP
 #include "../../system/product/surface_panel.h"
-#define SURFACE_FRAMES_BYTES (2u * SURFACE_SCANOUT_BYTES)
+/* The P4X has a third: a frame is converted while the one before it waits
+ * for the panel.  Its pixel engine also puts a video picture into them. */
+#ifndef SURFACE_SCANOUT_BUFFERS
+#if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD)
+#define SURFACE_SCANOUT_BUFFERS 3u
+#else
+#define SURFACE_SCANOUT_BUFFERS 2u
+#endif
+#endif
+#ifndef SURFACE_PLANE
+#if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD)
+#define SURFACE_PLANE (SURFACE_VIDEO + 0)
+#else
+#define SURFACE_PLANE 0
+#endif
+#endif
+#define SURFACE_FRAMES_BYTES (SURFACE_SCANOUT_BUFFERS * SURFACE_SCANOUT_BYTES)
 #if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD) || defined(TIKU_BOARD_EK_RA8P1)
 /* The detached Terminal holds its application canvas in the worker arena. */
 #if SURFACE_APP_PROCESSES && SURFACE_EXTERNAL_TERMINAL

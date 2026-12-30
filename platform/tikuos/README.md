@@ -169,6 +169,21 @@ returning. `surface_presentation_closed()` releases a retained source with
 error after the caller proves hardware closed. Transport faults and token
 exhaustion require reinitialization.
 
+`surface_presentation_third()` adds a third buffer when the transport has the
+`queued` operation. A frame then ends when the panel has its buffer, and the
+next one is converted into the buffer that is neither shown nor handed over
+while the first waits for the switch. It is submitted after the switch.
+
+`surface_presentation_plane()` sets an RGB565 picture that the buffers take
+in place of the frame's pixels at one rectangle, enlarged in sixteenths.
+The frame holds `SURFACE_PLANE_KEY` there; its other pixels inside the
+rectangle's `over` bounds are converted above the picture. The transport's
+`picture` operation scales the picture into a buffer in hardware; without it
+the CPU takes the nearest pixel. `surface_presentation_refresh()` brings a
+buffer a new picture without a source frame and copies the rectangles that
+buffer lacks from the buffer submitted last. It refuses while frame pixels
+lie above the picture and after the plane moved, until a frame is submitted.
+
 `make test` and `make test-asan` compare converted buffers against independent
 color references across alternating damage, padded rows and delayed completion.
 They also check invalid layouts, busy retries, exhausted tokens and faults.

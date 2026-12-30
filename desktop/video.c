@@ -53,6 +53,8 @@
 #define STRIP_H 40              /* the shell's strip at the screen's foot */
 #define EDGE_MS 5000u           /* nearer to an end, a video starts over */
 #define BLACK 0xFF000000u
+#define REST_US 300000          /* a window stands uncovered this long before the scanout buffers take its picture */
+#define REST_MAX_US 19200000    /* the longest wait after pixels that are no window's: REST_US doubled six times */
 #ifndef CARD_ROOT
 #define CARD_ROOT "/Card"
 #endif
@@ -93,6 +95,10 @@ typedef struct {
     int looping, resume_play;   /* resume_play: it played before the drag */
     uint32_t shown_second;
     int shown_state, shown_playing;
+    tiku_rect_t place;          /* where the window's content stood at the last tick */
+    int held;                   /* it moved or was covered with the picture in the scanout buffers */
+    int64_t rests;              /* when a held window gives the buffers its picture again */
+    int64_t again;              /* the wait after pixels that are no window's lay above it */
     entry_t file[MAX_FILES];
     int files, listing, first, pressed;
     unsigned card;              /* the card's changes when the list was asked for */
@@ -350,6 +356,14 @@ static void stop_reading(void)
 /* PLAYING                                                                   */
 /*---------------------------------------------------------------------------*/
 
+/** @brief Close the player once the scanout buffers read none of its pictures. */
+static void end_player(void)
+{
+    if (vid.window) surface_desktop_plane_end(vid.window);
+    surface_video_player_close(vid.player);
+    vid.player = NULL;
+}
+
 /** @brief Play @p path, entry @p index of the library or -1. */
 static void start(const char *path, int index, uint32_t at)
 {
@@ -358,7 +372,7 @@ static void start(const char *path, int index, uint32_t at)
 
     stop_reading();
     if (vid.player) remember();
-    surface_video_player_close(vid.player);
+    end_player();
     vid.player = surface_video_player_open(path, (uint32_t)screen->w, (uint32_t)screen->h, at);
     if (!vid.player) return;
     vid.playing_entry = index;
@@ -375,8 +389,7 @@ static void start(const char *path, int index, uint32_t at)
 static void leave(void)
 {
     remember();
-    surface_video_player_close(vid.player);
-    vid.player = NULL;
+    end_player();
     vid.playing_entry = -1;
     refresh();
     if (vid.dirty) *vid.dirty = 1;
@@ -596,13 +609,32 @@ static uint32_t sixteenths(tiku_rect_t v, uint32_t w, uint32_t h)
     return across < down ? across : down;
 }
 
+/** @brief Whether a window above this one, or its shadow, reaches the view. */
+static int covered(void)
+{
+    int above = 0;
+
+    for (int i = 0; i < tiku_workspace_count(vid.workspace); i++) {
+        const tiku_window_t *w = tiku_workspace_at(vid.workspace, i);
+        tiku_rect_t f;
+
+        if (w == vid.window) above = 1;
+        else if (above && w && w->open && !w->minimized && !w->hidden) {
+            f = (tiku_rect_t){w->frame.x - TIKU_WINDOW_SHADOW, w->frame.y - TIKU_WINDOW_SHADOW,
+                              w->frame.w + 2 * TIKU_WINDOW_SHADOW, w->frame.h + 2 * TIKU_WINDOW_SHADOW};
+            if (tiku_rect_overlaps(f, vid.view)) return 1;
+        }
+    }
+    return 0;
+}
+
 static void draw_player(tiku_surface_t *s)
 {
     surface_video_status_t st;
     char text[40], at[16], of[16];
-    uint32_t w = 1, h = 1, pitch = 0, size;
+    uint32_t w = 1, h = 1, pitch = 0, size, key = 0;
     const uint16_t *px = surface_video_player_picture(vid.player, &w, &h, &pitch);
-    tiku_rect_t v = vid.view, p, clip = s->clip;
+    tiku_rect_t v = vid.view, p, clip = s->clip, content = tiku_window_content(vid.window);
 
     surface_video_player_status(vid.player, &st);
     if (st.state == SURFACE_VIDEO_FAILED) px = NULL;
@@ -613,6 +645,7 @@ static void draw_player(tiku_surface_t *s)
     s->clip = tiku_rect_intersect(clip, v);
     if (s->clip.w > 0 && s->clip.h > 0) {
         if (!px) {
+            surface_desktop_plane_end(vid.window);
             tiku_fill(s, v, BLACK);
             tiku_text_block_draw(s, tiku_inset(v, 16), 0, st.state == SURFACE_VIDEO_FAILED ? st.why :
                                  "Opening...", 0xFFD0D0D0u, 4);
@@ -622,8 +655,15 @@ static void draw_player(tiku_surface_t *s)
             tiku_fill(s, (tiku_rect_t){v.x, p.y + p.h, v.w, v.y + v.h - p.y - p.h}, BLACK);
             tiku_fill(s, (tiku_rect_t){v.x, p.y, p.x - v.x, p.h}, BLACK);
             tiku_fill(s, (tiku_rect_t){p.x + p.w, p.y, v.x + v.w - p.x - p.w, p.h}, BLACK);
-            if (!covers(s->clip, p) ||
-                !surface_desktop_picture(s, p.x, p.y, px, w, h, pitch, size))
+            /* The scanout buffers take the picture of a window that stands
+             * uncovered where this leaves their colour; else the pixel
+             * engine or the CPU draws it here. */
+            if (!vid.held && !covered() &&
+                surface_desktop_plane(s, vid.window, p.x - content.x, p.y - content.y, px, w, h, pitch,
+                                      size, surface_video_player_serial(vid.player), &key))
+                tiku_fill(s, p, key);
+            else if (!covers(s->clip, p) ||
+                     !surface_desktop_picture(s, p.x, p.y, px, w, h, pitch, size))
                 put(s, p, px, w, h, pitch);
         }
     }
@@ -803,9 +843,46 @@ static int event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
 /* THE WINDOW                                                                */
 /*---------------------------------------------------------------------------*/
 
+/**
+ * @brief Note where the window's content stands and what covers its view.
+ * @note A window that moves, changes size or is covered with its picture in
+ * the scanout buffers takes the picture back into its frames: each of them
+ * moves it anyway, and a shadow that falls on the picture is drawn onto it
+ * there. The buffers get the picture again once the window has stood
+ * uncovered for REST_US. Pixels above the picture that belong to no window
+ * hold it for a wait that doubles each time they are found again.
+ */
+static void rest(tiku_rect_t content, int64_t now)
+{
+    uint32_t held;
+
+    if (!vid.place.w) vid.place = content;
+    if (!vid.again) vid.again = REST_US;
+    if (memcmp(&content, &vid.place, sizeof content) || covered()) {
+        vid.place = content;
+        vid.rests = now + REST_US;
+    } else if (surface_desktop_plane_above()) {
+        vid.rests = now + vid.again;
+        if (vid.again < REST_MAX_US) vid.again *= 2;
+    } else if (vid.held && now >= vid.rests) {
+        vid.held = 0;
+        if (vid.damage) vid.damage(vid.window, vid.view);
+        return;
+    } else {
+        return;
+    }
+    if (vid.held || !surface_desktop_plane_serial(&held)) return;
+    vid.held = 1;
+    surface_desktop_plane_end(vid.window);
+    if (vid.damage) vid.damage(vid.window, vid.view);
+}
+
 void surface_video_app_tick(int64_t now)
 {
     surface_video_status_t st;
+    const uint16_t *px;
+    tiku_rect_t content;
+    uint32_t w, h, pitch, held;
     int changed;
 
     if (!vid.window) return;
@@ -818,7 +895,11 @@ void surface_video_app_tick(int64_t now)
         read_next(now);
         return;
     }
-    layout(tiku_window_content(vid.window));
+    content = tiku_window_content(vid.window);
+    layout(content);
+    rest(content, now);
+    /* The pictures the scanout buffers may read stay as they are in the player. */
+    surface_video_player_keep(vid.player, surface_desktop_plane_serial(&held) ? held : UINT32_MAX);
     changed = surface_video_player_tick(vid.player, now);
     surface_video_player_status(vid.player, &st);
     if (st.state != vid.shown_state || st.playing != vid.shown_playing) {
@@ -830,7 +911,12 @@ void surface_video_app_tick(int64_t now)
     }
     if (!vid.slider.tracking) (void)tiku_slider_set(&vid.slider, (int)st.position);
     if (vid.window->minimized || !vid.damage) return;
-    if (changed) vid.damage(vid.window, vid.view);
+    /* A picture the scanout buffers take needs no frame. */
+    px = changed ? surface_video_player_picture(vid.player, &w, &h, &pitch) : NULL;
+    if (px && surface_desktop_plane_picture(px, w, h, pitch, surface_video_player_serial(vid.player)))
+        vid.again = REST_US;
+    else if (changed)
+        vid.damage(vid.window, vid.view);
     if (st.position / 1000u != vid.shown_second) {
         vid.shown_second = st.position / 1000u;
         vid.damage(vid.window, vid.bar);
@@ -842,8 +928,7 @@ static void gone(tiku_window_t *w, void *ctx)
 {
     (void)w; (void)ctx;
     remember();
-    surface_video_player_close(vid.player);
-    vid.player = NULL;
+    end_player();
     stop_reading();
     vid.window = NULL;
     vid.playing_entry = vid.pressed = -1;

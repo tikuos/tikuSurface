@@ -29,6 +29,8 @@
 
 #include "../system/product/surface_panel.h"
 
+struct tiku_window;
+
 /*---------------------------------------------------------------------------*/
 /* CONSTANTS AND MACROS                                                      */
 /*---------------------------------------------------------------------------*/
@@ -110,6 +112,37 @@ void surface_desktop_card_published(void);
  *  @p sixteenths / 16; wholly inside it.  @return 0 when it did not. */
 int surface_desktop_picture(tiku_surface_t *to, int x, int y, const uint16_t *px, uint32_t w,
                             uint32_t h, uint32_t pitch, uint32_t sixteenths);
+/**
+ * @brief Have the scanout buffers show @p w by @p h RGB565 pixels at @p px,
+ *        @p pitch apart from row to row and enlarged by @p sixteenths / 16,
+ *        in place of what @p window draws @p dx, @p dy from the corner of
+ *        its content.  Call while drawing the window into @p to and fill
+ *        that rectangle with the colour in *@p key: the picture shows where
+ *        the frame holds that colour, and what else is drawn there shows
+ *        above it.  @p serial names the picture's content.
+ * @return 1 when the picture is shown this way; 0 when it is not, and the
+ *         window draws it itself: without the pixel engine, off the screen
+ *         or while another window has the plane.
+ * @note Each picture given stays readable while its serial is not below
+ *       the one surface_desktop_plane_serial() answers.
+ */
+int surface_desktop_plane(tiku_surface_t *to, const struct tiku_window *window, int dx, int dy,
+                          const uint16_t *px, uint32_t w, uint32_t h, uint32_t pitch,
+                          uint32_t sixteenths, uint32_t serial, uint32_t *key);
+/** @brief Give the plane the picture @p px, named @p serial, without a
+ *  frame.  @return 0 when a frame has to bring it: no plane is shown,
+ *  something is drawn above it, or @p w, @p h and @p pitch are not the
+ *  plane's. */
+int surface_desktop_plane_picture(const uint16_t *px, uint32_t w, uint32_t h, uint32_t pitch,
+                                  uint32_t serial);
+/** @brief The lowest serial among the pictures the scanout buffers read or
+ *  may yet read, in *@p serial.  @return 0 when there is no plane. */
+int surface_desktop_plane_serial(uint32_t *serial);
+/** @brief Whether the last frame held pixels above the picture of the plane
+ *  shown; 0 without a plane. */
+int surface_desktop_plane_above(void);
+/** @brief Take @p window's plane away; on return its picture is not read. */
+void surface_desktop_plane_end(const struct tiku_window *window);
 /** @brief Monotonic microseconds since boot. */
 uint64_t surface_desktop_now_us(void);
 /** @brief Whether the desktop has handled a drag or wheel event in the last 120 ms. */

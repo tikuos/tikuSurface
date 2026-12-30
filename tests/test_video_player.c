@@ -273,6 +273,40 @@ static void test_seek(void)
     closed(p);
 }
 
+/** @brief A picture named to keep stays as it is, and so do those after
+ *  it, while the player goes on: it makes the pictures it has room for and
+ *  the rest when the picture is let go. */
+static void test_keep(void)
+{
+    surface_video_player_t *p;
+    const uint16_t *held;
+    uint32_t w, h, pitch, serial;
+    int n;
+
+    fix_video(path, 100, 25, 40, 32, 16, SURFACE_VIDEO_H264);
+    p = opened(0);
+    surface_video_player_play(p, 1, now);
+    for (int i = 0; i < 10; i++) turn(p, 40);
+    n = shown(p);
+    assert(n == 10);
+    held = surface_video_player_picture(p, &w, &h, &pitch);
+    serial = surface_video_player_serial(p);
+    turn(p, 40);
+    assert(surface_video_player_serial(p) == serial + 1u);
+    surface_video_player_keep(p, serial);
+    for (int i = 0; i < 40; i++) {
+        turn(p, 40);
+        assert(held[0] == n && held[(h - 1u) * pitch + w - 1u] == n);
+    }
+    assert(shown(p) == n + 3 && surface_video_player_serial(p) == serial + 3u);
+    assert(status(p).position >= 2000 && status(p).playing);
+    surface_video_player_keep(p, UINT32_MAX);
+    for (int i = 0; i < 10; i++) turn(p, 40);
+    assert(shown(p) > n + 3 && held[0] != n);
+    surface_video_player_play(p, 0, now);
+    closed(p);
+}
+
 /** @brief A loop slower than the video: time is kept, pictures are not. */
 static void test_late(int codec)
 {
@@ -530,6 +564,7 @@ int main(void)
     close(fd);
     test_render();
     test_play();
+    test_keep();
     test_early();
     test_loop();
     test_seek();

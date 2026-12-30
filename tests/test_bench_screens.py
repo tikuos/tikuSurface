@@ -182,6 +182,12 @@ class ParseTests(unittest.TestCase):
         head, rows = screens.parse_page('schema=1 held=0 width=300 height=7 front=0 row=0\n')
         self.assertEqual((0, 0, []), (head['held'], head['front'], rows))
 
+    def test_page_names_one_of_three_buffers(self):
+        head, rows = screens.parse_page(HEAD.format(0).replace(' front=1', ' front=2') + self.ROW0)
+        self.assertEqual((2, [(0, pixels_of()[:2 * W])]), (head['front'], rows))
+        with self.assertRaisesRegex(screens.CaptureError, 'is not the schema'):
+            screens.parse_page(HEAD.format(0).replace(' front=1', ' front=3') + self.ROW0)
+
     def test_pages_the_board_does_not_write_are_refused(self):
         row1_as_0 = 'F000' + self.ROW1[4:]
         for text, pattern in (

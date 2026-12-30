@@ -31,7 +31,7 @@
 /* FORWARD DECLARATIONS                                                      */
 /*---------------------------------------------------------------------------*/
 
-static _Alignas(64) uint16_t pixels[2][800 * 480];
+static _Alignas(64) uint16_t pixels[3][800 * 480];
 
 /*---------------------------------------------------------------------------*/
 /* PRIVATE STATE                                                             */
@@ -74,12 +74,20 @@ int tiku_display_init(tiku_display_t *d, void *front, uint16_t w, uint16_t h)
     return 0;
 }
 uint32_t tiku_display_caps(void) { return caps; }
+/* The buffer the display was last told to switch to, and how often it was told. */
+static unsigned pairs;
+static void *paired;
 int tiku_display_set_buffers(tiku_display_t *d, void *front, void *back)
 {
-    assert(initialized && d == active && front == pixels[0] && back == pixels[1]);
+    assert(initialized && d == active && front == d->front && front != back);
+    assert(back == pixels[0] || back == pixels[1] || back == pixels[2]);
     if (pair_error) return TIKU_DISPLAY_ERR_STATE;
+    ++pairs; paired = back;
     d->front = front; d->fb = back; return 0;
 }
+static int queued_result;
+int tiku_display_queued(tiku_display_t *d, uint64_t token)
+{ assert(initialized && d == active && token == 23); return queued_result; }
 int tiku_display_submit(tiku_display_t *d, uint64_t token, uint16_t x, uint16_t y, uint16_t w, uint16_t h)
 {
     assert(initialized && d == active && token == 23 && x == 31 && y == 4 && w == 2 && h == 3);
@@ -125,6 +133,9 @@ static void context_refusal(void)
     assert(surface_os_display_poll(23) == SURFACE_SCANOUT_REFUSED);
     assert(!surface_os_display_close() && !surface_os_display_health());
     assert(!surface_os_display_amend(0, 100, 200, 32, 3));
+    queued_result = 1;
+    assert(!surface_os_display_third(pixels[2]) && !surface_os_display_queued(23));
+    queued_result = 0;
     assert(calls == before); owner = 1;
 }
 
@@ -203,7 +214,49 @@ int main(void)
     uint32_t done, failed, woken, last;
     surface_os_display_convert_stats(&done, &failed, &woken, &last);
     assert(done == 1 && failed == 2 && woken == 1);
+    /* A third buffer is bound once.  Submitted, it is paired with the
+     * buffer on show; while it is on its way no other is submitted, it
+     * takes no conversion, and the display answers whether the panel has it. */
+    static _Alignas(64) uint16_t picture[64 * 40];
+    assert(!surface_os_display_third(NULL) && !surface_os_display_third(pixels[1]));
+    assert(surface_os_display_third(pixels[2]) && !surface_os_display_third(pixels[2]));
+    submit_result = TIKU_DISPLAY_PENDING; poll_result = TIKU_DISPLAY_PENDING; pairs = 0;
+    pair_error = 1; before = calls;
+    assert(surface_os_display_submit(2, 31, 4, 2, 3, 23) == SURFACE_SCANOUT_ERROR && calls == before);
+    pair_error = 0;
+    assert(surface_os_display_submit(2, 31, 4, 2, 3, 23) == SURFACE_SCANOUT_OK && pairs == 1 && paired == pixels[2]);
+    before = calls;
+    assert(surface_os_display_submit(0, 31, 4, 2, 3, 23) == SURFACE_SCANOUT_ERROR && calls == before && pairs == 1);
+    convert_rc = TIKU_S31_PPA_OK; ppa_rc = TIKU_S31_PPA_OK; jobs = 0;
+    assert(surface_os_display_convert(2, argb, 3200, 10, 20, 30, 40) == SURFACE_SCANOUT_REFUSED);
+    assert(surface_os_display_convert(1, argb, 3200, 10, 20, 30, 40) == SURFACE_SCANOUT_REFUSED && !jobs);
+    assert(surface_os_display_convert(0, argb, 3200, 10, 20, 30, 40) == SURFACE_SCANOUT_OK && job_out.base == pixels[0]);
+    assert(surface_os_display_convert_poll() == SURFACE_SCANOUT_OK);
+    assert(!surface_os_display_queued(23));
+    queued_result = 1;
+    assert(surface_os_display_queued(23));
+    syncs = 0;
+    assert(!surface_os_display_amend(2, 0, 0, 800, 1) && surface_os_display_amend(1, 0, 0, 800, 1) && syncs == 1);
+    poll_result = TIKU_DISPLAY_OK;
+    assert(surface_os_display_poll(23) == SURFACE_SCANOUT_OK);
+    /* On show, it takes none; each of the other two is paired when it is
+     * not the one the display would switch to; a retired one frees the way. */
+    poll_result = TIKU_DISPLAY_PENDING; pairs = 0;
+    assert(surface_os_display_submit(2, 31, 4, 2, 3, 23) == SURFACE_SCANOUT_ERROR);
+    assert(surface_os_display_amend(2, 0, 0, 800, 1) && !surface_os_display_amend(1, 0, 0, 800, 1));
+    assert(surface_os_display_submit(1, 31, 4, 2, 3, 23) == SURFACE_SCANOUT_OK && pairs == 0);
+    assert(surface_os_display_submit(0, 31, 4, 2, 3, 23) == SURFACE_SCANOUT_ERROR);
+    poll_result = TIKU_DISPLAY_ERR_RETIRED;
+    assert(surface_os_display_poll(23) == SURFACE_SCANOUT_ERROR);
+    poll_result = TIKU_DISPLAY_PENDING;
+    assert(surface_os_display_submit(0, 31, 4, 2, 3, 23) == SURFACE_SCANOUT_OK && pairs == 1 && paired == pixels[0]);
+    /* This board's accelerator puts no picture into a buffer and copies none. */
+    assert(surface_os_display_put(1, 0, 0, picture, 64, 60, 40, 32) == SURFACE_SCANOUT_REFUSED);
+    assert(surface_os_display_copy(1, 2, 0, 0, 8, 8) == SURFACE_SCANOUT_REFUSED);
+    poll_result = TIKU_DISPLAY_OK;
+    assert(surface_os_display_poll(23) == SURFACE_SCANOUT_OK);
     assert(surface_os_display_close() && surface_os_display_close() && !initialized && !job_end);
-    puts("Display binding: context, partial open, close retry, back buffer, shown-buffer write-back, terminal result mapping and accelerator conversion passed");
+    assert(!surface_os_display_third(pixels[2]) && !surface_os_display_queued(23));
+    puts("Display binding: context, partial open, close retry, back buffer, shown-buffer write-back, terminal result mapping, accelerator conversion and a third buffer passed");
     return 0;
 }

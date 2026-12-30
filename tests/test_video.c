@@ -78,6 +78,62 @@ int surface_desktop_picture(tiku_surface_t *to, int x, int y, const uint16_t *px
     return 1;
 }
 
+/* The scanout plane: it refuses, or takes the picture and records what it
+ * was given.  With plane_above a picture needs a frame; with plane_late the
+ * buffers go on reading the picture they had. */
+static int plane_on, plane_above, plane_late;
+static struct {
+    unsigned asks, posts, ends;
+    int shown, dx, dy;
+    uint32_t w, h, pitch, size, serial, held;
+    const uint16_t *px;
+} plane;
+
+int surface_desktop_plane(tiku_surface_t *to, const struct tiku_window *window, int dx, int dy,
+                          const uint16_t *px, uint32_t w, uint32_t h, uint32_t pitch,
+                          uint32_t sixteenths, uint32_t serial, uint32_t *key)
+{
+    assert(to == &surface && window == vid.window);
+    plane.asks++;
+    if (!plane_on) return 0;
+    plane.dx = dx; plane.dy = dy;
+    plane.w = w; plane.h = h; plane.pitch = pitch; plane.size = sixteenths;
+    plane.px = px; plane.serial = serial;
+    if (!plane.shown || !plane_late) plane.held = serial;
+    plane.shown = 1;
+    *key = 0xFF000100u;
+    return 1;
+}
+
+int surface_desktop_plane_picture(const uint16_t *px, uint32_t w, uint32_t h, uint32_t pitch,
+                                  uint32_t serial)
+{
+    if (!plane.shown || plane_above || w != plane.w || h != plane.h || pitch != plane.pitch) return 0;
+    plane.posts++;
+    plane.px = px; plane.serial = serial;
+    if (!plane_late) plane.held = serial;
+    return 1;
+}
+
+int surface_desktop_plane_above(void) { return plane.shown && plane_above; }
+
+int surface_desktop_plane_serial(uint32_t *serial)
+{
+    if (!plane.shown) return 0;
+    *serial = plane.held;
+    return 1;
+}
+
+void surface_desktop_plane_end(const struct tiku_window *window)
+{
+    assert(window == vid.window);
+    /* Its pictures are still the player's when the buffers let go of them. */
+    assert(!plane.shown || (vid.player && surface_video_player_picture(vid.player, &plane.w, &plane.h,
+                                                                       &plane.pitch)));
+    plane.ends += (unsigned)plane.shown;
+    plane.shown = 0;
+}
+
 static unsigned card_changes;
 unsigned surface_desktop_card_foreign(void) { return card_changes; }
 
@@ -344,6 +400,227 @@ static void test_playing(tiku_workspace_t *ws)
     turns(6);
 }
 
+/** @brief Pixels above the picture are found at the next tick: the window
+ *  holds the picture for @p ms from then and gives it to the buffers after. */
+static void held_for(tiku_workspace_t *ws, int ms)
+{
+    unsigned ends = plane.ends;
+
+    assert(plane.shown);
+    turn(40);
+    assert(!plane.shown && plane.ends - ends == 1);
+    turn(ms - 1);
+    tiku_workspace_draw(ws);
+    assert(!plane.shown);
+    turn(1);
+    tiku_workspace_draw(ws);
+    assert(plane.shown);
+}
+
+static void plain(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r, void *ctx)
+{
+    (void)w; (void)ctx;
+    tiku_fill(s, r, 0xFF336699u);
+}
+
+/** @brief Given the plane the window leaves its key where the picture goes
+ *  and hands each picture over without drawing; the player leaves the
+ *  pictures the buffers read as they are; the plane ends before the player. */
+static void test_plane(tiku_workspace_t *ws)
+{
+    tiku_rect_t c = tiku_window_content(vid.window);
+    tiku_window_t *other;
+    uint32_t w, h, pitch, first, at;
+    const uint16_t *px, *old;
+    unsigned views, posts, ends, asks;
+    int x, y, pw, ph;
+
+    assert(playing().playing && !plane.shown);
+    plane_on = 1;
+    tiku_workspace_draw(ws);
+    px = surface_video_player_picture(vid.player, &w, &h, &pitch);
+    assert(plane.shown && plane.px == px && plane.w == 312 && plane.h == 180 && plane.pitch == 320 &&
+           plane.serial == surface_video_player_serial(vid.player));
+    pw = (int)(312u * plane.size / 16u);
+    ph = (int)(180u * plane.size / 16u);
+    x = c.x + plane.dx;
+    y = c.y + plane.dy;
+    assert(x - vid.view.x == (vid.view.w - pw) / 2 && y - vid.view.y == (vid.view.h - ph) / 2);
+    for (int row = y; row < y + ph; row++)
+        for (int col = x; col < x + pw; col++) assert(pixels[row * 1024 + col] == 0xFF000100u);
+    assert(pixels[(y - 1) * 1024 + x] != 0xFF000100u && pixels[(y + ph) * 1024 + x] != 0xFF000100u &&
+           pixels[y * 1024 + x - 1] != 0xFF000100u && pixels[y * 1024 + x + pw] != 0xFF000100u);
+    /* Pictures go to the plane; the view is not drawn again for them. */
+    views = view_damages;
+    posts = plane.posts;
+    at = plane.serial;
+    for (int i = 0; i < 25; i++) turn(40);
+    assert(view_damages == views && plane.posts - posts >= 20 && plane.serial - at >= 20);
+    assert(plane.px == surface_video_player_picture(vid.player, &w, &h, &pitch) &&
+           plane.serial == surface_video_player_serial(vid.player) && plane.px[0] == plane.px[w - 1u]);
+    /* Pixels above the picture that are no window's: the window takes the
+     * picture back, each one a frame, and tries the buffers again. */
+    plane_above = 1;
+    views = view_damages;
+    posts = plane.posts;
+    turn(40);
+    asks = plane.asks;
+    assert(!plane.shown);
+    for (int i = 0; i < 6; i++) {
+        tiku_workspace_draw(ws);
+        turn(40);
+    }
+    assert(!plane.shown && plane.asks == asks && view_damages - views >= 6 && plane.posts == posts);
+    plane_above = 0;
+    turn(40);
+    turn(40);
+    tiku_workspace_draw(ws);
+    assert(plane.shown && plane.asks > asks);
+    /* Found again each time, they double the wait up to 19.2 s; a picture
+     * the buffers take makes it 300 ms again. */
+    for (int i = 0; i < 4; i++) turn(40);
+    toggle_play(now);
+    for (int i = 0; i < 2; i++) turn(40);
+    plane_above = 1;
+    for (int wait = 300; wait <= 19200; wait *= 2) held_for(ws, wait);
+    held_for(ws, 19200);
+    plane_above = 0;
+    toggle_play(now);
+    posts = plane.posts;
+    for (int i = 0; i < 4; i++) turn(40);
+    assert(plane.shown && plane.posts - posts >= 2);
+    toggle_play(now);
+    for (int i = 0; i < 2; i++) turn(40);
+    plane_above = 1;
+    held_for(ws, 300);
+    plane_above = 0;
+    toggle_play(now);
+    for (int i = 0; i < 2; i++) turn(40);
+    /* The buffers go on reading one picture: the player leaves it and the
+     * ones after it as they are, and makes no more than it has room for. */
+    plane_late = 1;
+    old = plane.px;
+    first = old[0];
+    at = playing().position;
+    for (int i = 0; i < 25; i++) {
+        turn(40);
+        assert(old[0] == first && old[(h - 1u) * pitch + w - 1u] == first);
+    }
+    assert(surface_video_player_serial(vid.player) - plane.held <= 3u && playing().position - at >= 900);
+    plane_late = 0;
+    plane.held = plane.serial;
+    posts = plane.posts;
+    for (int i = 0; i < 10; i++) turn(40);
+    assert(plane.posts - posts >= 5 && old[0] != first);
+    /* Refused, the window draws the picture itself again. */
+    plane_on = 0;
+    surface_desktop_plane_end(vid.window);
+    tiku_workspace_draw(ws);
+    assert(!plane.shown && pixels[(y + ph / 2) * 1024 + x + pw / 2] == wide(playing().position / 40u));
+    views = view_damages;
+    for (int i = 0; i < 5; i++) turn(40);
+    assert(view_damages - views >= 4);
+    plane_on = 1;
+    tiku_workspace_draw(ws);
+    assert(plane.shown);
+    /* A window that moves takes the picture back into its frames, each
+     * picture a frame again, until it has stood for 300 ms. */
+    ends = plane.ends;
+    views = view_damages;
+    vid.window->frame.x += 8;
+    turn(0);
+    asks = plane.asks;
+    assert(!plane.shown && plane.ends - ends == 1 && view_damages - views == 1);
+    for (int i = 0; i < 5; i++) {
+        tiku_workspace_draw(ws);
+        vid.window->frame.x += 8;
+        turn(40);
+    }
+    c = tiku_window_content(vid.window);
+    tiku_workspace_draw(ws);
+    assert(!plane.shown && plane.asks == asks && plane.ends - ends == 1 && view_damages - views >= 5 &&
+           pixels[(c.y + plane.dy + ph / 2) * 1024 + c.x + plane.dx + pw / 2] == wide(playing().position / 40u));
+    /* Paused, no picture asks for a frame: the one at the end of the wait is
+     * the window's, and its drawing gives the picture back to the buffers. */
+    toggle_play(now);
+    for (int i = 0; i < 2; i++) {
+        turn(40);
+        tiku_workspace_draw(ws);
+    }
+    views = view_damages;
+    for (int i = 0; i < 5; i++) {
+        turn(40);
+        tiku_workspace_draw(ws);
+    }
+    assert(!plane.shown && plane.asks == asks && view_damages == views);
+    turn(19);
+    assert(view_damages == views);
+    turn(1);
+    assert(view_damages - views == 1);
+    tiku_workspace_draw(ws);
+    assert(plane.shown && plane.asks > asks);
+    toggle_play(now);
+    for (int i = 0; i < 2; i++) turn(40);
+    views = view_damages;
+    posts = plane.posts;
+    for (int i = 0; i < 5; i++) turn(40);
+    assert(view_damages == views && plane.posts - posts >= 4);
+    /* A window above the view, or its shadow on the view, does the same
+     * until it has gone for 300 ms. Paused, each frame asked for is the
+     * window's own. */
+    toggle_play(now);
+    for (int i = 0; i < 2; i++) turn(40);
+    ends = plane.ends;
+    views = view_damages;
+    asks = plane.asks;
+    other = tiku_workspace_open(ws, "Above", (tiku_rect_t){vid.view.x + 40, vid.view.y + 40, 120, 90},
+                                plain, NULL, NULL);
+    tiku_workspace_draw(ws);
+    assert(other && plane.shown && plane.asks == asks);
+    turn(0);
+    assert(!plane.shown && plane.ends - ends == 1 && view_damages - views == 1);
+    tiku_workspace_draw(ws);
+    other->frame.x = vid.view.x + vid.view.w + TIKU_WINDOW_SHADOW - 1;
+    for (int i = 0; i < 10; i++) turn(40);
+    tiku_workspace_draw(ws);
+    assert(!plane.shown && plane.asks == asks && view_damages - views == 1);
+    other->frame.x = vid.view.x + vid.view.w + TIKU_WINDOW_SHADOW;
+    for (int i = 0; i < 7; i++) turn(40);
+    assert(view_damages - views == 1);
+    turn(40);
+    assert(view_damages - views == 2);
+    tiku_workspace_draw(ws);
+    assert(plane.shown && plane.asks > asks);
+    /* A hidden or minimised window and one below this one cover nothing. */
+    ends = plane.ends;
+    other->frame.x = vid.view.x + 40;
+    other->hidden = 1;
+    turn(40);
+    other->hidden = 0;
+    other->minimized = 1;
+    turn(40);
+    other->minimized = 0;
+    tiku_workspace_activate(ws, vid.window);
+    turn(40);
+    tiku_workspace_draw(ws);
+    assert(plane.shown && plane.ends == ends);
+    tiku_workspace_close(ws, other);
+    toggle_play(now);
+    for (int i = 0; i < 2; i++) turn(40);
+    /* A window that moves while it draws the picture itself changes nothing. */
+    plane_on = 0;
+    surface_desktop_plane_end(vid.window);
+    tiku_workspace_draw(ws);
+    ends = plane.ends;
+    vid.window->frame.x -= 48;
+    turn(40);
+    tiku_workspace_draw(ws);
+    assert(!vid.held && plane.ends == ends);
+    plane_on = 1;
+    tiku_workspace_draw(ws);
+    assert(plane.shown);
+}
+
 static void test_track(tiku_workspace_t *ws)
 {
     int y = vid.track.y + vid.track.h / 2, x = vid.track.x + vid.track.w / 2;
@@ -520,6 +797,7 @@ int main(void)
     test_library(ws);
     test_card(ws);
     test_playing(ws);
+    test_plane(ws);
     test_track(ws);
     test_places(ws);
     test_refused(ws);
@@ -533,8 +811,10 @@ int main(void)
     assert(vid.playing_entry == -1 && playing().state == SURFACE_VIDEO_READY);
     /* Larger than the window, not than the screen: kept at its own size. */
     assert(surface_video_player_picture(vid.player, &w, &h, &pitch) && w == 900 && h == 500);
+    tiku_workspace_draw(ws);
+    assert(plane.shown);
     tiku_workspace_close(ws, vid.window);
-    assert(!vid.window && !vid.player);
+    assert(!vid.window && !vid.player && !plane.shown);
     turns(3);
     assert(fix_open == 0 && fix_taken == 0 && queued == 0 && vid.files == 0);
     /* Closed while the list is read. */
