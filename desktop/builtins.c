@@ -36,6 +36,9 @@
 #include "widgets_news.h"
 #endif
 #include "recorder.h"
+#if SURFACE_PDF
+#include "pdf.h"
+#endif
 #if SURFACE_VIDEO
 #include "video.h"
 #endif
@@ -247,6 +250,9 @@ void surface_builtins_tray_sync(const tiku_trk_builtin_shell_snapshot_t *shell)
     sync_tray_utility("camera", "camera", "Camera",
                       snapshot_has_title(shell, "Camera"));
     sync_tray_utility("image", "image_viewer", "Image Viewer", image_open_now);
+#if SURFACE_PDF
+    sync_tray_utility("pdf", "pdf_viewer", TIKU_PRODUCT_PDF_NAME, surface_pdf_window() != NULL);
+#endif
 #if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD) && !SURFACE_EXTERNAL_EDITOR
     sync_tray_utility("editor", "editor", "Editor",
                       tiku_trk_builtin_shell_embed_running(tiku_edit_app.id));
@@ -385,6 +391,14 @@ int tiku_trk_builtin_tray_hit(const char *id)
         }
         return tiku_trk_builtin_shell_launch("image");
     }
+#if SURFACE_PDF
+    if (strcmp(id, "pdf") == 0) {       /* its title names the document */
+        tiku_window_t *w = surface_pdf_window();
+
+        return w != NULL ? tiku_trk_builtin_shell_window_focus((uint32_t)w->generation)
+                         : tiku_trk_builtin_shell_launch("pdf");
+    }
+#endif
     for (size_t i = 0; i < sizeof windowed / sizeof windowed[0]; i++) {
         if (strcmp(id, windowed[i].id) == 0) {
             if (tiku_trk_builtin_shell_focus_title(windowed[i].title,
@@ -523,6 +537,10 @@ const tiku_trk_builtin_t *tiku_trk_builtins(int *count)
          .types = "image/png,image/jpeg,image/bmp,image/x-ms-bmp",
          .icon = "image_viewer", .category = "graphics",
          .open = image_open, .tick = image_tick},
+#if SURFACE_PDF
+        {.id = "pdf", .name = TIKU_PRODUCT_PDF_NAME, .types = "application/pdf",
+         .icon = "pdf_viewer", .category = "documents", .open = surface_pdf_open},
+#endif
         {.id = "camera", .name = "Camera", .icon = "camera",
          .category = "graphics", .open = camera_entry,
          .tick = surface_camera_tick},

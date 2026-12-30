@@ -206,6 +206,36 @@ builds the service and its nodes into the S31 image. The P4X RAM desktop
 selects the ES8311 with `P4X_MIC=1`. Its `~/Recordings` directory lives in
 RAM and holds the WAV files until reset.
 
+TikuPDF (`desktop/pdf.c`) is Stomme's PDF reader
+(`foundation/packages/apps/apps/pdf`) on the P4X; `SURFACE_PDF=0` leaves it
+out. It opens from the Applications menu, where **File → Open...** asks for a
+file, or from a PDF in the file manager. A finger's drag moves the page, and
+a drag that begins after a finger has rested for half a second selects text.
+The view shows the outline or the pages in a side column, finds words, turns
+and zooms the pages, and opens a document again on the page where it was
+left. The last 16 places are kept in `/data/ts/pdf-recent` and the bookmarks
+in `/data/ts/pdf-marks`.
+
+A worker opens the document and draws its pages, so the desktop answers
+meanwhile. A file longer than 256 KiB stays on the card and is read a part at
+a time, and a picture is decoded only for the rows and columns drawn. A page
+is drawn in bands of at most 131,072 pixels; the bands kept, packed, take at
+most 2.5 MiB. `desktop/pdf.mk` holds these limits. When a page needs memory
+that the desktop's heap does not have, the reader gives back every band that
+is not in view and the copies the desktop keeps of windows, and draws again;
+while the heap has no block for a band, it halves the bands, to 16,384 pixels
+at the least. If that is not enough either, the status line says that the
+page could not be drawn, or names the page that misses a picture or a font,
+and **View → Retry Failed Pages** draws it again. The desktop keeps a copy of
+a window only while a block of 1 MiB is free after it.
+
+A document that embeds no fonts is drawn with the faces of `assets/fonts`,
+which cover Latin, Greek and Cyrillic; text in other scripts shows only when
+the document embeds its font. A picture's packed bytes are read whole, a
+progressive JPEG is held unpacked while it is drawn, and a digital signature
+is checked over the whole file; when one of these does not fit, the reader
+says so.
+
 TikuVideo (`desktop/video.c`) plays MP4, MOV and AVI files on the P4X, from an
 SD card or from `~/Videos`. Fetch
 Espressif's H.264 decoder library with `sh platform/tikuos/h264/fetch.sh` and

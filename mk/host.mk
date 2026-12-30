@@ -291,7 +291,7 @@ LCD_TEST_RUNTIME := $(if $(filter 1,$(SURFACE_IMAGE)),tests/runtime_image.c,$(if
 
 $(BUILD)/test-runtime-lcd: platform/tikuos/media.c platform/tikuos/media.h tests/test_runtime_lcd.c tests/heap_trap.c $(PRODUCT) $(LCD_TEST_RUNTIME) platform/tikuos/runtime.c platform/tikuos/runtime.h platform/tikuos/presentation.c platform/tikuos/presentation.h platform/tikuos/display.h $(HEADERS) $(LIBS) mk/host.mk | $(BUILD)
 	$(CC) $(FLAGS) -DSURFACE_LCD_ENABLE=1 -Iplatform/tikuos tests/test_runtime_lcd.c tests/heap_trap.c $(PRODUCT) $(LCD_TEST_RUNTIME) platform/tikuos/presentation.c platform/tikuos/media.c $(SDK_LIBRARIES) -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free,--wrap=strdup -o $@
-test: $(BUILD)/test-settings $(BUILD)/test-touch $(BUILD)/test-gesture $(BUILD)/test-sync-roots $(BUILD)/test-posix-layer $(BUILD)/test-board $(BUILD)/test-sys $(BUILD)/test-sys-ra8p1 $(BUILD)/test-camera $(BUILD)/test-recorder $(BUILD)/test-video-file $(BUILD)/test-video-player $(BUILD)/test-video-player-tsan $(BUILD)/test-video $(BUILD)/test-posix-threads-tsan $(BUILD)/test-posix-threads-asan $(BUILD)/test-surface $(BUILD)/test-runtime $(BUILD)/test-presentation $(BUILD)/test-runtime-lcd
+test: $(BUILD)/test-settings $(BUILD)/test-touch $(BUILD)/test-gesture $(BUILD)/test-sync-roots $(BUILD)/test-posix-layer $(BUILD)/test-board $(BUILD)/test-sys $(BUILD)/test-sys-ra8p1 $(BUILD)/test-camera $(BUILD)/test-recorder $(BUILD)/test-video-file $(BUILD)/test-video-player $(BUILD)/test-video-player-tsan $(BUILD)/test-video $(BUILD)/test-pdf $(BUILD)/test-posix-threads-tsan $(BUILD)/test-posix-threads-asan $(BUILD)/test-surface $(BUILD)/test-runtime $(BUILD)/test-presentation $(BUILD)/test-runtime-lcd
 	$(BUILD)/test-product-acceptance theme
 	$(BUILD)/test-product-acceptance reset
 	$(BUILD)/test-product-acceptance states
@@ -310,6 +310,7 @@ test: $(BUILD)/test-settings $(BUILD)/test-touch $(BUILD)/test-gesture $(BUILD)/
 	$(BUILD)/test-video-player
 	setarch $(HOST_MACHINE) -R $(BUILD)/test-video-player-tsan
 	$(BUILD)/test-video
+	$(BUILD)/test-pdf
 	setarch $(HOST_MACHINE) -R $(BUILD)/test-posix-threads-tsan
 	$(BUILD)/test-posix-threads-asan
 	$(BUILD)/test-surface
@@ -348,7 +349,7 @@ POSIX_LAYER_BASE := $(MEDIA_INCLUDES) -std=gnu11 -Wall -Wextra -Werror -Wno-form
 POSIX_LAYER_FLAGS := $(POSIX_LAYER_BASE) -fsanitize=address,undefined
 $(BUILD)/test-posix-layer: tests/test_posix_layer.c desktop/posix.c $(MEDIA_CLIENT) $(MEDIA_HEADERS) desktop/bridge.h desktop/bridge_os.h \
     $(wildcard tests/posix_host/*.h) mk/host.mk | $(BUILD)
-	$(CC) $(POSIX_LAYER_FLAGS) -DTIKU_BOARD_EK_RA8P1=1 tests/test_posix_layer.c desktop/posix.c $(MEDIA_CLIENT) -o $@
+	$(CC) $(POSIX_LAYER_FLAGS) -DTIKU_BOARD_EK_RA8P1=1 -DSURFACE_PDF=1 tests/test_posix_layer.c desktop/posix.c $(MEDIA_CLIENT) -o $@
 # The board's namespace as a Tracker device over a fake kernel namespace;
 # Stomme's model header comes from the pinned foundation.
 $(BUILD)/test-board: tests/test_board.c desktop/board.c desktop/board.h tests/posix_host/tiku_posix.h \
@@ -392,6 +393,25 @@ $(BUILD)/test-video: tests/test_video.c desktop/video.c desktop/video.h desktop/
 	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g \
 	    -fsanitize=address,undefined -Idesktop $(addprefix -Ifoundation/kits/,support storage interface) \
 	    tests/test_video.c desktop/video_player.c desktop/video_render.c $(SDK_LIBRARIES) -lm -o $@
+# TikuPDF: Stomme's reader with the board's limits over documents the test
+# writes, a worker, and an allocator that counts and refuses.
+include desktop/pdf.mk
+PDF_KIT := $(wildcard $(addprefix foundation/kits/translation/tiku_,pdf*.c jbig2*.c jpx*.c mq.c)) \
+    $(addprefix foundation/kits/translation/tiku_,deflate.c fax.c image.c inflate.c inflate_stream.c jpeg.c) \
+    $(addprefix foundation/kits/interface/tiku_,cff.c glyphpath.c rowpack.c ttf.c type1.c vector_raster.c) \
+    $(addprefix foundation/kits/support/tiku_,cipher.c cms.c der.c digest.c keyfile.c pubkey.c work.c)
+$(BUILD)/pdf/surface_pdf_faces.h: tools/pdf_faces.py $(wildcard assets/fonts/*.ttf)
+	@mkdir -p $(@D)
+	python3 $< --header $@.tmp && mv $@.tmp $@
+$(BUILD)/test-pdf: tests/test_pdf.c desktop/pdf.c desktop/pdf.h desktop/pdf.mk $(BUILD)/pdf/surface_pdf_faces.h \
+    tests/pdf_product/tiku_app_product.h $(wildcard foundation/packages/apps/apps/pdf/*) $(PDF_KIT) $(LIBS) mk/host.mk | $(BUILD)
+	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) -std=gnu11 -D_DEFAULT_SOURCE -DSURFACE_TOUCH_MODE=1 -DTIKU_WORK_WORKERS=1 \
+	    $(PDF_VIEW_LIMITS) $(PDF_DRAW_LIMITS) -Wall -Wno-unused-function -O1 -g -fsanitize=address,undefined \
+	    -I$(BUILD)/pdf -Idesktop -Itests/pdf_product $(addprefix -Ifoundation/packages/apps/apps/,pdf shared) \
+	    -Ifoundation/packages/shell/system/desktop \
+	    $(addprefix -Ifoundation/kits/,app application interface media storage support translation) \
+	    -ffunction-sections -fdata-sections tests/test_pdf.c $(PDF_KIT) $(SDK_LIBRARIES) \
+	    -Wl,--gc-sections,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free,--wrap=tiku_ttf_is_font -pthread -lm -o $@
 # The system facts the desktop's kits ask of TikuOS, over fake kernel nodes;
 # the kits' headers come from the pinned foundation.
 $(BUILD)/test-sys-ra8p1: private SYS_TEST_FLAGS := -DTIKU_BOARD_EK_RA8P1=1
@@ -831,7 +851,7 @@ $(BUILD)/test-builtins-tray $(BUILD)/test-builtins-tray-widgets: tests/test_buil
         tests/builtins_tray/tiku_app_product.h $(LIBS) | $(BUILD)
 	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) $(CFLAGS) -std=gnu11 -Wall -Wextra -Werror \
 	    -Wno-unused-parameter -DSURFACE_NET_PREFS=1 $(TRAY_WIDGETS) -DSURFACE_TOUCH_MODE=1 \
-	    -DSURFACE_TASK_MANAGER=1 -fsanitize=address,undefined --param asan-globals=0 \
+	    -DSURFACE_TASK_MANAGER=1 -DSURFACE_PDF=1 -fsanitize=address,undefined --param asan-globals=0 \
 	    -fno-omit-frame-pointer -Itests/builtins_tray -Idesktop -Iproduct/include -Ifoundation/kits/application \
 	    -Ifoundation/packages/shell/system/desktop \
 	    $(addprefix -Ifoundation/packages/apps/apps/,image shared) \

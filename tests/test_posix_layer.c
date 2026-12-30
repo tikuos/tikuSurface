@@ -327,6 +327,28 @@ static void test_settings_store(void)
     assert(fake_holds("ts/session", "state") && slurp("/home/.local/share/tracker/devices/local.state", buf, sizeof buf) == 5);
 }
 
+/** @brief TikuPDF's reading places and bookmarks are records of the store,
+ *  saved through the temporary its viewer makes. */
+static void test_pdf_records(void)
+{
+    static const char *const file[2][2] = {
+        { "/home/.config/TikuPDFRecent", "ts/pdf-recent" },
+        { "/home/.config/TikuPDFBookmarks", "ts/pdf-marks" } };
+    char temp[PATH_MAX], buf[16];
+
+    for (int i = 0; i < 2; i++) {
+        int fd;
+
+        errno = 0;
+        assert(_open(file[i][0], O_RDONLY, 0) == -1 && errno == ENOENT);
+        snprintf(temp, sizeof temp, "%s.tmp-XXXXXX", file[i][0]);
+        fd = mkstemp(temp);
+        assert(fd >= 0 && _write(fd, "page 7", 6) == 6 && fsync(fd) == 0 && _close(fd) == 0);
+        assert(_rename(temp, file[i][0]) == 0 && fake_holds(file[i][1], "page 7"));
+        assert(slurp(file[i][0], buf, sizeof buf) == 6);
+    }
+}
+
 static int locker_fd, locker_done;
 
 /** @brief A thread that waits for the lock on locker_fd. */
@@ -753,6 +775,7 @@ int main(int argc, char **argv)
     sys_cpu_cores_text = NULL;
 
     test_settings_store();
+    test_pdf_records();
     test_flock();
     test_attributes();
     test_write_stats();

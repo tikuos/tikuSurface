@@ -1,0 +1,32 @@
+{
+  "sans": {
+    "source": "LiberationSans-Regular.ttf",
+    "source_sha256": "4659bc0c58c5028dd488ec928d41d9265db43d9b669fc14ca8b0832daca7b144",
+    "sha256": "fb2112497ba3eb0c806f444e098f175ec67f2bc84a7f67032ba634119cc6e259"
+  },
+  "sans-bold": {
+    "source": "LiberationSans-Bold.ttf",
+    "source_sha256": "3973aa5054fb467dd5627245d3dc82e37bf16fe075756156a570455871351582",
+    "sha256": "b2bf43fdf1912d7e6549fab197bc447a16e6e10f058cbb1fbb943f3421facb49"
+  },
+  "serif": {
+    "source": "LiberationSerif-Regular.ttf",
+    "source_sha256": "705903ae1382f0150f115d6f10a30f5b2f3d6ade649c474afe6366c39174fb65",
+    "sha256": "dc5ffb461ef003ee6d602b8461b9787a37600107dd746f8c507223add10b24c6"
+  },
+  "serif-bold": {
+    "source": "LiberationSerif-Bold.ttf",
+    "source_sha256": "9e66c25e20868756bf12eb24a520a4552727c9cd108f577f7ae33e3c0110e39c",
+    "sha256": "965c030760d1887c46a8e83d4faae5266955dbddda7c7f014e4f6c514c35c4f3"
+  },
+  "fixed": {
+    "source": "LiberationMono-Regular.ttf",
+    "source_sha256": "395fa5ab8d40c8eba390ced528744ea75a7f69aabf3e68b6f925ca0e39a27370",
+    "sha256": "b70784611070d72ac7f3f931ef0c51ae9a8926fb9bda0888baa4122b1829834e"
+  },
+  "fixed-bold": {
+    "source": "LiberationMono-Bold.ttf",
+    "source_sha256": "626655e94dd82f3f42549daf995c921b0915fa8ab1f4b839559e8892ea41d240",
+    "sha256": "44eec05b28c1b765dc29fc445b5ef04ef500d406ca4f017e4dee8547cdbf5b2e"
+  }
+}

@@ -1480,16 +1480,22 @@ static stored_t stored[] = {
     { "/home/.config/tracker/types", "/data/ts/types", NULL, NULL },
     { "/home/.local/share/tracker/devices/local.state", "/data/ts/session", NULL, NULL },
     { touch_keyboard_path, "/data/ts/touch-keys", NULL, NULL },
+#if SURFACE_PDF
+    { "/home/.config/TikuPDFRecent", "/data/ts/pdf-recent", NULL, NULL },
+    { "/home/.config/TikuPDFBookmarks", "/data/ts/pdf-marks", NULL, NULL },
+#endif
 };
 #define STORED (sizeof stored / sizeof stored[0])
 static rnode_t kernel_file;  /* descriptor marker; TikuOS supplies its stat */
 
-/** @brief Whether stored entry @p i falls back to the RAM tree for this session. */
+/** @brief Whether stored entry @p i, a file directly in ~/.config, falls back
+ *  to the RAM tree for this session. */
 static int stored_in_ram(unsigned i)
 {
-    return tracker_settings_in_ram &&
-           (stored[i].path == tracker_settings_path ||
-            stored[i].path == touch_keyboard_path);
+    static const char config[] = "/home/.config/";
+
+    return tracker_settings_in_ram && strncmp(stored[i].path, config, sizeof config - 1u) == 0 &&
+           strchr(stored[i].path + sizeof config - 1u, '/') == NULL;
 }
 
 /** @brief Whether the @p n bytes at @p s are lowercase letters and digits,

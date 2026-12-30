@@ -22,6 +22,7 @@
 #include "network_preferences.h"
 #include "news.h"
 #include "notes.h"
+#include "pdf.h"
 #include "timezone.h"
 #include "tiku_image_window.h"
 #include "tiku_trk_builtin.h"
@@ -103,6 +104,10 @@ static char g_focused[48];
 static char g_raised[48];
 static char g_launched[48];
 static int  g_session_syncs;
+static uint32_t g_window_focused;
+
+static tiku_window_t g_pdf = {.generation = 77};
+static int g_pdf_open;
 
 /*---------------------------------------------------------------------------*/
 /* THE SHELL'S TRAY AND WINDOWS                                              */
@@ -167,8 +172,17 @@ int tiku_trk_builtin_shell_launch(const char *id)
 
 int tiku_trk_builtin_shell_window_focus(uint32_t id)
 {
-    (void)id;
+    g_window_focused = id;
     return 1;
+}
+
+tiku_window_t *surface_pdf_window(void) { return g_pdf_open ? &g_pdf : NULL; }
+
+tiku_window_t *surface_pdf_open(tiku_workspace_t *workspace, tiku_rect_t area,
+                                int *dirty, const char *path)
+{
+    (void)workspace; (void)area; (void)dirty; (void)path;
+    return NULL;
 }
 
 tiku_window_t *tiku_image_window_handle(tiku_image_window_t *c)
@@ -349,6 +363,7 @@ int main(void)
     g_running[g_running_count++] = surface_browser_app.id;
     g_running[g_running_count++] = surface_news_app.id;
     g_running[g_running_count++] = surface_calculator_app.id;
+    g_pdf_open = 1;
     surface_builtins_tray_sync(&shell);
     CHECK(tray_find("camera") >= 0, "Camera's window gives it an icon");
     CHECK(tray_find("task-manager") >= 0, "Task Manager has an icon");
@@ -356,16 +371,18 @@ int main(void)
     CHECK(tray_find("browser") >= 0, "TikuBrowser running has an icon");
     CHECK(tray_find("news") >= 0, "TikuNews running has an icon");
     CHECK(tray_find("calculator") >= 0, "Calculator running has an icon");
+    CHECK(tray_find("pdf") >= 0, "TikuPDF's window gives it an icon");
     CHECK(tray_find("magnify") < 0 && tray_find("vfs-explorer") < 0 &&
           tray_find("image") < 0 && tray_find("orbit") < 0 &&
           tray_find("basic-launcher") < 0,
           "a program that is not running has none");
     CHECK(widget_icons() == 0, "and the widgets still have none");
-    CHECK(g_tray_count == 10, "the tray holds the utilities and six programs");
+    CHECK(g_tray_count == 11, "the tray holds the utilities and seven programs");
 
     /* The programs close; the widgets stay. */
     shell.win_count = widget_windows;
     g_running_count = 0;
+    g_pdf_open = 0;
     surface_builtins_tray_sync(&shell);
     CHECK(g_tray_count == 4 && widget_icons() == 0,
           "closed programs leave the utilities");
@@ -382,6 +399,13 @@ int main(void)
     g_focused[0] = '\0';
     CHECK(tiku_trk_builtin_tray_hit("camera") == 1 &&
           strcmp(g_focused, "Camera") == 0, "Camera's icon shows its window");
+    g_pdf_open = 1;
+    g_launched[0] = '\0';
+    CHECK(tiku_trk_builtin_tray_hit("pdf") == 1 && g_window_focused == 77 &&
+          g_launched[0] == '\0', "TikuPDF's icon shows its window");
+    g_pdf_open = 0;
+    CHECK(tiku_trk_builtin_tray_hit("pdf") == 1 &&
+          strcmp(g_launched, "pdf") == 0, "or starts it");
     g_running[g_running_count++] = surface_browser_app.id;
     g_raised[0] = g_launched[0] = '\0';
     CHECK(tiku_trk_builtin_tray_hit("browser") == 1 &&

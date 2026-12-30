@@ -36,12 +36,17 @@ SURFACE_TASK_MANAGER ?= 0
 SURFACE_NET_PREFS ?= 0
 # TikuVideo; the image supplies surface_video_decoder() (video_decoder.h).
 SURFACE_VIDEO ?= 0
+# TikuPDF, with the stand-in faces of assets/fonts.
+SURFACE_PDF ?= 0
 # 1: the board's card is a FAT32 volume, read-only as /Card.
 SURFACE_CARD_FAT ?= 0
 SURFACE_EXTERNAL_WIDGETS ?= 0
 DESKTOP_PLATFORM_SRCS := $(wildcard $(DESKTOP_ROOT)/desktop/*.c)
 ifneq ($(SURFACE_VIDEO),1)
 DESKTOP_PLATFORM_SRCS := $(filter-out $(DESKTOP_ROOT)/desktop/video%.c,$(DESKTOP_PLATFORM_SRCS))
+endif
+ifneq ($(SURFACE_PDF),1)
+DESKTOP_PLATFORM_SRCS := $(filter-out $(DESKTOP_ROOT)/desktop/pdf.c,$(DESKTOP_PLATFORM_SRCS))
 endif
 ifeq ($(SURFACE_TASK_MANAGER),0)
 DESKTOP_PLATFORM_SRCS := $(filter-out %/task_manager.c,$(DESKTOP_PLATFORM_SRCS))
@@ -89,12 +94,16 @@ DESKTOP_ARCH ?= -march=rv32imafc_zicsr_zifencei -mabi=ilp32f
 # cascading submenus fit beside one another.  Window content caches and
 # folder windows' kept pixels take at most 1 MiB each by default; ESP32-P4X
 # raises the window content cache to 4 MiB in PSRAM so multiple widgets and
-# windows stay cached simultaneously. The compact Korvo Editor profile limits
+# windows stay cached simultaneously, and caches a window only while the heap
+# still has a free block of 1 MiB, which a program's page or picture needs.
+# The compact Korvo Editor profile limits
 # each cache to 256 KiB for the second Editor window.
 DESKTOP_CACHE_BYTES := 1048576
 DESKTOP_WINDOW_CACHE_BYTES := $(DESKTOP_CACHE_BYTES)
+DESKTOP_WINDOW_CACHE_RESERVE := 0
 ifeq ($(DESKTOP_BOARD),esp32_p4x_function_ev_board)
 DESKTOP_WINDOW_CACHE_BYTES := 4194304
+DESKTOP_WINDOW_CACHE_RESERVE := 1048576
 endif
 ifeq ($(SURFACE_S31_COMPACT_TRACKER)$(SURFACE_S31_EDITOR_KIT),11)
 DESKTOP_CACHE_BYTES := 262144
@@ -105,6 +114,7 @@ DESKTOP_LIMITS := -DTIKU_TRK_POSES_MAX=256 -DTIKU_STATE_UPDATE_BYTES=262144 \
     -DTIKU_REMOTE_PACKET_ONLY=1 -DTIKU_REMOTE_SESSIONS=$(if $(filter 1,$(SURFACE_APP_PROCESSES)),4,2) -DTIKU_EVENTS_MAX=32 -DTIKU_SHELL_POLL_SCALE=10 \
     -DTIKU_TRK_RECORD_AUTOSAVE_MS=3600000 \
     -DTIKU_TRK_NAV_DEPTH=4 -DTIKU_WINDOW_CACHE_BYTES=$(DESKTOP_WINDOW_CACHE_BYTES) \
+    -DTIKU_WINDOW_CACHE_RESERVE=$(DESKTOP_WINDOW_CACHE_RESERVE) \
     -DTIKU_TRK_KEPT_PIXELS_BYTES=$(DESKTOP_CACHE_BYTES)
 # 1: a mark under the finger, a slop before the pointer moves and double taps
 # landing on the first tap (desktop/gesture.h); 0: raw touch contacts.
@@ -118,7 +128,7 @@ DESKTOP_CFLAGS := $(DESKTOP_BOARD_FLAGS) $(DESKTOP_ARCH) -Os -g -std=gnu11 -D_DE
     -ffunction-sections -fdata-sections -fstack-usage -Wall -Wno-unused-parameter \
     -DTIKU_SURFACE_TIKUOS=1 -DSURFACE_NATIVE_DESKTOP=1 -DSURFACE_LCD_ENABLE=1 -DTIKU_WORK_WORKERS=$(SURFACE_WORK_WORKERS) \
     -DSURFACE_TOUCH_MODE=$(SURFACE_TOUCH_MODE) -DSURFACE_TASK_MANAGER=$(SURFACE_TASK_MANAGER) \
-    -DSURFACE_NET_PREFS=$(SURFACE_NET_PREFS) -DSURFACE_VIDEO=$(SURFACE_VIDEO) $(if $(filter 1,$(SURFACE_CARD_FAT)),-DSURFACE_CARD_FAT=1 -DTIKU_POSIX_MEDIA_NAME=192u) -DSURFACE_EXTERNAL_WIDGETS=$(SURFACE_EXTERNAL_WIDGETS) -DTIKU_STATE_XATTR=1 \
+    -DSURFACE_NET_PREFS=$(SURFACE_NET_PREFS) -DSURFACE_VIDEO=$(SURFACE_VIDEO) -DSURFACE_PDF=$(SURFACE_PDF) $(if $(filter 1,$(SURFACE_CARD_FAT)),-DSURFACE_CARD_FAT=1 -DTIKU_POSIX_MEDIA_NAME=192u) -DSURFACE_EXTERNAL_WIDGETS=$(SURFACE_EXTERNAL_WIDGETS) -DTIKU_STATE_XATTR=1 \
     -I$(DESKTOP_ROOT)/product/include \
     -include $(DESKTOP_ROOT)/desktop/tikuos_libc.h \
     -include $(DESKTOP_GEN)/tiku_sdk_identity.h $(DESKTOP_LIMITS) $(DESKTOP_INCLUDES)
@@ -177,6 +187,14 @@ DESKTOP_FORMAT_CFLAGS := -Werror=format -Wno-error=format-truncation
 # Windows of Stomme's applications linked into the desktop, which opens
 # them in its own workspace (desktop/builtins.c lists them).
 DESKTOP_APP_SRCS := apps/image/tiku_image_window.c apps/terminal/tiku_term.c
+ifeq ($(SURFACE_PDF),1)
+DESKTOP_APP_SRCS += apps/pdf/tiku_pdfview.c
+include $(DESKTOP_ROOT)/desktop/pdf.mk
+$(DESKTOP_BUILD)/apps/apps/pdf/tiku_pdfview.o: private DESKTOP_CFLAGS += $(PDF_VIEW_LIMITS)
+$(DESKTOP_BUILD)/kits/translation/tiku_pdf_render.o: private DESKTOP_CFLAGS += $(PDF_DRAW_LIMITS)
+$(DESKTOP_BUILD)/apps/apps/pdf/tiku_pdfview.o $(DESKTOP_BUILD)/kits/translation/tiku_pdf_render.o: \
+    $(DESKTOP_ROOT)/desktop/pdf.mk
+endif
 ifeq ($(SURFACE_EXTERNAL_TERMINAL),1)
 DESKTOP_CFLAGS += -DSURFACE_EXTERNAL_TERMINAL=1
 DESKTOP_APP_SRCS := $(filter-out apps/terminal/tiku_term.c,$(DESKTOP_APP_SRCS))
@@ -196,7 +214,7 @@ DESKTOP_CFLAGS += -DSURFACE_EXTERNAL_VFS_EXPLORER=1
 else
 DESKTOP_SURFACE_SRCS += packages/apps/vfs_explorer/vfs_explorer.c
 endif
-DESKTOP_APP_INCLUDES := -I$(F)/packages/apps/apps/image -I$(F)/packages/apps/apps/shared \
+DESKTOP_APP_INCLUDES := -I$(F)/packages/apps/apps/image -I$(F)/packages/apps/apps/pdf -I$(F)/packages/apps/apps/shared \
     -I$(DESKTOP_ASSETS)/apps/shared
 
 ifeq ($(DESKTOP_BOARD),esp32_p4x_function_ev_board)
@@ -246,6 +264,11 @@ $(DESKTOP_GEN)/surface_wallpapers.h: $(DESKTOP_WALLPAPERS) $(DESKTOP_ROOT)/deskt
 	@mkdir -p $(@D)
 	python3 $(DESKTOP_ROOT)/desktop/wallpapers.py $(DESKTOP_WALLPAPERS) > $@.tmp && mv $@.tmp $@
 $(DESKTOP_BUILD)/platform/posix.o: $(DESKTOP_GEN)/surface_wallpapers.h
+$(DESKTOP_GEN)/surface_pdf_faces.h: $(DESKTOP_ROOT)/tools/pdf_faces.py $(wildcard $(DESKTOP_ROOT)/assets/fonts/*.ttf)
+	@mkdir -p $(@D)
+	python3 $< --header $@.tmp && mv $@.tmp $@
+$(DESKTOP_BUILD)/platform/pdf.o: $(DESKTOP_GEN)/surface_pdf_faces.h
+$(DESKTOP_BUILD)/platform/pdf.o: private DESKTOP_CFLAGS += $(DESKTOP_APP_INCLUDES)
 $(DESKTOP_GEN)/tiku_strings_default.h: $(F)/resources/strings/en.xml $(DESKTOP_ASSETS)/assets/strings/en.xml
 	@mkdir -p $(@D)
 	python3 $(F)/kits/support/tools/genstrings.py $(F)/resources/strings/en.xml $(DESKTOP_ASSETS)/assets/strings/en.xml > $@.tmp && mv $@.tmp $@
