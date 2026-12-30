@@ -306,10 +306,10 @@ tiku_present_result_t surface_presentation_poll(surface_presentation_t *p)
         }
         /* Each part starts at its corner here: the hardware takes it whole. */
         if (p->ops->convert && !p->cpu && next_part(p, back)) {
-            if (p->ops->convert(p->context, back, &p->source, p->pending[back][p->part]) == 0) {
-                p->hw = 1;
-                return TIKU_PRESENT_BUSY;
-            }
+            int started = p->ops->convert(p->context, back, &p->source, p->pending[back][p->part]);
+
+            p->hw = started == 0;
+            if (started >= 0) return TIKU_PRESENT_BUSY;
             p->cpu = 1;
         }
         while (remaining && next_part(p, back)) {

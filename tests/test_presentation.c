@@ -331,8 +331,9 @@ static void layouts_and_retries(void)
 }
 
 /* A hardware converter: it converts a part at once but reports it running
- * for `runs` polls; it may refuse, or fail after writing garbage. */
-static unsigned hw_calls, hw_runs, hw_left, hw_refuse, hw_fail, hw_polls;
+ * for `runs` polls; it may be in use for `hw_wait` calls, refuse, or fail
+ * after writing garbage. */
+static unsigned hw_calls, hw_runs, hw_left, hw_refuse, hw_fail, hw_polls, hw_wait;
 static tiku_rect_t hw_parts[4];
 
 static int hw_convert(void *context, unsigned back, const tiku_present_view_t *v, tiku_rect_t r)
@@ -341,6 +342,7 @@ static int hw_convert(void *context, unsigned back, const tiku_present_view_t *v
     if (hw_calls < 4) hw_parts[hw_calls] = r;
     hw_calls++;
     if (hw_refuse) return -1;
+    if (hw_wait) { hw_wait--; return 1; }
     for (int y = r.y; y < r.y + r.h; ++y) for (int x = r.x; x < r.x + r.w; ++x) {
         uint32_t c = ((const uint32_t *)((const unsigned char *)v->pixels + y * v->stride))[x];
         scanout[back][y * 800 + x] = hw_fail ? 0xbeef : (uint16_t)(((c >> 8) & 0xf800u) |
@@ -422,6 +424,13 @@ static void hardware(void)
     polls = hw_frame(&p, frame, presenter, (tiku_rect_t){100, 100, 64, 10}, 0x00ff00ff, 0xf81f);
     assert(hw_calls == 1 && polls >= 10);
     hw_fail = 0;
+    /* In use for three calls: the part asks again and the hardware converts
+     * both parts of the frame; the CPU would need 40 polls for the second. */
+    hw_runs = 0;
+    hw_wait = 3;
+    hw_calls = 0;
+    polls = hw_frame(&p, frame, presenter, (tiku_rect_t){400, 200, 64, 40}, 0x0000ffff, 0x07ff);
+    assert(hw_calls == 5 && !p.cpu && !hw_wait && polls <= 8);
     /* Closed while a job runs: it is waited for first. */
     hw_runs = 5;
     assert(tiku_framebuffer_begin(frame, &(tiku_rect_t){0, 0, 8, 8}));

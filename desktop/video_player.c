@@ -36,6 +36,8 @@
 #define SLOTS 4u                /* the picture shown and three ahead */
 #define FRAME_MAX (4u << 20)    /* bytes of one frame */
 #define JUMP_MS 1000u           /* this late, look for a later key picture */
+#define EARLY_MS 8u             /* a turn this long before a picture's time
+                                 * shows it: the loop's next turn is later */
 #define JUMP_LOOK 8u            /* frames between two looks */
 #define BAD_RUN 30u             /* frames in a row that may fail to decode */
 
@@ -456,7 +458,7 @@ int surface_video_player_tick(surface_video_player_t *p, int64_t now)
         return 0;
     }
     if (p->seek) return 0;
-    changed = take(p, position(p));
+    changed = take(p, position(p) + (p->playing && !p->waiting ? EARLY_MS : 0u));
     store(&p->clock, p->playing && !p->waiting ? position(p) : 0u);
     if (p->running) return changed;
     if (p->broken) {            /* after the pictures it did give */

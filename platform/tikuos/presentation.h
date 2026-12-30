@@ -31,9 +31,10 @@
  * @note amend makes pixels changed in place in the buffer on show visible; it
  * is called only between submissions. Without it no touch mark is drawn.
  * convert, when present, starts converting a part of the view into the back
- * buffer in hardware (0 started, -1 refused) and convert_poll reports it (1
- * running, 0 done, -1 failed); after a refusal or failure the CPU converts
- * the rest of the frame.
+ * buffer in hardware (0 started, 1 when the hardware is in use and the next
+ * poll asks again, -1 refused) and convert_poll reports it (1 running, 0
+ * done, -1 failed); after a refusal or failure the CPU converts the rest of
+ * the frame.
  */
 typedef struct {
     tiku_present_result_t (*submit)(void *, unsigned, tiku_rect_t, uint64_t);

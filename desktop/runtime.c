@@ -89,6 +89,8 @@ _Static_assert(TIKU_WORK_WORKERS < 31, "a scan round keeps one bit per job stack
 #define STACK_DEPTH 16u          /* words per stack sample: pc, ra, then code addresses */
 #define STACK_SCAN 4096u         /* stack words examined per stack sample */
 #define PICTURE_TRIES 12u       /* milliseconds to wait for the pixel engine */
+#define CONVERT_WAIT_US 40000u  /* a conversion's wait for the drawing hardware a
+                                 * codec has; after it the CPU converts */
 #define PRESENT_TURN_US 3000u   /* presentation work per kernel turn: about three
                                  * 4096-pixel conversions, or many 1,600-byte
                                  * rows of the cache write-back */
@@ -202,6 +204,8 @@ static struct {
     uint32_t phase_us[4];        /**< the last frame's time in each phase */
     uint32_t region_px;          /**< the last frame's converted pixels */
     uint32_t convert_cpu;   /**< time inside conversion calls for this frame */
+    int convert_asked;      /**< a part waits for the drawing hardware */
+    uint64_t convert_since; /**< when that part first asked */
     uint32_t convert_cpu_last;   /**< the same for the last frame */
     uint64_t input_at;        /* when a down event was posted, until a frame
                                * the desktop drew after taking it is shown */
@@ -1536,12 +1540,23 @@ static tiku_present_result_t scan_poll(void *context, uint64_t ticket)
            result == SURFACE_SCANOUT_BUSY ? TIKU_PRESENT_BUSY : TIKU_PRESENT_ERROR;
 }
 
-/** @brief Start hardware conversion of a view part. Returns 0 running or -1 refused. */
+/** @brief Start hardware conversion of a view part.
+ *  @return 0 running, 1 while a codec has the hardware and CONVERT_WAIT_US
+ *  have not passed since the part first asked, else -1 refused. */
 static int scan_convert(void *context, unsigned back, const tiku_present_view_t *v, tiku_rect_t r)
 {
+    int result = surface_os_display_convert(back, v->pixels, (unsigned)v->stride, (unsigned)r.x,
+        (unsigned)r.y, (unsigned)r.w, (unsigned)r.h);
+    uint64_t now = surface_os_time();
+
     (void)context;
-    return surface_os_display_convert(back, v->pixels, (unsigned)v->stride, (unsigned)r.x,
-        (unsigned)r.y, (unsigned)r.w, (unsigned)r.h) == SURFACE_SCANOUT_OK ? 0 : -1;
+    if (result == SURFACE_SCANOUT_BUSY && (!rt.convert_asked || now - rt.convert_since < CONVERT_WAIT_US)) {
+        if (!rt.convert_asked) rt.convert_since = now;
+        rt.convert_asked = 1;
+        return 1;
+    }
+    rt.convert_asked = 0;
+    return result == SURFACE_SCANOUT_OK ? 0 : -1;
 }
 
 /** @brief Return 1 while the conversion runs, 0 when done or -1 on failure. */
@@ -2070,6 +2085,8 @@ int surface_runtime_poll(void)
         /* A running conversion queues the next turn from its interrupt. */
         if (polled == TIKU_PRESENT_BUSY && rt.presentation.hw && surface_os_display_convert_wakes())
             break;
+        /* A part that waits for the drawing hardware asks again next turn. */
+        if (polled == TIKU_PRESENT_BUSY && before == 1u && rt.convert_asked) break;
         if (polled != TIKU_PRESENT_BUSY) {
             uint64_t t = surface_os_time();
 
@@ -2188,7 +2205,7 @@ int surface_runtime_continue(void)
      * has the processor meanwhile. */
     int work = rt.running && (rt.capturing == 1 || rt.sample_dump != UINT32_MAX ||
         rt.stacks_dump != UINT32_MAX || (card_pending() && card_urgent()) ||
-        (rt.presentation.phase == 1u && !rt.presentation.hw) ||
+        (rt.presentation.phase == 1u && !rt.presentation.hw && !rt.convert_asked) ||
         rt.presentation.phase == 2u ||
          (rt.presenting == 0 && devices.frame != NULL && rt.capturing != CAPTURE_HELD));
 

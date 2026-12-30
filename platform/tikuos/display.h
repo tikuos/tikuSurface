@@ -52,7 +52,8 @@ int surface_os_display_amend(unsigned buffer, unsigned x, unsigned y,
  * @brief Start converting the @p w x @p h rectangle at (@p x, @p y) of an
  *        XRGB8888 view with rows of @p stride bytes into the same
  *        rectangle of back buffer @p back using the drawing hardware.
- * @return SURFACE_SCANOUT_OK once running; SURFACE_SCANOUT_REFUSED leaves
+ * @return SURFACE_SCANOUT_OK once running; SURFACE_SCANOUT_BUSY while a
+ *         codec has the drawing hardware, and SURFACE_SCANOUT_REFUSED, leave
  *         the buffer unchanged
  * @note The view and the back buffer stay unchanged until the poll ends it.
  */

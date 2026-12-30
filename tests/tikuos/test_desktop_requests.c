@@ -152,11 +152,17 @@ int surface_os_display_amend(unsigned back, unsigned x, unsigned y, unsigned w, 
     abort();
 }
 
+/* What the drawing hardware answers a conversion; CONVERT_ABORTS outside
+ * conversion_wait(). */
+#define CONVERT_ABORTS 99
+static int convert_result = CONVERT_ABORTS;
+
 int surface_os_display_convert(unsigned back, const void *pixels, unsigned stride,
                                unsigned x, unsigned y, unsigned w, unsigned h)
 {
     (void)back; (void)pixels; (void)stride; (void)x; (void)y; (void)w; (void)h;
-    abort();
+    if (convert_result == CONVERT_ABORTS) abort();
+    return convert_result;
 }
 
 int surface_os_display_convert_poll(void) { abort(); }
@@ -187,6 +193,32 @@ int surface_os_display_paint_poll(void)
 }
 
 static void advance_paint(void) { (void)poll_paint(); }
+
+/** @brief A view part waits CONVERT_WAIT_US for drawing hardware a codec has. */
+static void conversion_wait(void)
+{
+    tiku_present_view_t view = {.pixels = paint_source, .stride = 257 * 4};
+    tiku_rect_t part = {0, 0, 16, 16};
+    uint64_t began = clock_us;
+
+    convert_result = SURFACE_SCANOUT_BUSY;
+    assert(scan_convert(NULL, 0, &view, part) == 1 && rt.convert_asked);
+    clock_us += CONVERT_WAIT_US - 1u;
+    assert(scan_convert(NULL, 0, &view, part) == 1);
+    /* After the limit the part is refused, and the CPU converts it. */
+    clock_us += 1u;
+    assert(scan_convert(NULL, 0, &view, part) == -1 && !rt.convert_asked);
+    /* The next part's limit counts from its own first request. */
+    assert(scan_convert(NULL, 0, &view, part) == 1 && rt.convert_since == clock_us);
+    convert_result = SURFACE_SCANOUT_OK;
+    assert(scan_convert(NULL, 0, &view, part) == 0 && !rt.convert_asked);
+    convert_result = SURFACE_SCANOUT_BUSY;
+    assert(scan_convert(NULL, 0, &view, part) == 1 && rt.convert_asked);
+    convert_result = SURFACE_SCANOUT_REFUSED;
+    assert(scan_convert(NULL, 0, &view, part) == -1 && !rt.convert_asked);
+    convert_result = CONVERT_ABORTS;
+    clock_us = began;
+}
 
 static void raster_edges(void)
 {
@@ -992,6 +1024,7 @@ int main(void)
     unsigned char pixels[8] = {0};
     uint32_t len = 0;
     stack_scan_rounds();
+    conversion_wait();
     rt.running = 1;
     assert(surface_desktop_camera(SURFACE_CAM_OPEN, pixels, NULL, 0, 0) == 0);
     assert(dispatches == 1);

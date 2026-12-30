@@ -119,6 +119,10 @@ int surface_os_display_open(uint16_t *front, uint16_t *back)
 #else
     ppa_notified = SURFACE_PPA;
 #endif
+#if defined(TIKU_BOARD_ESP32_P4X_FUNCTION_EV_BOARD)
+    /* A turn of the owner follows the panel's switch to a queued buffer. */
+    tiku_p4_dsi_notify(surface_os_poll_isr);
+#endif
     uint32_t caps = TIKU_DISPLAY_CAP_FLIP | TIKU_DISPLAY_CAP_ASYNC;
     return (tiku_display_caps() & caps) == caps &&
         tiku_display_set_buffers(&display, front, back) == TIKU_DISPLAY_OK;
@@ -242,10 +246,12 @@ int surface_os_display_convert(unsigned back, const void *pixels, unsigned strid
     tiku_p4_picture_t in = {(void *)pixels, (uint16_t)(stride / 4u), SURFACE_DESKTOP_H, 4};
     conversion_start = (uint32_t)surface_os_time();
     __atomic_store_n(&conversion, SURFACE_SCANOUT_BUSY, __ATOMIC_RELEASE);
-    if (tiku_p4_ppa_srm_async(&out, x, y, &in, x, y, w, h, TIKU_P4_PPA_SCALE_1,
-                              TIKU_P4_PPA_SCALE_1, TIKU_P4_PPA_ROT_0, 0,
-                              conversion_ended, NULL) != TIKU_P4_PPA_OK) {
+    int started = tiku_p4_ppa_srm_async(&out, x, y, &in, x, y, w, h, TIKU_P4_PPA_SCALE_1,
+                                        TIKU_P4_PPA_SCALE_1, TIKU_P4_PPA_ROT_0, 0,
+                                        conversion_ended, NULL);
+    if (started != TIKU_P4_PPA_OK) {
         __atomic_store_n(&conversion, SURFACE_SCANOUT_REFUSED, __ATOMIC_RELEASE);
+        if (started == TIKU_P4_PPA_ERR_BUSY) return SURFACE_SCANOUT_BUSY;
         ppa_failed++;
         return SURFACE_SCANOUT_REFUSED;
     }
@@ -343,6 +349,7 @@ int surface_os_display_close(void)
     if (conversion_state() == SURFACE_SCANOUT_BUSY) return 0;
     __atomic_store_n(&conversion, SURFACE_SCANOUT_REFUSED, __ATOMIC_RELEASE);
     tiku_p4_display_close();
+    tiku_p4_dsi_notify(NULL);
 #else
     if (tiku_s31_display_close(&display) != TIKU_DISPLAY_OK) return 0;
     if (SURFACE_PPA && ppa_notified) (void)tiku_s31_ppa_notify(NULL);

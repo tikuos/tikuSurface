@@ -197,6 +197,25 @@ static void test_play(void)
     closed(p);
 }
 
+/** @brief A turn 8 ms before a picture's time shows it and one 9 ms before
+ *  does not; a paused player shows none early. */
+static void test_early(void)
+{
+    surface_video_player_t *p = opened(0);
+
+    surface_video_player_play(p, 1, now);
+    assert(turn(p, 31) == 0 && shown(p) == 0);
+    assert(turn(p, 1) == 1 && shown(p) == 1);
+    assert(turn(p, 39) == 0 && shown(p) == 1);
+    assert(turn(p, 1) == 1 && shown(p) == 2);
+    assert(turn(p, 28) == 0 && status(p).position == 100);
+    now += 13000;
+    surface_video_player_play(p, 0, now);
+    for (int i = 0; i < 3; i++) assert(turn(p, 40) == 0);
+    assert(status(p).position == 113 && shown(p) == 2);
+    closed(p);
+}
+
 static void test_loop(void)
 {
     surface_video_player_t *p = opened(3800);
@@ -511,6 +530,7 @@ int main(void)
     close(fd);
     test_render();
     test_play();
+    test_early();
     test_loop();
     test_seek();
     test_late(SURFACE_VIDEO_H264);
