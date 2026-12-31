@@ -198,6 +198,12 @@ int surface_runtime_drag(unsigned x0, unsigned y0, unsigned x1, unsigned y1);
  *  120 or @p period_ms not 1 to 1000; -1 while a replay is in progress. */
 int surface_runtime_replay(unsigned x0, unsigned y0, unsigned x1, unsigned y1, unsigned steps,
                            unsigned period_ms);
+/** @brief Replay two fingers beside (@p x, @p y), whose distance goes from
+ *  @p from to @p to in @p steps, one each @p period_ms, and lift them.  1 when
+ *  started; 0 for a finger off the panel, one that is down, or values that
+ *  surface_runtime_replay() refuses; -1 while a replay is in progress. */
+int surface_runtime_pinch(unsigned x, unsigned y, unsigned from, unsigned to, unsigned steps,
+                          unsigned period_ms);
 /** @brief Start recording replayed moves when @p on is nonzero, else stop.
  *  Starting empties the 120 records and starts their clock; stopping leaves
  *  them, and a move the desktop has taken still takes its frame.  Zero when

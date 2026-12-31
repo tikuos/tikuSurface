@@ -7,8 +7,8 @@
  *
  * test_gesture.c - Gesture tests
  *
- * Checks movement tolerance, release positions and the positions of successive
- * taps.
+ * Checks movement tolerance, release positions, the positions of successive
+ * taps and the distance of two fingers.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -41,8 +41,43 @@ static int lift(uint64_t now) { return surface_gesture_lift(&g, now, &x, &y); }
 /* TEST CASES                                                                */
 /*---------------------------------------------------------------------------*/
 
+/** @brief Two fingers: their middle and distance, the reports that change
+ *  nothing, and a second finger that comes again. */
+static void pinch(void)
+{
+    static const int side[][3] = {
+        {3, 4, 5}, {-30, 40, 50}, {0, -7, 7}, {1023, 599, 1185}, {10, 10, 14}, {0, 0, 1} };
+    surface_pinch_t p = {0};
+
+    assert(surface_pinch_lift(&p) == SURFACE_PINCH_NONE);
+    assert(surface_pinch_contacts(&p, 100, 200, 400, 200) == SURFACE_PINCH_MOVE);
+    assert(p.on && p.x == 250 && p.y == 200 && p.apart == 300 && p.landed == 300);
+    assert(surface_pinch_contacts(&p, 100, 200, 400, 200) == SURFACE_PINCH_NONE);
+    /* One finger alone moves the middle and the distance, both together
+     * only the middle. */
+    assert(surface_pinch_contacts(&p, 160, 200, 400, 200) == SURFACE_PINCH_MOVE);
+    assert(p.x == 280 && p.apart == 240 && p.landed == 300);
+    assert(surface_pinch_contacts(&p, 160, 230, 400, 230) == SURFACE_PINCH_MOVE);
+    assert(p.y == 230 && p.apart == 240 && p.landed == 300);
+    assert(surface_pinch_contacts(&p, 170, 230, 390, 230) == SURFACE_PINCH_MOVE);
+    assert(p.x == 280 && p.y == 230 && p.apart == 220);
+    assert(surface_pinch_lift(&p) == SURFACE_PINCH_END);
+    assert(!p.on && p.x == 280 && p.y == 230 && p.apart == 220 && p.landed == 300);
+    assert(surface_pinch_lift(&p) == SURFACE_PINCH_NONE);
+    assert(surface_pinch_contacts(&p, 170, 230, 390, 230) == SURFACE_PINCH_MOVE);
+    assert(p.landed == 220);
+    for (unsigned i = 0; i < sizeof side / sizeof side[0]; i++) {
+        surface_pinch_t q = {0};
+
+        assert(surface_pinch_contacts(&q, 1100, 700, 1100 + side[i][0], 700 + side[i][1]) ==
+               SURFACE_PINCH_MOVE);
+        assert(q.apart == side[i][2] && q.landed == side[i][2]);
+    }
+}
+
 int main(void)
 {
+    pinch();
     /* A finger that wanders inside the slop is a tap at its press point. */
     assert(lift(1) == SURFACE_GESTURE_NONE);
     assert(at(100, 100, 1000) == SURFACE_GESTURE_DOWN && x == 100 && y == 100);
@@ -69,6 +104,6 @@ int main(void)
     assert(lift(1100000) == SURFACE_GESTURE_UP);
     assert(at(225, 200, 1200000) == SURFACE_GESTURE_DOWN && x == 225 && y == 200);
     assert(lift(1300000) == SURFACE_GESTURE_UP);
-    puts("Gesture: touch slop, release point and double-tap landing passed");
+    puts("Gesture: touch slop, release point, double-tap landing and two fingers passed");
     return 0;
 }

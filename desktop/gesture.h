@@ -8,7 +8,7 @@
  * gesture.h - Gesture state and input
  *
  * Retains one contact across touch reports and emits the corresponding pointer
- * events.
+ * events, and the distance between two contacts for the pinch event.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -54,6 +54,17 @@ typedef struct {
     uint64_t tap_at;       /**< when that tap was released, or 0 */
 } surface_gesture_t;
 
+/** @brief What a report of two fingers, or the lift of one, asks for. */
+enum { SURFACE_PINCH_NONE, SURFACE_PINCH_MOVE, SURFACE_PINCH_END };
+
+/** @brief Two fingers' state; zero-initialized means at most one finger. */
+typedef struct {
+    int on;                /**< both are on the panel */
+    int x, y;              /**< the middle between them */
+    int apart, landed;     /**< their distance, now and when the second landed;
+                            *   at least 1 */
+} surface_pinch_t;
+
 /*---------------------------------------------------------------------------*/
 /* FUNCTIONS                                                                 */
 /*---------------------------------------------------------------------------*/
@@ -69,4 +80,13 @@ int surface_gesture_contact(surface_gesture_t *g, int x, int y, uint64_t now,
  * @return UP with the pointer's position in @p px, @p py, or NONE without a finger.
  */
 int surface_gesture_lift(surface_gesture_t *g, uint64_t now, int *px, int *py);
+/**
+ * @brief A report with fingers at (@p x0, @p y0) and (@p x1, @p y1).
+ * @return MOVE if it is the first with two, or their middle or distance has
+ *         changed, else NONE.
+ */
+int surface_pinch_contacts(surface_pinch_t *p, int x0, int y0, int x1, int y1);
+/** @brief A report with fewer than two fingers. @return END after two, else
+ *         NONE; the middle and the distances stay as they were. */
+int surface_pinch_lift(surface_pinch_t *p);
 #endif

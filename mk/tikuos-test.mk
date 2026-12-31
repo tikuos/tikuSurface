@@ -625,7 +625,7 @@ desktop-requests-test: $(BUILD)/test-desktop-requests $(BUILD)/test-desktop-requ
 	$(BUILD)/test-desktop-requests-plane
 	python3 tests/tikuos/test_desktop_hash.py "$(TIKUOS_ROOT)"
 
-DESKTOP_REQUESTS := tests/tikuos/test_desktop_requests.c desktop/host.c desktop/mouse_motion.c shell/settings.c
+DESKTOP_REQUESTS := tests/tikuos/test_desktop_requests.c desktop/host.c desktop/gesture.c desktop/mouse_motion.c shell/settings.c
 DESKTOP_REQUESTS_BUILD = $(CC) $(MEDIA_INCLUDES) -std=gnu11 -Wall -Wextra -Werror $(CFLAGS) -ffunction-sections -fdata-sections \
     -DSURFACE_NATIVE_DESKTOP=1 -DSURFACE_DESKTOP=1 -DSURFACE_LCD_ENABLE=1 -DTIKU_WORK_WORKERS=4 \
     -I$(SDK_ROOT)/include -Ifoundation/packages/shell/system/deskbar -Ifoundation/packages/shell/system/shared/ui \

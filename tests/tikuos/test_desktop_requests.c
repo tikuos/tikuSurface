@@ -353,10 +353,6 @@ static void advance_sectors(void)
 unsigned long surface_board_lost(void) { return 0; }
 void surface_desktop_write_stats(uint32_t *console, uint32_t *files, uint32_t *calls, const char **last)
 { (void)console; (void)files; (void)calls; (void)last; }
-int surface_gesture_contact(surface_gesture_t *g, int x, int y, uint64_t now, int *px, int *py)
-{ (void)g; (void)x; (void)y; (void)now; (void)px; (void)py; return 0; }
-int surface_gesture_lift(surface_gesture_t *g, uint64_t now, int *px, int *py)
-{ (void)g; (void)now; (void)px; (void)py; return 0; }
 void surface_os_camera_drop(void *frame, unsigned half) { (void)frame; (void)half; }
 uint32_t surface_os_camera_newest(unsigned *half) { (void)half; return 0; }
 unsigned surface_os_desktop_canary_faults(void) { return 0; }
@@ -371,8 +367,6 @@ int surface_os_input_poll(surface_touch_report_t *report) { (void)report; return
 int surface_os_media_idle(void *bridge) { (void)bridge; return 0; }
 int surface_os_psram_extent(size_t *size, size_t *below, size_t *tier, size_t *spare)
 { (void)size; (void)below; (void)tier; (void)spare; return -1; }
-void surface_presentation_mark(surface_presentation_t *p, int on, int x, int y)
-{ (void)p; (void)on; (void)x; (void)y; }
 int tiku_posix_mutations(uint64_t *count) { (void)count; return 0; }
 
 /** @brief A frame waits for the panel's switch and the next one behind it.
@@ -611,6 +605,9 @@ surface_mouse_settings_t surface_mouse_settings(void)
     return (surface_mouse_settings_t){SURFACE_MOUSE_NORMAL, SURFACE_CURSOR_NORMAL};
 }
 
+void surface_presentation_mark(surface_presentation_t *p, int on, int x, int y)
+{ (void)p; (void)on; (void)x; (void)y; }
+
 void surface_presentation_cursor(surface_presentation_t *p, int shape, int size, int x, int y)
 {
     p->mark_x = x; p->mark_y = y; p->cursor_size = size;
@@ -671,6 +668,127 @@ static const char *read_trace(void)
 static int unshown(unsigned i)
 {
     return trace_records[i].waiting || !trace_records[i].present;
+}
+
+/** @brief Take the next event and check its type and place. */
+static tiku_input_event_t next_event(tiku_host_t *host, tiku_event_type_t type, int x, int y)
+{
+    tiku_input_event_t event;
+
+    assert(tiku_host_poll(host, &event));
+    assert(event.type == type && event.x == x && event.y == y);
+    return event;
+}
+
+/** @brief Check a pinch's button and distances. */
+static void is_pinch(tiku_input_event_t event, unsigned on, int apart, int landed)
+{
+    assert(event.button == on && event.dx == apart && event.dy == landed);
+}
+
+/** @brief Report up to three fingers in the order of their ids, which are 4,
+ *  7 and 2; one with a negative x is left out. */
+static int fingers(uint64_t now, int x0, int x1, int x2, int y)
+{
+    const int x[] = {x2, x0, x1};
+    static const uint8_t id[] = {2, 4, 7};
+    surface_touch_report_t r = {0};
+
+    for (unsigned i = 0; i < 3; i++) {
+        if (x[i] < 0) continue;
+        r.points[r.count].x = (uint16_t)x[i];
+        r.points[r.count].y = (uint16_t)y;
+        r.points[r.count++].id = id[i];
+    }
+    return touch(&r, now);
+}
+
+/** @brief Two fingers post the first one's pointer events as before, and
+ *  pinches beside them; what waits is taken once, as it is last. */
+static void pinch_events(tiku_host_t *host)
+{
+    tiku_input_event_t event;
+    surface_touch_map_t map = rt.map;
+
+    while (tiku_host_poll(host, &event)) {}
+    rt.map = surface_touch_map_default();
+    assert(!rt.touch_active && !rt.mouse_buttons);
+    /* A finger, then a second: a press, and a pinch at the distance that
+     * they land at. */
+    assert(fingers(1000, 300, -1, -1, 200));
+    (void)next_event(host, TIKU_EVENT_POINTER_DOWN, 300, 200);
+    assert(fingers(2000, 300, 400, -1, 200));
+    event = next_event(host, TIKU_EVENT_PINCH, 350, 200);
+    is_pinch(event, 1, 100, 100);
+    assert(event.time_us == 2000 && !tiku_host_poll(host, &event));
+    assert(!fingers(3000, 300, 400, -1, 200) && !tiku_host_poll(host, &event));
+    /* A third finger with a lower id takes the place of neither, but of the
+     * second when that has lifted. */
+    assert(!fingers(4000, 300, 400, 600, 200) && !tiku_host_poll(host, &event));
+    assert(fingers(4500, 300, -1, 600, 200));
+    is_pinch(next_event(host, TIKU_EVENT_PINCH, 450, 200), 1, 300, 100);
+    assert(fingers(5000, 300, 400, -1, 200));
+    is_pinch(next_event(host, TIKU_EVENT_PINCH, 350, 200), 1, 100, 100);
+    /* Moves of both fingers wait while the desktop draws: it takes one move
+     * and one pinch, the last of each. */
+    for (int i = 1; i <= 5; i++) assert(fingers(6000 + (uint64_t)i, 300 - 20 * i, 400 + 20 * i, -1, 200));
+    (void)next_event(host, TIKU_EVENT_POINTER_MOVE, 200, 200);
+    is_pinch(next_event(host, TIKU_EVENT_PINCH, 350, 200), 1, 300, 100);
+    assert(!tiku_host_poll(host, &event));
+    /* The second lifts and lands again: an end, and a new first distance. */
+    assert(fingers(7000, 200, -1, -1, 200));
+    is_pinch(next_event(host, TIKU_EVENT_PINCH, 350, 200), 0, 300, 100);
+    assert(!fingers(8000, 200, -1, -1, 200));
+    assert(fingers(9000, 200, 260, -1, 200));
+    is_pinch(next_event(host, TIKU_EVENT_PINCH, 230, 200), 1, 60, 60);
+    /* An end is not dropped for the pinch that follows it. */
+    assert(fingers(9100, 200, -1, -1, 200) && fingers(9200, 200, 280, -1, 200));
+    is_pinch(next_event(host, TIKU_EVENT_PINCH, 230, 200), 0, 60, 60);
+    is_pinch(next_event(host, TIKU_EVENT_PINCH, 240, 200), 1, 80, 80);
+    /* Both lift at once: the end comes before the release. */
+    assert(fingers(9300, -1, -1, -1, 0));
+    is_pinch(next_event(host, TIKU_EVENT_PINCH, 240, 200), 0, 80, 80);
+    (void)next_event(host, TIKU_EVENT_POINTER_UP, 200, 200);
+    assert(!tiku_host_poll(host, &event) && !rt.touch_active);
+
+    /* A move of the mouse is no later place of the finger. */
+    post_button(TIKU_EVENT_POINTER_MOVE, 10, 20, 0, 0, 9400);
+    post_button(TIKU_EVENT_POINTER_MOVE, 30, 40, 0, 1, 9400);
+    (void)next_event(host, TIKU_EVENT_POINTER_MOVE, 10, 20);
+    (void)next_event(host, TIKU_EVENT_POINTER_MOVE, 30, 40);
+
+    /* pinch=: two fingers a period apart in time, held between the steps. */
+    clock_us = 1000000;
+    assert(!surface_runtime_pinch(100, 200, 202, 80, 4, 10));
+    assert(!surface_runtime_pinch(100, 200, 80, 202, 4, 10));
+    assert(!surface_runtime_pinch(SURFACE_DESKTOP_W - 40, 200, 80, 60, 4, 10));
+    assert(!surface_runtime_pinch(100, SURFACE_DESKTOP_H, 80, 60, 4, 10));
+    assert(!surface_runtime_pinch(100, 200, 0, 60, 4, 10) && !surface_runtime_pinch(100, 200, 60, 0, 4, 10));
+    assert(!surface_runtime_pinch(100, 200, 80, 60, 0, 10) && !replay.steps);
+    assert(surface_runtime_pinch(300, 200, 100, 200, 2, 10) == 1);
+    assert(surface_runtime_pinch(300, 200, 100, 200, 2, 10) == -1);
+    assert(replay_due(1000000) && rt.touch_held);
+    (void)next_event(host, TIKU_EVENT_POINTER_DOWN, 250, 200);
+    is_pinch(next_event(host, TIKU_EVENT_PINCH, 300, 200), 1, 100, 100);
+    assert(surface_runtime_pinch(300, 200, 100, 200, 2, 10) == -1);
+    assert(!replay_due(1009999) && replay_due(1010000) && rt.touch_active);
+    (void)next_event(host, TIKU_EVENT_POINTER_MOVE, 225, 200);
+    is_pinch(next_event(host, TIKU_EVENT_PINCH, 300, 200), 1, 150, 100);
+    assert(replay_due(1020000) && !replay.steps && !rt.touch_active && !rt.touch_held);
+    (void)next_event(host, TIKU_EVENT_POINTER_MOVE, 200, 200);
+    is_pinch(next_event(host, TIKU_EVENT_PINCH, 300, 200), 1, 200, 100);
+    is_pinch(next_event(host, TIKU_EVENT_PINCH, 300, 200), 0, 200, 100);
+    (void)next_event(host, TIKU_EVENT_POINTER_UP, 200, 200);
+    assert(!tiku_host_poll(host, &event));
+    /* With a finger on the panel none is started, and a line is no pinch. */
+    assert(fingers(1030000, 300, -1, -1, 200) && !surface_runtime_pinch(300, 200, 100, 200, 2, 10));
+    assert(fingers(1040000, -1, -1, -1, 0));
+    while (tiku_host_poll(host, &event)) {}
+    clock_us = 1050000;
+    assert(surface_runtime_replay(100, 50, 101, 50, 1, 10) == 1 && !replay_due(1050000));
+    assert(replay_due(1060000) && !rt.touch_active);
+    (void)next_event(host, TIKU_EVENT_POINTER_MOVE, 101, 50);
+    rt.map = map;
 }
 
 /** @brief replay= posts its moves when they are due, and a trace keeps for
@@ -1469,6 +1587,7 @@ int main(void)
     assert(hashed == 2);
     raster_edges();
     replay_trace(host);
+    pinch_events(host);
     held_capture();
 #if SURFACE_PLANE
     plane_requests();

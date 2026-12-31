@@ -322,6 +322,7 @@ calibration record, and revert reads it back.
 | `down=X,Y` `move=X,Y` `up=X,Y` `tap=X,Y` `dtap=X,Y` | queue pointer events as touch posts them |
 | `drag=X0,Y0,X1,Y1` | queue a press, eight moves along the line and a release |
 | `replay=X0,Y0,X1,Y1,STEPS,PERIOD_MS` | queue `STEPS` moves along the line, one each `PERIOD_MS` milliseconds on the kernel's turns: up to 120 moves, up to 1000 ms apart; `EBUSY` while a replay is in progress |
+| `pinch=X,Y,FROM,TO,STEPS,PERIOD_MS` | press two fingers on one row, with `X,Y` in the middle, move them from `FROM` to `TO` pixels apart in `STEPS`, and lift them; `EINVAL` while a finger is down, the rest as for `replay=` |
 | `trace=arm` `trace=off` | record replayed moves for `/surface/trace`, or stop; `trace=arm` empties the record and reads `EBUSY` while a replay is in progress |
 | `finger=X,Y` `lift` | place a finger at a panel point, or lift it, through the touch path: mark, slop and tap landing |
 | `target=X,Y` | show the touch mark alone at a panel point, as a point to aim a finger at; a finger moves it and its lift removes it |

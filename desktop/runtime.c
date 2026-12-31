@@ -164,8 +164,9 @@ static struct {
     surface_touch_map_t map;
     unsigned map_status;
     int touch_active, touch_x, touch_y;
-    unsigned touch_id;
+    unsigned touch_id, second_id;   /**< the pressed finger, and one beside it */
     surface_gesture_t gesture;
+    surface_pinch_t pinch;
     surface_mouse_position_t pointer;
     uint32_t mouse_sequence;
     unsigned mouse_buttons;
@@ -247,12 +248,14 @@ static struct {
     uint8_t next;            /* record, from 1, for the event being posted */
 } trace;
 
-/* The replay in progress: steps is 0 with none. */
+/* The replay in progress: steps is 0 with none.  A pinch has the middle of
+ * two fingers in x0 and y0, their first distance in x1 and their last in y1. */
 static struct {
     uint64_t start;          /* when the replay was asked for */
     uint32_t period;         /* microseconds from one move to the next */
     uint16_t steps, next;    /* its moves, and the next to post, from 1 */
     int16_t x0, y0, x1, y1;
+    uint8_t pinch;
 } replay;
 
 /* Each stack sample: the program counter, the return address, then words
@@ -1242,20 +1245,24 @@ static void drain_log(void)
     }
 }
 
-/** @brief Queue one pointer event; a full ring drops it.  A down event
- *  starts the measured delay until a frame the desktop drew after taking
- *  it is on the panel. */
-static void post_button(tiku_event_type_t type, int x, int y, unsigned button, int mouse, uint64_t now)
+/** @brief Queue one event; a full ring drops it. */
+static void queue_event(tiku_input_event_t event, int mouse, uint64_t now)
 {
     unsigned head = devices.head;
 
     if (head - devices.tail >= SURFACE_DESKTOP_EVENTS) return;
+    event.time_us = now > INT64_MAX ? INT64_MAX : (int64_t)now;
     trace_slot[head % SURFACE_DESKTOP_EVENTS] = trace.next;
     devices.from_mouse[head % SURFACE_DESKTOP_EVENTS] = (uint8_t)mouse;
-    devices.events[head % SURFACE_DESKTOP_EVENTS] = (tiku_input_event_t){
-        .type = type, .button = button, .x = x, .y = y,
-        .time_us = now > INT64_MAX ? INT64_MAX : (int64_t)now };
+    devices.events[head % SURFACE_DESKTOP_EVENTS] = event;
     __atomic_store_n(&devices.head, head + 1u, __ATOMIC_RELEASE);
+}
+
+/** @brief Queue one pointer event.  A down event starts the measured delay
+ *  until a frame the desktop drew after taking it is on the panel. */
+static void post_button(tiku_event_type_t type, int x, int y, unsigned button, int mouse, uint64_t now)
+{
+    queue_event((tiku_input_event_t){ .type = type, .button = button, .x = x, .y = y }, mouse, now);
 }
 
 static void post(tiku_event_type_t type, int x, int y, uint64_t now)
@@ -1381,6 +1388,29 @@ void surface_ui_vfs_wake(void)
     if (rt.running) surface_os_desktop_wake();
 }
 
+/** @brief Whether @p event says where the fingers are. */
+static int follows(const tiku_input_event_t *event)
+{
+    return event->type == TIKU_EVENT_POINTER_MOVE ||
+           (event->type == TIKU_EVENT_PINCH && event->button == 1u);
+}
+
+/** @brief Whether a move or pinch is dropped for a later one of its kind,
+ *  queued from @p tail on with only moves and pinches between them: the
+ *  desktop sees where the fingers are now, not where they were while a
+ *  frame was drawn. */
+static int superseded(const tiku_input_event_t *event, int mouse, unsigned tail)
+{
+    if (!follows(event)) return 0;
+    for (; tail != devices.head; tail++) {
+        const tiku_input_event_t *next = &devices.events[tail % SURFACE_DESKTOP_EVENTS];
+
+        if (devices.from_mouse[tail % SURFACE_DESKTOP_EVENTS] != mouse || !follows(next)) return 0;
+        if (next->type == event->type) return 1;
+    }
+    return 0;
+}
+
 static int take_input(void *arg)
 {
     tiku_input_event_t *event = arg;
@@ -1392,12 +1422,7 @@ static int take_input(void *arg)
     *event = devices.events[tail % SURFACE_DESKTOP_EVENTS];
     trace_slot[tail % SURFACE_DESKTOP_EVENTS] = 0;
     tail++;
-    /* A move with another move queued behind it is dropped for the later
-     * one: the desktop sees where the contact is now, not where it was
-     * while a frame was drawn. */
-    while (event->type == TIKU_EVENT_POINTER_MOVE && tail != devices.head &&
-           devices.from_mouse[tail % SURFACE_DESKTOP_EVENTS] == mouse &&
-           devices.events[tail % SURFACE_DESKTOP_EVENTS].type == TIKU_EVENT_POINTER_MOVE) {
+    while (superseded(event, mouse, tail)) {
         if (traced) trace.dropped++;
         traced = trace_slot[tail % SURFACE_DESKTOP_EVENTS];
         *event = devices.events[tail % SURFACE_DESKTOP_EVENTS];
@@ -1452,6 +1477,7 @@ int surface_runtime_keys(const char *text, size_t length)
 
 static void release(uint64_t now);
 static int contact(int x, int y, unsigned id, uint64_t now);
+static int second(int x0, int y0, int x1, int y1, uint64_t now);
 
 /* The touch path's last pointer events, for /surface/touchlog. */
 #define TOUCH_LOG 80u
@@ -1560,6 +1586,18 @@ static void replay_move(unsigned step, uint64_t now)
     trace.next = 0;
 }
 
+/** @brief Post one step of a replayed pinch, the last with the lift. */
+static void replay_fingers(unsigned step, uint64_t now)
+{
+    int apart = replay.x1 + (replay.y1 - replay.x1) * (int)step / (int)replay.steps;
+    int x = replay.x0 - apart / 2;
+
+    (void)contact(x, replay.y0, 0u, now);
+    (void)second(x, replay.y0, x + apart, replay.y0, now);
+    rt.touch_held = step != replay.steps;
+    if (step == replay.steps) release(now);
+}
+
 /** @brief Post the replay's moves that are due at @p now; nonzero when
  *  one was posted. */
 static int replay_due(uint64_t now)
@@ -1567,7 +1605,8 @@ static int replay_due(uint64_t now)
     int posted = 0;
 
     while (replay.steps && now - replay.start >= (uint64_t)replay.next * replay.period) {
-        replay_move(replay.next, now);
+        if (replay.pinch) replay_fingers(replay.next, now);
+        else replay_move(replay.next, now);
         if (replay.next++ == replay.steps) replay.steps = 0;
         posted = 1;
     }
@@ -1589,6 +1628,23 @@ int surface_runtime_replay(unsigned x0, unsigned y0, unsigned x1, unsigned y1, u
     replay.y1 = (int16_t)y1;
     replay.next = 1;
     replay.steps = (uint16_t)steps;
+    replay.pinch = 0;
+    return 1;
+}
+
+int surface_runtime_pinch(unsigned x, unsigned y, unsigned from, unsigned to, unsigned steps,
+                          unsigned period_ms)
+{
+    unsigned half = ((from > to ? from : to) + 1u) / 2u;
+    int started;
+
+    if ((rt.touch_active && !replay.steps) || from == 0u || to == 0u || half > x ||
+        x + half >= SURFACE_DESKTOP_W) return 0;
+    started = surface_runtime_replay(x, y, from, 0u, steps, period_ms);
+    if (started <= 0) return started;
+    replay.y1 = (int16_t)to;
+    replay.pinch = 1;
+    replay.next = 0;
     return 1;
 }
 
@@ -1651,11 +1707,31 @@ int surface_runtime_drag(unsigned x0, unsigned y0, unsigned x1, unsigned y1)
     return 1;
 }
 
+/** @brief Post the pinch's state, unless @p what is SURFACE_PINCH_NONE. */
+static int post_pinch(int what, uint64_t now)
+{
+    if (what == SURFACE_PINCH_NONE) return 0;
+    queue_event((tiku_input_event_t){ .type = TIKU_EVENT_PINCH, .button = what == SURFACE_PINCH_MOVE,
+                                      .x = rt.pinch.x, .y = rt.pinch.y,
+                                      .dx = rt.pinch.apart, .dy = rt.pinch.landed }, 0, now);
+    return 1;
+}
+
+/** @brief The second finger beside the pressed one, as pinch events. */
+static int second(int x0, int y0, int x1, int y1, uint64_t now)
+{
+    int was = rt.pinch.on, what = surface_pinch_contacts(&rt.pinch, x0, y0, x1, y1);
+
+    if (!was) touch_note('p', x1, y1, now);
+    return post_pinch(what, now);
+}
+
 /** @brief The finger left the panel: release the pointer where it is. */
 static void release(uint64_t now)
 {
     int x = rt.touch_x, y = rt.touch_y;
 
+    (void)post_pinch(surface_pinch_lift(&rt.pinch), now);
 #if SURFACE_TOUCH_MODE
     (void)surface_gesture_lift(&rt.gesture, now, &x, &y);
     surface_presentation_mark(&rt.presentation, 0, 0, 0);
@@ -1670,7 +1746,8 @@ static void release(uint64_t now)
 /** @brief One touch report as pointer down, move and up events. */
 static int touch(const surface_touch_report_t *r, uint64_t now)
 {
-    unsigned i, primary;
+    unsigned i, primary, other;
+    int posted, x, y, x1, y1;
 
     rt.input.reports++;
     if (rt.mouse_buttons) return 0;
@@ -1702,12 +1779,16 @@ static int touch(const surface_touch_report_t *r, uint64_t now)
     rt.input.x = r->points[primary].x;
     rt.input.y = r->points[primary].y;
     rt.touch_held = 0;
-    {
-        int x, y;
-
-        surface_touch_map_point(&rt.map, r->points[primary].x, r->points[primary].y, &x, &y);
-        return contact(x, y, r->points[primary].id, now);
+    surface_touch_map_point(&rt.map, r->points[primary].x, r->points[primary].y, &x, &y);
+    posted = contact(x, y, r->points[primary].id, now);
+    if (r->count < 2u) return post_pinch(surface_pinch_lift(&rt.pinch), now) || posted;
+    other = primary == 0u ? 1u : 0u;
+    for (i = 0; i < r->count; i++) {
+        if (i != primary && rt.pinch.on && r->points[i].id == rt.second_id) other = i;
     }
+    rt.second_id = r->points[other].id;
+    surface_touch_map_point(&rt.map, r->points[other].x, r->points[other].y, &x1, &y1);
+    return second(x, y, x1, y1, now) || posted;
 }
 
 /** @brief The primary contact at panel point (@p x, @p y) as pointer events. */

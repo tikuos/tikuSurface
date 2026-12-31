@@ -158,6 +158,13 @@ int surface_runtime_replay(unsigned x0, unsigned y0, unsigned x1, unsigned y1, u
     memcpy(replay_args, args, sizeof args);
     return replay_answer;
 }
+static int pinched;             /* the last request was a pinch */
+int surface_runtime_pinch(unsigned x, unsigned y, unsigned from, unsigned to, unsigned steps,
+                          unsigned period_ms)
+{
+    pinched = 1;
+    return surface_runtime_replay(x, y, from, to, steps, period_ms);
+}
 int surface_runtime_trace(int on)
 {
     size_t n = strlen(trace_verbs);
@@ -1620,6 +1627,26 @@ int main(void)
         assert(tiku_vfs_write("/surface/control", ok, sizeof ok - 1u) == TIKU_VFS_EBUSY);
         replay_answer = 0;
         assert(tiku_vfs_write("/surface/control", ok, sizeof ok - 1u) == TIKU_VFS_EINVAL);
+        replay_answer = 1;
+    }
+    /* pinch= takes six numbers as well, and is no replay= of a line. */
+    {
+        static const unsigned want[6] = {300, 200, 80, 240, 30, 17};
+        static const char *const bad[] = {
+            "pinch=", "pinch=300,200,80,240,30", "pinch=300,200,80,240,30,17,1", "pinch=300,200,80,240,30,x",
+            "pinch 300,200,80,240,30,17", "pinc=300,200,80,240,30,17" };
+        static const char ok[] = "pinch=300,200,80,240,30,17";
+
+        assert(!pinched);
+        assert(tiku_vfs_write("/surface/control", ok, sizeof ok - 1u) == TIKU_VFS_OK);
+        assert(pinched && !memcmp(replay_args, want, sizeof want));
+        memset(replay_args, 0, sizeof replay_args);
+        for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+            assert(tiku_vfs_write("/surface/control", bad[i], strlen(bad[i])) == TIKU_VFS_EINVAL);
+            assert(!replay_args[4]);
+        }
+        replay_answer = -1;
+        assert(tiku_vfs_write("/surface/control", ok, sizeof ok - 1u) == TIKU_VFS_EBUSY);
         replay_answer = 1;
     }
     /* trace= takes arm and off, and /surface/trace reads the runtime's

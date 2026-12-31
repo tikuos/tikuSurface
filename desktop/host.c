@@ -179,7 +179,7 @@ int tiku_host_poll(tiku_host_t *host, tiku_event_t *event)
     if (source <= 0) return 0;
     if (event->type == TIKU_EVENT_POINTER_DOWN) host->pressed = 1;
     if (event->type == TIKU_EVENT_POINTER_UP) host->pressed = 0;
-    if (event->type == TIKU_EVENT_WHEEL ||
+    if (event->type == TIKU_EVENT_WHEEL || event->type == TIKU_EVENT_PINCH ||
         (event->type == TIKU_EVENT_POINTER_MOVE && host->pressed)) {
         host->motion_until_us = (uint64_t)event->time_us + 120000u;
     }

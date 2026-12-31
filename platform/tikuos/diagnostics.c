@@ -335,10 +335,12 @@ static int control_write(const char *text, size_t length)
         }
         return surface_runtime_drag(v[0], v[1], v[2], v[3]) ? TIKU_VFS_OK : TIKU_VFS_EINVAL;
     }
-    /* replay=X0,Y0,X1,Y1,STEPS,PERIOD_MS: moves along the line, one a period. */
-    if (length > 7 && !memcmp(text, "replay=", 7)) {
+    /* replay=X0,Y0,X1,Y1,STEPS,PERIOD_MS: moves along the line, one a period.
+     * pinch=X,Y,FROM,TO,STEPS,PERIOD_MS: two fingers whose distance changes. */
+    if ((length > 7 && !memcmp(text, "replay=", 7)) || (length > 6 && !memcmp(text, "pinch=", 6))) {
+        int pinch = text[0] == 'p';
         unsigned v[6];
-        size_t at = 7;
+        size_t at = pinch ? 6 : 7;
         int started;
 
         for (unsigned k = 0; k < 6; k++) {
@@ -349,7 +351,8 @@ static int control_write(const char *text, size_t length)
                 return TIKU_VFS_EINVAL;
             at = end + 1;
         }
-        started = surface_runtime_replay(v[0], v[1], v[2], v[3], v[4], v[5]);
+        started = pinch ? surface_runtime_pinch(v[0], v[1], v[2], v[3], v[4], v[5])
+                        : surface_runtime_replay(v[0], v[1], v[2], v[3], v[4], v[5]);
         return started > 0 ? TIKU_VFS_OK : started < 0 ? TIKU_VFS_EBUSY : TIKU_VFS_EINVAL;
     }
     /* trace=arm and trace=off: record replayed moves for /surface/trace, or stop. */
