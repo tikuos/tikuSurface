@@ -1099,6 +1099,8 @@ static int widgets_drop_read(char *b, size_t c) { return ui_read(surface_ui_read
 static int widgets_drop_write(const char *b, size_t l) { return ui_write(surface_ui_write_widgets_snap_on_release, b, l); }
 static int widgets_enter_read(char *b, size_t c) { return ui_read(surface_ui_read_widgets_snap_on_enter, b, c); }
 static int widgets_enter_write(const char *b, size_t l) { return ui_write(surface_ui_write_widgets_snap_on_enter, b, l); }
+static int widgets_desk_read(char *b, size_t c) { return ui_read(surface_ui_read_widgets_on_desktop, b, c); }
+static int widgets_desk_write(const char *b, size_t l) { return ui_write(surface_ui_write_widgets_on_desktop, b, l); }
 static int widgets_screen_read(char *b, size_t c) { return ui_read(surface_ui_read_widgets_screen, b, c); }
 static int widgets_screen_write(const char *b, size_t l) { return ui_write(surface_ui_write_widgets_screen, b, l); }
 static int wallpaper_read(char *b, size_t c) { return ui_read(surface_ui_read_wallpaper, b, c); }
@@ -1804,6 +1806,9 @@ static const tiku_vfs_node_t widgets_children[] = {
      .req_cap = TIKU_VFS_CAP_SYS},
     {.name = "snap_on_enter", .type = TIKU_VFS_FILE, .read = widgets_enter_read,
      .write = widgets_enter_write, .desc = &desc_bool,
+     .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "on_desktop", .type = TIKU_VFS_FILE, .read = widgets_desk_read,
+     .write = widgets_desk_write, .desc = &desc_bool,
      .req_cap = TIKU_VFS_CAP_SYS},
     {.name = "screen", .type = TIKU_VFS_FILE, .read = widgets_screen_read,
      .write = widgets_screen_write, .desc = &desc_id,

@@ -106,6 +106,10 @@ int surface_ui_read_widgets_snap_on_enter(char *buf, size_t cap);
 /** @brief Enable ("1"), disable ("0") or toggle ("t") arranging the open
  *         widgets on entering Widgets mode. */
 int surface_ui_write_widgets_snap_on_enter(const char *buf, size_t len);
+/** @brief Read whether the Desktop shows the widgets behind the programs. */
+int surface_ui_read_widgets_on_desktop(char *buf, size_t cap);
+/** @brief Show ("1"), hide ("0") or toggle ("t") the widgets on the Desktop. */
+int surface_ui_write_widgets_on_desktop(const char *buf, size_t len);
 /** @brief Read the screen of widgets that Widgets mode shows, from 1. */
 int surface_ui_read_widgets_screen(char *buf, size_t cap);
 /** @brief Show another screen of widgets, from 1, in Widgets mode.  A number

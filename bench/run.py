@@ -77,6 +77,7 @@ WEATHER_LOCATION = '/surface/sync/weather/location'
 SNAP_ON_RELEASE = '/surface/widgets/snap_on_release'
 AUTO_SNAP = '/surface/widgets/auto_snap'
 SNAP_ON_ENTER = '/surface/widgets/snap_on_enter'
+ON_DESKTOP = '/surface/widgets/on_desktop'
 
 WEATHER = '/surface/widgets/weather'
 WEATHER_SYNC = '/surface/sync/weather'
@@ -89,6 +90,9 @@ FORECAST = {'city': 'Bench', 'temp': '21', 'condition': 'cloudy',
 TILE_TAG = 'tile'
 
 RADAR_SETTINGS = (WEATHER_LOCATION, WEATHER_OPEN)
+# What the checks run under: the Desktop shows the widgets beside the programs.
+# Auto-snap is off, or it would arrange them as that changes.
+SHOWN = ((AUTO_SNAP, '0'), (ON_DESKTOP, '1'))
 DRAG_SETTINGS = (SNAP_ON_RELEASE, AUTO_SNAP, WEATHER_OPEN)
 PRIVATE = (WEATHER_LOCATION, programs.CLIPBOARD)
 
@@ -1446,6 +1450,28 @@ def _in_mode(drv, mode, rest, what, theme):
         raise CheckFailed(f'{what}: {THEME} reads {now}, {theme} before')
 
 
+def _apart_by_mode(drv, rest):
+    """Turn the widgets on the Desktop off, and back on at the end.
+
+    With them off, each widget of ``rest`` is hidden on the Desktop and each
+    program shown, before Widgets mode is entered and after it is left;
+    inside, each program is hidden and each widget shown.  The frames and
+    the order stay as in ``rest``.
+    """
+    ids = {row[0] for row in rest}
+    _set(drv, ON_DESKTOP, '0')
+    for mode, what in (('0', 'before Widgets mode'), ('1', 'inside Widgets mode'),
+                       ('0', 'after Widgets mode')):
+        _set(drv, WIDGET_MODE, mode)
+        want = [(wid, frame, widget != (mode == '1'), widget) for wid, frame, _h, widget in rest]
+        _poll(drv, lambda: _mode_rows(drv, ids), lambda rows, want=want: rows == want,
+              LIST_DEADLINE, f'no widgets on the Desktop, {what}: the windows as '
+                             f'(ID, frame, hidden, widget) {want}')
+    _set(drv, ON_DESKTOP, '1')
+    _poll(drv, lambda: _mode_rows(drv, ids), lambda rows: rows == list(rest), LIST_DEADLINE,
+          f'widgets on the Desktop again: the windows as (ID, frame, hidden, widget) {rest}')
+
+
 def _entering_arranges(drv, screen):
     """Enter Widgets mode with one widget placed over another, under each
     value of snap on enter.
@@ -1531,6 +1557,7 @@ def mode_round_trips(drv, guard, program, screen, launch_deadline=5.0):
     - inside Widgets mode each pair of MODE_SNAPS is written, which after
       the first is a write to one setting, and both settings read as the
       pair; the last pair still reads so LIST_DEADLINE after leaving;
+    - _apart_by_mode(), with auto-snap off;
     - _entering_arranges() on ``screen``, a (width, height).
 
     Returns the IDs of the program windows hidden, the theme switches and
@@ -1541,11 +1568,12 @@ def mode_round_trips(drv, guard, program, screen, launch_deadline=5.0):
 
     def back():
         _set(drv, AUTO_SNAP, '0')
+        _set(drv, ON_DESKTOP, '1')
         _set(drv, SNAP_ON_ENTER, '0')
         _set(drv, WIDGET_MODE, '0')
         _set(drv, THEME, theme, THEME_DEADLINE)
-    guard.defer('turn auto-snap and snap on enter off, leave Widgets mode and restore the theme '
-                'before the windows', back)
+    guard.defer('turn auto-snap and snap on enter off, show the widgets on the Desktop, leave '
+                'Widgets mode and restore the theme before the windows', back)
     guard.defer('write snap on enter back after the windows',
                 lambda: _set(drv, SNAP_ON_ENTER, enter), restored=True)
     _set(drv, SNAP_ON_ENTER, '0')
@@ -1597,6 +1625,8 @@ def mode_round_trips(drv, guard, program, screen, launch_deadline=5.0):
     _set(drv, WIDGET_MODE, '0')
     drv.sleep(LIST_DEADLINE)
     snaps(f'{LIST_DEADLINE:g} s after Widgets mode was left', auto, release)
+    _set(drv, AUTO_SNAP, '0')
+    _apart_by_mode(drv, [(row['id'], row['frame'], False, row['widget']) for row in windows(drv)])
     return {'programs': [wid for wid, _f, _h, widget in rest if not widget], 'themes': switches,
             'arranged': _entering_arranges(drv, screen)}
 
@@ -1881,7 +1911,7 @@ def run(drv, installer, selected, candidate=None, bundle=None, finished=None, bo
         def guard(settings):
             guards.append(driver.DesktopGuard(drv, settings=settings, installer=installer,
                                               packages=package_list(candidate),
-                                              private=PRIVATE, watch=watch))
+                                              private=PRIVATE, watch=watch, under=SHOWN))
             return guards[-1]
         screen = SCREENS[candidate['board']]
         counters = SENT_FRAMES.get(candidate['board'], ())

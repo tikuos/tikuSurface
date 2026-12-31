@@ -602,6 +602,10 @@ class DesktopGuard:
     armed and again before it is disarmed: ``armed_reading`` and
     ``disarmed_reading`` map each to its text, and ``refused`` is the
     fixture's count of refused requests at the second reading.
+    ``under`` holds (path, value) pairs for the test to run under: each is
+    written on entry, in order and before anything else is read, and written
+    back in the reverse order after all the rest, when the frames are read
+    once more.
     """
 
     WINDOWS = '/surface/windows/list'
@@ -613,7 +617,7 @@ class DesktopGuard:
     CLOSE_BOX = (10, 12)
 
     def __init__(self, driver, settings=(), installer=None, packages='/surface/packages',
-                 close_deadline=2.0, private=(), settle=5.0, watch=()):
+                 close_deadline=2.0, private=(), settle=5.0, watch=(), under=()):
         self.driver, self.settings, self.installer, self.packages = (
             driver, tuple(settings), installer, packages)
         self.private = frozenset(private)
@@ -630,6 +634,8 @@ class DesktopGuard:
         self._installed = None
         self._deferred = []
         self._restored = []
+        self.under = tuple(under)
+        self._over = []
 
     def defer(self, what, action, restored=False):
         """Run ``action`` on exit; ``what`` names it in a problem.  It runs
@@ -651,7 +657,38 @@ class DesktopGuard:
     def _package_ids(self):
         return [row[0] for row in self.driver.read_list(self.packages, 4)]
 
+    def _hold(self, path, value):
+        """Write ``value`` to ``path`` and return once it reads so."""
+        drv = self.driver
+        drv.write(path, value)
+        end = drv.clock() + self.settle + drv.saving()
+        while drv.read_text(path).rstrip('\n') != value:
+            if drv.clock() >= end:
+                raise CleanupError(f'{path} does not read the value written')
+            drv.sleep(0.1)
+
+    def _let_go(self):
+        """Write back what ``under`` replaced, the last first."""
+        while self._over:
+            path, value = self._over.pop()
+            self._step(f'write {path} back', lambda: self._hold(path, value))
+
     def __enter__(self):
+        try:
+            for path, value in self.under:
+                found = self.driver.read_text(path).rstrip('\n')
+                if found != value:
+                    self._over.append((path, found))
+                    self._hold(path, value)
+            return self._read()
+        except BaseException as error:
+            self._let_go()
+            if self.problems:
+                error.add_note('cleanup: ' + '; '.join(self.problems))
+            raise
+
+    def _read(self):
+        """Read what the exit restores."""
         self.saved = {path: self.driver.read_text(path).rstrip('\n') for path in self.settings}
         rows = self._rows()
         self.frames, self.focus = self._windows(rows)
@@ -895,6 +932,18 @@ class DesktopGuard:
         self._step('read back', read_back)
         for what, action in self._restored:
             self._step(what, action)
+
+        def in_place(paths):
+            end = drv.clock() + self.settle
+            while (frames := self._windows()[0]) != self.frames:
+                if drv.clock() >= end:
+                    raise CleanupError(f'they read {frames} with {paths} written back, '
+                                       f'{self.frames} before')
+                drv.sleep(0.25)
+        if self._over:
+            paths = ' and '.join(path for path, _value in self._over)
+            self._let_go()
+            self._step('read the windows again', lambda: in_place(paths))
 
     def __exit__(self, kind, error, trace):
         self._restore()

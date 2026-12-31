@@ -300,7 +300,10 @@ It runs ten categories in this order, and `--only` names a subset:
   widget; leaving shows them at their frames and in their order; the theme
   written holds through both. Inside Widgets mode it writes the two snap
   settings one at a time and reads both after each write, and reads them
-  again 1 s after leaving. A theme may take 5 s to read as written.
+  again 1 s after leaving. A theme may take 5 s to read as written. With
+  `/surface/widgets/on_desktop` off, each widget is hidden and each program
+  shown on the Desktop, before Widgets mode is entered and after it is left,
+  and inside the mode it is the other way round.
   `/surface/widgets/snap_on_enter` is off for those round trips. The check
   then places one widget over another, with the Clock widget opened when one
   widget is shown: with snap on enter off the two rest as placed 1 s after
@@ -364,6 +367,13 @@ the Deskbar covers the point. Radar takes a frame half again as wide and as
 high as Forecast, moved left and up to stay on the screen; `radar` and
 `restore` fail without a tap when the view button would be covered in that
 frame, since no tap could then return Weather to Forecast.
+
+The Desktop shows programs and Widgets mode shows widgets. With
+`/surface/widgets/on_desktop` on, which is saved with the widgets' places and
+is off until it is written, the Desktop shows the widgets behind the programs.
+Each category of the three board suites that changes the desktop runs with that
+setting on and auto-snap off, and writes both back after the rest of what it
+restores.
 
 Each category that changes the desktop saves what it changes and restores it
 when it ends, pass or fail. When a restore step fails, the categories after it

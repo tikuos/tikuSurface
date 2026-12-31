@@ -471,7 +471,7 @@ int main(void)
     step_turn(&now, 1200000);
     CHECK(g_store_writes == 2);
     CHECK(strcmp(g_store, "version=1\nauto_snap=0\nsnap_on_release=1\n"
-                          "snap_on_enter=1\n") == 0);
+                          "snap_on_enter=1\non_desktop=0\n") == 0);
 
     g_launch_count = 0;
     surface_widget_session_reset();
@@ -535,8 +535,10 @@ int main(void)
         CHECK(f.x == 542 && f.y == 326 && f.w == 300 && f.h == 260);
     }
 
-    /* 7. Desktop Mode snap with right-docked Deskbar (168px) + Global Menu Bar:
-     *    all widgets clear Deskbar and top bar with zero overlap. */
+    /* 7. Desktop Mode snap with right-docked Deskbar (168px) + Global Menu Bar,
+     *    where the Desktop shows widgets: all of them clear Deskbar and top
+     *    bar with zero overlap. */
+    surface_widget_session_set_on_desktop(1);
     memset(&g_shell, 0, sizeof g_shell);
     g_shell.screen_w = 1024;
     g_shell.screen_h = 600;
@@ -864,7 +866,9 @@ int main(void)
     CHECK(no_widget_overlaps());
 
     /* Auto-Snap arranges on entering whatever this preference says: the
-     * widgets leave the places they had under the menu bar. */
+     * widgets leave the places they had under the menu bar on a Desktop
+     * that shows them. */
+    surface_widget_session_set_on_desktop(1);
     g_shell.widget_mode = 0;
     g_shell.global_menubar = 1;
     step_turn(&now, 50000);
@@ -930,8 +934,10 @@ int main(void)
         CHECK(find_win("Pomodoro")->screen == 1 && widgets_on(2) == 0);
     }
 
-    /* On the Desktop, which has one screen, the last ones overlap and keep
-     * the screen they have in Widgets mode. */
+    /* On a Desktop that shows them, which has one screen, the last ones
+     * overlap and keep the screen they have in Widgets mode. */
+    surface_widget_session_set_auto_snap(0);
+    surface_widget_session_set_on_desktop(1);
     g_shell.widget_mode = 0;
     g_screen_count = 0;
     CHECK(tiku_trk_builtin_arrange_widgets() == 1);
@@ -946,6 +952,7 @@ int main(void)
     CHECK(tiku_trk_builtin_arrange_widgets() == 1);
     CHECK(find_win("News")->frame.x == 12 && find_win("News")->frame.y == 12);
     CHECK(!rects_overlap(find_win("Weather")->frame, find_win("Clock")->frame));
+    surface_widget_session_set_on_desktop(0);
 
     /* Snap on the second screen lines its widgets up at the sizes they are
      * shown in: Weather's radar beside Dengue, where the forecast was. */
@@ -1079,8 +1086,9 @@ int main(void)
     step_turn(&now, 400000);
     CHECK(widgets_on(1) == 1);
 
-    /* On the Desktop the screens do not keep two widgets apart. */
+    /* On a Desktop that shows widgets the screens do not keep two apart. */
     clear_shell(0);
+    surface_widget_session_set_on_desktop(1);
     add_win("Weather", 20, 20, 288, 236, 0);
     add_win("Clock",   400, 20, 200, 216, 0)->screen = 1;
     step_turn(&now, 20000);
@@ -1092,6 +1100,7 @@ int main(void)
     step_turn(&now, 50000);
     step_turn(&now, 400000);
     CHECK(no_widget_overlaps() && find_win("Clock")->screen == 1);
+    surface_widget_session_set_on_desktop(0);
 
     /* The screens are saved and restored with the places. */
     clear_shell(1);
@@ -1132,6 +1141,134 @@ int main(void)
     for (int i = 0; i < g_shell.win_count; i++) {
         CHECK(g_shell.wins[i].screen == 0);
     }
+
+    /* 11. A Desktop that shows no widgets has them laid out for Widgets
+     *     mode: over the Deskbar's place, clear of the pills, a screen each
+     *     where they do not fit together. */
+    g_store_exists = 0;
+    g_store_len = 0u;
+    clear_shell(0);
+    g_shell.global_menubar = 1;
+    g_shell.deskbar_frame = (tiku_rect_t){ 1024 - 168, 26, 168, 360 };
+    surface_widget_session_reset();
+    CHECK(tiku_trk_builtin_widgets_on_desktop() == 0);
+    step_turn(&now, 20000);
+    step_turn(&now, 20000);
+    add_win("News",        10, 10, 592, 384, 0);
+    add_win("Dengue (SG)", 20, 20, 592, 384, 0);
+    add_win("Clock",       30, 30, 238, 156, 0);
+    CHECK(tiku_trk_builtin_arrange_widgets() == 1);
+    CHECK(widgets_on(0) == 2 && widgets_on(1) == 1);
+    CHECK(centred(0) && centred(1));
+    CHECK(g_shell.widget_screen == 0);
+    step_turn(&now, 50000);
+    step_turn(&now, 1500000);
+
+    /* Entering and leaving Widgets mode then moves nothing, and nor does
+     * another place of the Deskbar, Auto-Snap on or off. */
+    for (int automatic = 0; automatic < 2; automatic++) {
+        surface_widget_session_set_auto_snap(automatic);
+        step_turn(&now, 20000);
+        step_turn(&now, 1500000);
+        moves = g_move_count;
+        writes = g_store_writes;
+        for (int change = 0; change < 6; change++) {
+            if (change == 2) {
+                g_shell.deskbar_dock = automatic ? 0 : 4;
+                g_shell.deskbar_frame = automatic
+                    ? (tiku_rect_t){ 1024 - 168, 26, 168, 360 }
+                    : (tiku_rect_t){ 0, 0, 1024, 38 };
+            } else {
+                g_shell.widget_mode = !g_shell.widget_mode;
+            }
+            step_turn(&now, 20000);
+            step_turn(&now, 400000);
+            step_turn(&now, 1500000);
+        }
+        CHECK(g_shell.widget_mode == 1);
+        CHECK(g_move_count == moves && g_store_writes == writes);
+        g_shell.widget_mode = 0;
+        step_turn(&now, 20000);
+    }
+
+    /* With Auto-Snap a widget let go in a free place of Widgets mode has it
+     * still when the mode is left, and is arranged on the next entry. */
+    g_shell.widget_mode = 1;
+    step_turn(&now, 20000);
+    step_turn(&now, 1500000);
+    w = find_win("Clock");
+    w->frame.y = 12;
+    w->frame.x += 3;
+    CHECK(no_widget_overlaps() && !centred(0));
+    step_turn(&now, 50000);
+    step_turn(&now, 400000);
+    moves = g_move_count;
+    g_shell.widget_mode = 0;
+    step_turn(&now, 20000);
+    g_shell.deskbar_dock = 4;
+    step_turn(&now, 20000);
+    step_turn(&now, 1500000);
+    CHECK(g_move_count == moves && !centred(0));
+    g_shell.deskbar_dock = 0;
+    g_shell.widget_mode = 1;
+    step_turn(&now, 20000);
+    CHECK(g_move_count > moves && centred(0));
+    g_shell.widget_mode = 0;
+    step_turn(&now, 20000);
+
+    /* A widget moved on the Desktop is arranged on the next entry. */
+    surface_widget_session_set_auto_snap(0);
+    find_win("Clock")->frame.x = find_win("News")->frame.x;
+    find_win("Clock")->frame.y = find_win("News")->frame.y;
+    find_win("Clock")->screen = find_win("News")->screen;
+    step_turn(&now, 20000);
+    g_shell.widget_mode = 1;
+    CHECK(!no_widget_overlaps());
+    step_turn(&now, 20000);
+    CHECK(no_widget_overlaps());
+    g_shell.widget_mode = 0;
+    step_turn(&now, 20000);
+    step_turn(&now, 1500000);
+
+    /* Showing them on the Desktop is saved at once and moves nothing; with
+     * Auto-Snap they are laid out for the Desktop, and back. */
+    moves = g_move_count;
+    writes = g_store_writes;
+    surface_widget_session_set_on_desktop(1);
+    CHECK(tiku_trk_builtin_widgets_on_desktop() == 1);
+    CHECK(g_store_writes == writes + 1);
+    CHECK(strstr(g_store, "on_desktop=1\n") != NULL);
+    surface_widget_session_set_on_desktop(1);
+    CHECK(g_store_writes == writes + 1);
+    step_turn(&now, 20000);
+    step_turn(&now, 1500000);
+    CHECK(g_move_count == moves);
+    surface_widget_session_set_auto_snap(1);
+    surface_widget_session_set_on_desktop(0);
+    step_turn(&now, 20000);
+    step_turn(&now, 1500000);
+    CHECK(widgets_on(0) == 2 && widgets_on(1) == 1);
+    surface_widget_session_set_on_desktop(1);
+    step_turn(&now, 20000);
+    for (int i = 0; i < g_shell.win_count; i++) {
+        tiku_rect_t f = g_shell.wins[i].frame;
+        CHECK(f.y >= 36 && f.x + f.w <= 1024 - 168 - 12);
+    }
+    step_turn(&now, 1500000);
+
+    /* The setting survives a restart, and a layout without it has none. */
+    surface_widget_session_reset();
+    CHECK(tiku_trk_builtin_widgets_on_desktop() == 0);
+    for (int i = 0; i < 6; i++) step_turn(&now, 50000);
+    CHECK(tiku_trk_builtin_widgets_on_desktop() == 1);
+    surface_widget_session_set_on_desktop(0);
+    CHECK(strstr(g_store, "on_desktop=0\n") != NULL);
+    strcpy(g_store, "version=1\nauto_snap=1\n");
+    g_store_len = strlen(g_store);
+    surface_widget_session_reset();
+    for (int i = 0; i < 6; i++) step_turn(&now, 50000);
+    CHECK(surface_widget_session_auto_snap());
+    CHECK(tiku_trk_builtin_widgets_on_desktop() == 0);
 
     if (g_fails != 0) {
         fprintf(stderr, "test_widget_session: %d/%d checks failed\n",

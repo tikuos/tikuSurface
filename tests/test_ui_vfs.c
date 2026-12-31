@@ -312,6 +312,7 @@ int tiku_trk_builtin_shell_set_theme(int mode) { mock.theme = mode; return 1; }
 static int snap_on_release = 1;
 static int auto_arrange;
 static int snap_on_enter = 1;
+static int widgets_on_desktop;
 
 int tiku_trk_builtin_widget_snap_on_release(void) { return snap_on_release; }
 void surface_widget_session_set_snap_on_release(int on) { snap_on_release = on; }
@@ -319,6 +320,8 @@ int surface_widget_session_auto_snap(void) { return auto_arrange; }
 void surface_widget_session_set_auto_snap(int on) { auto_arrange = on; }
 int surface_widget_session_snap_on_enter(void) { return snap_on_enter; }
 void surface_widget_session_set_snap_on_enter(int on) { snap_on_enter = on; }
+int tiku_trk_builtin_widgets_on_desktop(void) { return widgets_on_desktop; }
+void surface_widget_session_set_on_desktop(int on) { widgets_on_desktop = on; }
 
 int tiku_trk_builtin_shell_set_widget_mode(int enabled)
 {
@@ -1035,6 +1038,8 @@ int main(void)
     assert(strstr(manifest, "/surface/widgets/auto_snap") != NULL);
     assert(strstr(manifest, "/surface/widgets/snap_on_enter\tf\trw\tbool,bool,cached,free;"
                             "read=poll\tsys\t") != NULL);
+    assert(strstr(manifest, "/surface/widgets/on_desktop\tf\trw\tbool,bool,cached,free;"
+                            "read=poll\tsys\t") != NULL);
     assert(strstr(manifest, "/surface/widgets/screen\tf\trw\tu32,,cached,free;"
                             "read=poll\tsys\t") != NULL);
     assert(strstr(manifest, "/surface/memory") != NULL);
@@ -1070,6 +1075,7 @@ int main(void)
     assert(tiku_vfs_write("/surface/widgets/snap_on_release", "0", 1u) == TIKU_VFS_EPERM);
     assert(tiku_vfs_write("/surface/widgets/auto_snap", "1", 1u) == TIKU_VFS_EPERM);
     assert(tiku_vfs_write("/surface/widgets/snap_on_enter", "0", 1u) == TIKU_VFS_EPERM);
+    assert(tiku_vfs_write("/surface/widgets/on_desktop", "1", 1u) == TIKU_VFS_EPERM);
     assert(tiku_vfs_write("/surface/widgets/screen", "1", 1u) == TIKU_VFS_EPERM);
     assert(tiku_vfs_write("/surface/font/size", "14", 2u) == TIKU_VFS_EPERM);
     assert(tiku_vfs_write("/surface/windows/7/zoom", "1", 1u) == TIKU_VFS_EPERM);
@@ -1133,6 +1139,18 @@ int main(void)
     assert(tiku_vfs_write(arrange, "1", 1u) == TIKU_VFS_OK);
     tiku_trk_builtin_turn_hook();
     assert(snap_on_enter && snap_on_release && auto_arrange);
+    /* Widgets on the Desktop are off until asked for, and leave the three
+     * placement switches alone. */
+    const char *desk = "/surface/widgets/on_desktop";
+    assert(tiku_vfs_read(desk, buf, sizeof buf) > 0 && strcmp(buf, "0\n") == 0);
+    assert(tiku_vfs_write(desk, "maybe", 5u) == TIKU_VFS_EINVAL);
+    assert(tiku_vfs_write(desk, "1", 1u) == TIKU_VFS_OK);
+    tiku_trk_builtin_turn_hook();
+    assert(tiku_vfs_read(desk, buf, sizeof buf) > 0 && strcmp(buf, "1\n") == 0);
+    assert(widgets_on_desktop && snap_on_enter && snap_on_release && auto_arrange);
+    assert(tiku_vfs_write(desk, "t", 1u) == TIKU_VFS_OK);
+    tiku_trk_builtin_turn_hook();
+    assert(!widgets_on_desktop);
     assert(tiku_vfs_write("/surface/widget_mode", "maybe", 5u) == TIKU_VFS_EINVAL);
     assert(tiku_vfs_write("/surface/widget_mode", "1", 1u) == TIKU_VFS_OK);
     tiku_trk_builtin_turn_hook();

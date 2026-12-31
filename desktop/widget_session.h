@@ -34,7 +34,9 @@ void surface_widget_session_sync_at(const tiku_trk_builtin_shell_snapshot_t *she
                                     int64_t now_us);
 
 /** @brief Snap all open widgets into optimal non-overlapping placement now.
- *         In Widgets mode a widget keeps its screen while it fits there.
+ *         Laid out for Widgets mode, a widget keeps its screen while it fits
+ *         there; the layout is for the Desktop when that is up and shows
+ *         widgets.
  *  @return nonzero if at least one widget is open to arrange. */
 int surface_widget_session_snap(const tiku_trk_builtin_shell_snapshot_t *shell);
 
@@ -60,6 +62,13 @@ int surface_widget_session_snap_on_enter(void);
 /** @brief Save the preference for arranging on entering Widgets mode without
  *         moving any widgets. */
 void surface_widget_session_set_snap_on_enter(int enabled);
+
+/** @brief Nonzero when the Desktop shows the widgets behind the programs;
+ *         off, it shows none and they are laid out for Widgets mode. */
+int tiku_trk_builtin_widgets_on_desktop(void);
+
+/** @brief Save whether the Desktop shows the widgets. */
+void surface_widget_session_set_on_desktop(int enabled);
 
 /** @brief Reset in-memory widget session tracking state. */
 void surface_widget_session_reset(void);

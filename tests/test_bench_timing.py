@@ -1384,6 +1384,15 @@ class RunTests(unittest.TestCase):
         self.assertEqual(results, seen)
         return [(result['key'], result['status']) for result in results], clean, results, metrics
 
+    def test_each_measurement_has_the_widgets_on_the_desktop_and_puts_them_away(self):
+        self.d.settings[run.ON_DESKTOP] = '0'
+        statuses, clean, _results, _metrics = self.run_it(['motion', 'window-drag'])
+        self.assertEqual([('inventory', 'passed'), ('motion', 'passed'),
+                          ('window-drag', 'passed')], statuses)
+        self.assertTrue(clean)
+        self.assertEqual(['1', '0'] * 2, [line.rsplit(' ', 1)[1] for line in self.d.board.executed
+                                          if line.startswith(f'write {run.ON_DESKTOP} ')])
+
     def test_every_measurement_passes_and_gives_the_policys_metrics(self):
         statuses, clean, results, metrics = self.run_it()
         self.assertEqual([(key, 'passed') for key in self.KEYS], statuses,

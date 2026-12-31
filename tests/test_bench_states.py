@@ -743,6 +743,15 @@ class RunTests(Case):
         d.entry = d.saved()
         return d.opens[opener][0]
 
+    def test_each_state_has_the_widgets_on_the_desktop_and_puts_them_away(self):
+        d = self.d
+        d.settings[run.ON_DESKTOP] = '0'
+        d.entry = d.saved()
+        self.go('menu', 'drag')
+        self.assertTrue(self.ok)
+        self.assertEqual(['1', '0'] * 2, writes(d, run.ON_DESKTOP))
+        self.restored()
+
     def test_references_do_not_depend_on_the_widgets_of_the_user(self):
         selected = ('forecast', 'app-orbit', 'widget-calendar', 'dark-menu')
         first = self.accept(*selected)
@@ -1209,6 +1218,15 @@ class S31Tests(unittest.TestCase):
         results, ok = states.run_screens(d.drv, d, list(selected or S31_KEYS), candidate, None,
                                          Path(self.dir.name) / out, self.refs)
         return {result['key']: result for result in results}, ok
+
+    def test_widgets_are_put_on_the_desktop_once_for_all_the_states(self):
+        d = s31_desk()
+        d.settings[run.ON_DESKTOP] = '0'
+        d.entry = d.saved()
+        _by, ok = self.go(d, 'out', 'menu', 'app-orbit')
+        self.assertTrue(ok)
+        self.assertEqual(['1', '0'], writes(d, run.ON_DESKTOP))
+        self.assertEqual(d.entry, d.saved())
 
     def test_board_has_the_states_of_the_ek_ra8p1_whose_programs_it_places(self):
         self.assertEqual(['inventory', *S31_KEYS], states.checks('esp32s31_korvo1'))

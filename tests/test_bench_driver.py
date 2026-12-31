@@ -865,6 +865,9 @@ class Stacked:
 BUNDLE = b'TSAPP001' + b'fixture bytes' * 10
 
 
+SNAP, DESK = '/surface/widgets/auto_snap', '/surface/widgets/on_desk'
+
+
 class GuardTests(unittest.TestCase):
     def test_restores_settings_windows_and_focus_after_a_pass(self):
         board, drv, log, frames = desktop()
@@ -1133,6 +1136,70 @@ class GuardTests(unittest.TestCase):
                           'theme=light'], log)
         self.assertEqual(['light\n'], seen)
         self.assertEqual(['later: ZeroDivisionError: division by zero'], guard.problems)
+
+    def under(self, snap='1', desk='0', deaf=(), moves=None):
+        """A desktop with the settings SNAP and DESK, the guard that runs
+        under 0 and 1 of them, the log of their writes and the frames.  The
+        writes in ``deaf`` change nothing; the one ``moves`` names moves
+        window 4."""
+        board, drv, log, frames = desktop()
+        board.nodes.update({SNAP: snap + '\n', DESK: desk + '\n'})
+
+        def take(path):
+            def write(value):
+                log.append(f'{path[-4:]}={value}')
+                if log[-1] not in deaf:
+                    board.nodes[path] = value + '\n'
+                if log[-1] == moves:
+                    frames['4'] = '1,2,212,136'
+            return write
+        for path in (SNAP, DESK):
+            board.on_write[path] = take(path)
+        return board, driver.DesktopGuard(drv, settings=(SNAP,), under=((SNAP, '0'), (DESK, '1')),
+                                          settle=1.0), log, frames
+
+    def test_test_runs_under_settings_written_back_after_the_rest(self):
+        board, guard, log, frames = self.under()
+        with guard:
+            self.assertEqual(('0\n', '1\n'), (board.nodes[SNAP], board.nodes[DESK]))
+            guard.defer('restored', lambda: log.append('restored'), restored=True)
+            frames['4'] = '0,0,50,50'
+        self.assertEqual(['snap=0', 'desk=1', 'restored', 'desk=0', 'snap=1'], log)
+        self.assertTrue(guard.cleanup_ok, guard.problems)
+        self.assertEqual('564,20,212,136', frames['4'])
+
+    def test_setting_found_as_the_test_wants_it_is_not_written(self):
+        for snap, desk, wrote in (('0', '1', []), ('0', '0', ['desk=1', 'desk=0'])):
+            _board, guard, log, _frames = self.under(snap, desk)
+            with guard:
+                pass
+            self.assertEqual(wrote, log)
+
+    def test_setting_that_cannot_be_put_back_or_moves_a_window_is_a_problem(self):
+        for faults, text in (
+                ({'deaf': ('desk=0',)}, f'write {DESK} back: CleanupError: {DESK} does not read '
+                                        'the value written'),
+                ({'moves': 'snap=1'}, 'read the windows again: CleanupError: they read .* with '
+                                      f'{SNAP} and {DESK} written back')):
+            with self.subTest(faults=faults):
+                _board, guard, log, _frames = self.under(**faults)
+                with self.assertRaisesRegex(driver.CleanupError, text):
+                    with guard:
+                        pass
+                self.assertIs(False, guard.cleanup_ok)
+                self.assertEqual('snap=1', log[-1])
+
+    def test_failed_entry_writes_back_what_it_wrote(self):
+        board, guard, log, _frames = self.under(deaf=('desk=1',))
+        with self.assertRaisesRegex(driver.CleanupError, f'{DESK} does not read the value'):
+            with guard:
+                self.fail('the guard was entered')
+        self.assertEqual(['snap=0', 'desk=1', 'desk=0', 'snap=1'], log)
+        self.assertEqual(('1\n', '0\n'), (board.nodes[SNAP], board.nodes[DESK]))
+        board, guard, log, _frames = self.under(deaf=('desk=1', 'snap=1'))
+        with self.assertRaises(driver.CleanupError) as raised:
+            guard.__enter__()
+        self.assertRegex(raised.exception.__notes__[0], f'^cleanup: write {SNAP} back: ')
 
     def test_setting_whose_restore_shows_late_is_waited_for(self):
         board, drv, log, frames = desktop()

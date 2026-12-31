@@ -227,9 +227,10 @@ class ModeTests(unittest.TestCase):
         self.restored()
         # light is shown already; then dark, light, dark inside and light back.
         self.assertEqual(['dark', 'light', 'dark', 'light'], self.writes(run.THEME))
-        # Four entries for the themes and the snap pairs, one with snap on
-        # enter off and two with it on.
-        self.assertEqual(['1', '0'] * 7, self.writes(run.WIDGET_MODE))
+        # Four entries for the themes and the snap pairs, one with no widgets
+        # on the Desktop, one with snap on enter off and two with it on.
+        self.assertEqual(['1', '0'] * 8, self.writes(run.WIDGET_MODE))
+        self.assertEqual(['0', '1'], self.writes(run.ON_DESKTOP))
         # Off for the round trips, on for the two entries, off after them
         # and back to the value found.
         self.assertEqual(['0', '1', '0', '1'], self.writes(run.SNAP_ON_ENTER))
@@ -401,8 +402,44 @@ class ModeTests(unittest.TestCase):
         with self.assertRaises(driver.ShellError) as raised:
             self.go()
         self.assertRegex(raised.exception.__notes__[0], 'turn auto-snap and snap on enter off, '
-                         'leave Widgets mode and restore the theme before the windows: ShellError')
+                         'show the widgets on the Desktop, leave Widgets mode and restore the '
+                         'theme before the windows: ShellError')
         self.assertEqual(('dark', '1'), (d.settings[run.THEME], d.settings[run.WIDGET_MODE]))
+
+    def apart(self, faulty, text):
+        """Run the check on a desktop where ``faulty(desk, wid, since)`` says
+        whether a window is out; ``since`` holds the writes from the first
+        that turned the widgets on the Desktop off."""
+        self.d = d = ModeDesk()
+        off = f'write {run.ON_DESKTOP} 0'
+
+        def out(wid):
+            done = d.board.executed
+            since = done[done.index(off):] if off in done else []
+            return faulty(d, wid, since)
+        d.out = out
+        self.fails(text + r': the windows as \(ID, frame, hidden, widget\) .*: not seen in 1 s')
+        self.assertEqual(['0', '1'], self.writes(run.ON_DESKTOP))
+        done = d.board.executed
+        self.assertLess(done.index(off.replace(' 0', ' 1')),
+                        done.index('write /surface/windows/9/close 1'))
+
+    def test_widgets_shown_or_hidden_in_the_wrong_mode_with_them_off_fail(self):
+        entered = f'write {run.WIDGET_MODE} 1'
+        right = ModeDesk.out
+        for faulty, text in (
+                (lambda d, wid, since: wid in d.hidden, 'before'),
+                (lambda d, wid, since: wid in d.hidden or bool(since) and wid in d.widgets,
+                 'inside'),
+                (lambda d, wid, since: (wid in d.hidden if entered in since else right(d, wid)),
+                 'after')):
+            with self.subTest(text=text):
+                self.apart(faulty, f'no widgets on the Desktop, {text} Widgets mode')
+
+    def test_widgets_that_stay_hidden_once_they_are_on_again_fail(self):
+        self.apart(lambda d, wid, since: (
+            wid in d.hidden or bool(since) and wid in d.widgets
+            and d.settings[run.WIDGET_MODE] == '0'), 'widgets on the Desktop again')
 
     def test_program_that_stays_shown_in_widgets_mode_fails(self):
         for flag in ('mode_deaf', 'mode_partial'):

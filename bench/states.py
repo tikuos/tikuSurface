@@ -810,7 +810,8 @@ def run_screens(drv, installer, selected, candidate, bundle, out, references=REF
     if board in run.SAVE_SECONDS and order:
         fixed = tuple(path for path, _value in FIXED)
         settings = tuple(path for path in settings if path not in fixed)
-        hold = driver.DesktopGuard(drv, settings=fixed, packages=None, private=PRIVATE)
+        hold = driver.DesktopGuard(drv, settings=fixed, packages=None, private=PRIVATE,
+                                   under=run.SHOWN)
         try:
             hold.__enter__()
         except driver.DriverError as e:
@@ -852,7 +853,8 @@ def _states(drv, installer, order, states, settings, hold, candidate, bundle, la
             continue
         guard = driver.DesktopGuard(drv, settings=settings, installer=installer,
                                     packages=run.package_list(candidate), private=PRIVATE,
-                                    watch=(run.NET_STATE, run.NET_GENERATION, *counters))
+                                    watch=(run.NET_STATE, run.NET_GENERATION, *counters),
+                                    under=run.SHOWN)
         named = None
         try:
             with guard as entered:

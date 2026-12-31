@@ -97,7 +97,8 @@ class Desktop:
     link generation ``link``.  A press on the widget drags it by the
     pointer's displacement; with a snap setting on, the widget's left edge
     goes to a multiple of 16, while it moves for ``auto_snap`` and at the
-    release for ``snap_on_release``.  The attributes named ``break_*`` switch one
+    release for ``snap_on_release``.  The Desktop shows the widgets, unless
+    ``on_desktop`` reads 0.  The attributes named ``break_*`` switch one
     behaviour to a faulty one.
     """
 
@@ -144,7 +145,8 @@ class Desktop:
         self.control = []
         self.installed = {'org.tikuos.edit': '11' * 8, 'org.tikuos.widget.todo': '22' * 8}
         self.settings = {WEATHER_MODE: 'inherit', run.WEATHER_LOCATION: 'Home Town, 1.5, 2.5',
-                         run.WEATHER_OPEN: '1', run.SNAP_ON_RELEASE: '1', run.AUTO_SNAP: '1'}
+                         run.WEATHER_OPEN: '1', run.SNAP_ON_RELEASE: '1', run.AUTO_SNAP: '1',
+                         run.ON_DESKTOP: '1'}
         self.effective = None
         self.break_growth = self.break_retain = self.break_back = False
         self.break_jump = self.break_snap = self.break_program = self.break_order = False
@@ -244,8 +246,15 @@ class Desktop:
             self.focus = None
         return ''.join(f'{wid}\t{int(wid == self.focus)}\t{int(wid in self.minimized)}'
                        f'\t{",".join(map(str, self.frames[wid]))}'
-                       f'\t{int(wid in self.hidden)}\t{int(wid in self.widgets)}'
+                       f'\t{int(self.out(wid))}\t{int(wid in self.widgets)}'
                        f'\t{self.titles[wid]}\n' for wid in self.stack()) or '\n'
+
+    def out(self, wid):
+        """Whether a window is not shown: a widget outside Widgets mode with
+        the widgets on the Desktop turned off is one."""
+        return (wid in self.hidden or wid in self.widgets
+                and self.settings[run.ON_DESKTOP] == '0'
+                and self.settings.get(run.WIDGET_MODE, '0') == '0')
 
     def stack(self):
         """The open windows lowest first: the widgets, then the programs."""
@@ -269,7 +278,7 @@ class Desktop:
         stack = self.stack()
         return any(x <= px < x + w and y <= py < y + h
                    for x, y, w, h in (self.frames[o] for o in stack[stack.index(wid) + 1:]
-                                      if o not in self.hidden and o not in self.minimized))
+                                      if not self.out(o) and o not in self.minimized))
 
     def packages(self):
         return ''.join(f'{name}\t9000\t{digest}\t{SDK[:16]}\n'
@@ -1490,6 +1499,33 @@ class SuiteTests(unittest.TestCase):
         self.assertEqual('candidate', results[0]['detail']['identity'])
         self.assertEqual('9', results[2]['detail']['program'])
         self.assertEqual({'4': self.d.forecast, '7': (300, 100, 400, 300)}, self.d.frames)
+
+    def test_each_check_has_the_widgets_on_the_desktop_and_puts_them_away(self):
+        d = self.d
+        d.settings[run.ON_DESKTOP] = '0'
+        rows = d.windows()
+        self.assertTrue(d.out('4') and not d.out('7'))
+        statuses, clean, _results = self.run_it(['radar', 'drag', 'restore'])
+        self.assertEqual([('inventory', 'passed'), ('radar', 'passed'), ('drag', 'passed'),
+                          ('restore', 'passed')], statuses)
+        self.assertTrue(clean)
+        self.assertEqual([['1', '0'] * 3, ['0', '1'] * 3],
+                         [[line.rsplit(' ', 1)[1] for line in d.board.executed
+                           if line.startswith(f'write {path} ')]
+                          for path in (run.ON_DESKTOP, run.AUTO_SNAP)])
+        self.assertEqual((rows, '1', '0'), (d.windows(), d.settings[run.AUTO_SNAP],
+                                            d.settings[run.ON_DESKTOP]))
+
+    def test_widgets_that_cannot_be_shown_fail_the_check_and_stop_the_run(self):
+        self.d.settings[run.ON_DESKTOP] = '0'
+        self.d.board.on_write[run.ON_DESKTOP] = lambda value: None
+        statuses, clean, results = self.run_it(['radar', 'drag'])
+        self.assertEqual([('inventory', 'passed'), ('radar', 'failed'), ('drag', 'blocked')],
+                         statuses)
+        self.assertFalse(clean)
+        self.assertRegex(results[1]['detail'],
+                         f'^{run.ON_DESKTOP} does not read the value written')
+        self.assertEqual('1', self.d.settings[run.AUTO_SNAP])
 
     def test_program_left_focused_where_none_was_gives_way_to_the_widget(self):
         self.d.focus = None

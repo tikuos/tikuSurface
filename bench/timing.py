@@ -1161,7 +1161,8 @@ def run_timed(drv, installer, selected, candidate, bundle, budgets, finished=Non
         guard = driver.DesktopGuard(drv, settings=run.saved(SETTINGS, candidate),
                                     installer=installer,
                                     packages=run.package_list(candidate), private=run.PRIVATE,
-                                    watch=(run.NET_STATE, run.NET_GENERATION, *counters))
+                                    watch=(run.NET_STATE, run.NET_GENERATION, *counters),
+                                    under=run.SHOWN)
         named = None
         try:
             with guard as entered:

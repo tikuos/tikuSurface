@@ -137,6 +137,7 @@ static int64_t           ws_dirty_since_us;  /**< Start of the current write del
 static int               ws_auto_snap;
 static int               ws_snap_on_release = 1;
 static int               ws_snap_on_enter = 1;
+static int               ws_on_desktop;      /**< The Desktop shows widgets too */
 static int               ws_placement_changed;
 static int               ws_arrange_on_enable;
 static int               ws_snap_requested;
@@ -452,6 +453,8 @@ static int ws_load_store(ws_list_t *out)
             /* On unless the layout says off: a layout saved without the
              * line keeps the value the session starts with. */
             ws_snap_on_enter = 0;
+        } else if (strcmp(line, "on_desktop=1") == 0) {
+            ws_on_desktop = 1;
         } else if (strncmp(line, "widget=", 7u) == 0 &&
                    out->count < WS_SESSION_MAX) {
             char id[64];
@@ -478,7 +481,7 @@ static int ws_load_store(ws_list_t *out)
     return has_ver ? 1 : 0;
 }
 
-/** @brief Write window positions and the three placement preferences
+/** @brief Write window positions and the four widget preferences
  *         together. */
 static void ws_save_store(const ws_list_t *list)
 {
@@ -492,8 +495,10 @@ static void ws_save_store(const ws_list_t *list)
         return;
     }
     n = snprintf(buf, sizeof buf,
-                 "version=1\nauto_snap=%d\nsnap_on_release=%d\nsnap_on_enter=%d\n",
-                 ws_auto_snap, ws_snap_on_release, ws_snap_on_enter);
+                 "version=1\nauto_snap=%d\nsnap_on_release=%d\nsnap_on_enter=%d\n"
+                 "on_desktop=%d\n",
+                 ws_auto_snap, ws_snap_on_release, ws_snap_on_enter,
+                 ws_on_desktop);
     if (n <= 0 || (size_t)n >= sizeof buf) return;
     pos = (size_t)n;
     for (int i = 0; i < list->count; i++) {
@@ -689,6 +694,13 @@ static void ws_record_env(const tiku_trk_builtin_shell_snapshot_t *shell)
     ws_last_env_valid = 1;
 }
 
+/** @brief Test whether the widgets are laid out for Widgets mode: always,
+ *         unless the Desktop shows them too and is up. */
+static int ws_alone(const tiku_trk_builtin_shell_snapshot_t *shell)
+{
+    return shell->widget_mode || !ws_on_desktop;
+}
+
 /** @brief Test whether the desktop is in Widgets mode and was outside it at
  *         the last record.  The mode at the start is recorded before the
  *         first test. */
@@ -697,12 +709,16 @@ static int ws_entered_widget_mode(const tiku_trk_builtin_shell_snapshot_t *shell
     return shell && shell->widget_mode != 0 && !ws_last_widget_mode;
 }
 
-/** @brief Test whether the current desktop layout requires a new work area. */
+/** @brief Test whether the widgets need a new layout: Widgets mode entered,
+ *         or the screen changed, or, with widgets on the Desktop, Widgets
+ *         mode left or the Deskbar moved. */
 static int ws_env_changed(const tiku_trk_builtin_shell_snapshot_t *shell)
 {
     if (!shell || !ws_last_env_valid) return 0;
-    return (shell->widget_mode != 0) != ws_last_widget_mode ||
-           shell->deskbar_dock != ws_last_deskbar_dock ||
+    return ws_entered_widget_mode(shell) ||
+           (ws_on_desktop &&
+            ((shell->widget_mode != 0) != ws_last_widget_mode ||
+             shell->deskbar_dock != ws_last_deskbar_dock)) ||
            shell->screen_w != ws_last_screen_w ||
            shell->screen_h != ws_last_screen_h;
 }
@@ -737,7 +753,7 @@ static tiku_rect_t ws_compute_work_area(
     int y1 = shell->screen_h - WS_SNAP_MARGIN;
 
     if (use_pill_excl) *use_pill_excl = 0;
-    if (shell->widget_mode) {
+    if (ws_alone(shell)) {
         if (max_item_h <= (shell->screen_h - WS_WIDGET_PILL_BOTTOM) - y0 &&
             shell->screen_h - WS_WIDGET_PILL_BOTTOM < y1) {
             y1 = shell->screen_h - WS_WIDGET_PILL_BOTTOM;
@@ -877,7 +893,7 @@ static int ws_collect_snap_items(const tiku_trk_builtin_shell_snapshot_t *shell,
         ws_snap_items[count].frame = shown ? w->frame : ws_layout_frame(w);
         ws_snap_items[count].dst = ws_snap_items[count].frame;
         /* The Desktop shows the widgets of every screen together. */
-        ws_snap_items[count].from = shell->widget_mode ? w->screen : 0;
+        ws_snap_items[count].from = ws_alone(shell) ? w->screen : 0;
         ws_snap_items[count].screen = ws_snap_items[count].from;
         ws_snap_items[count].placed = 0u;
         count++;
@@ -996,8 +1012,8 @@ static int ws_place(ws_snap_item_t *item, tiku_rect_t work, int *free_n)
  *
  * The widgets that are on screen @p own come first, then those that did not
  * fit on the screens before it. The first one sets the space there is for the
- * others, and in Widgets mode it has a place even when it is larger than that
- * space.
+ * others, and in a layout for Widgets mode it has a place even when it is
+ * larger than that space.
  *
  * @param own   Screen the widgets are on, or -1 to take those of any screen
  * @param pills Screens the screen pill has a number for
@@ -1029,7 +1045,7 @@ static int ws_fill(const tiku_trk_builtin_shell_snapshot_t *shell, int n,
                 }
             }
             if (!ws_place(item, area->work, &free_n)) {
-                if (started || !shell->widget_mode) {
+                if (started || !ws_alone(shell)) {
                     started = 1;
                     continue;
                 }
@@ -1049,9 +1065,9 @@ static int ws_fill(const tiku_trk_builtin_shell_snapshot_t *shell, int n,
 /**
  * @brief Give the collected widgets places that do not overlap.
  *
- * In Widgets mode a widget that does not fit on its screen goes to the next
- * one with room for it, and a screen without widgets is left out. On the
- * Desktop the widgets without a place keep placed at zero.
+ * In a layout for Widgets mode a widget that does not fit on its screen goes
+ * to the next one with room for it, and a screen without widgets is left out.
+ * In one for the Desktop the widgets without a place keep placed at zero.
  *
  * @param gather Fill the screens in order with the widgets of all of them
  * @param pills  Screens the screen pill has a number for
@@ -1077,7 +1093,7 @@ static int ws_pack(const tiku_trk_builtin_shell_snapshot_t *shell, int n,
             if (own == shell->widget_screen) *shown = screen;
         }
         left -= ws_fill(shell, n, screen, own, pills);
-        if (left == 0 || !shell->widget_mode) return screen + 1;
+        if (left == 0 || !ws_alone(shell)) return screen + 1;
     }
 }
 
@@ -1175,7 +1191,7 @@ static int ws_arrange(const tiku_trk_builtin_shell_snapshot_t *shell,
             (void)tiku_trk_builtin_shell_window_frame(ws_snap_items[i].win_id,
                                                       dst);
         }
-        if (shell->widget_mode) {
+        if (ws_alone(shell)) {
             (void)tiku_trk_builtin_shell_widget_screen(ws_snap_items[i].win_id,
                                                        ws_snap_items[i].screen);
         }
@@ -1216,7 +1232,7 @@ int surface_widget_session_auto_snap(void)
     return ws_auto_snap != 0;
 }
 
-/** @brief Save the three switches with the latest observed widget positions.
+/** @brief Save the four switches with the latest observed widget positions.
  *  @note A restore must finish before its positions can be saved. */
 static void ws_save_placement(void)
 {
@@ -1269,6 +1285,21 @@ void surface_widget_session_set_snap_on_enter(int enabled)
     ws_save_placement();
 }
 
+int tiku_trk_builtin_widgets_on_desktop(void)
+{
+    return ws_on_desktop;
+}
+
+void surface_widget_session_set_on_desktop(int enabled)
+{
+    int next = enabled != 0;
+
+    if (next == ws_on_desktop) return;
+    ws_on_desktop = next;
+    if (ws_auto_snap) ws_snap_requested = 1;
+    ws_save_placement();
+}
+
 void surface_widget_session_sync_at(const tiku_trk_builtin_shell_snapshot_t *shell,
                                     int64_t now_us)
 {
@@ -1314,6 +1345,9 @@ void surface_widget_session_sync_at(const tiku_trk_builtin_shell_snapshot_t *she
     }
 
     ws_capture_current(shell, &cur);
+    /* Leaving Widgets mode hides the widgets where they are; the next entry
+     * is told by this. */
+    if (!shell->widget_mode && !ws_on_desktop) ws_last_widget_mode = 0;
     if (ws_auto_snap) {
         /* Entering Widgets mode is one of the changes this arranges for. */
         int env_chg = ws_env_changed(shell);
@@ -1394,6 +1428,7 @@ void surface_widget_session_reset(void)
     ws_auto_snap = 0;
     ws_snap_on_release = 1;
     ws_snap_on_enter = 1;
+    ws_on_desktop = 0;
     ws_placement_changed = 0;
     ws_arrange_on_enable = 0;
     ws_snap_requested = 0;
