@@ -163,6 +163,7 @@ static int  g_launch_count;
 static int  g_move_count;
 static int  g_screen_count;     /**< Changes of a widget's screen */
 static int  g_show_count;       /**< Requests to show a screen */
+static int  g_home_count;       /**< Changes of an expanded widget's place */
 static int  g_pending_dengue_turns;
 static int  g_pending_pomo_turns;
 
@@ -242,6 +243,28 @@ int tiku_trk_builtin_shell_window_frame(uint32_t id, tiku_rect_t frame)
         }
     }
     return 0;
+}
+
+int tiku_trk_builtin_shell_widget_home(uint32_t id, int x, int y)
+{
+    for (int i = 0; i < g_shell.win_count; i++) {
+        if (g_shell.wins[i].id == id && g_shell.wins[i].zoomed) {
+            g_shell.wins[i].home.x = x;
+            g_shell.wins[i].home.y = y;
+            g_home_count++;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/** @brief Expand a widget over the others, as its own button does. */
+static void expand_win(tiku_trk_builtin_win_t *win)
+{
+    win->widget = 1u;
+    win->zoomed = 1u;
+    win->home = win->frame;
+    win->frame = (tiku_rect_t){ 12, 9, 1000, 537 };
 }
 
 int tiku_trk_builtin_shell_widget_screen(uint32_t id, int screen)
@@ -981,6 +1004,40 @@ int main(void)
     CHECK(tiku_trk_builtin_arrange_widgets() == 1);
     CHECK(no_widget_overlaps() && centred(1) && widgets_on(1) == 2);
     CHECK(find_win("Weather")->screen == 1);
+
+    /* An expanded widget stays as it is while the others are lined up, and
+     * its place to go back to is lined up with them on their one screen. */
+    clear_shell(1);
+    add_win("News",    10, 10, 362, 500, 0);
+    add_win("Weather", 20, 20, 286, 344, 0);
+    add_win("Clock",   30, 30, 238, 156, 0);
+    w = find_win("News");
+    expand_win(w);
+    g_home_count = 0;
+    CHECK(tiku_trk_builtin_arrange_widgets() == 1);
+    CHECK(w->frame.x == 12 && w->frame.y == 9 && w->frame.w == 1000);
+    CHECK(g_home_count == 1 && w->home.w == 362 && w->home.h == 500);
+    w->frame = w->home;
+    w->zoomed = 0u;
+    CHECK(no_widget_overlaps() && centred(0) && widgets_on(0) == 3);
+
+    /* The saved layout has its place too, whether it opens or goes back. */
+    step_turn(&now, 50000);
+    step_turn(&now, 1500000);
+    step_turn(&now, 1500000);
+    writes = g_store_writes;
+    moves = g_move_count;
+    expand_win(w);
+    step_turn(&now, 50000);
+    step_turn(&now, 1500000);
+    step_turn(&now, 1500000);
+    CHECK(g_store_writes == writes && g_move_count == moves);
+    CHECK(strstr(g_store, "1000") == NULL);
+    w->frame = w->home;
+    w->zoomed = 0u;
+    step_turn(&now, 50000);
+    step_turn(&now, 1500000);
+    CHECK(g_store_writes == writes && g_move_count == moves);
 
     /* A widget opened on a screen without room for it goes on to the next,
      * and those of that screen keep their places before it. */

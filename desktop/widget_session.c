@@ -155,6 +155,7 @@ typedef struct {
     int         from;     /**< Screen of Widgets mode it is on, from 0 */
     int         screen;   /**< Screen it is given */
     uint8_t     placed;   /**< A free place was found for it */
+    uint8_t     expanded; /**< Lies over the others; only its place moves */
 } ws_snap_item_t;
 
 typedef struct {
@@ -358,9 +359,16 @@ static int ws_list_equal(const ws_list_t *a, const ws_list_t *b)
     return 1;
 }
 
+/** @brief Return whether a widget is expanded and has a place to go back to. */
+static int ws_expanded(const tiku_trk_builtin_win_t *w)
+{
+    return w->widget && w->zoomed && !w->resizable;
+}
+
 /** @brief Keep temporary view changes out of layout and persistence. */
 static tiku_rect_t ws_layout_frame(const tiku_trk_builtin_win_t *w)
 {
+    if (ws_expanded(w)) return w->home;
 #if SURFACE_NET_PREFS
     return surface_weather_widget_layout_frame(w->id, w->frame);
 #else
@@ -876,7 +884,8 @@ static void ws_free_subtract(int *count, tiku_rect_t used)
 
 /** @brief Collect the windows eligible for automatic placement.
  *  @param shown Use the size a widget is shown in, which Weather's radar
- *               enlarges, and not the size its saved layout has */
+ *               enlarges, and not the size its saved layout has. An expanded
+ *               widget lies over the others and has the latter in both */
 static int ws_collect_snap_items(const tiku_trk_builtin_shell_snapshot_t *shell,
                                  int shown)
 {
@@ -890,7 +899,9 @@ static int ws_collect_snap_items(const tiku_trk_builtin_shell_snapshot_t *shell,
         }
         if (ws_cat_find_title(w->title) < 0) continue;
         ws_snap_items[count].win_id = w->id;
-        ws_snap_items[count].frame = shown ? w->frame : ws_layout_frame(w);
+        ws_snap_items[count].expanded = (uint8_t)ws_expanded(w);
+        ws_snap_items[count].frame = shown && !ws_expanded(w)
+                                         ? w->frame : ws_layout_frame(w);
         ws_snap_items[count].dst = ws_snap_items[count].frame;
         /* The Desktop shows the widgets of every screen together. */
         ws_snap_items[count].from = ws_alone(shell) ? w->screen : 0;
@@ -1187,7 +1198,12 @@ static int ws_arrange(const tiku_trk_builtin_shell_snapshot_t *shell,
     for (int i = 0; i < n; i++) {
         tiku_rect_t cur = ws_snap_items[i].frame;
         tiku_rect_t dst = ws_snap_items[i].dst;
-        if (dst.x != cur.x || dst.y != cur.y) {
+        if (dst.x == cur.x && dst.y == cur.y) {
+            /* The widget is in its place. */
+        } else if (ws_snap_items[i].expanded) {
+            (void)tiku_trk_builtin_shell_widget_home(ws_snap_items[i].win_id,
+                                                     dst.x, dst.y);
+        } else {
             (void)tiku_trk_builtin_shell_window_frame(ws_snap_items[i].win_id,
                                                       dst);
         }
