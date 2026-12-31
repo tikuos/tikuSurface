@@ -841,6 +841,19 @@ widget-session-test: $(BUILD)/test-widget-session
 	$(BUILD)/test-widget-session
 test: widget-session-test
 
+$(BUILD)/test-app-session: tests/test_app_session.c desktop/app_session.c desktop/app_session.h platform/tikuos/app_worker.h \
+        $(addprefix foundation/kits/,application/tiku_remote.c application/tiku_app.c interface/tiku_clipboard.c interface/tiku_dl.c interface/tiku_access.c support/tiku_msg.c) $(LIBS) | $(BUILD)
+	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) $(CFLAGS) -std=gnu11 -Wall -Wextra -Werror \
+	    -Wno-unused-parameter -DTIKU_SHELL_PACKAGE_PROCESSES=1 -DTIKU_REMOTE_PACKET_ONLY=1 \
+	    -fsanitize=address,undefined -fno-omit-frame-pointer \
+	    -Idesktop -Iplatform/tikuos -Ifoundation/kits/application -Ifoundation/packages/shell/system/desktop \
+	    $(addprefix -Ifoundation/kits/,interface support storage device) -ffunction-sections -fdata-sections \
+	    $(filter %.c,$^) $(SDK_LIBRARIES) -Wl,--gc-sections -lm -o $@
+.PHONY: app-session-test
+app-session-test: $(BUILD)/test-app-session
+	$(BUILD)/test-app-session
+test: app-session-test
+
 # The Deskbar tray's icons, in a build whose widgets are packages and in one
 # that holds every widget.  The link drops the table of programs in
 # desktop/builtins.c with the entry points it names, which the sanitizer's

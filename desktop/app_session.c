@@ -47,6 +47,7 @@ typedef struct session {
     const tiku_app_descriptor_t *app;
     unsigned slot;
     int detached;
+    int widget;             /**< The package is in the "widgets" category */
     int full_damage;
     atomic_int stopping;
     _Atomic(struct request *) pending;
@@ -129,6 +130,12 @@ static int receive(session_t *s, void *arg)
         if (header[0] == TIKU_RMSG_DRAW || header[0] == TIKU_RMSG_FRAME)
             damage_window(s, published_window(s, header[2]),
                           (tiku_rect_t){0, 0, TIKU_REMOTE_MAX_DIM, TIKU_REMOTE_MAX_DIM});
+        /* The widget's own PLACE follows in a later turn.  The Desktop would
+         * show the window as a program's, without content, until then. */
+        if (header[0] == TIKU_RMSG_OPEN && header[2] == 1 && s->widget) {
+            tiku_remote_window_t *win = published_window(s, 1);
+            if (win) win->wants_place = TIKU_APP_PLACE_NOTE;
+        }
     }
     return accepted;
 }
@@ -477,6 +484,16 @@ static int deliver(void *ctx, uint32_t type, const void *data, uint32_t n)
     return ok;
 }
 
+/** @brief Whether the installed package @p id is in the "widgets" category. */
+static int widget_package(const char *id)
+{
+    tiku_manifest_t manifest;
+
+    for (unsigned i = 0; tiku_trk_package_manifest(i, &manifest); ++i)
+        if (!strcmp(manifest.id, id)) return !strcmp(manifest.category, "widgets");
+    return 0;
+}
+
 /*---------------------------------------------------------------------------*/
 /* PUBLIC FUNCTIONS                                                          */
 /*---------------------------------------------------------------------------*/
@@ -508,6 +525,7 @@ int tiku_trk_package_launch(const char *id, const char *path)
     s->next_id = s->windows = 0;
     strcpy(s->document, path ? path : "");
     s->app = app;
+    s->widget = widget_package(id);
     s->remote = tiku_remote_attach(listener, deliver, s);
     if (s->remote) {
         snprintf(s->remote->name, sizeof s->remote->name, "%s", app->name);
