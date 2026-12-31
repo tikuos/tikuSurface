@@ -109,11 +109,19 @@ static tiku_rect_t d_clip_intersect(tiku_rect_t a, tiku_rect_t b)
     return (tiku_rect_t){ x0, y0, x1 - x0, y1 - y0 };
 }
 
+/** @brief Test a position against the refresh button, which also answers 4
+ *         pixels beside it and 6 above and below it. */
+static int d_sync_hit(tiku_rect_t r, int x, int y)
+{
+    return wmore_pt_in((tiku_rect_t){ r.x - 4, r.y - 6, r.w + 8, r.h + 12 },
+                       x, y);
+}
+
 /** @brief Test whether the refresh control is held down. */
 static unsigned d_btn_pressed(tiku_rect_t r)
 {
     return (dengue_drag.down && !dengue_drag.dragging &&
-            wmore_pt_in(r, dengue_drag.start_x, dengue_drag.start_y))
+            d_sync_hit(r, dengue_drag.start_x, dengue_drag.start_y))
                ? TIKU_S_PRESSED : 0u;
 }
 
@@ -256,8 +264,8 @@ static dengue_layout_t dengue_layout(tiku_rect_t r)
     memset(&l, 0, sizeof l);
     l.hero = (tiku_rect_t){ r.x + pad, r.y + 7, cw, 154 };
     l.banner = (tiku_rect_t){ l.hero.x, l.hero.y, l.hero.w, 38 };
-    l.sync_btn = (tiku_rect_t){ l.banner.x + l.banner.w - 64,
-                                l.banner.y + 6, 58, 26 };
+    l.sync_btn = (tiku_rect_t){ l.banner.x + l.banner.w - 42,
+                                l.banner.y + 6, 36, 26 };
     l.card_now = (tiku_rect_t){ l.hero.x, l.hero.y + l.hero.h + 7, half, 84 };
     l.card_year = (tiku_rect_t){ l.card_now.x + half + 6, l.card_now.y,
                                  cw - half - 6, 84 };
@@ -331,7 +339,8 @@ static void dengue_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r,
             tiku_text_centered(s, sf, badge, lvl_lbl, TIKU_C_SELTEXT);
         }
     }
-    tiku_ui_button(s, l.sync_btn, "Sync", d_btn_pressed(l.sync_btn));
+    tiku_ui_symbol_button(s, l.sync_btn, TIKU_SYMBOL_REFRESH,
+                          d_btn_pressed(l.sync_btn));
 
     /* Postal code & area strip (configured in Settings -> Widgets) + sync time. */
 #if SURFACE_NET_PREFS
@@ -500,8 +509,8 @@ static int dengue_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
         if (had_press != now_press) dengue_redraw();
         return 0;
     }
-    if (wmore_pt_in(l.sync_btn, dengue_drag.start_x, dengue_drag.start_y) &&
-        wmore_pt_in(l.sync_btn, ev->x, ev->y)) {
+    if (d_sync_hit(l.sync_btn, dengue_drag.start_x, dengue_drag.start_y) &&
+        d_sync_hit(l.sync_btn, ev->x, ev->y)) {
         dengue_request_sync();
         dengue_redraw();
         return 0;

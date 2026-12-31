@@ -229,6 +229,7 @@ function tiku_ui_sparkline
 function tiku_ui_sunken
 function tiku_ui_switch
 function tiku_ui_switch_w
+function tiku_ui_symbol_button
 function tiku_ui_textfield
 function tiku_ui_textfield_scroll
 function tiku_vline

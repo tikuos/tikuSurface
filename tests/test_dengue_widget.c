@@ -200,6 +200,22 @@ int main(int argc, char **argv)
     assert(damage_calls > prev_damage);
     assert(dirty == 0);
 
+    /* 2a. The button has a symbol of 16 pixels in its middle, and answers 4
+     * pixels beside itself. */
+    {
+        const tiku_rgb_t *row = surf->px + (c.y + 24) * surf->w + c.x + c.w - 50;
+        int left = c.x + c.w - 50, in = 0, beside = 0;
+
+        for (int x = 4; x < 32; x++)
+            *(x >= 10 && x < 26 ? &in : &beside) += row[x] != row[4];
+        assert(in > 0 && beside == 0);
+        prev_damage = damage_calls;
+        tap(w, left - 5, c.y + 24);
+        assert(damage_calls == prev_damage);
+        tap(w, left - 4, c.y + 24);
+        assert(damage_calls > prev_damage);
+    }
+
     /* 2b. Body drag moves window without setting full-screen dirty=1. */
     {
         int x0 = w->frame.x, y0 = w->frame.y;

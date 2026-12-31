@@ -143,6 +143,7 @@ function tiku_ui_panel
 function tiku_ui_scrollbar
 function tiku_ui_scrollbar_thumb
 function tiku_ui_sunken
+function tiku_ui_symbol_button
 function tiku_ui_textfield
 function tiku_ui_textfield_field
 function tiku_ui_textfield_scroll

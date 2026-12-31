@@ -94,6 +94,7 @@ function tiku_ui_button
 function tiku_ui_checkbox
 function tiku_ui_group
 function tiku_ui_sunken
+function tiku_ui_symbol_button
 function tiku_ui_textfield
 function tiku_ui_textfield_scroll
 function tiku_vline
