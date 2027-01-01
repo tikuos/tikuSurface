@@ -72,12 +72,19 @@ typedef struct {
 /*---------------------------------------------------------------------------*/
 
 #define WORLD "http://playerservices.streamtheworld.com/api/livestream-redirect/"
+#define SVERIGES "http://live1.sr.se/"
 
 /* Each offers MP3 over plain HTTP to any player. */
 static const surface_tuner_station_t given[] = {
     {"Kiss92", "Singapore, pop", WORLD "KISS_92.mp3"},
     {"ONE FM 91.3", "Singapore, classic hits", WORLD "ONE_FM_913.mp3"},
     {"Money FM 89.3", "Singapore, business talk", WORLD "MONEY_893.mp3"},
+    {"P4 Uppland", "Uppsala, news and music", SVERIGES "p4uppl-mp3-96"},
+    {"Studentradion 98,9", "Uppsala, student radio", "http://130.238.166.189:8004/stream"},
+    {"Sveriges Radio P1", "Sweden, news and talk", SVERIGES "p1-mp3-96"},
+    {"Sveriges Radio P2", "Sweden, classical, jazz", SVERIGES "p2-mp3-96"},
+    {"Sveriges Radio P3", "Sweden, new music", SVERIGES "p3-mp3-96"},
+    {"P4 Plus", "Sweden, older hits", SVERIGES "p4plus-mp3-96"},
     {"BBC World Service", "News", "http://stream.live.vc.bbcmedia.co.uk/bbc_world_service"},
     {"NPR", "News from the United States", "http://npr-ice.streamguys1.com/live.mp3"},
     {"WNYC", "New York, talk", "http://fm939.wnyc.org/wnycfm"},

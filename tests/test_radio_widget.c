@@ -108,6 +108,15 @@ static tiku_rect_t row(int i)
 /* TESTS                                                                     */
 /*---------------------------------------------------------------------------*/
 
+/** @brief The place in the list of the radio's own station @p name. */
+static int place(const char *name)
+{
+    int i = 0;
+
+    while (strcmp(given[i].name, name)) assert(++i < GIVEN);
+    return i;
+}
+
 /** @brief Nothing of the radio is there before its first use, and Play goes
  *         to the kept station even before that was read. */
 static void test_begin(void)
@@ -125,7 +134,7 @@ static void test_begin(void)
     surface_audio_home(path, sizeof path, "");
     assert(!mkdir(path, 0755));
     surface_audio_home(path, sizeof path, KEPT_NAME);
-    assert((f = fopen(path, "w")) != NULL && fprintf(f, "35 %s\n", given[3].url) > 0 && !fclose(f));
+    assert((f = fopen(path, "w")) != NULL && fprintf(f, "35 %s\n", given[place("BBC World Service")].url) > 0 && !fclose(f));
     stations(1);
     open_widget();
     assert(shows("Radio\n") && !rwg->radio->name[0]);
@@ -176,7 +185,7 @@ static void test_steps(void)
     char text[400], expected[400];
     unsigned before = keeps;
 
-    stations(8);
+    stations(14);
     press_button(RWG_NEXT);
     assert(!strcmp(rwg->radio->name, "NPR") && rwg->lit == RWG_NEXT);
     turns(100);
@@ -185,7 +194,7 @@ static void test_steps(void)
     assert(!rwg->lit);
     turns(1200);
     assert(plays() && shows("NPR\n") && !strcmp(world.host, "npr-ice.streamguys1.com"));
-    for (int i = 0; i < 4; i++) press_button(RWG_PREVIOUS);
+    for (int i = place("NPR"); i > 0; i--) press_button(RWG_PREVIOUS);
     assert(!strcmp(rwg->radio->name, "Kiss92"));
     press_button(RWG_PREVIOUS);                 /* the last one comes before the first */
     assert(!strcmp(rwg->radio->name, given[GIVEN - 1].name));
@@ -295,7 +304,7 @@ static void test_together(void)
     open_window();
     turns(40);
     assert(plays() && shows(rwg->radio->name));
-    surface_tuner_play(7, SURFACE_TUNER_WINDOW);
+    surface_tuner_play(place("Radio Paradise"), SURFACE_TUNER_WINDOW);
     turns(1500);
     assert(plays() && shows("Radio Paradise\nRock and more\n"));
     surface_radio_widget_close();
@@ -356,7 +365,7 @@ static void test_files(void)
     turns(100);
     assert(world.connections == 1);
     surface_radio_widget_station("4");
-    assert(surface_tuner_plays() && !strcmp(rwg->radio->name, "BBC World Service"));
+    assert(surface_tuner_plays() && !strcmp(rwg->radio->name, given[3].name));
     surface_radio_widget_volume(20);
     assert(rwg->radio->volume == 20);
     surface_radio_widget_play(0);
@@ -400,7 +409,7 @@ static void test_keys(void)
     assert(!rwg->choosing);
     press_button(RWG_STATIONS);
     type_key(rwg->window, TIKU_KEY_DOWN);
-    assert(rwg->choosing && !surface_tuner_plays() && tiku_scrollview_chosen(&rwg->list) == 4);
+    assert(rwg->choosing && !surface_tuner_plays() && tiku_scrollview_chosen(&rwg->list) == place("NPR"));
     type_key(rwg->window, TIKU_KEY_RETURN);
     assert(!rwg->choosing && surface_tuner_plays() && !strcmp(rwg->radio->name, "NPR"));
     surface_tuner_stop();
@@ -433,7 +442,7 @@ static void test_early(void)
     char text[400], expected[400];
     unsigned before;
 
-    surface_tuner_tune(8, SURFACE_TUNER_WIDGET);
+    surface_tuner_tune(place("FIP"), SURFACE_TUNER_WIDGET);
     surface_tuner_volume(44);
     kept(text, sizeof text);
     for (int choice = 0; choice < 2; choice++) {
@@ -445,9 +454,9 @@ static void test_early(void)
         for (int i = 0; i < 100; i++) surface_tuner_tick(now += 20000);
         assert(keeps == before);
         jobs();
-        assert(rwg->radio->volume == 70 && !strcmp(rwg->radio->name, choice ? "NPR" : "FIP"));
+        assert(rwg->radio->volume == 70 && !strcmp(rwg->radio->name, choice ? given[4].name : "FIP"));
         kept(text, sizeof text);
-        snprintf(expected, sizeof expected, "70 %s\n", given[choice ? 4 : 8].url);
+        snprintf(expected, sizeof expected, "70 %s\n", given[choice ? 4 : place("FIP")].url);
         assert(!strcmp(text, expected) && keeps == before + 1);
     }
 }

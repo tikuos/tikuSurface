@@ -158,7 +158,7 @@ static void test_play(void)
     world.open = 0;
     tap_row(3);
     turns(1500);
-    assert(!strcmp(rad->radio->name, "BBC World Service") && rad->radio->sound.state == SURFACE_AUDIO_PLAYING);
+    assert(!strcmp(rad->radio->name, given[3].name) && rad->radio->sound.state == SURFACE_AUDIO_PLAYING);
     assert(!rad->radio->air.title[0]);
 }
 

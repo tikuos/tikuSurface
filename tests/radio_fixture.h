@@ -50,7 +50,7 @@ static int t_lookup(const char *host, uint8_t ip[4])
 
 static int t_connect(const uint8_t ip[4], uint16_t port)
 {
-    assert(!world.open && (ip[0] == 10 || ip[0] == 192));
+    assert(!world.open && (ip[0] == 10 || ip[0] == 192 || ip[0] == 130));
     world.port = port;
     world.open = 1;
     world.at = world.request_n = 0;
