@@ -10,9 +10,11 @@
  * The image links into the board-selected span of HP SRAM with a 12 KiB
  * stack at its top; the 64-byte fault record sits below the LP ROM data at
  * 0x5010fa80.  Any other .persistent or .retained section fails the link.
- * The 128 KiB of HP SRAM below the image hold the H.264 decoder's code and
- * tables, the colour conversion, and in the rest a pool for the memory the
- * decoder asks to have inside the chip.
+ * Of the 192 KiB of HP SRAM below the image, the upper 64 KiB are a span of
+ * the kernel's SRAM tier, whose size does not depend on the image: the DMA
+ * rings of the microphone and the speaker come from it.  The lower 128 KiB
+ * hold the H.264 decoder's code and tables, the colour conversion, and in
+ * the rest a pool for the memory the decoder asks to have inside the chip.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -20,7 +22,8 @@ ENTRY(tiku_esp32p4_reset_handler)
 
 
 MEMORY {
-    VIDEO (rwx) : ORIGIN = 0x4ff30000, LENGTH = 128K
+    VIDEO (rwx) : ORIGIN = 0x4ff20000, LENGTH = 128K
+    TIER (rw) : ORIGIN = 0x4ff40000, LENGTH = 64K
     SRAM (rwx) : ORIGIN = 0x4ff50000, LENGTH = 256K
     ASSETS (rwx) : ORIGIN = 0x49800000, LENGTH = 4M
     ZEROS (rw) : ORIGIN = 0x49c00000, LENGTH = 1M
@@ -206,8 +209,10 @@ SECTIONS
     __stack_bottom = __stack - 12K;
     __tier_sram_start = ALIGN(__bss_end, 64);
     __tier_sram_end = __stack_bottom;
-    __tier_sram_extra_start = __stack_bottom;
-    __tier_sram_extra_end = __stack_bottom;
+    __tier_sram_extra_start = ORIGIN(TIER);
+    __tier_sram_extra_end = ORIGIN(TIER) + LENGTH(TIER);
+    /* The microphone's ring takes 8,704 bytes and the speaker's 9,216. */
+    ASSERT(__tier_sram_extra_end - __tier_sram_extra_start >= 20K, "no internal memory for the audio DMA rings")
     ASSERT(__tier_sram_start <= __tier_sram_end, "internal memory tier overlaps stack")
     ASSERT(__bss_end <= __stack_bottom, "P4X kernel overlaps boot stack")
     ASSERT(SIZEOF(.forbidden) == 0, "Unexpected persistent or retained section in P4X desktop image")
