@@ -22,7 +22,6 @@
 #include "tiku_report.h"
 #include "tiku_resource_channel.h"
 #include "tiku_resource_endpoint.h"
-#include "tiku_sound.h"
 #include "touch_preferences.h"
 #include "tiku_watch.h"
 #include "tiku_trk_desktop_private.h"
@@ -101,9 +100,6 @@ const char *tiku_resource_channel_session(const tiku_resource_channel_t *channel
 int tiku_resource_channel_limits(const tiku_resource_channel_t *channel,
                                  tiku_resource_protocol_limits_t *limits)
 { (void)channel; if (limits != NULL) memset(limits, 0, sizeof *limits); return -1; }
-
-/* Sound: the shell's sound kit plays nothing without a host backend. */
-const tiku_sound_backend_t *tiku_sound_host_backend(void) { return NULL; }
 
 /* The lifecycle VFS service exports desktop state to other processes. */
 /* The shell supplies its instance before opening the display. Its lifetime

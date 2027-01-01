@@ -48,7 +48,7 @@ KIT_EXCLUDED = {
     'interface/tiku_x11.c': 'X11 host; desktop/host.c',
     'interface/tiku_x11_clipboard.c': 'X11 host',
     'interface/tiku_print_linux.c': 'Linux printing',
-    'media/tiku_sound_pulse.c': 'PulseAudio; desktop/absent.c',
+    'media/tiku_sound_pulse.c': 'PulseAudio; desktop/speaker.c',
     'support/tiku_report.c': 'crash reports by signal; desktop/absent.c',
     'support/tiku_sys_linux.c': 'Linux system layer; desktop/sys.c',
     'support/tiku_watch.c': 'stall watchdog by signal; desktop/absent.c',

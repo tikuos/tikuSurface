@@ -291,7 +291,8 @@ LCD_TEST_RUNTIME := $(if $(filter 1,$(SURFACE_IMAGE)),tests/runtime_image.c,$(if
 
 $(BUILD)/test-runtime-lcd: platform/tikuos/media.c platform/tikuos/media.h tests/test_runtime_lcd.c tests/heap_trap.c $(PRODUCT) $(LCD_TEST_RUNTIME) platform/tikuos/runtime.c platform/tikuos/runtime.h platform/tikuos/presentation.c platform/tikuos/presentation.h platform/tikuos/display.h $(HEADERS) $(LIBS) mk/host.mk | $(BUILD)
 	$(CC) $(FLAGS) -DSURFACE_LCD_ENABLE=1 -Iplatform/tikuos tests/test_runtime_lcd.c tests/heap_trap.c $(PRODUCT) $(LCD_TEST_RUNTIME) platform/tikuos/presentation.c platform/tikuos/media.c $(SDK_LIBRARIES) -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free,--wrap=strdup -o $@
-test: $(BUILD)/test-settings $(BUILD)/test-touch $(BUILD)/test-gesture $(BUILD)/test-sync-roots $(BUILD)/test-posix-layer $(BUILD)/test-board $(BUILD)/test-sys $(BUILD)/test-sys-ra8p1 $(BUILD)/test-camera $(BUILD)/test-recorder $(BUILD)/test-video-file $(BUILD)/test-video-player $(BUILD)/test-video-player-tsan $(BUILD)/test-video $(BUILD)/test-pdf $(BUILD)/test-posix-threads-tsan $(BUILD)/test-posix-threads-asan $(BUILD)/test-surface $(BUILD)/test-runtime $(BUILD)/test-presentation $(BUILD)/test-runtime-lcd
+SOUND_TESTS := $(foreach rate,44100 16000,$(BUILD)/test-sound-$(rate) $(BUILD)/test-score-$(rate))
+test: $(BUILD)/test-settings $(BUILD)/test-touch $(BUILD)/test-gesture $(BUILD)/test-sync-roots $(BUILD)/test-posix-layer $(BUILD)/test-board $(BUILD)/test-sys $(BUILD)/test-sys-ra8p1 $(BUILD)/test-camera $(BUILD)/test-recorder $(BUILD)/test-speaker $(SOUND_TESTS) $(BUILD)/test-video-file $(BUILD)/test-video-player $(BUILD)/test-video-player-tsan $(BUILD)/test-video $(BUILD)/test-pdf $(BUILD)/test-posix-threads-tsan $(BUILD)/test-posix-threads-asan $(BUILD)/test-surface $(BUILD)/test-runtime $(BUILD)/test-presentation $(BUILD)/test-runtime-lcd
 	$(BUILD)/test-product-acceptance theme
 	$(BUILD)/test-product-acceptance reset
 	$(BUILD)/test-product-acceptance states
@@ -306,6 +307,8 @@ test: $(BUILD)/test-settings $(BUILD)/test-touch $(BUILD)/test-gesture $(BUILD)/
 	$(BUILD)/test-sys-ra8p1
 	$(BUILD)/test-camera
 	$(BUILD)/test-recorder
+	$(BUILD)/test-speaker
+	for test in $(SOUND_TESTS); do ASAN_OPTIONS=detect_leaks=0 $$test > $$test.log || { cat $$test.log; exit 1; }; done
 	$(BUILD)/test-video-file
 	$(BUILD)/test-video-player
 	setarch $(HOST_MACHINE) -R $(BUILD)/test-video-player-tsan
@@ -372,6 +375,26 @@ $(BUILD)/test-recorder: tests/test_recorder.c desktop/recorder.c desktop/recorde
 	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g \
 	    -fsanitize=address,undefined -Idesktop $(addprefix -Ifoundation/kits/,support storage interface) \
 	    tests/test_recorder.c $(SDK_LIBRARIES) -lm -o $@
+# The system sounds over desktop/speaker.c and a speaker that follows the
+# kernel's rules, at the boards' rate; then the sound kit's own tests, at
+# its rate and at theirs.
+SOUND_FLAGS := -std=gnu11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -pthread -fsanitize=address,undefined \
+    -Ifoundation/kits/media -I$(BUILD)/sound
+SOUND_KIT := $(addprefix foundation/kits/media/,tiku_sound.c tiku_sound_scores.c tiku_score.c tiku_wav.c)
+SOUND_SCORES := $(wildcard foundation/resources/sounds/*.score)
+$(BUILD)/test-speaker: tests/test_speaker.c tests/speaker_fixture.h desktop/speaker.c desktop/speaker.h \
+    foundation/kits/media/tiku_sound.c foundation/kits/media/tiku_sound.h mk/host.mk | $(BUILD)
+	$(CC) $(MEDIA_INCLUDES) $(SOUND_FLAGS) -DTIKU_SOUND_RATE=16000u tests/test_speaker.c desktop/speaker.c \
+	    foundation/kits/media/tiku_sound.c -Wl,--wrap=clock_gettime -o $@
+$(BUILD)/sound/tiku_scores_default.h: $(SOUND_SCORES) foundation/kits/media/tools/genscores.py | $(BUILD)
+	mkdir -p $(@D)
+	python3 foundation/kits/media/tools/genscores.py foundation/resources/sounds > $@
+$(SOUND_TESTS): $(SOUND_KIT) foundation/kits/media/tiku_sound.h $(BUILD)/sound/tiku_scores_default.h mk/host.mk
+$(BUILD)/test-sound-%: foundation/tests/kits/test_sound.c
+	$(CC) $(SOUND_FLAGS) -DTIKU_SOUND_RATE=$*u $< $(SOUND_KIT) foundation/kits/media/tiku_sound_pulse.c \
+	    -Wl,--wrap=clock_gettime -lm -ldl -o $@
+$(BUILD)/test-score-%: foundation/tests/kits/test_score.c
+	$(CC) $(SOUND_FLAGS) -DTIKU_SOUND_RATE=$*u $< $(SOUND_KIT) -lm -o $@
 # TikuVideo's file reader over MP4 and AVI files built in memory, whole and
 # damaged.
 $(BUILD)/test-video-file: tests/test_video_file.c desktop/video_file.c desktop/video_file.h mk/host.mk | $(BUILD)

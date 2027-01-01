@@ -13,8 +13,8 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # DESKTOP_FOUNDATION names the Stomme checkout carrying packages/shell.
-# DESKTOP_ASSETS names the TikuDesktop checkout whose strings, sounds and
-# icons the desktop shows.
+# DESKTOP_ASSETS names the TikuDesktop checkout whose strings and icons the
+# desktop shows.
 DESKTOP_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))..)
 DESKTOP_FOUNDATION ?= $(DESKTOP_ROOT)/foundation
 DESKTOP_ASSETS ?=
@@ -126,7 +126,7 @@ SURFACE_WORK_WORKERS ?= 1
 # extended attributes, which desktop/posix.c answers.
 DESKTOP_CFLAGS := $(DESKTOP_BOARD_FLAGS) $(DESKTOP_ARCH) -Os -g -std=gnu11 -D_DEFAULT_SOURCE -D_GNU_SOURCE \
     -ffunction-sections -fdata-sections -fstack-usage -Wall -Wno-unused-parameter \
-    -DTIKU_SURFACE_TIKUOS=1 -DSURFACE_NATIVE_DESKTOP=1 -DSURFACE_LCD_ENABLE=1 -DTIKU_WORK_WORKERS=$(SURFACE_WORK_WORKERS) \
+    -DTIKU_SURFACE_TIKUOS=1 -DSURFACE_NATIVE_DESKTOP=1 -DSURFACE_LCD_ENABLE=1 -DTIKU_SOUND_RATE=16000u -DTIKU_WORK_WORKERS=$(SURFACE_WORK_WORKERS) \
     -DSURFACE_TOUCH_MODE=$(SURFACE_TOUCH_MODE) -DSURFACE_TASK_MANAGER=$(SURFACE_TASK_MANAGER) \
     -DSURFACE_NET_PREFS=$(SURFACE_NET_PREFS) -DSURFACE_VIDEO=$(SURFACE_VIDEO) -DSURFACE_PDF=$(SURFACE_PDF) $(if $(filter 1,$(SURFACE_CARD_FAT)),-DSURFACE_CARD_FAT=1 -DTIKU_POSIX_MEDIA_NAME=192u) -DSURFACE_EXTERNAL_WIDGETS=$(SURFACE_EXTERNAL_WIDGETS) -DTIKU_STATE_XATTR=1 \
     -I$(DESKTOP_ROOT)/product/include \
@@ -272,9 +272,9 @@ $(DESKTOP_BUILD)/platform/pdf.o: private DESKTOP_CFLAGS += $(DESKTOP_APP_INCLUDE
 $(DESKTOP_GEN)/tiku_strings_default.h: $(F)/resources/strings/en.xml $(DESKTOP_ASSETS)/assets/strings/en.xml
 	@mkdir -p $(@D)
 	python3 $(F)/kits/support/tools/genstrings.py $(F)/resources/strings/en.xml $(DESKTOP_ASSETS)/assets/strings/en.xml > $@.tmp && mv $@.tmp $@
-$(DESKTOP_GEN)/tiku_scores_default.h:
+$(DESKTOP_GEN)/tiku_scores_default.h: $(wildcard $(F)/resources/sounds/*.score) $(F)/kits/media/tools/genscores.py
 	@mkdir -p $(@D)
-	python3 $(F)/kits/media/tools/genscores.py $(DESKTOP_ASSETS)/assets/sounds > $@.tmp && mv $@.tmp $@
+	python3 $(F)/kits/media/tools/genscores.py $(F)/resources/sounds > $@.tmp && mv $@.tmp $@
 $(DESKTOP_GEN)/tiku_saslprep_tables.h:
 	@mkdir -p $(@D)
 	python3 $(F)/kits/support/tools/gensaslprep.py > $@.tmp && mv $@.tmp $@
