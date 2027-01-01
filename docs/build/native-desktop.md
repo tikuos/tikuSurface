@@ -219,7 +219,10 @@ in the speaker, which plays on while the desktop or the store is busy.
 TikuRadio plays stations that send MP3, Ogg Vorbis or Opus over plain HTTP.
 It comes with a list of them and keeps those the user adds in
 `~/Music/Stations.txt`, a station on each line: the address, a space and the
-name. The title a station sends is shown when its sound is heard. AAC
+name. The title a station sends is shown when its sound is heard. The volume and the
+last station are kept in `~/Music/.radio`. These two files and Music's are
+records of TikuOS's file store and stay after a restart; the rest of `~/Music`
+is in memory. AAC
 stations and addresses that begin with `https://` are refused with the
 reason. A connection that ends is made again, up to six times in a row with
 growing pauses, while the 256 KiB of sound already received play on.

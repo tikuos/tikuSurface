@@ -355,7 +355,7 @@ static void test_file(void)
     kept(LIST_NAME, text, sizeof text);
     assert(!strcmp(text, "http://a.example/one The first\nhttp://d.example/four Caf\xc3\xa9\n"
                          "# my stations\n\nhttps://b.example/two Secure\n"));
-    surface_audio_home(path, sizeof path, LIST_NAME ".part");
+    surface_audio_home(path, sizeof path, LIST_NAME ".new");
     assert(stat(path, &st) != 0);
 
     /* One too long to be read whole is played from and never written. */

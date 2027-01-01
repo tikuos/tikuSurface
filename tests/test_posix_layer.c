@@ -349,6 +349,35 @@ static void test_pdf_records(void)
     }
 }
 
+/** @brief Music's and TikuRadio's files are records of the store, written
+ *         beside the old one; a song next to them is not. */
+static void test_music_records(void)
+{
+    static const char *const file[3][2] = {
+        { "/home/Music/.player", "ts/music" }, { "/home/Music/.radio", "ts/radio" },
+        { "/home/Music/Stations.txt", "ts/stations" } };
+    static const char *const text[2] = { "60 a\n", "72 b\n" };
+    char temp[PATH_MAX], buf[16];
+    unsigned was;
+    int fd;
+
+    (void)mkdir("/home/Music", 0755);
+    for (int i = 0; i < 3; i++) {
+        errno = 0;
+        assert(_open(file[i][0], O_RDONLY, 0) == -1 && errno == ENOENT);
+        snprintf(temp, sizeof temp, "%s.new", file[i][0]);
+        for (int k = 0; k < 2; k++) {
+            fd = _open(temp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+            assert(fd >= 0 && _write(fd, text[k], 5) == 5 && _close(fd) == 0);
+            assert(_rename(temp, file[i][0]) == 0 && fake_holds(file[i][1], text[k]));
+            assert(slurp(file[i][0], buf, sizeof buf) == 5 && !memcmp(buf, text[k], 5));
+        }
+    }
+    was = fake_publishes;
+    fd = _open("/home/Music/song.ogg", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    assert(fd >= 0 && _write(fd, "la", 2) == 2 && _close(fd) == 0 && fake_publishes == was);
+}
+
 static int locker_fd, locker_done;
 
 /** @brief A thread that waits for the lock on locker_fd. */
@@ -776,6 +805,7 @@ int main(int argc, char **argv)
 
     test_settings_store();
     test_pdf_records();
+    test_music_records();
     test_flock();
     test_attributes();
     test_write_stats();

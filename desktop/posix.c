@@ -1480,6 +1480,9 @@ static stored_t stored[] = {
     { "/home/.config/tracker/types", "/data/ts/types", NULL, NULL },
     { "/home/.local/share/tracker/devices/local.state", "/data/ts/session", NULL, NULL },
     { touch_keyboard_path, "/data/ts/touch-keys", NULL, NULL },
+    { "/home/Music/.player", "/data/ts/music", NULL, NULL },
+    { "/home/Music/.radio", "/data/ts/radio", NULL, NULL },
+    { "/home/Music/Stations.txt", "/data/ts/stations", NULL, NULL },
 #if SURFACE_PDF
     { "/home/.config/TikuPDFRecent", "/data/ts/pdf-recent", NULL, NULL },
     { "/home/.config/TikuPDFBookmarks", "/data/ts/pdf-marks", NULL, NULL },

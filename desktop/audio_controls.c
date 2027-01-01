@@ -179,7 +179,7 @@ static void keep_run(void *ctx)
     surface_audio_home(path, sizeof path, "");
     (void)mkdir(path, 0755);
     surface_audio_home(path, sizeof path, job->name);
-    if (snprintf(part, sizeof part, "%s.part", path) >= (int)sizeof part) return;
+    if (snprintf(part, sizeof part, "%s.new", path) >= (int)sizeof part) return;
     if ((f = fopen(part, "w")) == NULL) return;
     bad = fputs(job->text, f) < 0;
     bad |= fclose(f) != 0;
