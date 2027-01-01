@@ -28,6 +28,7 @@
 #include "tiku_trk_builtin.h"
 #include "tiku_ui.h"
 #include <assert.h>
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -109,6 +110,54 @@ int tiku_work_cancel(const char *key)
     queued.free(queued.ctx);
     queued = (tiku_work_job_t){0};
     return 1;
+}
+
+static tiku_work_job_t saves[4];
+static int waiting, refuses;
+static unsigned writes;
+static char record[600], record_path[64];
+
+int tiku_work_post(const tiku_work_job_t *job)
+{
+    if (refuses) return -1;
+    assert(waiting < 4);
+    saves[waiting++] = *job;
+    return 0;
+}
+
+int tiku_posix_open(const char *path, int flags)
+{
+    if (!(flags & O_CREAT)) return -1;
+    snprintf(record_path, sizeof record_path, "%s", path);
+    record[0] = '\0';
+    writes++;
+    return 7;
+}
+
+ssize_t tiku_posix_read(int fd, void *buf, size_t n) { (void)fd; (void)buf; (void)n; return -1; }
+
+ssize_t tiku_posix_write(int fd, const void *buf, size_t n)
+{
+    assert(fd == 7 && n < sizeof record);
+    memcpy(record, buf, n);
+    record[n] = '\0';
+    return (ssize_t)n;
+}
+
+int tiku_posix_close(int fd) { assert(fd == 7); return 0; }
+
+/** @brief Run the writes that wait for a worker; their number. */
+static int run_saves(void)
+{
+    int n = waiting;
+
+    waiting = 0;
+    for (int i = 0; i < n; i++) {
+        saves[i].run(saves[i].ctx);
+        saves[i].done(saves[i].ctx);
+        saves[i].free(saves[i].ctx);
+    }
+    return n;
 }
 
 /** @brief Collect a worker result after the UI has yielded. */
@@ -501,6 +550,82 @@ static void radar_view(tiku_window_t *w, tiku_surface_t *s)
     radar_is(0, WEATHER_RADAR_IDLE, 0, 0);
 }
 
+/** @brief What a refresh from the internet sets. */
+static void refresh(int temp)
+{
+    surface_weather_widget_set_city("Testville");
+    surface_weather_widget_set_temp(temp);
+    surface_weather_widget_set_feels(temp + 2);
+    surface_weather_widget_set_high(temp + 3);
+    surface_weather_widget_set_low(temp - 4);
+    (void)surface_weather_widget_set_condition("rain");
+    surface_weather_widget_set_humidity(80);
+    surface_weather_widget_set_wind(12);
+    surface_weather_widget_set_updated("12:05");
+    surface_stocks_widget_set_title("Markets");
+    surface_stocks_widget_set_status("Open");
+}
+
+static void save_ticks(int64_t *now, int64_t us)
+{
+    for (int64_t end = *now + us; *now < end; *now += 50000) {
+        surface_weather_widget_tick(*now);
+        surface_stocks_widget_tick(*now);
+    }
+}
+
+/** @brief A refresh is one write for each widget, on a worker and at most
+ *         once an hour; what the user sets is written soon. */
+static void records(void)
+{
+    int64_t now = 4000000000LL;
+
+    for (int i = 0; i < 2; i++) {               /* what the tests before this one set */
+        save_ticks(&now, 5000000000LL);
+        (void)run_saves();
+    }
+    save_ticks(&now, 5000000000LL);
+    assert(!waiting);
+    writes = 0;
+    refresh(20);
+    assert(!writes && !waiting);
+    save_ticks(&now, 400000);
+    assert(!waiting);
+    save_ticks(&now, 1000000);
+    assert(waiting == 2 && !writes);
+    refresh(21);                                /* while the first is written */
+    save_ticks(&now, 1000000);
+    assert(run_saves() == 2 && writes == 2);
+    assert(!strcmp(record_path, "/data/ts/stocks") && strstr(record, "title=Markets\nstatus=Open\n"));
+    for (int i = 0; i < 11; i++) {              /* every five minutes */
+        save_ticks(&now, 300000000);
+        assert(!waiting);
+        refresh(22 + i);
+    }
+    save_ticks(&now, 310000000);
+    assert(run_saves() == 2 && writes == 4);
+
+    surface_weather_widget_set_fahrenheit(1);
+    save_ticks(&now, 1000000);
+    assert(run_saves() == 1 && writes == 5 && !strcmp(record_path, "/data/ts/weather"));
+    assert(strstr(record, "city=Testville\ntemp=32\n") && strstr(record, "unit=F\n"));
+    surface_stocks_widget_set_points(1);
+    refuses = 1;                                /* no room for a job: later */
+    save_ticks(&now, 1000000);
+    refuses = 0;
+    save_ticks(&now, 1000000);
+    assert(run_saves() == 1 && writes == 6 && strstr(record, "mode=pts\n"));
+    surface_weather_widget_set_fahrenheit(0);
+    surface_weather_widget_set_hourly_open(1);
+    save_ticks(&now, 1000000);
+    assert(waiting == 1);
+    surface_weather_widget_set_hourly_open(0);
+    save_ticks(&now, 1000000);
+    assert(run_saves() == 1 && strstr(record, "hourly_open=1\n"));
+    save_ticks(&now, 1000000);
+    assert(run_saves() == 1 && strstr(record, "hourly_open=0\n"));
+}
+
 int main(void)
 {
     static tiku_rgb_t pixels[1024 * 600];
@@ -520,6 +645,7 @@ int main(void)
     daily_icons(w, &s, 1);
     observation_time(w, &s);
     radar_view(w, &s);
+    records();
     tiku_workspace_deinit(ws);
     free(memory);
     puts("Weather widget checks passed");

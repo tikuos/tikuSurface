@@ -29,6 +29,7 @@
 #include "tiku_text_layout.h"
 #include "tiku_trk_builtin.h"
 #include "tiku_ui.h"
+#include "tiku_work.h"
 #include <ctype.h>
 #include <dirent.h>
 #include <fcntl.h>
@@ -53,6 +54,9 @@ extern int tiku_posix_close(int fd) __attribute__((weak));
 /* CONSTANTS                                                                 */
 /*---------------------------------------------------------------------------*/
 
+#define RECORD_MAX       576          /* characters of a record */
+#define RECORD_REST_US   500000       /* from the first change to the write */
+#define RECORD_EVERY_US  3600000000LL /* between two writes of readings */
 #define CLOCK_W          228
 #define CLOCK_H          146
 #define CAL_W            246
@@ -216,6 +220,71 @@ static void draw_line_seg(tiku_surface_t *s, int x0, int y0, int x1, int y1,
                           int thick, tiku_rgb_t color)
 {
     tiku_line(s, x0, y0, x1, y1, thick, color);
+}
+
+/** @brief A widget's values as a file of the store. They change one at a
+ *         time, so the widget's tick writes them together, on a worker: a
+ *         write erases flash and waits for it. */
+typedef struct {
+    const char *path;
+    int (*format)(char *text, size_t max);  /* the length, as snprintf() */
+    uint8_t changed;                        /* RECORD_ bits since the last tick */
+    uint8_t wanted;                         /* and those not written yet */
+    uint8_t writing;
+    int64_t due;
+    int64_t next;                           /* the earliest for readings alone */
+} record_t;
+
+enum { RECORD_READING = 1, RECORD_CHOICE = 2 };    /* what a feed gives, what the user sets */
+
+typedef struct {
+    record_t *record;
+    size_t length;
+    char text[RECORD_MAX];
+} record_job_t;
+
+static void record_write(void *ctx)
+{
+    const record_job_t *job = ctx;
+    int fd = tiku_posix_open(job->record->path, O_WRONLY | O_CREAT | O_TRUNC);
+
+    if (fd < 0) return;
+    (void)tiku_posix_write(fd, job->text, job->length);
+    (void)tiku_posix_close(fd);
+}
+
+static void record_written(void *ctx) { ((record_job_t *)ctx)->record->writing = 0; }
+
+/** @brief Write @p r when it is time: a choice soon after it was made,
+ *         readings at most once in RECORD_EVERY_US. */
+static void record_tick(record_t *r, int64_t now)
+{
+    tiku_work_job_t work = {record_write, record_written, free, NULL, "widget-record"};
+    record_job_t *job;
+    int n;
+
+    if (r->changed && !r->wanted) r->due = now + RECORD_REST_US;
+    r->wanted |= r->changed;
+    r->changed = 0;
+    if (!r->wanted || r->writing || now < r->due) return;
+    if (!(r->wanted & RECORD_CHOICE) && now < r->next) return;
+    if ((uintptr_t)tiku_posix_open == 0u || (uintptr_t)tiku_posix_write == 0u ||
+        (uintptr_t)tiku_posix_close == 0u) {
+        return;
+    }
+    r->due = now + RECORD_REST_US;
+    if ((job = malloc(sizeof *job)) == NULL) return;
+    n = r->format(job->text, sizeof job->text);
+    job->record = r;
+    job->length = (size_t)n;
+    work.ctx = job;
+    if (n <= 0 || (size_t)n >= sizeof job->text || tiku_work_post(&work) != 0) {
+        free(job);
+        return;
+    }
+    r->writing = 1;
+    r->wanted = 0;
+    r->next = now + RECORD_EVERY_US;
 }
 
 /** @brief Persist Clock mode and seconds preference to /data/ts/clock. */
@@ -1843,33 +1912,22 @@ static int weather_disp_temp(int c)
     return (c * 9 + (c >= 0 ? 2 : -2)) / 5 + 32;
 }
 
-/** @brief Persist current Weather fields to /data/ts/weather when available. */
-static void weather_save(void)
+/** @brief The Weather fields as the text of /data/ts/weather. */
+static int weather_format(char *text, size_t max)
 {
-    char buf[576];
-    int n, fd;
-
-    if ((uintptr_t)tiku_posix_open == 0u ||
-        (uintptr_t)tiku_posix_write == 0u ||
-        (uintptr_t)tiku_posix_close == 0u) {
-        return;
-    }
-    n = snprintf(buf, sizeof buf,
-                 "city=%s\ntemp=%d\nfeels=%d\nhigh=%d\nlow=%d\n"
-                 "condition=%s\nhumidity=%d\nwind=%d\nunit=%s\n"
-                 "updated=%s\nforecast=%s\nhourly_open=%d\nhourly=%s\n",
-                 weather_city, weather_temp_c, weather_feels_c,
-                 weather_high_c, weather_low_c,
-                 weather_cond_key(weather_cond), weather_humidity,
-                 weather_wind_kmh, weather_fahrenheit ? "F" : "C",
-                 weather_updated, weather_forecast,
-                 weather_hourly_open ? 1 : 0, weather_hourly);
-    if (n <= 0 || (size_t)n >= sizeof buf) return;
-    fd = tiku_posix_open(weather_store_path, O_WRONLY | O_CREAT | O_TRUNC);
-    if (fd < 0) return;
-    (void)tiku_posix_write(fd, buf, (size_t)n);
-    (void)tiku_posix_close(fd);
+    return snprintf(text, max,
+                    "city=%s\ntemp=%d\nfeels=%d\nhigh=%d\nlow=%d\n"
+                    "condition=%s\nhumidity=%d\nwind=%d\nunit=%s\n"
+                    "updated=%s\nforecast=%s\nhourly_open=%d\nhourly=%s\n",
+                    weather_city, weather_temp_c, weather_feels_c,
+                    weather_high_c, weather_low_c,
+                    weather_cond_key(weather_cond), weather_humidity,
+                    weather_wind_kmh, weather_fahrenheit ? "F" : "C",
+                    weather_updated, weather_forecast,
+                    weather_hourly_open ? 1 : 0, weather_hourly);
 }
+
+static record_t weather_record = {.path = weather_store_path, .format = weather_format};
 
 /** @brief Load persisted Weather fields from /data/ts/weather once. */
 static void weather_ensure_loaded(void)
@@ -2535,6 +2593,7 @@ tiku_window_t *surface_weather_widget_open(tiku_workspace_t *workspace,
 
 void surface_weather_widget_tick(int64_t now)
 {
+    record_tick(&weather_record, now);
 #if SURFACE_NET_PREFS
     if (weather_show_radar && weather_win && weather_win->open) {
         if (weather_win->hidden || weather_win->minimized) {
@@ -2543,8 +2602,6 @@ void surface_weather_widget_tick(int64_t now)
             weather_radar_tick(weather_win, now);
         }
     }
-#else
-    (void)now;
 #endif
 }
 
@@ -2588,7 +2645,7 @@ void surface_weather_widget_set_city(const char *city)
     if (!city || !weather_valid_text(city, strlen(city))) return;
     weather_ensure_loaded();
     snprintf(weather_city, sizeof weather_city, "%s", city);
-    weather_save();
+    weather_record.changed |= RECORD_READING;
     weather_forecast_redraw();
 }
 
@@ -2596,7 +2653,7 @@ void surface_weather_widget_set_temp(int temp_c)
 {
     weather_ensure_loaded();
     weather_temp_c = weather_clamp(temp_c, -60, 60);
-    weather_save();
+    weather_record.changed |= RECORD_READING;
     weather_forecast_redraw();
 }
 
@@ -2604,7 +2661,7 @@ void surface_weather_widget_set_feels(int feels_c)
 {
     weather_ensure_loaded();
     weather_feels_c = weather_clamp(feels_c, -60, 60);
-    weather_save();
+    weather_record.changed |= RECORD_READING;
     weather_forecast_redraw();
 }
 
@@ -2612,7 +2669,7 @@ void surface_weather_widget_set_high(int high_c)
 {
     weather_ensure_loaded();
     weather_high_c = weather_clamp(high_c, -60, 60);
-    weather_save();
+    weather_record.changed |= RECORD_READING;
     weather_forecast_redraw();
 }
 
@@ -2620,7 +2677,7 @@ void surface_weather_widget_set_low(int low_c)
 {
     weather_ensure_loaded();
     weather_low_c = weather_clamp(low_c, -60, 60);
-    weather_save();
+    weather_record.changed |= RECORD_READING;
     weather_forecast_redraw();
 }
 
@@ -2631,7 +2688,7 @@ int surface_weather_widget_set_condition(const char *cond)
     if (!cond || !weather_parse_cond_enum(cond, strlen(cond), &c)) return 0;
     weather_ensure_loaded();
     weather_cond = c;
-    weather_save();
+    weather_record.changed |= RECORD_READING;
     weather_forecast_redraw();
     return 1;
 }
@@ -2640,7 +2697,7 @@ void surface_weather_widget_set_humidity(int humidity)
 {
     weather_ensure_loaded();
     weather_humidity = weather_clamp(humidity, 0, 100);
-    weather_save();
+    weather_record.changed |= RECORD_READING;
     weather_forecast_redraw();
 }
 
@@ -2648,7 +2705,7 @@ void surface_weather_widget_set_wind(int wind_kmh)
 {
     weather_ensure_loaded();
     weather_wind_kmh = weather_clamp(wind_kmh, 0, 300);
-    weather_save();
+    weather_record.changed |= RECORD_READING;
     weather_forecast_redraw();
 }
 
@@ -2656,7 +2713,7 @@ void surface_weather_widget_set_fahrenheit(int fahrenheit)
 {
     weather_ensure_loaded();
     weather_fahrenheit = fahrenheit != 0;
-    weather_save();
+    weather_record.changed |= RECORD_CHOICE;
     weather_forecast_redraw();
 }
 
@@ -2665,7 +2722,7 @@ void surface_weather_widget_set_updated(const char *updated)
     if (!updated || !weather_valid_text(updated, strlen(updated))) return;
     weather_ensure_loaded();
     snprintf(weather_updated, sizeof weather_updated, "%s", updated);
-    weather_save();
+    weather_record.changed |= RECORD_READING;
     weather_forecast_redraw();
 }
 
@@ -2685,7 +2742,7 @@ int surface_weather_widget_set_forecast(const char *forecast)
     snprintf(weather_forecast, sizeof weather_forecast, "%s", forecast);
     memcpy(weather_days, parsed, sizeof parsed);
     weather_day_count = n;
-    weather_save();
+    weather_record.changed |= RECORD_READING;
     weather_forecast_redraw();
     return 1;
 }
@@ -2694,7 +2751,7 @@ void surface_weather_widget_set_hourly_open(int open)
 {
     weather_ensure_loaded();
     weather_hourly_open = open != 0;
-    weather_save();
+    weather_record.changed |= RECORD_CHOICE;
 #if SURFACE_NET_PREFS
     weather_apply_size(weather_show_radar);
 #else
@@ -2718,7 +2775,7 @@ int surface_weather_widget_set_hourly(const char *hourly)
     snprintf(weather_hourly, sizeof weather_hourly, "%s", hourly);
     memcpy(weather_hours, parsed, sizeof parsed);
     weather_hour_count = n;
-    weather_save();
+    weather_record.changed |= RECORD_READING;
     weather_forecast_redraw();
     return 1;
 }
@@ -2988,30 +3045,19 @@ static void stocks_apply_height(void)
     stocks_redraw();
 }
 
-/** @brief Persist Stock Market fields to /data/ts/stocks when storage is mounted. */
-static void stocks_save(void)
+/** @brief The Stock Market fields as the text of /data/ts/stocks. */
+static int stocks_format(char *text, size_t max)
 {
-    char buf[512];
-    int n, fd;
-
-    if ((uintptr_t)tiku_posix_open == 0u ||
-        (uintptr_t)tiku_posix_write == 0u ||
-        (uintptr_t)tiku_posix_close == 0u) {
-        return;
-    }
-    n = snprintf(buf, sizeof buf,
-                 "title=%s\nstatus=%s\nmode=%s\nexpanded=%d\n"
-                 "indices=%s\nwatchlist=%s\n",
-                 stocks_title, stocks_status_text,
-                 stocks_show_points ? "pts" : "pct",
-                 stocks_expanded ? 1 : 0,
-                 stocks_indices_str, stocks_watch_str);
-    if (n <= 0 || (size_t)n >= sizeof buf) return;
-    fd = tiku_posix_open(stocks_store_path, O_WRONLY | O_CREAT | O_TRUNC);
-    if (fd < 0) return;
-    (void)tiku_posix_write(fd, buf, (size_t)n);
-    (void)tiku_posix_close(fd);
+    return snprintf(text, max,
+                    "title=%s\nstatus=%s\nmode=%s\nexpanded=%d\n"
+                    "indices=%s\nwatchlist=%s\n",
+                    stocks_title, stocks_status_text,
+                    stocks_show_points ? "pts" : "pct",
+                    stocks_expanded ? 1 : 0,
+                    stocks_indices_str, stocks_watch_str);
 }
+
+static record_t stocks_record = {.path = stocks_store_path, .format = stocks_format};
 
 /** @brief Load persisted Stock Market state from /data/ts/stocks once. */
 static void stocks_ensure_loaded(void)
@@ -3336,14 +3382,14 @@ static int stocks_event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
     if (pt_in(mp, stocks_drag.start_x, stocks_drag.start_y) &&
         pt_in(mp, ev->x, ev->y)) {
         stocks_expanded = !stocks_expanded;
-        stocks_save();
+        stocks_record.changed |= RECORD_CHOICE;
         stocks_apply_height();
         return 0;
     }
     if (pt_in(mode, stocks_drag.start_x, stocks_drag.start_y) &&
         pt_in(mode, ev->x, ev->y)) {
         stocks_show_points = !stocks_show_points;
-        stocks_save();
+        stocks_record.changed |= RECORD_CHOICE;
         stocks_redraw();
         return 0;
     }
@@ -3391,7 +3437,7 @@ tiku_window_t *surface_stocks_widget_open(tiku_workspace_t *workspace,
 
 void surface_stocks_widget_tick(int64_t now)
 {
-    (void)now;
+    record_tick(&stocks_record, now);
 }
 
 void surface_stocks_widget_status(surface_stocks_status_t *out)
@@ -3425,7 +3471,7 @@ void surface_stocks_widget_set_title(const char *title)
     if (!title || !weather_valid_text(title, strlen(title))) return;
     stocks_ensure_loaded();
     snprintf(stocks_title, sizeof stocks_title, "%s", title);
-    stocks_save();
+    stocks_record.changed |= RECORD_READING;
     stocks_redraw();
 }
 
@@ -3434,7 +3480,7 @@ void surface_stocks_widget_set_status(const char *status)
     if (!status || !weather_valid_text(status, strlen(status))) return;
     stocks_ensure_loaded();
     snprintf(stocks_status_text, sizeof stocks_status_text, "%s", status);
-    stocks_save();
+    stocks_record.changed |= RECORD_READING;
     stocks_redraw();
 }
 
@@ -3442,7 +3488,7 @@ void surface_stocks_widget_set_points(int show_points)
 {
     stocks_ensure_loaded();
     stocks_show_points = show_points != 0;
-    stocks_save();
+    stocks_record.changed |= RECORD_CHOICE;
     stocks_redraw();
 }
 
@@ -3450,7 +3496,7 @@ void surface_stocks_widget_set_expanded(int expanded)
 {
     stocks_ensure_loaded();
     stocks_expanded = expanded != 0;
-    stocks_save();
+    stocks_record.changed |= RECORD_CHOICE;
     stocks_apply_height();
 }
 
@@ -3471,7 +3517,7 @@ int surface_stocks_widget_set_indices(const char *indices)
     stocks_index_count = n;
     stocks_format_list(stocks_indices, stocks_index_count,
                        stocks_indices_str, sizeof stocks_indices_str);
-    stocks_save();
+    stocks_record.changed |= RECORD_READING;
     stocks_redraw();
     return 1;
 }
@@ -3493,7 +3539,7 @@ int surface_stocks_widget_set_watchlist(const char *watchlist)
     stocks_watch_count = n;
     stocks_format_list(stocks_watch, stocks_watch_count,
                        stocks_watch_str, sizeof stocks_watch_str);
-    stocks_save();
+    stocks_record.changed |= RECORD_READING;
     stocks_apply_height();
     return 1;
 }
@@ -3531,7 +3577,7 @@ int surface_stocks_widget_apply_quote(const char *cmd)
                 stocks_watch_count--;
                 stocks_format_list(stocks_watch, stocks_watch_count,
                                    stocks_watch_str, sizeof stocks_watch_str);
-                stocks_save();
+                stocks_record.changed |= RECORD_CHOICE;
                 stocks_apply_height();
                 return 1;
             }
@@ -3547,7 +3593,7 @@ int surface_stocks_widget_apply_quote(const char *cmd)
         }
         stocks_format_list(stocks_indices, stocks_index_count,
                            stocks_indices_str, sizeof stocks_indices_str);
-        stocks_save();
+        stocks_record.changed |= RECORD_CHOICE;
         stocks_redraw();
         return 1;
     }
@@ -3560,7 +3606,7 @@ int surface_stocks_widget_apply_quote(const char *cmd)
         }
         stocks_format_list(stocks_watch, stocks_watch_count,
                            stocks_watch_str, sizeof stocks_watch_str);
-        stocks_save();
+        stocks_record.changed |= RECORD_CHOICE;
         stocks_apply_height();
         return 1;
     }
