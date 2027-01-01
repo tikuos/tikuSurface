@@ -679,7 +679,7 @@ int surface_ui_read_news_status(char *buf, size_t cap);
 int surface_ui_read_radio_open(char *buf, size_t cap);
 /** @brief Open ("1"), close ("0") or toggle ("t") the Radio widget. */
 int surface_ui_write_radio_open(const char *buf, size_t len);
-/** @brief Read whether the radio plays, in TikuRadio or the widget ("0" or "1"). */
+/** @brief Read whether the radio plays, in the program or the widget ("0" or "1"). */
 int surface_ui_read_radio_playing(char *buf, size_t cap);
 /** @brief Open the widget and play ("1"), stop ("0") or toggle ("t"). */
 int surface_ui_write_radio_playing(const char *buf, size_t len);

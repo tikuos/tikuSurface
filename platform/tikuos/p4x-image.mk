@@ -135,12 +135,12 @@ P4_FLAGS += -DSURFACE_CARD_FAT=1 -DTIKU_POSIX_MEDIA_NAME=192u
 endif
 # SURFACE_PDF=0 leaves TikuPDF out.
 SURFACE_PDF ?= 1
-# SURFACE_MUSIC=0 leaves Music and TikuRadio out.
+# SURFACE_MUSIC=0 leaves Music and Radio out.
 SURFACE_MUSIC ?= $(if $(P4X_FLASH_BOOT),1,0)
 ifeq ($(SURFACE_MUSIC)$(SURFACE_P4X_NET),11)
 P4_FLAGS += -DSURFACE_RADIO=1
 endif
-# SURFACE_VIDEO=1 adds TikuVideo with the JPEG codec and Espressif's H.264
+# SURFACE_VIDEO=1 adds Video with the JPEG codec and Espressif's H.264
 # decoder library, which h264/fetch.sh fetches. The library uses the core's
 # hardware loops.
 SURFACE_VIDEO ?= 0

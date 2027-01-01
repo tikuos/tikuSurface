@@ -7,7 +7,7 @@
  *
  * radio_widget.h - Radio widget interface
  *
- * A small window that plays TikuRadio's stations. Every function is called
+ * A small window that plays the stations of the program Radio. Every function is called
  * on the desktop's loop.
  *
  * SPDX-License-Identifier: Apache-2.0

@@ -34,11 +34,11 @@ DESKTOP_SHELL_SRCS := $(shell python3 $(DESKTOP_ROOT)/desktop/sources.py --found
 DESKTOP_KIT_SRCS := $(filter-out interface/tiku_font.c,$(shell python3 $(DESKTOP_ROOT)/desktop/sources.py --foundation $(F) --kind kits))
 SURFACE_TASK_MANAGER ?= 0
 SURFACE_NET_PREFS ?= 0
-# TikuVideo; the image supplies surface_video_decoder() (video_decoder.h).
+# Video; the image supplies surface_video_decoder() (video_decoder.h).
 SURFACE_VIDEO ?= 0
 # TikuPDF, with the stand-in faces of assets/fonts.
 SURFACE_PDF ?= 0
-# Music, and TikuRadio with the Radio widget where SURFACE_NET_PREFS is 1; the
+# Music, and Radio with its widget where SURFACE_NET_PREFS is 1; the
 # board has a speaker, and its image starts the radio's process (radio_stream.h).
 SURFACE_MUSIC ?= 0
 SURFACE_RADIO := $(if $(filter 11,$(SURFACE_MUSIC)$(SURFACE_NET_PREFS)),1,0)

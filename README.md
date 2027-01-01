@@ -64,7 +64,7 @@ the same application into the firmware. See [building packages](docs/build/READM
 for the board targets and SDK requirements.
 
 - **Workspace:** Windowed desktop, dockable Deskbar (left, right, top or bottom, expanded or mini, auto-hide and light, dark and monochrome themes), global top menu bar and File Manager browsing both local files and the TikuOS VFS.
-- **Built-in applications:** Terminal connected to the local TikuOS shell, Text Editor, Camera and Image Viewer (PNG, JPEG and BMP), TikuPDF on the P4X, Sound Recorder with playback on a board with a speaker, Music (MP3, Ogg Vorbis, Opus, FLAC and WAV) and the Internet radio TikuRadio on the P4X, BASIC Counter and Orbit demo, alongside the host preview's Word Calculator and fixture browser.
+- **Built-in applications:** Terminal connected to the local TikuOS shell, Text Editor, Camera and Image Viewer (PNG, JPEG and BMP), TikuPDF on the P4X, Sound Recorder with playback on a board with a speaker, Music (MP3, Ogg Vorbis, Opus, FLAC and WAV) and Radio (Internet stations) on the P4X, BASIC Counter and Orbit demo, alongside the host preview's Word Calculator and fixture browser.
 - **System sounds:** On the P4X's speaker, a chime at start, a beep for an alert and a ring when the Timers or Pomodoro widget reaches zero; Sounds preferences set the volume and turn them off.
 - **Touch and preferences:** On-screen touch keyboard, touch magnifier for small controls, nine-point touch calibration saved to `/data`, and preferences windows for Desktop, Deskbar, File Manager, Fonts, Sounds, Mouse, Touch, Startup and File Associations.
 

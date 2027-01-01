@@ -5,7 +5,7 @@
  *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  *
- * test_radio.c - TikuRadio window tests
+ * test_radio.c - Radio window tests
  *
  * Opens the window and uses it by pointer and keys, over made-up servers, a
  * speaker and a job runner the test steps.
@@ -388,6 +388,6 @@ int main(void)
     assert(!rad->window && !tuner->player && !world.open);
     restart();
     finish();
-    puts("TikuRadio: PASS");
+    puts("Radio: PASS");
     return 0;
 }

@@ -5,7 +5,7 @@
  *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  *
- * video.c - TikuVideo
+ * video.c - Video
  *
  * Shows the videos in ~/Videos and in the SD card's folder Videos with a
  * picture, length and size of each, and plays one in the same window. Where
@@ -78,7 +78,7 @@ typedef struct {
     uint32_t thumb_w, thumb_h;
 } entry_t;
 
-/** @brief TikuVideo's state; only the desktop's loop touches it. */
+/** @brief Video's state; only the desktop's loop touches it. */
 typedef struct {
     tiku_workspace_t *workspace;
     tiku_window_t *window;
@@ -944,7 +944,7 @@ tiku_window_t *surface_video_app_open(tiku_workspace_t *workspace, tiku_rect_t a
     vid.dirty = dirty;
     vid.damage = damage;
     if (!vid.window) {
-        vid.window = tiku_workspace_open(workspace, "TikuVideo",
+        vid.window = tiku_workspace_open(workspace, "Video",
                                          tiku_rect_intersect(tiku_inset(area, 2), full_frame()),
                                          draw, &vid, &vid);
         if (!vid.window) return NULL;

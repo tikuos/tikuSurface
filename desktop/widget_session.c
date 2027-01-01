@@ -210,11 +210,12 @@ static int ws_cat_find_id(const char *id)
     return -1;
 }
 
-/** @brief Look up the widget that owns a named window. */
-static int ws_cat_find_title(const char *title)
+/** @brief Look up the widget that owns window @p w; a program's window may
+ *         have the same title. */
+static int ws_cat_find_window(const tiku_trk_builtin_win_t *w)
 {
-    for (int i = 0; i < ws_cat_count; i++) {
-        if (strcmp(ws_cat[i].title, title) == 0) return i;
+    for (int i = 0; w->widget && i < ws_cat_count; i++) {
+        if (strcmp(ws_cat[i].title, w->title) == 0) return i;
     }
     return -1;
 }
@@ -393,7 +394,7 @@ static void ws_capture_current(const tiku_trk_builtin_shell_snapshot_t *shell,
         int ci;
 
         if (w->title[0] == '\0') continue;
-        ci = ws_cat_find_title(w->title);
+        ci = ws_cat_find_window(w);
         if (ci < 0) continue;
         if (ws_list_contains(out, ws_cat[ci].id)) continue;
 
@@ -557,13 +558,13 @@ static tiku_rect_t ws_clamp_frame(const tiku_trk_builtin_shell_snapshot_t *shell
     return dst;
 }
 
-/** @brief Find an open window by its title in the current snapshot. */
+/** @brief Find an open widget by its title in the current snapshot. */
 static const tiku_trk_builtin_win_t *
-ws_find_window_by_title(const tiku_trk_builtin_shell_snapshot_t *shell,
+ws_find_widget_by_title(const tiku_trk_builtin_shell_snapshot_t *shell,
                         const char *title)
 {
     for (int i = 0; i < shell->win_count; i++) {
-        if (strcmp(shell->wins[i].title, title) == 0) {
+        if (shell->wins[i].widget && strcmp(shell->wins[i].title, title) == 0) {
             return &shell->wins[i];
         }
     }
@@ -644,7 +645,7 @@ static void ws_step_restore(const tiku_trk_builtin_shell_snapshot_t *shell,
         const tiku_trk_builtin_win_t *w;
 
         if (!r->launched || r->placed) continue;
-        w = ws_find_window_by_title(shell, r->title);
+        w = ws_find_widget_by_title(shell, r->title);
         if (w != NULL) {
             ws_restore_place(shell, w, r);
         } else if (r->is_pkg) {
@@ -676,7 +677,7 @@ static void ws_step_restore(const tiku_trk_builtin_shell_snapshot_t *shell,
             ws_last_pkg_launch_us = now_us;
             pkg_inflight = 1;
         }
-        w = ws_find_window_by_title(shell, r->title);
+        w = ws_find_widget_by_title(shell, r->title);
         if (w != NULL) {
             ws_restore_place(shell, w, r);
         } else {
@@ -900,7 +901,7 @@ static int ws_collect_snap_items(const tiku_trk_builtin_shell_snapshot_t *shell,
             w->frame.w <= 0 || w->frame.h <= 0) {
             continue;
         }
-        if (ws_cat_find_title(w->title) < 0) continue;
+        if (ws_cat_find_window(w) < 0) continue;
         ws_snap_items[count].win_id = w->id;
         ws_snap_items[count].expanded = (uint8_t)ws_expanded(w);
         ws_snap_items[count].frame = shown && !ws_expanded(w)

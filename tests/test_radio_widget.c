@@ -7,7 +7,7 @@
  *
  * test_radio_widget.c - Radio widget tests
  *
- * Uses the widget by pointer and keys, alone and beside TikuRadio's window,
+ * Uses the widget by pointer and keys, alone and beside the program's window,
  * over made-up servers, a speaker and a job runner the test steps.
  *
  * SPDX-License-Identifier: Apache-2.0

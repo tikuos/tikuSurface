@@ -5,7 +5,7 @@
  *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  *
- * test_video.c - TikuVideo window tests
+ * test_video.c - Video window tests
  *
  * Opens the window over two folders of made-up videos and uses it by
  * pointer and keys, with a job runner the test steps.
@@ -824,6 +824,6 @@ int main(void)
     assert(vid.files == 0 && !vid.listing);
     tiku_workspace_deinit(ws);
     free(storage);
-    puts("TikuVideo: PASS");
+    puts("Video: PASS");
     return 0;
 }

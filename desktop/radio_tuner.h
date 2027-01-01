@@ -7,7 +7,7 @@
  *
  * radio_tuner.h - The radio's stations and what it plays
  *
- * TikuRadio's window and the Radio widget show and use one radio. Every
+ * The window of the program Radio and the Radio widget show and use one radio. Every
  * function is called on the desktop's loop.
  *
  * SPDX-License-Identifier: Apache-2.0

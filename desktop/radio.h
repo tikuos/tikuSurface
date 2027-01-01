@@ -5,7 +5,7 @@
  *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  *
- * radio.h - TikuRadio
+ * radio.h - Radio
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -24,7 +24,7 @@
 /* FUNCTIONS                                                                 */
 /*---------------------------------------------------------------------------*/
 
-/** @brief Open TikuRadio in @p workspace within @p area, or bring it
+/** @brief Open Radio in @p workspace within @p area, or bring it
  *  forward; @p damage redraws part of its window. */
 tiku_window_t *surface_radio_open(tiku_workspace_t *workspace, tiku_rect_t area, int *dirty,
                                   void (*damage)(tiku_window_t *window, tiku_rect_t rect));

@@ -349,7 +349,7 @@ static void test_pdf_records(void)
     }
 }
 
-/** @brief Music's and TikuRadio's files are records of the store, written
+/** @brief Music's and Radio's files are records of the store, written
  *         beside the old one; a song next to them is not. */
 static void test_music_records(void)
 {

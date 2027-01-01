@@ -1443,7 +1443,7 @@ static void wp_paint(void *app, uint32_t id, tiku_surface_t *s)
         draw_wrapped(s, font,
                      (tiku_rect_t){ L.detail.x + 14, L.detail.y + 62,
                                     L.detail.w - 28, 52 },
-                     "The widget plays the stations of TikuRadio, where you can add your own.",
+                     "Add stations of your own in the program Radio.",
                      quiet);
 #endif
     } else if (bidx == WP_W_CLOCK) {

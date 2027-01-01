@@ -206,7 +206,7 @@ builds the service and its nodes into the S31 image. The P4X RAM desktop
 selects the ES8311 with `P4X_MIC=1`. Its `~/Recordings` directory lives in
 RAM and holds the WAV files until reset.
 
-Music (`desktop/music.c`) and TikuRadio (`desktop/radio.c`) play through the
+Music (`desktop/music.c`) and Radio (`desktop/radio.c`) play through the
 P4X's speaker; `SURFACE_MUSIC=0` leaves them out. Music lists the MP3, Ogg
 Vorbis, Opus, FLAC and WAV files of `/Card/Music` and `~/Music` and of the
 folders in them, up to 500, by the titles and artists the files name. A tap
@@ -216,7 +216,7 @@ ten seconds, `n` and `p` change the song, and `+` and `-` the volume, which
 is kept in `~/Music/.player`. Both programs keep four seconds of decoded sound
 in the speaker, which plays on while the desktop or the store is busy.
 
-TikuRadio plays stations that send MP3, Ogg Vorbis or Opus over plain HTTP.
+Radio plays stations that send MP3, Ogg Vorbis or Opus over plain HTTP.
 It comes with a list of them and keeps those the user adds in
 `~/Music/Stations.txt`, a station on each line: the address, a space and the
 name. The title a station sends is shown when its sound is heard. The volume
@@ -230,14 +230,14 @@ growing pauses, while the 256 KiB of sound already received play on.
 The Radio widget (`desktop/radio_widget.c`) plays the same stations in Widgets
 mode, with buttons for the station before, Play and the next, and the volume.
 Its list button, or a tap on the station, shows the list. The widget and
-TikuRadio's window show and use one radio (`desktop/radio_tuner.c`). It plays
+the program's window show and use one radio (`desktop/radio_tuner.c`). It plays
 on in the other mode. What was started in one of the two ends when that one
 closes, and goes on when the other does. Under `/surface/widgets/radio`,
 `open`, `playing`, `station` and `volume` are read and written, and `title`
 and `status` are read; `station` takes a name or a number of the list.
 
 The speaker plays one program at a time, and the system sounds are silent
-meanwhile. Music pauses when TikuRadio begins, TikuRadio ends when Music
+meanwhile. Music pauses when Radio begins, Radio ends when Music
 begins, and Sound Recorder says that the speaker is in use.
 `desktop/audio_player.c` reads and decodes on a job thread, mixes the channels
 into one and keeps the four seconds in the speaker's ring.
@@ -276,7 +276,7 @@ progressive JPEG is held unpacked while it is drawn, and a digital signature
 is checked over the whole file; when one of these does not fit, the reader
 says so.
 
-TikuVideo (`desktop/video.c`) plays MP4, MOV and AVI files on the P4X, from an
+Video (`desktop/video.c`) plays MP4, MOV and AVI files on the P4X, from an
 SD card or from `~/Videos`. Fetch
 Espressif's H.264 decoder library with `sh platform/tikuos/h264/fetch.sh` and
 build with `SURFACE_VIDEO=1`. The window lists `/Card/Videos` and `~/Videos`

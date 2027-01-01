@@ -177,6 +177,7 @@ static tiku_trk_builtin_win_t *add_win(const char *title, int x, int y,
     win->id = g_next_wid++;
     win->frame = (tiku_rect_t){ x, y, w, h };
     win->resizable = (uint8_t)resizable;
+    win->widget = 1u;
     snprintf(win->title, sizeof win->title, "%s", title);
     return win;
 }
@@ -265,7 +266,6 @@ int tiku_trk_builtin_shell_widget_home(uint32_t id, int x, int y)
 /** @brief Expand a widget over the others, as its own button does. */
 static void expand_win(tiku_trk_builtin_win_t *win)
 {
-    win->widget = 1u;
     win->zoomed = 1u;
     win->home = win->frame;
     win->frame = (tiku_rect_t){ 12, 9, 1000, 537 };
@@ -1203,6 +1203,24 @@ int main(void)
     for (int i = 0; i < g_shell.win_count; i++) {
         CHECK(g_shell.wins[i].screen == 0);
     }
+
+    /* A program's window with a widget's title is no widget: it is not
+     * moved, and not saved once the widget is closed. */
+    strcpy(g_store, "version=1\nsnap_on_enter=0\nwidget=radio-widget 50 50 332 228\n");
+    g_store_len = strlen(g_store);
+    clear_shell(0);
+    add_win("Radio", 300, 80, 500, 440, 1)->widget = 0u;
+    surface_widget_session_reset();
+    for (int i = 0; i < 8; i++) step_turn(&now, 50000);
+    CHECK(g_shell.win_count == 2 && g_shell.wins[1].frame.x == 50);
+    CHECK(surface_widget_session_snap(&g_shell) == 1);
+    CHECK(g_shell.wins[0].frame.x == 300 && g_shell.wins[0].frame.y == 80);
+    step_turn(&now, 1500000);
+    CHECK(strstr(g_store, "widget=radio-widget") != NULL);
+    g_shell.win_count = 1;
+    step_turn(&now, 50000);
+    step_turn(&now, 1500000);
+    CHECK(strstr(g_store, "widget=radio-widget") == NULL);
 
     /* 11. A Desktop that shows no widgets has them laid out for Widgets
      *     mode: over the Deskbar's place, clear of the pills, a screen each

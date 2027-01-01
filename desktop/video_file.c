@@ -31,7 +31,7 @@
 #define FRAMES_MAX 0x7fffffffu
 #define PARTS_MAX 4096u     /* boxes or chunks looked at in one list */
 
-#define PLAYS "TikuVideo plays H.264 baseline and JPEG video."
+#define PLAYS "Video plays H.264 baseline and JPEG video."
 
 /*---------------------------------------------------------------------------*/
 /* READING                                                                   */
@@ -193,7 +193,7 @@ static int read_avcc(surface_video_file_t *f, uint64_t at, uint64_t bytes, char 
     const char *bad = NULL;
     int sets = 0;
     if (have < 7 || get(&f->source, at, box, have)) return refuse(why, n, "This video's H.264 header is damaged.");
-    if ((box[4] & 3) != 3) return refuse(why, n, "This video packs H.264 in a way TikuVideo does not read.");
+    if ((box[4] & 3) != 3) return refuse(why, n, "This video packs H.264 in a way Video does not read.");
     for (int kind = 0; kind < 2 && !bad; ++kind) {
         unsigned count = kind ? box[i - 1] : box[5] & 31u;
         for (unsigned k = 0; k < count && !bad; ++k) {
@@ -330,7 +330,7 @@ static int read_track(surface_video_file_t *f, const box_t *trak, char *why, siz
     f->same_size = be32(head + 4);
     f->frames = f->sizes.count = be32(head + 8);
     f->sizes.at = b.at + 12;
-    if (!f->frames) return refuse(why, n, "This video keeps its frames in fragments, which TikuVideo does not read.");
+    if (!f->frames) return refuse(why, n, "This video keeps its frames in fragments, which Video does not read.");
     if (f->frames > FRAMES_MAX || (!f->same_size && f->frames > (b.end - f->sizes.at) / 4))
         return refuse(why, n, damaged);
     f->chunk_width = 4;

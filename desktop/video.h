@@ -5,7 +5,7 @@
  *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  *
- * video.h - TikuVideo descriptor
+ * video.h - Video descriptor
  *
  * Declares the desktop entry for the videos in ~/Videos and their player.
  *
@@ -26,7 +26,7 @@
 /* FUNCTIONS                                                                 */
 /*---------------------------------------------------------------------------*/
 
-/** @brief Open TikuVideo in @p workspace within @p area, or bring it
+/** @brief Open Video in @p workspace within @p area, or bring it
  *  forward, and play @p path unless it is NULL; @p damage redraws a part of
  *  the window.  @return the window, or NULL. */
 tiku_window_t *surface_video_app_open(tiku_workspace_t *workspace, tiku_rect_t area, int *dirty,

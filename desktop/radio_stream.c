@@ -137,7 +137,7 @@ static void ask(void)
     }
     if (u->port != 80u) snprintf(port, sizeof port, ":%u", (unsigned)u->port);
     n = snprintf(work.request, sizeof work.request,
-                 "GET %s HTTP/1.1\r\nHost: %s%s\r\nUser-Agent: TikuRadio\r\nAccept: audio/*, */*\r\n"
+                 "GET %s HTTP/1.1\r\nHost: %s%s\r\nUser-Agent: Radio\r\nAccept: audio/*, */*\r\n"
                  "Icy-MetaData: 1\r\nConnection: close\r\n\r\n", u->path, u->host, port);
     work.request_n = (uint16_t)n;       /* the longest path and host fit */
     work.sent = 0;

@@ -5,7 +5,7 @@
  *
  * Authors: Ambuj Varshney <ambuj@tiku-os.org>
  *
- * radio.c - TikuRadio
+ * radio.c - Radio
  *
  * The window with the list of stations, the one that plays, and a form for
  * the user's own.
@@ -165,7 +165,7 @@ static void draw_head(tiku_surface_t *s)
     bad = surface_tuner_says(line, sizeof line);
     surface_audio_bars(s, rad->bars, rad->radio->player);
     if (!surface_tuner_plays() && !bad) {
-        tiku_text_line_draw(s, t, TIKU_FONT_BOLD, "TikuRadio", TIKU_C_TEXT);
+        tiku_text_line_draw(s, t, TIKU_FONT_BOLD, "Radio", TIKU_C_TEXT);
         t.y += h;
         tiku_text_line_draw(s, t, 0, "Choose a station.", TIKU_C_TEXT);
         return;
@@ -383,7 +383,7 @@ tiku_window_t *surface_radio_open(tiku_workspace_t *workspace, tiku_rect_t area,
 
         if (frame.w > 500) frame.w = 500;
         if (frame.h > 460) frame.h = 460;
-        rad->window = tiku_workspace_open(workspace, "TikuRadio", frame, draw, rad, rad);
+        rad->window = tiku_workspace_open(workspace, "Radio", frame, draw, rad, rad);
         if (!rad->window) return NULL;
         tiku_window_set_handlers(rad->window, event, NULL, gone);
         tiku_window_set_opaque(rad->window, 1);

@@ -155,7 +155,7 @@ static tiku_window_t *camera_entry(tiku_workspace_t *workspace, tiku_rect_t area
     return surface_camera_open(workspace, area, dirty, tiku_trk_builtin_damage, review);
 }
 #if SURFACE_VIDEO
-/** @brief Open TikuVideo, playing the file at @p path unless it is NULL. */
+/** @brief Open Video, playing the file at @p path unless it is NULL. */
 static tiku_window_t *video_entry(tiku_workspace_t *workspace, tiku_rect_t area,
                                   int *dirty, const char *path)
 {
@@ -573,7 +573,7 @@ const tiku_trk_builtin_t *tiku_trk_builtins(int *count)
          .category = "graphics", .open = camera_entry,
          .tick = surface_camera_tick},
 #if SURFACE_VIDEO
-        {.id = "video", .name = "TikuVideo",
+        {.id = "video", .name = "Video",
          .types = "video/mp4,video/quicktime,video/x-msvideo", .icon = "camera",
          .category = "audio", .open = video_entry,
          .tick = surface_video_app_tick},
@@ -584,7 +584,7 @@ const tiku_trk_builtin_t *tiku_trk_builtins(int *count)
          .category = "audio", .open = music_entry, .tick = surface_music_tick},
 #endif
 #if SURFACE_RADIO
-        {.id = "radio", .name = "TikuRadio", .icon = "section_radio",
+        {.id = "radio", .name = "Radio", .icon = "section_radio",
          .category = "audio", .open = radio_entry, .tick = surface_radio_tick},
 #endif
         {.id = "recorder", .name = "Sound Recorder",

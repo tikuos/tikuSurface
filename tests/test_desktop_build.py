@@ -71,7 +71,7 @@ class FontCopy(unittest.TestCase):
 
 
 def music_objects(**options):
-    """The names of the objects of Music, TikuRadio and their decoders."""
+    """The names of the objects of Music, Radio and their decoders."""
     with tempfile.TemporaryDirectory(prefix='surface-music-') as tmp:
         opus = Path(tmp) / 'third_party/opus'
         opus.mkdir(parents=True)

@@ -397,7 +397,7 @@ $(BUILD)/test-sound-%: foundation/tests/kits/test_sound.c
 	    -Wl,--wrap=clock_gettime -lm -ldl -o $@
 $(BUILD)/test-score-%: foundation/tests/kits/test_score.c
 	$(CC) $(SOUND_FLAGS) -DTIKU_SOUND_RATE=$*u $< $(SOUND_KIT) -lm -o $@
-# TikuVideo's file reader over MP4 and AVI files built in memory, whole and
+# Video's file reader over MP4 and AVI files built in memory, whole and
 # damaged.
 $(BUILD)/test-video-file: tests/test_video_file.c desktop/video_file.c desktop/video_file.h mk/host.mk | $(BUILD)
 	$(CC) -std=c11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined tests/test_video_file.c -o $@
@@ -411,7 +411,7 @@ $(BUILD)/test-video-player: $(VIDEO_PLAYER) $(VIDEO_HEADERS) mk/host.mk | $(BUIL
 	$(VIDEO_PLAYER_BUILD) -fsanitize=address,undefined
 $(BUILD)/test-video-player-tsan: $(VIDEO_PLAYER) $(VIDEO_HEADERS) mk/host.mk | $(BUILD)
 	$(VIDEO_PLAYER_BUILD) -fsanitize=thread
-# TikuVideo's window over a folder of made-up videos, drawn with the SDK's
+# Video's window over a folder of made-up videos, drawn with the SDK's
 # interface kit.
 $(BUILD)/test-video: tests/test_video.c desktop/video.c desktop/video.h desktop/video_player.c \
     desktop/video_render.c $(VIDEO_HEADERS) $(HEADERS) $(LIBS) mk/host.mk | $(BUILD)
@@ -420,7 +420,7 @@ $(BUILD)/test-video: tests/test_video.c desktop/video.c desktop/video.h desktop/
 	    tests/test_video.c desktop/video_player.c desktop/video_render.c $(SDK_LIBRARIES) -lm -o $@
 # The sound decoders over small files and streams, whole and damaged; the
 # player over a speaker and a job runner the test steps; the radio's stream
-# over made-up servers; then the windows of Music and TikuRadio. The codecs
+# over made-up servers; then the windows of Music and Radio. The codecs
 # shift and add past the sign bit, which -fwrapv defines.
 OPUS_ROOT := $(TIKUOS_ROOT)/third_party/opus
 include $(OPUS_ROOT)/sources.mk
