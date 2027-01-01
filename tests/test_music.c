@@ -121,6 +121,10 @@ static void test_list(void)
     assert(shows("Six steps\nTiku tests\n0:03\n") && shows("card one\n\n0:03\n"));
     assert(!mus->reader && list_damages == SONGS && spk.starts == 0);
     assert(shows("Choose a song."));
+    /* With no song there is no place in it to go to. */
+    point(mus->window, TIKU_EVENT_POINTER_DOWN, mus->line.x + mus->line.w / 2, mus->line.y + 4);
+    assert(!mus->track.tracking);
+    point(mus->window, TIKU_EVENT_POINTER_UP, mus->line.x + mus->line.w / 2, mus->line.y + 4);
 }
 
 /** @brief A song from the list to its end, then those after it. */
@@ -158,6 +162,7 @@ static void test_play(void)
 static void test_controls(void)
 {
     uint32_t at;
+    unsigned before;
     char text[64], path[256];
 
     press(mus->window, &mus->dialog, MUS_PLAY);
@@ -179,12 +184,13 @@ static void test_controls(void)
     turns(60);
     assert(!mus->track.tracking && mus->st.position < 200);
 
+    before = keeps;                             /* written where it is let go */
     point(mus->window, TIKU_EVENT_POINTER_DOWN, mus->loud_line.x + mus->loud_line.w / 2, mus->loud_line.y + 4);
     assert(spk.volume >= 48 && spk.volume <= 52);
     point(mus->window, TIKU_EVENT_POINTER_MOVE, mus->loud_line.x - 90, mus->loud_line.y);
     assert(spk.volume == 0);
     point(mus->window, TIKU_EVENT_POINTER_UP, mus->loud_line.x + mus->loud_line.w + 90, mus->loud_line.y);
-    assert(spk.volume == 100);
+    assert(spk.volume == 100 && keeps == before + 1);
     type_key(mus->window, '-');
     assert(spk.volume == 95);
     jobs();

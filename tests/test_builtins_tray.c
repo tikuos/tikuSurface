@@ -69,6 +69,7 @@ static const widget_t g_widgets[] = {
     { "stocks",      "Stocks" },
     { "web",         "Web Page" },
     { "news-widget", "News" },
+    { "radio-widget", "Radio" },
 #if !SURFACE_EXTERNAL_WIDGETS
     { "slideshow",   "Slideshow" },
     { "dengue",      "Dengue (SG)" },

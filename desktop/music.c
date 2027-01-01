@@ -542,32 +542,18 @@ static void set_volume(int value)
  *         volume at once. */
 static int drag(const tiku_event_t *ev)
 {
-    if (ev->type == TIKU_EVENT_POINTER_DOWN) {
-        if (tiku_rect_contains(mus->line, ev->x, ev->y) && mus->player && mus->st.info.duration) {
-            (void)tiku_slider_press(&mus->track, mus->line, ev->x);
-            return 1;
-        }
-        if (!tiku_rect_contains(mus->loud_line, ev->x, ev->y)) return 0;
-        (void)tiku_slider_press(&mus->volume, mus->loud_line, ev->x);
-        set_volume(mus->volume.value);
-        return 1;
-    }
-    if (ev->type != TIKU_EVENT_POINTER_MOVE && ev->type != TIKU_EVENT_POINTER_UP) return 0;
-    if (mus->track.tracking) {
-        (void)tiku_slider_drag(&mus->track, mus->line, ev->x);
-        if (ev->type == TIKU_EVENT_POINTER_UP) {
-            tiku_slider_release(&mus->track);
+    int held = mus->track.tracking;
+
+    if ((held || (mus->player && mus->st.info.duration)) &&
+        surface_audio_track_event(&mus->track, mus->line, ev)) {
+        if (held && !mus->track.tracking)
             surface_audio_player_seek(mus->player, (uint32_t)mus->track.value);
-        }
         return 1;
     }
-    if (!mus->volume.tracking) return 0;
-    (void)tiku_slider_drag(&mus->volume, mus->loud_line, ev->x);
+    held = mus->volume.tracking;
+    if (!surface_audio_track_event(&mus->volume, mus->loud_line, ev)) return 0;
     set_volume(mus->volume.value);
-    if (ev->type == TIKU_EVENT_POINTER_UP) {
-        tiku_slider_release(&mus->volume);
-        keep();
-    }
+    if (held && !mus->volume.tracking) keep();
     return 1;
 }
 
@@ -606,19 +592,13 @@ static int key(const tiku_event_t *ev)
 
 static int list_event(const tiku_event_t *ev)
 {
-    /* A press that ends on its row without moving the list plays the song. */
-    int tapped = ev->type == TIKU_EVENT_POINTER_UP && mus->list.drag_mode == 1 ? mus->list.drag_press_row : -1;
-    tiku_scrollview_result_t res = tiku_scrollview_event(&mus->list, ev, mus->well, 1);
-    tiku_rect_t rows, bar;
+    int chosen, taken = surface_audio_list_event(&mus->list, mus->well, ev, &chosen);
 
-    tiku_scrollview_layout(&mus->list, mus->well, &rows, &bar);
-    if (tapped >= 0 && tiku_list_at(&mus->list.list, rows, ev->x, ev->y) != tapped) tapped = -1;
-    if (ev->type == TIKU_EVENT_KEY_DOWN && res.activated >= 0) tapped = res.activated;
-    if (tapped >= 0) {
+    if (chosen >= 0) {
         mus->failures = 0;
-        play(tapped);
+        play(chosen);
     }
-    return res.handled;
+    return taken;
 }
 
 static int event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)

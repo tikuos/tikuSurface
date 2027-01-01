@@ -1,0 +1,66 @@
+/*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * radio_widget.h - Radio widget interface
+ *
+ * A small window that plays TikuRadio's stations. Every function is called
+ * on the desktop's loop.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#ifndef SURFACE_RADIO_WIDGET_H
+#define SURFACE_RADIO_WIDGET_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
+#include "tiku_window.h"
+#include <stdint.h>
+
+/*---------------------------------------------------------------------------*/
+/* TYPES                                                                     */
+/*---------------------------------------------------------------------------*/
+
+/** @brief What /surface/widgets/radio shows. */
+typedef struct {
+    int open;
+    int playing;                /**< or about to */
+    int volume;                 /**< 0 to 100, -1 before the radio was used */
+    char station[48];
+    char title[160];            /**< of what plays now, or empty */
+    char status[96];            /**< in a few words */
+} surface_radio_widget_status_t;
+
+/*---------------------------------------------------------------------------*/
+/* FUNCTIONS                                                                 */
+/*---------------------------------------------------------------------------*/
+
+/** @brief Open the widget within @p area, or bring it forward; @p path is
+ *         not used. */
+tiku_window_t *surface_radio_widget_open(tiku_workspace_t *workspace, tiku_rect_t area, int *dirty,
+                                         const char *path);
+
+void surface_radio_widget_close(void);
+
+/** @brief Each desktop turn; surface_radio_tick() has the radio play. */
+void surface_radio_widget_tick(int64_t now);
+
+void surface_radio_widget_status(surface_radio_widget_status_t *out);
+
+/** @brief Play the station the radio is set to, or stop. */
+void surface_radio_widget_play(int on);
+
+/** @brief Set the radio to the station called @p name, in any case, or with
+ *         that number in the list, which begins with 1. Another name leaves
+ *         it as it is. */
+void surface_radio_widget_station(const char *name);
+
+void surface_radio_widget_volume(int percent);
+
+#endif

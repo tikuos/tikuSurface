@@ -38,9 +38,10 @@ SURFACE_NET_PREFS ?= 0
 SURFACE_VIDEO ?= 0
 # TikuPDF, with the stand-in faces of assets/fonts.
 SURFACE_PDF ?= 0
-# Music, and TikuRadio where SURFACE_NET_PREFS is 1; the board has a speaker,
-# and its image starts the radio's process (radio_stream.h).
+# Music, and TikuRadio with the Radio widget where SURFACE_NET_PREFS is 1; the
+# board has a speaker, and its image starts the radio's process (radio_stream.h).
 SURFACE_MUSIC ?= 0
+SURFACE_RADIO := $(if $(filter 11,$(SURFACE_MUSIC)$(SURFACE_NET_PREFS)),1,0)
 # 1: the board's card is a FAT32 volume, read-only as /Card.
 SURFACE_CARD_FAT ?= 0
 SURFACE_EXTERNAL_WIDGETS ?= 0
@@ -136,7 +137,7 @@ DESKTOP_CFLAGS := $(DESKTOP_BOARD_FLAGS) $(DESKTOP_ARCH) -Os -g -std=gnu11 -D_DE
     -ffunction-sections -fdata-sections -fstack-usage -Wall -Wno-unused-parameter \
     -DTIKU_SURFACE_TIKUOS=1 -DSURFACE_NATIVE_DESKTOP=1 -DSURFACE_LCD_ENABLE=1 -DTIKU_SOUND_RATE=16000u -DTIKU_WORK_WORKERS=$(SURFACE_WORK_WORKERS) \
     -DSURFACE_TOUCH_MODE=$(SURFACE_TOUCH_MODE) -DSURFACE_TASK_MANAGER=$(SURFACE_TASK_MANAGER) \
-    -DSURFACE_NET_PREFS=$(SURFACE_NET_PREFS) -DSURFACE_VIDEO=$(SURFACE_VIDEO) -DSURFACE_PDF=$(SURFACE_PDF) -DSURFACE_MUSIC=$(SURFACE_MUSIC) $(if $(filter 1,$(SURFACE_CARD_FAT)),-DSURFACE_CARD_FAT=1 -DTIKU_POSIX_MEDIA_NAME=192u) -DSURFACE_EXTERNAL_WIDGETS=$(SURFACE_EXTERNAL_WIDGETS) -DTIKU_STATE_XATTR=1 \
+    -DSURFACE_NET_PREFS=$(SURFACE_NET_PREFS) -DSURFACE_VIDEO=$(SURFACE_VIDEO) -DSURFACE_PDF=$(SURFACE_PDF) -DSURFACE_MUSIC=$(SURFACE_MUSIC) -DSURFACE_RADIO=$(SURFACE_RADIO) $(if $(filter 1,$(SURFACE_CARD_FAT)),-DSURFACE_CARD_FAT=1 -DTIKU_POSIX_MEDIA_NAME=192u) -DSURFACE_EXTERNAL_WIDGETS=$(SURFACE_EXTERNAL_WIDGETS) -DTIKU_STATE_XATTR=1 \
     -I$(DESKTOP_ROOT)/product/include \
     -include $(DESKTOP_ROOT)/desktop/tikuos_libc.h \
     -include $(DESKTOP_GEN)/tiku_sdk_identity.h $(DESKTOP_LIMITS) $(DESKTOP_INCLUDES)

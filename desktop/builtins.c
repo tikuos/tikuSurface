@@ -44,9 +44,10 @@
 #endif
 #if SURFACE_MUSIC
 #include "music.h"
-#if SURFACE_NET_PREFS
-#include "radio.h"
 #endif
+#if SURFACE_RADIO
+#include "radio.h"
+#include "radio_widget.h"
 #endif
 #include "orbit.h"
 #include "timezone.h"
@@ -168,14 +169,14 @@ static tiku_window_t *music_entry(tiku_workspace_t *workspace, tiku_rect_t area,
 {
     return surface_music_open(workspace, area, dirty, tiku_trk_builtin_damage, path);
 }
-#if SURFACE_NET_PREFS
+#endif
+#if SURFACE_RADIO
 static tiku_window_t *radio_entry(tiku_workspace_t *workspace, tiku_rect_t area,
                                   int *dirty, const char *path)
 {
     (void)path;
     return surface_radio_open(workspace, area, dirty, tiku_trk_builtin_damage);
 }
-#endif
 #endif
 /** @brief Open Sound Recorder; a recording opened from Tracker opens it too. */
 static tiku_window_t *recorder_entry(tiku_workspace_t *workspace, tiku_rect_t area,
@@ -467,6 +468,11 @@ const tiku_trk_builtin_t *tiku_trk_builtins(int *count)
          .category = "widgets", .open = surface_news_widget_open,
          .tick = surface_news_widget_tick},
 #endif
+#if SURFACE_RADIO
+        {.id = "radio-widget", .name = "Radio", .icon = "section_radio",
+         .category = "widgets", .open = surface_radio_widget_open,
+         .tick = surface_radio_widget_tick},
+#endif
 #if !SURFACE_EXTERNAL_WIDGETS
         {.id = "slideshow", .name = "Slideshow", .icon = "image_viewer",
          .category = "widgets", .open = surface_slideshow_widget_open,
@@ -576,10 +582,10 @@ const tiku_trk_builtin_t *tiku_trk_builtins(int *count)
         {.id = "music", .name = "Music",
          .types = "audio/mpeg,audio/ogg,audio/opus,audio/flac", .icon = "cd",
          .category = "audio", .open = music_entry, .tick = surface_music_tick},
-#if SURFACE_NET_PREFS
+#endif
+#if SURFACE_RADIO
         {.id = "radio", .name = "TikuRadio", .icon = "section_radio",
          .category = "audio", .open = radio_entry, .tick = surface_radio_tick},
-#endif
 #endif
         {.id = "recorder", .name = "Sound Recorder",
          .types = "audio/wav,audio/x-wav", .icon = "sound_recorder",

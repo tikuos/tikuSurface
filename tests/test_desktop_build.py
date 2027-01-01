@@ -93,7 +93,7 @@ class MusicSelection(unittest.TestCase):
 
     SHARED = {'platform/audio_%s.o' % name for name in (
         'controls', 'decoder', 'flac', 'mp3', 'ogg', 'player', 'wav')}
-    RADIO = {'platform/radio.o', 'platform/radio_stream.o'}
+    RADIO = {'platform/radio%s.o' % part for part in ('', '_stream', '_tuner', '_widget')}
 
     def test_left_out_by_default(self):
         self.assertEqual(music_objects(SURFACE_NET_PREFS=1), set())

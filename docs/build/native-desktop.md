@@ -219,19 +219,28 @@ in the speaker, which plays on while the desktop or the store is busy.
 TikuRadio plays stations that send MP3, Ogg Vorbis or Opus over plain HTTP.
 It comes with a list of them and keeps those the user adds in
 `~/Music/Stations.txt`, a station on each line: the address, a space and the
-name. The title a station sends is shown when its sound is heard. The volume and the
-last station are kept in `~/Music/.radio`. These two files and Music's are
-records of TikuOS's file store and stay after a restart; the rest of `~/Music`
-is in memory. AAC
+name. The title a station sends is shown when its sound is heard. The volume
+and the last station are kept in `~/Music/.radio`, which is written once they
+have rested for a second. These two files and Music's are records of TikuOS's
+file store and stay after a restart; the rest of `~/Music` is in memory. AAC
 stations and addresses that begin with `https://` are refused with the
 reason. A connection that ends is made again, up to six times in a row with
 growing pauses, while the 256 KiB of sound already received play on.
+
+The Radio widget (`desktop/radio_widget.c`) plays the same stations in Widgets
+mode, with buttons for the station before, Play and the next, and the volume.
+Its list button, or a tap on the station, shows the list. The widget and
+TikuRadio's window show and use one radio (`desktop/radio_tuner.c`). It plays
+on in the other mode. What was started in one of the two ends when that one
+closes, and goes on when the other does. Under `/surface/widgets/radio`,
+`open`, `playing`, `station` and `volume` are read and written, and `title`
+and `status` are read; `station` takes a name or a number of the list.
 
 The speaker plays one program at a time, and the system sounds are silent
 meanwhile. Music pauses when TikuRadio begins, TikuRadio ends when Music
 begins, and Sound Recorder says that the speaker is in use.
 `desktop/audio_player.c` reads and decodes on a job thread, mixes the channels
-into one and keeps a second of sound in the speaker's ring.
+into one and keeps the four seconds in the speaker's ring.
 `desktop/radio_stream.c` follows a station's redirects, chunks and titles in
 steps that do not wait; the kernel process `radio`
 (`platform/tikuos/radio_link.c`) runs them. The decoders are in

@@ -19,6 +19,7 @@
 
 #include "audio_player.h"
 #include "tiku_gfx.h"
+#include "tiku_scrollview.h"
 #include "tiku_slider.h"
 #include "tiku_ui.h"
 
@@ -32,7 +33,14 @@
 
 enum {
     SURFACE_GLYPH_PLAY, SURFACE_GLYPH_PAUSE, SURFACE_GLYPH_STOP,
-    SURFACE_GLYPH_PREVIOUS, SURFACE_GLYPH_NEXT, SURFACE_GLYPH_SPEAKER
+    SURFACE_GLYPH_PREVIOUS, SURFACE_GLYPH_NEXT, SURFACE_GLYPH_SPEAKER,
+    SURFACE_GLYPH_LIST, SURFACE_GLYPH_CLOSE
+};
+
+/** @brief How surface_audio_button() shows a button. */
+enum {
+    SURFACE_BUTTON_MAIN = 1,            /**< filled */
+    SURFACE_BUTTON_HELD = 2             /**< as if pressed */
 };
 
 /*---------------------------------------------------------------------------*/
@@ -48,10 +56,10 @@ void surface_audio_kind(char *out, size_t max, const surface_audio_info_t *info)
 /** @brief A symbol in the middle of @p r, half as large as it is high. */
 void surface_audio_glyph(tiku_surface_t *s, tiku_rect_t r, int glyph, tiku_rgb_t ink);
 
-/** @brief The round button of the dialog's control @p id, which shows
- *         @p glyph and is called @p label; filled when @p main_one. */
+/** @brief The button of the dialog's control @p id, which shows @p glyph
+ *         and is called @p label; @p look adds SURFACE_BUTTON_ bits. */
 void surface_audio_button(tiku_surface_t *s, const tiku_dialog_t *d, int id, int glyph,
-                          const char *label, int main_one);
+                          const char *label, unsigned look);
 
 /** @brief The dark field @p r with the sound of @p player as bars; flat
  *         without a player. */
@@ -60,6 +68,15 @@ void surface_audio_bars(tiku_surface_t *s, tiku_rect_t r, const surface_audio_pl
 /** @brief A track with the part before its knob filled; @p on 0 leaves the
  *         knob out. */
 void surface_audio_track(tiku_surface_t *s, tiku_rect_t r, const tiku_slider_t *slider, int on);
+
+/** @brief A press on the track @p r of @p slider, and its drag.
+ *  @return nonzero when @p ev was one, and the slider has its value. */
+int surface_audio_track_event(tiku_slider_t *slider, tiku_rect_t r, const tiku_event_t *ev);
+
+/** @brief An event for @p list, which is drawn in @p well. A press that ends
+ *         on its row without moving the list, or Return, chooses the row.
+ *  @return nonzero when @p ev was the list's; @p chosen is the row or -1. */
+int surface_audio_list_event(tiku_scrollview_t *list, tiku_rect_t well, const tiku_event_t *ev, int *chosen);
 
 /** @brief The path of @p name in ~/Music, or of the folder when it is "". */
 void surface_audio_home(char *out, size_t max, const char *name);

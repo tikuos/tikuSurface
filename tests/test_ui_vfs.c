@@ -22,6 +22,7 @@
 #include "mouse.h"
 #include "notes.h"
 #include "packages_vfs.h"
+#include "radio_widget.h"
 #include "runtime.h"
 #include "tiku_trk_builtin.h"
 #include "touch_preferences.h"
@@ -93,6 +94,7 @@ typedef struct {
     surface_media_status_t      media;
     surface_smarthome_status_t  home;
     surface_telemetry_status_t  tele;
+    surface_radio_widget_status_t radio;
     int wakes;
 } mock_desktop_t;
 
@@ -201,6 +203,14 @@ static size_t heap_live;
 static surface_news_reading_t news_reading = { .article = -1, .anchor_line = -1 };
 
 void surface_news_reading(surface_news_reading_t *out) { *out = news_reading; }
+
+/* The Radio widget: what it is told is what it shows. */
+void surface_radio_widget_status(surface_radio_widget_status_t *out) { *out = mock.radio; }
+void surface_radio_widget_close(void) { mock.radio.open = 0; }
+void surface_radio_widget_play(int on) { mock.radio.playing = on; }
+void surface_radio_widget_volume(int percent) { mock.radio.volume = percent; }
+void surface_radio_widget_station(const char *name)
+{ snprintf(mock.radio.station, sizeof mock.radio.station, "%s", name); }
 
 /* The armed fixture package as fixture_source.c gives it, NULL for none. */
 static const char *fixture_armed;
@@ -394,6 +404,7 @@ int tiku_trk_builtin_shell_launch(const char *id)
     if (strcmp(id, "weather") == 0) mock.weather.open = 1;
     if (strcmp(id, "stocks") == 0) mock.stocks.open = 1;
     if (strcmp(id, "dengue") == 0) mock.dengue.open = 1;
+    if (strcmp(id, "radio-widget") == 0) mock.radio.open = 1;
     return 1;
 }
 
@@ -1322,6 +1333,34 @@ int main(void)
         mock.weather.radar = (weather_radar_status_t){0};
         news_reading = (surface_news_reading_t){ .article = -1, .anchor_line = -1 };
         tiku_trk_builtin_turn_hook();
+    }
+
+    /* The radio's files: Play opens the widget, and a volume is there once
+     * the radio was used. */
+    {
+        mock.radio = (surface_radio_widget_status_t){ .volume = -1, .title = "Somebody - A song", .status = "Off" };
+        tiku_trk_builtin_turn_hook();
+        assert(tiku_vfs_read("/surface/widgets/radio/volume", buf, sizeof buf) < 0);
+        assert(tiku_vfs_read("/surface/widgets/radio/open", buf, sizeof buf) > 0 && !strcmp(buf, "0\n"));
+        assert(tiku_vfs_write("/surface/widgets/radio/volume", "101", 3u) == TIKU_VFS_EINVAL);
+        assert(tiku_vfs_write("/surface/widgets/radio/station", "", 0u) == TIKU_VFS_EINVAL);
+        assert(tiku_vfs_write("/surface/widgets/radio/volume", "35", 2u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/radio/station", "FIP Jazz", 8u) == TIKU_VFS_OK);
+        tiku_trk_builtin_turn_hook();
+        assert(!mock.radio.open && !mock.radio.playing);
+        assert(tiku_vfs_read("/surface/widgets/radio/volume", buf, sizeof buf) > 0 && !strcmp(buf, "35\n"));
+        assert(tiku_vfs_read("/surface/widgets/radio/station", buf, sizeof buf) > 0 && !strcmp(buf, "FIP Jazz\n"));
+        assert(tiku_vfs_write("/surface/widgets/radio/playing", "1", 1u) == TIKU_VFS_OK);
+        tiku_trk_builtin_turn_hook();
+        assert(mock.radio.open && !strcmp(mock.last_launch, "radio-widget"));
+        assert(tiku_vfs_read("/surface/widgets/radio/playing", buf, sizeof buf) > 0 && !strcmp(buf, "1\n"));
+        assert(tiku_vfs_read("/surface/widgets/radio/title", buf, sizeof buf) > 0 &&
+               !strcmp(buf, "Somebody - A song\n"));
+        assert(tiku_vfs_read("/surface/widgets/radio/status", buf, sizeof buf) > 0 && !strcmp(buf, "Off\n"));
+        assert(tiku_vfs_write("/surface/widgets/radio/playing", "t", 1u) == TIKU_VFS_OK);
+        assert(tiku_vfs_write("/surface/widgets/radio/open", "0", 1u) == TIKU_VFS_OK);
+        tiku_trk_builtin_turn_hook();
+        assert(!mock.radio.open && !mock.radio.playing);
     }
 
     /* The package list and the store record read without a capability. */

@@ -73,6 +73,7 @@ static int  mock_open_weather = 1;
 static int  mock_open_stocks = 0;
 static int  mock_open_web = 0;
 static int  mock_open_news = 0;
+static int  mock_open_radio = 0;
 static int  mock_open_clock = 1;
 static int  mock_open_wclk = 0;
 static int  mock_auto_snap = 0;
@@ -234,6 +235,8 @@ int tiku_posix_open(const char *path, int flags)
             snprintf(d, cap, "%d\n", mock_web_refresh_min);
         } else if (strcmp(path, "/surface/widgets/news/open") == 0) {
             snprintf(d, cap, "%d\n", mock_open_news);
+        } else if (strcmp(path, "/surface/widgets/radio/open") == 0) {
+            snprintf(d, cap, "%d\n", mock_open_radio);
         } else if (strcmp(path, "/surface/widgets/news/url") == 0) {
             snprintf(d, cap, "%s\n", mock_news_url);
         } else if (strcmp(path, "/surface/widgets/news/source") == 0) {
@@ -367,6 +370,8 @@ ssize_t tiku_posix_write(int fd, const void *buf, size_t count)
         mock_web_launch_count++;
     } else if (strcmp(p, "/surface/widgets/news/open") == 0) {
         mock_open_news = (val[0] == '1');
+    } else if (strcmp(p, "/surface/widgets/radio/open") == 0) {
+        mock_open_radio = (val[0] == '1');
     } else if (strcmp(p, "/surface/widgets/news/url") == 0) {
         copy_str(mock_news_url, sizeof mock_news_url, val);
     } else if (strcmp(p, "/surface/widgets/news/source") == 0) {
@@ -700,8 +705,8 @@ int main(int argc, char **argv)
     for (int i = 0; i < 12; i++) key_down(state, TIKU_KEY_DOWN);
 #else
     /* External widget package mode:
-     * Rows 0..6 = Weather, Stocks, Web Page, News, Clock, Calendar, Sticky Notes.
-     * Rows 7..8 = dynamically discovered .tsp packages (Dengue, Pomodoro). */
+     * Rows 0..7 = Weather, Stocks, Web Page, News, Radio, Clock, Calendar, Sticky Notes.
+     * Rows 8..9 = dynamically discovered .tsp packages (Dengue, Pomodoro). */
 
     /* Row 0: Weather. */
     click(state, 226 + 74 + 200, gy + 56 + 12);
@@ -731,8 +736,15 @@ int main(int argc, char **argv)
     click(state, 216 + 370 - 30, main_y + 24);
     CHECK(mock_open_news == 1);
 
-    /* Row 7: loadable Dengue (Singapore) .tsp package. */
-    click(state, 50, list_y + 7 * 24 + 12);
+    /* Row 4: Radio, which has a switch and no settings. */
+    click(state, 50, list_y + 4 * 24 + 12);
+    click(state, 216 + 370 - 30, main_y + 24);
+    CHECK(mock_open_radio == 1);
+    click(state, 216 + 370 - 30, main_y + 24);
+    CHECK(mock_open_radio == 0);
+
+    /* Row 8: loadable Dengue (Singapore) .tsp package. */
+    click(state, 50, list_y + 8 * 24 + 12);
 
     /* Toggle Show ON -> writes org.tikuos.widget.dengue to /surface/launch. */
     CHECK(mock_pkg_dengue_open == 0);
@@ -775,7 +787,7 @@ int main(int argc, char **argv)
     CHECK(mock_pkg_dengue_open == 0);
     CHECK(mock_close_calls == 1);
 
-    /* Row 7: loadable Pomodoro .tsp package (no cfg field, currently open=43). */
+    /* Row 9: loadable Pomodoro .tsp package (no cfg field, currently open=43). */
     key_down(state, TIKU_KEY_DOWN);
     CHECK(mock_pkg_pomo_open == 1);
     click(state, 216 + 370 - 30, main_y + 24);

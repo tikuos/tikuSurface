@@ -674,4 +674,29 @@ int surface_ui_write_news_launch(const char *buf, size_t len);
 int surface_ui_read_news_status(char *buf, size_t cap);
 #endif
 
+#if SURFACE_RADIO
+/** @brief Read whether the Radio widget is open ("0" or "1"). */
+int surface_ui_read_radio_open(char *buf, size_t cap);
+/** @brief Open ("1"), close ("0") or toggle ("t") the Radio widget. */
+int surface_ui_write_radio_open(const char *buf, size_t len);
+/** @brief Read whether the radio plays, in TikuRadio or the widget ("0" or "1"). */
+int surface_ui_read_radio_playing(char *buf, size_t cap);
+/** @brief Open the widget and play ("1"), stop ("0") or toggle ("t"). */
+int surface_ui_write_radio_playing(const char *buf, size_t len);
+/** @brief Read the name of the station the radio is set to. */
+int surface_ui_read_radio_station(char *buf, size_t cap);
+/** @brief Set the radio to a station by its name or its number in the list,
+ *         from 1; one that is not in the list leaves it as it is. */
+int surface_ui_write_radio_station(const char *buf, size_t len);
+/** @brief Read the radio's volume, 0 to 100; SURFACE_UI_EIO before the
+ *         radio was used. */
+int surface_ui_read_radio_volume(char *buf, size_t cap);
+/** @brief Set the radio's volume, 0 to 100. */
+int surface_ui_write_radio_volume(const char *buf, size_t len);
+/** @brief Read the title of what the radio plays, or an empty line. */
+int surface_ui_read_radio_title(char *buf, size_t cap);
+/** @brief Read what the radio does, or why it is silent. */
+int surface_ui_read_radio_status(char *buf, size_t cap);
+#endif
+
 #endif /* SURFACE_UI_VFS_H_ */

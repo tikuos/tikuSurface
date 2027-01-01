@@ -93,6 +93,16 @@ void surface_audio_glyph(tiku_surface_t *s, tiku_rect_t r, int glyph, tiku_rgb_t
         triangle(s, x, y, h - bar, h, 0, ink);
         tiku_fill(s, (tiku_rect_t){x + h - bar, y, bar, h}, ink);
         break;
+    case SURFACE_GLYPH_LIST:
+        for (int i = 0; i < 3; i++) {
+            tiku_fill(s, (tiku_rect_t){x, y + i * (h - 3) / 2, 3, 3}, ink);
+            tiku_fill(s, (tiku_rect_t){x + 5, y + i * (h - 3) / 2, h - 5, 3}, ink);
+        }
+        break;
+    case SURFACE_GLYPH_CLOSE:
+        tiku_line(s, x + 1, y + 1, x + h - 2, y + h - 2, 2, ink);
+        tiku_line(s, x + h - 2, y + 1, x + 1, y + h - 2, 2, ink);
+        break;
     default:                    /* a speaker */
         tiku_fill(s, (tiku_rect_t){x, y + h / 4, h / 4, h - 2 * (h / 4)}, ink);
         triangle(s, x, y, h / 2 + 1, h, 1, ink);
@@ -103,21 +113,24 @@ void surface_audio_glyph(tiku_surface_t *s, tiku_rect_t r, int glyph, tiku_rgb_t
 }
 
 void surface_audio_button(tiku_surface_t *s, const tiku_dialog_t *d, int id, int glyph,
-                          const char *label, int main_one)
+                          const char *label, unsigned look)
 {
+    int main_one = (look & SURFACE_BUTTON_MAIN) != 0;
+
     for (int i = 0; i < d->count; i++) {
         const tiku_dialog_control_t *c = &d->control[i];
         unsigned flags;
         tiku_rgb_t ink;
 
         if (c->id != id) continue;
-        flags = tiku_ui_dialog_flags(d, id, c->enabled);
+        flags = tiku_ui_dialog_flags(d, id, c->enabled) | (look & SURFACE_BUTTON_HELD ? TIKU_S_PRESSED : 0u);
         ink = !c->enabled ? tiku_dim(TIKU_C_TEXT, TIKU_C_PANEL) : main_one ? TIKU_C_SELTEXT : TIKU_C_TEXT;
-        tiku_ui_button(s, c->rect, label, flags | TIKU_S_ICON);
+        /* The filled one shows a press by its colour. */
+        tiku_ui_button(s, c->rect, label, (main_one ? flags & ~TIKU_S_PRESSED : flags) | TIKU_S_ICON);
         if (main_one)
-            tiku_fill_circle(s, c->rect.x + c->rect.w / 2, c->rect.y + c->rect.h / 2, c->rect.h / 2 - 1,
-                             c->enabled ? tiku_tint(TIKU_C_SELECT, flags & TIKU_S_PRESSED ? 1.3f : 1.0f)
-                                        : tiku_tint(TIKU_C_PANEL, 1.1f));
+            tiku_fill_round(s, tiku_inset(c->rect, 1), c->rect.h / 2 - 1, TIKU_CORNER_ALL,
+                            c->enabled ? tiku_tint(TIKU_C_SELECT, flags & TIKU_S_PRESSED ? 1.3f : 1.0f)
+                                       : tiku_tint(TIKU_C_PANEL, 1.1f));
         surface_audio_glyph(s, c->rect, glyph, ink);
     }
 }
@@ -134,21 +147,50 @@ void surface_audio_bars(tiku_surface_t *s, tiku_rect_t r, const surface_audio_pl
     for (int i = 0; i < SURFACE_AUDIO_BARS; i++, x += step) {
         int h = 2 + level[i] * (most - 2) / 255, low = h < most * 2 / 3 ? h : most * 2 / 3;
 
-        tiku_fill(s, (tiku_rect_t){x, r.y + r.h - 8 - low, step - 1, low}, BAR_LOW);
-        if (h > low) tiku_fill(s, (tiku_rect_t){x, r.y + r.h - 8 - h, step - 1, h - low}, BAR_HIGH);
+        tiku_fill(s, (tiku_rect_t){x, r.y + r.h - 8 - low, step - 1, low}, tiku_theme_color(BAR_LOW));
+        if (h > low)
+            tiku_fill(s, (tiku_rect_t){x, r.y + r.h - 8 - h, step - 1, h - low}, tiku_theme_color(BAR_HIGH));
     }
 }
 
 void surface_audio_track(tiku_surface_t *s, tiku_rect_t r, const tiku_slider_t *slider, int on)
 {
-    tiku_rect_t knob;
+    int radius = r.h / 2 < 8 ? r.h / 2 : 8, side = r.h / 2 - radius, x;
+    tiku_rect_t knob = tiku_slider_knob(slider, r), bar = {r.x + side, r.y + r.h / 2 - 3, r.w - 2 * side, 6};
 
-    if (r.w < r.h) return;
-    tiku_ui_bar(s, (tiku_rect_t){r.x, r.y + r.h / 2 - 3, r.w, 6}, on ? tiku_slider_fraction(slider) : 0.0f,
-                tiku_theme_color(0xFFA0A0A0u), TIKU_C_SELECT);
-    if (!on) return;
-    knob = tiku_slider_knob(slider, r);
-    tiku_fill_circle(s, knob.x + knob.w / 2, r.y + r.h / 2, r.h / 2 < 8 ? r.h / 2 : 8, TIKU_C_SELECT);
+    if (r.w < 2 * r.h) return;
+    x = knob.x + knob.w / 2;
+    tiku_ui_bar(s, bar, on ? (float)(x - bar.x) / (float)bar.w : 0.0f, tiku_theme_color(0xFFA0A0A0u),
+                TIKU_C_SELECT);
+    if (on) tiku_fill_circle(s, x, r.y + r.h / 2, radius, TIKU_C_SELECT);
+}
+
+int surface_audio_track_event(tiku_slider_t *slider, tiku_rect_t r, const tiku_event_t *ev)
+{
+    if (ev->type == TIKU_EVENT_DEACTIVATED) tiku_slider_release(slider);
+    if (ev->type == TIKU_EVENT_POINTER_DOWN) {
+        if (!tiku_rect_contains(r, ev->x, ev->y)) return 0;
+        (void)tiku_slider_press(slider, r, ev->x);
+        return 1;
+    }
+    if (!slider->tracking || (ev->type != TIKU_EVENT_POINTER_MOVE && ev->type != TIKU_EVENT_POINTER_UP))
+        return 0;
+    (void)tiku_slider_drag(slider, r, ev->x);
+    if (ev->type == TIKU_EVENT_POINTER_UP) tiku_slider_release(slider);
+    return 1;
+}
+
+int surface_audio_list_event(tiku_scrollview_t *list, tiku_rect_t well, const tiku_event_t *ev, int *chosen)
+{
+    int tapped = ev->type == TIKU_EVENT_POINTER_UP ? list->drag_press_row : -1;
+    tiku_scrollview_result_t res = tiku_scrollview_event(list, ev, well, 1);
+    tiku_rect_t rows, bar;
+
+    tiku_scrollview_layout(list, well, &rows, &bar);
+    if (tapped >= 0 && tiku_list_at(&list->list, rows, ev->x, ev->y) != tapped) tapped = -1;
+    if (ev->type == TIKU_EVENT_KEY_DOWN && res.activated >= 0) tapped = res.activated;
+    *chosen = tapped;
+    return res.handled;
 }
 
 /*---------------------------------------------------------------------------*/

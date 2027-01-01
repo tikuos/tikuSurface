@@ -116,4 +116,29 @@ static void answers(answer_t *a, const char *text)
     a->n += (uint32_t)strlen(text);
 }
 
+/** @brief An answer that sends the test's song @p times, titled when
+ *         @p title is not NULL, and "Second" after 64000 bytes. */
+static inline void station(answer_t *a, const char *title, int times)
+{
+    static uint8_t song[30000];
+    FILE *f = fopen(AUDIO_DATA "/ladder.mp3", "rb");
+    size_t n = f ? fread(song, 1, sizeof song, f) : 0, sent = 0;
+
+    assert(f && n > 20000 && n < sizeof song);
+    fclose(f);
+    answers(a, "HTTP/1.0 200 OK\r\nContent-Type: audio/mpeg\r\nicy-br: 64\r\n");
+    answers(a, title ? "icy-metaint: 8000\r\n\r\n" : "\r\n");
+    while (times--)
+        for (size_t i = 0; i < n; i++) {
+            a->bytes[a->n++] = song[i];
+            if (!title || ++sent % 8000) continue;
+            a->bytes[a->n++] = sent == 8000 || sent == 64000 ? 4 : 0;
+            if (sent != 8000 && sent != 64000) continue;
+            memset(a->bytes + a->n, 0, 64);
+            snprintf((char *)a->bytes + a->n, 64, "StreamTitle='%s';", sent == 8000 ? title : "Second");
+            a->n += 64;
+        }
+    assert(a->n < sizeof a->bytes);
+}
+
 #endif

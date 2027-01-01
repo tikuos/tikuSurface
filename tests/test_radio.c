@@ -17,6 +17,7 @@
 /* INCLUDES                                                                  */
 /*---------------------------------------------------------------------------*/
 
+#include "../desktop/radio_tuner.c"
 #include "../desktop/radio.c"
 #include "audio_fixture.h"
 #include "radio_fixture.h"
@@ -27,13 +28,16 @@
 /* TEST SUPPORT                                                              */
 /*---------------------------------------------------------------------------*/
 
-static unsigned bar_damages, text_damages;
+static unsigned bar_damages, text_damages, whole_damages;
 
 static void damage(tiku_window_t *w, tiku_rect_t r)
 {
+    tiku_rect_t all = tiku_window_content(w);
+
     assert(w == rad->window);
     if (!memcmp(&r, &rad->bars, sizeof r)) bar_damages++;
     else if (!memcmp(&r, &rad->text, sizeof r)) text_damages++;
+    else if (!memcmp(&r, &all, sizeof r)) whole_damages++;
     else assert(0);
 }
 
@@ -48,31 +52,6 @@ static void turns(unsigned ms)
         surface_radio_tick(now);
         jobs();
     }
-}
-
-/** @brief An answer that sends the test's song @p times, titled when
- *         @p title is not NULL, and "Second" after 64000 bytes. */
-static void station(answer_t *a, const char *title, int times)
-{
-    static uint8_t song[30000];
-    FILE *f = fopen(AUDIO_DATA "/ladder.mp3", "rb");
-    size_t n = f ? fread(song, 1, sizeof song, f) : 0, sent = 0;
-
-    assert(f && n > 20000 && n < sizeof song);
-    fclose(f);
-    answers(a, "HTTP/1.0 200 OK\r\nContent-Type: audio/mpeg\r\nicy-br: 64\r\n");
-    answers(a, title ? "icy-metaint: 8000\r\n\r\n" : "\r\n");
-    while (times--)
-        for (size_t i = 0; i < n; i++) {
-            a->bytes[a->n++] = song[i];
-            if (!title || ++sent % 8000) continue;
-            a->bytes[a->n++] = sent == 8000 || sent == 64000 ? 4 : 0;
-            if (sent != 8000 && sent != 64000) continue;
-            memset(a->bytes + a->n, 0, 64);
-            snprintf((char *)a->bytes + a->n, 64, "StreamTitle='%s';", sent == 8000 ? title : "Second");
-            a->n += 64;
-        }
-    assert(a->n < sizeof a->bytes);
 }
 
 static void tap_row(int i)
@@ -106,9 +85,19 @@ static void kept(const char *name, char *out, size_t max)
 {
     char path[256];
 
-    jobs();
+    turns(KEEP_US / 1000 + 100);
     surface_audio_home(path, sizeof path, name);
     file_text(path, out, max);
+}
+
+/** @brief Nothing is left of the program but its files. */
+static void restart(void)
+{
+    free(tuner->others);
+    free(tuner);
+    free(rad);
+    tuner = NULL;
+    rad = NULL;
 }
 
 static void open_window(void)
@@ -126,13 +115,13 @@ static void test_given(void)
 {
     open_window();
     jobs();
-    assert(count() == GIVEN && rad->read && rad->owns == 0);
+    assert(surface_tuner_count() == GIVEN && tuner->read && tuner->owns == 0);
     for (int i = 0; i < GIVEN; i++) {
         surface_browser_url_t url;
 
-        assert(surface_browser_url_parse(stations[i].url, &url) && url.scheme == SURFACE_BROWSER_SCHEME_HTTP);
-        assert(find(stations[i].url) == i && strlen(stations[i].name) < sizeof rad->now.name &&
-               strlen(stations[i].url) < sizeof rad->now.url);
+        assert(surface_browser_url_parse(given[i].url, &url) && url.scheme == SURFACE_BROWSER_SCHEME_HTTP);
+        assert(surface_tuner_find(given[i].url) == i && strlen(given[i].name) < sizeof rad->radio->name &&
+               strlen(given[i].url) < sizeof rad->radio->url);
     }
     assert(shows("Choose a station.") && shows("Kiss92\nSingapore, pop\n") && !spk.starts);
 }
@@ -146,22 +135,22 @@ static void test_play(void)
     fresh();
     station(&answer[0], "Somebody - A song", 12);
     tap_row(1);
-    assert(rad->player && shows("ONE FM 91.3\n\nConnecting...\n"));
+    assert(tuner->player && shows("ONE FM 91.3\n\nConnecting...\n"));
     turns(1000);
-    assert(rad->st.state == SURFACE_AUDIO_PLAYING && spk.running && spk.volume == SURFACE_AUDIO_VOLUME);
+    assert(rad->radio->sound.state == SURFACE_AUDIO_PLAYING && spk.running && spk.volume == SURFACE_AUDIO_VOLUME);
     assert(shows("ONE FM 91.3\nSomebody - A song\nMP3, "));
     bars = bar_damages;
     assert(text_damages == 0 || text_damages == 1);
     turns(1000);
     assert(bar_damages - bars >= 11 && bar_damages - bars <= 14);
     kept(KEPT_NAME, text, sizeof text);
-    snprintf(expected, sizeof expected, "%d %s\n", SURFACE_AUDIO_VOLUME, stations[1].url);
+    snprintf(expected, sizeof expected, "%d %s\n", SURFACE_AUDIO_VOLUME, given[1].url);
     assert(!strcmp(text, expected));
     press(rad->window, &rad->dialog, RAD_PLAY);
     turns(100);
-    assert(!rad->player && !spk.running && !world.open && shows("Choose a station."));
+    assert(!tuner->player && !spk.running && !world.open && shows("Choose a station."));
     type_key(rad->window, ' ');                  /* the same one again */
-    assert(rad->player && !strcmp(rad->now.name, "ONE FM 91.3"));
+    assert(tuner->player && !strcmp(rad->radio->name, "ONE FM 91.3"));
     turns(100);
     /* Another station ends this one. */
     fresh();
@@ -169,8 +158,8 @@ static void test_play(void)
     world.open = 0;
     tap_row(3);
     turns(1500);
-    assert(!strcmp(rad->now.name, "BBC World Service") && rad->st.state == SURFACE_AUDIO_PLAYING);
-    assert(!rad->air.title[0]);
+    assert(!strcmp(rad->radio->name, "BBC World Service") && rad->radio->sound.state == SURFACE_AUDIO_PLAYING);
+    assert(!rad->radio->air.title[0]);
 }
 
 /** @brief A title shows when its sound is heard, and a radio that ran empty
@@ -185,19 +174,19 @@ static void test_late(void)
     answer[0].n = 90000;
     tap_row(1);
     turns(1000);
-    for (int i = 0; i < 500 && strcmp(rad->air.title, "Second"); i++) turns(20);
-    assert(!strcmp(rad->air.title, "Second"));
-    now_at = rad->st.position;                  /* 64000 bytes at 64 to 73 kbit/s */
-    assert(now_at > 6500 && now_at < 8600 && rad->st.ahead > 500);
-    for (int i = 0; i < 1000 && rad->st.state != SURFACE_AUDIO_STARVED; i++) turns(20);
-    assert(rad->st.state == SURFACE_AUDIO_STARVED);
+    for (int i = 0; i < 500 && strcmp(rad->radio->air.title, "Second"); i++) turns(20);
+    assert(!strcmp(rad->radio->air.title, "Second"));
+    now_at = rad->radio->sound.position;                  /* 64000 bytes at 64 to 73 kbit/s */
+    assert(now_at > 6500 && now_at < 8600 && rad->radio->sound.ahead > 500);
+    for (int i = 0; i < 1000 && rad->radio->sound.state != SURFACE_AUDIO_STARVED; i++) turns(20);
+    assert(rad->radio->sound.state == SURFACE_AUDIO_STARVED);
     turns(500);
     answer[0].n += 12000;                       /* over a second, and not enough */
     turns(1000);
-    assert(rad->st.state == SURFACE_AUDIO_STARVED);
+    assert(rad->radio->sound.state == SURFACE_AUDIO_STARVED);
     answer[0].n = all;
     turns(1000);
-    assert(rad->st.state == SURFACE_AUDIO_PLAYING);
+    assert(rad->radio->sound.state == SURFACE_AUDIO_PLAYING);
     press(rad->window, &rad->dialog, RAD_PLAY);
     turns(100);
 }
@@ -211,16 +200,16 @@ static void test_trouble(void)
     station(&answer[1], NULL, 12);
     tap_row(4);
     turns(1000);
-    assert(rad->st.state == SURFACE_AUDIO_PLAYING);
+    assert(rad->radio->sound.state == SURFACE_AUDIO_PLAYING);
     turns(7000);                                /* longer than the first sent sound for */
-    assert(world.connections == 2 && rad->st.state == SURFACE_AUDIO_PLAYING);
+    assert(world.connections == 2 && rad->radio->sound.state == SURFACE_AUDIO_PLAYING);
 
     fresh();
     answers(&answer[0], "HTTP/1.0 404 Not Found\r\n\r\n");
     tap_row(5);
     turns(1000);
-    assert(rad->air.state == SURFACE_RADIO_ERROR && !spk.running && shows(rad->air.why));
-    assert(rad->air.why[0] && failed());
+    assert(rad->radio->air.state == SURFACE_RADIO_ERROR && !spk.running && shows(rad->radio->air.why));
+    assert(rad->radio->air.why[0] && failed());
     press(rad->window, &rad->dialog, RAD_PLAY);   /* "Play" tries again */
     assert(world.connections == 1);
     turns(1000);
@@ -232,13 +221,13 @@ static void test_trouble(void)
     answer[0].n += 390000;
     tap_row(5);
     turns(3000);
-    assert(rad->st.state == SURFACE_AUDIO_BROKEN && shows(rad->st.why) && !world.open);
+    assert(rad->radio->sound.state == SURFACE_AUDIO_BROKEN && shows(rad->radio->sound.why) && !world.open);
 
     fresh();
     world.offline = 1;
     tap_row(6);
     turns(30000);
-    assert(rad->air.state == SURFACE_RADIO_ERROR && shows(rad->air.why) && failed());
+    assert(rad->radio->air.state == SURFACE_RADIO_ERROR && shows(rad->radio->air.why) && failed());
     world.offline = 0;
 }
 
@@ -251,13 +240,13 @@ static void test_other_player(void)
     station(&answer[0], NULL, 12);
     tap_row(2);
     turns(1500);
-    assert(rad->st.state == SURFACE_AUDIO_PLAYING && world.open);
+    assert(rad->radio->sound.state == SURFACE_AUDIO_PLAYING && world.open);
     song = surface_audio_player_file(AUDIO_DATA "/ladder.ogg", 1, 50);
     for (int i = 0; i < 20; i++) {
         surface_audio_player_tick(song, now);
         turns(20);
     }
-    assert(!rad->player && !world.open && spk.running && spk.volume == 50);
+    assert(!tuner->player && !world.open && spk.running && spk.volume == 50);
     surface_audio_player_close(song);
     jobs();
 }
@@ -288,7 +277,7 @@ static void test_own(void)
     press(rad->window, &rad->dialog, RAD_ADD);
     assert(rad->adding && rad->dialog.focus == RAD_NAME && shows("begins with http://"));
     type("My p+y");                             /* a letter is no command here */
-    assert(rad->player && spk.volume == 95);
+    assert(tuner->player && spk.volume == 95);
     type_key(rad->window, TIKU_KEY_TAB);
     assert(rad->dialog.focus == RAD_ADDRESS);
     type_key(rad->window, TIKU_KEY_RETURN);      /* only "http://" */
@@ -296,9 +285,9 @@ static void test_own(void)
     type("radio.example/live.mp3");
     assert(!shows("no address") && shows("begins with http://"));
     type_key(rad->window, TIKU_KEY_RETURN);
-    assert(!rad->adding && rad->owns == 1 && count() == GIVEN + 1);
-    assert(!strcmp(name_at(0), "My p+y") && !strcmp(url_at(0), "http://radio.example/live.mp3"));
-    assert(shows("My p+y\nAdded by you\n") && !strcmp(url_at(1), stations[0].url));
+    assert(!rad->adding && tuner->owns == 1 && surface_tuner_count() == GIVEN + 1);
+    assert(!strcmp(surface_tuner_station(0).name, "My p+y") && !strcmp(surface_tuner_station(0).url, "http://radio.example/live.mp3"));
+    assert(shows("My p+y\nAdded by you\n") && !strcmp(surface_tuner_station(1).url, given[0].url));
     kept(LIST_NAME, text, sizeof text);
     assert(!strcmp(text, "http://radio.example/live.mp3 My p+y\n"));
 
@@ -311,16 +300,16 @@ static void test_own(void)
     press(rad->window, &rad->dialog, RAD_SAVE);
     assert(rad->adding && shows("not https://"));
     press(rad->window, &rad->dialog, RAD_CANCEL);
-    assert(!rad->adding && rad->owns == 1);
+    assert(!rad->adding && tuner->owns == 1);
 
     fresh();
     station(&answer[0], NULL, 12);
     tap_row(0);
     turns(1500);
     assert(!strcmp(world.host, "radio.example") && strstr(world.request, "GET /live.mp3 "));
-    assert(rad->st.state == SURFACE_AUDIO_PLAYING);
+    assert(rad->radio->sound.state == SURFACE_AUDIO_PLAYING);
     press(rad->window, &rad->dialog, RAD_REMOVE);
-    assert(rad->owns == 0 && count() == GIVEN);
+    assert(tuner->owns == 0 && surface_tuner_count() == GIVEN);
     kept(LIST_NAME, text, sizeof text);
     assert(!text[0]);
 }
@@ -335,7 +324,7 @@ static void test_file(void)
 
     tiku_workspace_close(desk, rad->window);
     turns(100);
-    assert(!rad->window && !rad->player && !world.open && !spk.running);
+    assert(!rad->window && !tuner->player && !world.open && !spk.running);
     surface_audio_home(path, sizeof path, LIST_NAME);
     assert((f = fopen(path, "w")) != NULL);
     fputs("# my stations\nhttp://a.example/one\tThe first\r\n\nhttps://b.example/two Secure\n"
@@ -343,14 +332,12 @@ static void test_file(void)
     fclose(f);
     surface_audio_home(path, sizeof path, KEPT_NAME);
     assert((f = fopen(path, "w")) != NULL && fputs("35 http://c.example:8000/three\n", f) >= 0 && !fclose(f));
-    free(rad->others);
-    free(rad);
-    rad = NULL;                                 /* as after a restart */
+    restart();
     open_window();
-    jobs();
-    assert(rad->owns == 3 && rad->volume.value == 35 && tiku_scrollview_chosen(&rad->list) == 1);
-    assert(!strcmp(rad->own[0].name, "The first") && !strcmp(rad->own[0].url, "http://a.example/one"));
-    assert(!strcmp(rad->own[1].name, "c.example") && !strcmp(rad->own[2].name, "Caf\xc3\xa9"));
+    turns(40);
+    assert(tuner->owns == 3 && rad->volume.value == 35 && tiku_scrollview_chosen(&rad->list) == 1);
+    assert(!strcmp(tuner->own[0].name, "The first") && !strcmp(tuner->own[0].url, "http://a.example/one"));
+    assert(!strcmp(tuner->own[1].name, "c.example") && !strcmp(tuner->own[2].name, "Caf\xc3\xa9"));
     press(rad->window, &rad->dialog, RAD_REMOVE);
     kept(LIST_NAME, text, sizeof text);
     assert(!strcmp(text, "http://a.example/one The first\nhttp://d.example/four Caf\xc3\xa9\n"
@@ -364,16 +351,25 @@ static void test_file(void)
     assert((f = fopen(path, "w")) != NULL);
     for (unsigned i = 0; i < LIST_TEXT / 20u; i++) fprintf(f, "http://e.example/%05u Station\n", i);
     fclose(f);
-    free(rad->others);
-    free(rad);
-    rad = NULL;
+    restart();
     open_window();
-    jobs();
-    assert(rad->owns == MAX_OWN && count() == MAX_OWN + GIVEN && !rad->whole);
+    turns(40);
+    assert(tuner->owns == MAX_OWN && surface_tuner_count() == MAX_OWN + GIVEN && !tuner->whole);
     layout(tiku_window_content(rad->window));
     for (int i = 0; i < rad->dialog.count; i++)
         if (rad->dialog.control[i].id == RAD_ADD || rad->dialog.control[i].id == RAD_REMOVE)
             assert(!rad->dialog.control[i].enabled);
+
+    /* Nor is one that is full of other lines. */
+    tiku_workspace_close(desk, rad->window);
+    assert((f = fopen(path, "w")) != NULL);
+    for (unsigned i = 0; i < LIST_TEXT / 8u; i++) fputs("# a line\n", f);
+    fclose(f);
+    restart();
+    open_window();
+    turns(40);
+    assert(tuner->owns == 0 && !surface_tuner_edits() && !surface_tuner_room());
+    assert(!surface_tuner_add("Mine", "http://mine.example/live") && tuner->owns == 0);
 }
 
 int main(void)
@@ -389,9 +385,8 @@ int main(void)
     test_file();
     tiku_workspace_close(desk, rad->window);
     turns(100);
-    assert(!rad->window && !rad->player && !world.open);
-    free(rad->others);
-    free(rad);
+    assert(!rad->window && !tuner->player && !world.open);
+    restart();
     finish();
     puts("TikuRadio: PASS");
     return 0;

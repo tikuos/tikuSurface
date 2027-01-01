@@ -281,6 +281,9 @@ static void ws_refresh_catalog(void)
         { "web",         "Web Page" },
         { "news-widget", "News" },
 #endif
+#if SURFACE_RADIO
+        { "radio-widget", "Radio" },
+#endif
 #if !SURFACE_EXTERNAL_WIDGETS
         { "slideshow",   "Slideshow" },
         { "dengue",      "Dengue (SG)" },

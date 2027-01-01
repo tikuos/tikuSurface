@@ -35,6 +35,9 @@
 #include "widgets_news.h"
 #include "widgets_web.h"
 #endif
+#if SURFACE_RADIO
+#include "radio_widget.h"
+#endif
 #include <stdio.h>
 #include <string.h>
 
@@ -219,6 +222,12 @@ typedef enum {
     UI_CMD_NEWS_RELOAD,
     UI_CMD_NEWS_LAUNCH
 #endif
+#if SURFACE_RADIO
+    , UI_CMD_RADIO_OPEN,
+    UI_CMD_RADIO_PLAYING,
+    UI_CMD_RADIO_STATION,
+    UI_CMD_RADIO_VOLUME
+#endif
 } ui_cmd_kind_t;
 
 /** @brief One bounded command slot in the kernel-to-desktop SPSC ring. */
@@ -266,6 +275,9 @@ typedef struct {
 #if SURFACE_NET_PREFS
     surface_web_widget_status_t web;
     surface_news_widget_status_t news;
+#endif
+#if SURFACE_RADIO
+    surface_radio_widget_status_t radio;
 #endif
 #if !SURFACE_EXTERNAL_WIDGETS
     int      slide_open;
@@ -978,6 +990,22 @@ static void exec_cmd(const ui_cmd_t *cmd)
         surface_news_widget_launch_news();
         break;
 #endif
+#if SURFACE_RADIO
+    case UI_CMD_RADIO_OPEN:
+        if (cmd->arg0) (void)tiku_trk_builtin_shell_launch("radio-widget");
+        else surface_radio_widget_close();
+        break;
+    case UI_CMD_RADIO_PLAYING:
+        if (cmd->arg0) (void)tiku_trk_builtin_shell_launch("radio-widget");
+        surface_radio_widget_play(cmd->arg0);
+        break;
+    case UI_CMD_RADIO_STATION:
+        surface_radio_widget_station(cmd->text);
+        break;
+    case UI_CMD_RADIO_VOLUME:
+        surface_radio_widget_volume(cmd->arg0);
+        break;
+#endif
     default:
         break;
     }
@@ -1068,6 +1096,9 @@ void surface_ui_vfs_poll(void)
 #if SURFACE_NET_PREFS
     surface_web_widget_status(&snap[next].web);
     surface_news_widget_status(&snap[next].news);
+#endif
+#if SURFACE_RADIO
+    surface_radio_widget_status(&snap[next].radio);
 #endif
 #if !SURFACE_EXTERNAL_WIDGETS
     surface_slideshow_widget_status(&snap[next].slide_open,
@@ -1186,6 +1217,10 @@ static int cur_dengue_open(const ui_snapshot_t *s) { return s->dengue.open; }
 #if SURFACE_NET_PREFS
 static int cur_web_open(const ui_snapshot_t *s) { return s->web.open; }
 static int cur_news_open(const ui_snapshot_t *s) { return s->news.open; }
+#endif
+#if SURFACE_RADIO
+static int cur_radio_open(const ui_snapshot_t *s) { return s->radio.open; }
+static int cur_radio_playing(const ui_snapshot_t *s) { return s->radio.playing; }
 #endif
 
 int surface_ui_read_theme(char *buf, size_t cap)
@@ -4590,4 +4625,62 @@ int surface_ui_read_news_status(char *buf, size_t cap)
     snap_release(slot);
     return n;
 }
+#endif
+
+#if SURFACE_RADIO
+int surface_ui_read_radio_open(char *buf, size_t cap)
+{ return read_flag(buf, cap, cur_radio_open); }
+
+int surface_ui_write_radio_open(const char *buf, size_t len)
+{ return push_toggle_cmd(UI_CMD_RADIO_OPEN, buf, len, cur_radio_open); }
+
+int surface_ui_read_radio_playing(char *buf, size_t cap)
+{ return read_flag(buf, cap, cur_radio_playing); }
+
+int surface_ui_write_radio_playing(const char *buf, size_t len)
+{ return push_toggle_cmd(UI_CMD_RADIO_PLAYING, buf, len, cur_radio_playing); }
+
+int surface_ui_write_radio_station(const char *buf, size_t len)
+{ return push_str_cmd(UI_CMD_RADIO_STATION, buf, len, UI_CMD_TEXT_MAX, 0); }
+
+int surface_ui_write_radio_volume(const char *buf, size_t len)
+{
+    size_t n = 0u;
+    uint32_t v = 0u;
+
+    if (!trim_text(buf, len, &n) || !parse_u32(buf, n, 100u, &v)) return SURFACE_UI_EINVAL;
+    return push_int_cmd(UI_CMD_RADIO_VOLUME, (int)v);
+}
+
+int surface_ui_read_radio_volume(char *buf, size_t cap)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), v;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    v = s->radio.volume;
+    snap_release(slot);
+    return v < 0 ? SURFACE_UI_EIO : snprintf(buf, cap, "%d\n", v);
+}
+
+/** @brief Read one text of the radio, which lies @p at in its status. */
+static int read_radio_text(char *buf, size_t cap, size_t at)
+{
+    const ui_snapshot_t *s;
+    int slot = snap_acquire(&s), n;
+
+    if (slot < 0) return SURFACE_UI_EIO;
+    n = snprintf(buf, cap, "%s\n", (const char *)&s->radio + at);
+    snap_release(slot);
+    return n;
+}
+
+int surface_ui_read_radio_station(char *buf, size_t cap)
+{ return read_radio_text(buf, cap, offsetof(surface_radio_widget_status_t, station)); }
+
+int surface_ui_read_radio_title(char *buf, size_t cap)
+{ return read_radio_text(buf, cap, offsetof(surface_radio_widget_status_t, title)); }
+
+int surface_ui_read_radio_status(char *buf, size_t cap)
+{ return read_radio_text(buf, cap, offsetof(surface_radio_widget_status_t, status)); }
 #endif

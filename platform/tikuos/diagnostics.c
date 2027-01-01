@@ -1402,6 +1402,18 @@ static int news_status_read(char *b, size_t c) { return ui_read(surface_ui_read_
 static int news_state_read(char *b, size_t c) { return ui_read(surface_ui_read_news_state, b, c); }
 static int weather_radar_read(char *b, size_t c) { return ui_read(surface_ui_read_weather_radar, b, c); }
 #endif
+#if SURFACE_RADIO
+static int radio_open_read(char *b, size_t c) { return ui_read(surface_ui_read_radio_open, b, c); }
+static int radio_open_write(const char *b, size_t l) { return ui_write(surface_ui_write_radio_open, b, l); }
+static int radio_playing_read(char *b, size_t c) { return ui_read(surface_ui_read_radio_playing, b, c); }
+static int radio_playing_write(const char *b, size_t l) { return ui_write(surface_ui_write_radio_playing, b, l); }
+static int radio_station_read(char *b, size_t c) { return ui_read(surface_ui_read_radio_station, b, c); }
+static int radio_station_write(const char *b, size_t l) { return ui_write(surface_ui_write_radio_station, b, l); }
+static int radio_volume_read(char *b, size_t c) { return ui_read(surface_ui_read_radio_volume, b, c); }
+static int radio_volume_write(const char *b, size_t l) { return ui_write(surface_ui_write_radio_volume, b, l); }
+static int radio_title_read(char *b, size_t c) { return ui_read(surface_ui_read_radio_title, b, c); }
+static int radio_status_read(char *b, size_t c) { return ui_read(surface_ui_read_radio_status, b, c); }
+#endif
 
 static void win_dyn_list_dir(const char *prefix, tiku_vfs_dyn_list_cb cb, void *ctx)
 {
@@ -1798,6 +1810,21 @@ static const tiku_vfs_node_t reader_children[] = {
 };
 #endif
 
+#if SURFACE_RADIO
+static const tiku_vfs_node_t radio_children[] = {
+    {.name = "open", .type = TIKU_VFS_FILE, .read = radio_open_read,
+     .write = radio_open_write, .desc = &desc_bool, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "playing", .type = TIKU_VFS_FILE, .read = radio_playing_read,
+     .write = radio_playing_write, .desc = &desc_bool, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "station", .type = TIKU_VFS_FILE, .read = radio_station_read,
+     .write = radio_station_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "volume", .type = TIKU_VFS_FILE, .read = radio_volume_read,
+     .write = radio_volume_write, .desc = &desc_pct, .req_cap = TIKU_VFS_CAP_SYS},
+    {.name = "title", .type = TIKU_VFS_FILE, .read = radio_title_read, .desc = &desc_str},
+    {.name = "status", .type = TIKU_VFS_FILE, .read = radio_status_read, .desc = &desc_str}
+};
+#endif
+
 static const tiku_vfs_node_t widgets_children[] = {
     {.name = "snap", .type = TIKU_VFS_FILE, .write = widgets_snap_write,
      .desc = &desc_bool, .req_cap = TIKU_VFS_CAP_SYS},
@@ -1823,6 +1850,11 @@ static const tiku_vfs_node_t widgets_children[] = {
     {.name = "news", .type = TIKU_VFS_DIR,
      .children = news_children,
      .child_count = sizeof news_children / sizeof news_children[0]},
+#endif
+#if SURFACE_RADIO
+    {.name = "radio", .type = TIKU_VFS_DIR,
+     .children = radio_children,
+     .child_count = sizeof radio_children / sizeof radio_children[0]},
 #endif
     {.name = "clock", .type = TIKU_VFS_DIR,
      .children = clock_children,

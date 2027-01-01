@@ -43,7 +43,7 @@ $(BUILD)/test-ui-vfs: $(UI_VFS_SRC) $(wildcard desktop/*.h platform/tikuos/*.h) 
         $(BUILD)/vfs.o $(BUILD)/vfs-hooks.o mk/tikuos-test.mk | $(BUILD)
 	$(CC) -std=gnu11 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all \
 	    -fno-omit-frame-pointer -ffunction-sections -fdata-sections -DSURFACE_NATIVE_DESKTOP=1 -DSURFACE_LCD_ENABLE=1 \
-	    -DSURFACE_PACKAGES=1 -include $(BENCH)/include/tiku.h -Ifoundation/packages/shell/system/desktop \
+	    -DSURFACE_PACKAGES=1 -DSURFACE_RADIO=1 -include $(BENCH)/include/tiku.h -Ifoundation/packages/shell/system/desktop \
 	    $(addprefix -Ifoundation/kits/,support interface device storage application) -Idesktop -Iplatform/tikuos \
 	    -I$(TIKUOS_ROOT) $(UI_VFS_SRC) $(BUILD)/vfs.o $(BUILD)/vfs-hooks.o -Wl,--gc-sections -o $@
 .PHONY: ui-vfs-test

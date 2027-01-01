@@ -201,6 +201,10 @@ int tiku_trk_builtin_shell_launch(const char *id)
         add_win("News", 40, 60, 362, 536, 0);
         return 1;
     }
+    if (strcmp(id, "radio-widget") == 0) {
+        add_win("Radio", 40, 60, 332, 228, 0);
+        return 1;
+    }
     if (strcmp(id, "clock") == 0) {
         add_win("Clock", 772, 20, 238, 156, 0);
         return 1;
@@ -1189,12 +1193,13 @@ int main(void)
      * each widget on the first. */
     strcpy(g_store, "version=1\nsnap_on_enter=0\nwidget=weather 20 20 296 262\n"
                     "widget=clock 30 30 238 156 99\n"
-                    "widget=news-widget 40 40 362 536 -1\n");
+                    "widget=news-widget 40 40 362 536 -1\n"
+                    "widget=radio-widget 50 50 332 228\n");
     g_store_len = strlen(g_store);
     clear_shell(0);
     surface_widget_session_reset();
     for (int i = 0; i < 8; i++) step_turn(&now, 50000);
-    CHECK(g_shell.win_count == 3 && find_win("News") != NULL);
+    CHECK(g_shell.win_count == 4 && find_win("News") != NULL && find_win("Radio") != NULL);
     for (int i = 0; i < g_shell.win_count; i++) {
         CHECK(g_shell.wins[i].screen == 0);
     }

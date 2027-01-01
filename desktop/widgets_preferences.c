@@ -75,6 +75,9 @@ enum {
     WP_W_WEB,
     WP_W_NEWS,
 #endif
+#if SURFACE_RADIO
+    WP_W_RADIO,
+#endif
     WP_W_CLOCK,
 #if !SURFACE_EXTERNAL_WIDGETS
     WP_W_WORLDCLOCK,
@@ -152,6 +155,9 @@ static const wp_builtin_t wp_builtins[WP_BUILTIN_COUNT] = {
 #if SURFACE_NET_PREFS
     { "web",        "Web Page",     "reader",         "Pinned live website card & launcher" },
     { "news",       "News",         "doc_pages",      "Featured photo story & live headlines" },
+#endif
+#if SURFACE_RADIO
+    { "radio",      "Radio",        "section_radio",  "Internet radio stations" },
 #endif
     { "clock",      "Clock",        "app_clock",      "Digital or analog desktop clock" },
 #if !SURFACE_EXTERNAL_WIDGETS
@@ -1431,6 +1437,14 @@ static void wp_paint(void *app, uint32_t id, tiku_surface_t *s)
 
         draw_btn(s, &st->dialog, CTL_SYNC_NOW, "Reload Now", 0);
         draw_btn(s, &st->dialog, CTL_OPEN_BROWSER, "Open TikuNews", 0);
+#endif
+#if SURFACE_RADIO
+    } else if (bidx == WP_W_RADIO) {
+        draw_wrapped(s, font,
+                     (tiku_rect_t){ L.detail.x + 14, L.detail.y + 62,
+                                    L.detail.w - 28, 52 },
+                     "The widget plays the stations of TikuRadio, where you can add your own.",
+                     quiet);
 #endif
     } else if (bidx == WP_W_CLOCK) {
         static const char *const c_lbl[2] = { "Digital", "Analog" };

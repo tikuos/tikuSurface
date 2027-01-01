@@ -24,6 +24,7 @@
 
 static tiku_work_job_t queue[16];
 static int queued, dirty;
+static unsigned keeps;          /* files given to a worker to write */
 static int64_t now = 1000000;
 static char said[2048];         /* the text of the last drawing, a line each */
 static uint32_t pixels[1024 * 600];
@@ -40,6 +41,7 @@ int tiku_work_post(const tiku_work_job_t *j)
 {
     assert(queued < 16);
     queue[queued++] = *j;
+    if (!strcmp(j->key, "audio-keep")) keeps++;
     return 0;
 }
 
@@ -56,6 +58,8 @@ static void jobs(void)
     }
 }
 
+static unsigned bold_lines;     /* of the last painting */
+
 #ifndef AUDIO_FIXTURE_TEXT
 static void say(const char *text)
 {
@@ -66,7 +70,7 @@ static void say(const char *text)
 
 void tiku_text_line_draw(tiku_surface_t *s, tiku_rect_t r, int face, const char *text,
                          tiku_rgb_t ink)
-{ (void)s; (void)r; (void)face; (void)ink; say(text); }
+{ (void)s; (void)r; (void)ink; say(text); bold_lines += face == TIKU_FONT_BOLD; }
 void tiku_text_block_draw(tiku_surface_t *s, tiku_rect_t r, int face, const char *text,
                           tiku_rgb_t ink, int gap)
 { (void)s; (void)r; (void)face; (void)ink; (void)gap; say(text); }
@@ -75,6 +79,7 @@ void tiku_text_block_draw(tiku_surface_t *s, tiku_rect_t r, int face, const char
 static void paint(void)
 {
     said[0] = '\0';
+    bold_lines = 0;
     tiku_clip_set(&surface, (tiku_rect_t){0, 0, 1024, 600});
     tiku_workspace_draw(desk);
 }
