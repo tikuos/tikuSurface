@@ -82,7 +82,13 @@ uint32_t surface_radio_start(const char *url, char *why, size_t max);
 /** @brief End the stream @p id, if it still runs. */
 void surface_radio_stop(uint32_t id);
 
-void surface_radio_status(uint32_t id, surface_radio_status_t *out);
+/** @brief What the stream @p id says of itself. The last @p ahead milliseconds
+ *         read are still to be heard, and a title waits for its sound. */
+void surface_radio_status(uint32_t id, uint32_t ahead, surface_radio_status_t *out);
+
+/** @brief All that was read has been heard: a read gives nothing until there
+ *         is enough to go on, as at the start. */
+void surface_radio_starved(uint32_t id);
 
 /** @brief Up to @p max bytes of sound. @return their number, 0 when the
  *         stream @p id has ended, or -1 when there are none yet. */

@@ -25,8 +25,8 @@
 #include <sys/types.h>
 
 #define SPK_FD 100
-#define SPK_RING 65536u
-#define SPK_KEEP 400000u
+#define SPK_RING 262144u
+#define SPK_KEEP 2000000u
 
 static const char *const spk_nodes[] = {
     "/dev/speaker", "/sys/audio/speaker/enable", "/sys/audio/speaker/rate",

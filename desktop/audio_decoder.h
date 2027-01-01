@@ -38,6 +38,9 @@ typedef struct {
     int (*seek)(void *ctx, uint32_t at);    /**< 0, or -1; NULL for a stream */
     void *ctx;
     uint32_t size;                          /**< bytes in all, 0 for a stream */
+    /** All that a stream gave was heard: it may keep back what comes until
+     *  there is enough to go on. NULL when it does not. */
+    void (*starved)(void *ctx);
 } surface_audio_source_t;
 
 /** @brief What the sound is; a stream's title changes as it plays. */

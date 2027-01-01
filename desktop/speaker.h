@@ -23,6 +23,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/** @brief Samples that the speaker holds, a power of two: over five seconds at
+ *         48 kHz. The image builds the kernel's ring as large. */
+#define SURFACE_SPEAKER_RING 262144u
+
 /** @brief Who plays. A player takes the speaker from the system sounds. */
 typedef enum {
     SURFACE_SPEAKER_FREE, SURFACE_SPEAKER_SOUNDS, SURFACE_SPEAKER_PLAYER

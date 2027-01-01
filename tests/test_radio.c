@@ -51,7 +51,7 @@ static void turns(unsigned ms)
 }
 
 /** @brief An answer that sends the test's song @p times, titled when
- *         @p title is not NULL. */
+ *         @p title is not NULL, and "Second" after 64000 bytes. */
 static void station(answer_t *a, const char *title, int times)
 {
     static uint8_t song[30000];
@@ -66,10 +66,10 @@ static void station(answer_t *a, const char *title, int times)
         for (size_t i = 0; i < n; i++) {
             a->bytes[a->n++] = song[i];
             if (!title || ++sent % 8000) continue;
-            a->bytes[a->n++] = sent == 8000 ? 4 : 0;
-            if (sent != 8000) continue;
+            a->bytes[a->n++] = sent == 8000 || sent == 64000 ? 4 : 0;
+            if (sent != 8000 && sent != 64000) continue;
             memset(a->bytes + a->n, 0, 64);
-            snprintf((char *)a->bytes + a->n, 64, "StreamTitle='%s';", title);
+            snprintf((char *)a->bytes + a->n, 64, "StreamTitle='%s';", sent == 8000 ? title : "Second");
             a->n += 64;
         }
     assert(a->n < sizeof a->bytes);
@@ -171,6 +171,35 @@ static void test_play(void)
     turns(1500);
     assert(!strcmp(rad->now.name, "BBC World Service") && rad->st.state == SURFACE_AUDIO_PLAYING);
     assert(!rad->air.title[0]);
+}
+
+/** @brief A title shows when its sound is heard, and a radio that ran empty
+ *         waits until there is enough to go on. */
+static void test_late(void)
+{
+    uint32_t all, now_at;
+
+    fresh();
+    station(&answer[0], "First", 12);
+    all = answer[0].n;
+    answer[0].n = 90000;
+    tap_row(1);
+    turns(1000);
+    for (int i = 0; i < 500 && strcmp(rad->air.title, "Second"); i++) turns(20);
+    assert(!strcmp(rad->air.title, "Second"));
+    now_at = rad->st.position;                  /* 64000 bytes at 64 to 73 kbit/s */
+    assert(now_at > 6500 && now_at < 8600 && rad->st.ahead > 500);
+    for (int i = 0; i < 1000 && rad->st.state != SURFACE_AUDIO_STARVED; i++) turns(20);
+    assert(rad->st.state == SURFACE_AUDIO_STARVED);
+    turns(500);
+    answer[0].n += 12000;                       /* over a second, and not enough */
+    turns(1000);
+    assert(rad->st.state == SURFACE_AUDIO_STARVED);
+    answer[0].n = all;
+    turns(1000);
+    assert(rad->st.state == SURFACE_AUDIO_PLAYING);
+    press(rad->window, &rad->dialog, RAD_PLAY);
+    turns(100);
 }
 
 /** @brief A connection that ends, and one that cannot be made. */
@@ -352,6 +381,7 @@ int main(void)
     begin();
     test_given();
     test_play();
+    test_late();
     test_trouble();
     test_other_player();
     test_volume();

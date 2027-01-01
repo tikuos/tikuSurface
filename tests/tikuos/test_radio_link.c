@@ -162,7 +162,7 @@ static void answer(uint8_t last)
 }
 
 static surface_radio_status_t status(uint32_t id)
-{ surface_radio_status_t st; surface_radio_status(id, &st); return st; }
+{ surface_radio_status_t st; surface_radio_status(id, 0, &st); return st; }
 
 static uint32_t start(const char *url)
 {

@@ -261,10 +261,12 @@ static int32_t air_read(void *ctx, void *out, uint32_t max)
     return surface_radio_read(*(const uint32_t *)ctx, out, max);    /* -1 is SURFACE_AUDIO_WAIT */
 }
 
+static void air_starved(void *ctx) { surface_radio_starved(*(const uint32_t *)ctx); }
+
 static int air_open(void *ctx, surface_audio_source_t *source, char *why, size_t max)
 {
     (void)why; (void)max;
-    *source = (surface_audio_source_t){air_read, NULL, ctx, 0};
+    *source = (surface_audio_source_t){air_read, NULL, ctx, 0, air_starved};
     return 0;
 }
 
@@ -632,7 +634,7 @@ void surface_radio_tick(int64_t now)
     titles = rad->air.titles;
     surface_audio_player_tick(rad->player, now);
     surface_audio_player_status(rad->player, &rad->st);
-    if (rad->stream) surface_radio_status(rad->stream, &rad->air);
+    if (rad->stream) surface_radio_status(rad->stream, rad->st.ahead, &rad->air);
     if (failed()) {             /* what the stream said last stays on show */
         surface_radio_stop(rad->stream);
         rad->stream = 0;

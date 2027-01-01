@@ -7,8 +7,8 @@
  *
  * audio_player.c - Sound on the speaker without a window
  *
- * One job at a time decodes until a second of sound waits in the speaker and
- * ends. The loop posts the next one, and has the player between two jobs.
+ * One job at a time decodes up to a second of sound for the speaker's
+ * reserve and ends. The loop posts the next one, and has the player between two jobs.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -34,11 +34,13 @@
 
 #define BLOCK 2048u             /* samples decoded at once */
 #define PIECES 4u               /* in a second of sound, each given to the speaker at once */
-#define KEPT 65536u             /* the last samples given to the speaker; a power of two */
-#define LEVELS 128u             /* a power of two: over a second ahead and one behind */
+#define AHEAD 4u                /* seconds of sound the speaker has in reserve */
+#define KEPT SURFACE_SPEAKER_RING   /* the last samples given to the speaker */
+#define LEVELS 256u             /* a power of two: more than AHEAD and a second behind */
 #define LEVEL_HZ 25u
 #define LOOK_US 50000           /* between two looks at the speaker */
 #define RETRY_US 100000         /* between two jobs that found nothing to do */
+#define CALM_US 250000          /* the same while the speaker has over a second */
 #define BUSY_TRIES 15u          /* the speaker stays another's so long: 1.5 s */
 #define TAIL_US 40000           /* the speaker's buffers after the last sample */
 
@@ -50,6 +52,7 @@ struct surface_audio_player {
     surface_audio_input_t input;
 
     /* The worker's while a job runs, the loop's otherwise. */
+    surface_audio_source_t source;
     surface_audio_t *audio;
     int ready;                  /* the decoder is open */
     int play;                   /* the speaker is wanted */
@@ -121,7 +124,7 @@ static int file_open(void *ctx, surface_audio_source_t *source, char *why, size_
         snprintf(why, max, "The file could not be opened.");
         return -1;
     }
-    *source = (surface_audio_source_t){file_read, file_seek, f, (uint32_t)st.st_size};
+    *source = (surface_audio_source_t){file_read, file_seek, f, (uint32_t)st.st_size, NULL};
     return 0;
 }
 
@@ -215,18 +218,23 @@ static uint32_t gather(surface_audio_player_t *p, uint32_t rate, uint32_t want)
     return done;
 }
 
-/** @brief Decode until a second waits in the speaker. Beside a busy worker
- *         each call to the kernel waits for a tick, so the speaker gets a
- *         piece of many blocks at once. */
+/** @brief Add up to a second of sound to the speaker's reserve. Beside a
+ *         busy worker each call to the kernel waits for a tick, so the
+ *         speaker gets a piece of many blocks at once. */
 static void fill(surface_audio_player_t *p, uint32_t rate)
 {
-    long waiting = surface_speaker_waiting(SURFACE_SPEAKER_PLAYER);
+    long waiting = surface_speaker_waiting(SURFACE_SPEAKER_PLAYER), most = (long)(AHEAD * rate);
 
     if (waiting < 0) fail(p, "The speaker was stopped.");
-    while (!p->broken && waiting < (long)rate) {
-        uint32_t left = rate - (uint32_t)waiting, want = left < rate / PIECES ? left : rate / PIECES;
-        uint32_t n = gather(p, rate, want);
+    if (most > waiting + (long)rate) most = waiting + (long)rate;
+    if (waiting == 0 && p->dry && p->source.starved) p->source.starved(p->source.ctx);
+    while (!p->broken && waiting < most) {
+        uint32_t left = (uint32_t)(most - waiting), want = rate / PIECES;
+        uint32_t n;
 
+        /* The first piece outlasts the decoding of the next ones. */
+        if (!waiting || want > left) want = left;
+        n = gather(p, rate, want);
         if (n && repeat(p, n) != 0) fail(p, "The speaker was stopped.");
         if (n < want) return;
         waiting += (long)n;
@@ -236,16 +244,15 @@ static void fill(surface_audio_player_t *p, uint32_t rate)
 static void run(void *ctx)
 {
     surface_audio_player_t *p = ctx;
-    surface_audio_source_t source;
     int rc;
 
     if (load(&p->stop) || p->broken) return;
     if (!p->audio) {
-        if (p->input.open(p->input.ctx, &source, p->why, sizeof p->why) != 0) {
+        if (p->input.open(p->input.ctx, &p->source, p->why, sizeof p->why) != 0) {
             fail(p, "The sound could not be opened.");
             return;
         }
-        if ((p->audio = surface_audio_new(&source)) == NULL) {
+        if ((p->audio = surface_audio_new(&p->source)) == NULL) {
             fail(p, "There is not enough memory for the sound.");
             return;
         }
@@ -415,12 +422,13 @@ static void look(surface_audio_player_t *p, int64_t now)
 static int due(const surface_audio_player_t *p, int64_t now)
 {
     uint32_t rate = p->status.info.rate;
+    int64_t pause = p->ready && p->waiting > rate ? CALM_US : RETRY_US;
 
-    if ((!p->ready || p->dry || p->busy) && now - p->posted < RETRY_US) return 0;
+    if ((!p->ready || p->dry || p->busy) && now - p->posted < pause) return 0;
     if (!p->ready || p->go) return 1;
     if (!p->wanted) return 0;
     if (!p->speaker) return !p->over || p->resume;
-    return !p->over && p->waiting < rate - rate / 4u;
+    return !p->over && p->waiting < AHEAD * rate - rate / 4u;
 }
 
 void surface_audio_player_tick(surface_audio_player_t *p, int64_t now)
@@ -445,8 +453,10 @@ void surface_audio_player_tick(surface_audio_player_t *p, int64_t now)
         memcpy(st->why, p->why, sizeof st->why);
         return;
     }
-    if (st->known)
+    if (st->known) {
         st->position = p->base + (uint32_t)((p->total - p->waiting) * 1000u / st->info.rate);
+        st->ahead = (uint32_t)((uint64_t)p->waiting * 1000u / st->info.rate);
+    }
     if (p->over && p->wanted && !p->resume && (!p->speaker || (p->silent && now - p->silent >= TAIL_US))) {
         halt(p, 0);
         p->ended = 1;

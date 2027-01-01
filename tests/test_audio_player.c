@@ -26,7 +26,7 @@
 /*---------------------------------------------------------------------------*/
 
 static tiku_work_job_t queue[8];
-static int queued;
+static int queued, posted;
 static int64_t now = 1000000;
 
 /*---------------------------------------------------------------------------*/
@@ -42,6 +42,7 @@ int tiku_work_post(const tiku_work_job_t *j)
 {
     assert(queued < 8);
     queue[queued++] = *j;
+    posted++;
     return 0;
 }
 
@@ -116,13 +117,15 @@ static void test_whole(void)
     uint8_t level[8];
 
     assert(p && status(p).state == SURFACE_AUDIO_OPENING);
-    jobs();
+    jobs();                                     /* each gives a second */
+    assert(spk.head >= 44100 && spk.head < 44100 + 2 * BLOCK);
     turns(p, 20);
+    assert(spk.head >= 2 * 44100 && spk.head < 2 * 44100 + 4 * BLOCK);
     st = status(p);
     assert(st.state == SURFACE_AUDIO_PLAYING && st.known && st.info.duration == 3000);
     assert(!strcmp(st.info.title, "Six steps"));
     assert(spk.running && spk.rate == 44100 && spk.volume == 40);
-    assert(spk.head >= 44100 && spk.head < 44100 + 2 * BLOCK);
+    assert(st.ahead > 950 && st.ahead < 1100);
     turns(p, 1000);
     st = status(p);
     assert(st.position >= 900 && st.position <= 1020);
@@ -132,7 +135,7 @@ static void test_whole(void)
     assert(spk.volume == 25);
     for (int i = 0; i < 97; i++) {
         turns(p, 20);
-        assert(spk.head - spk.tail < 44100 + 2 * BLOCK);
+        assert(spk.head <= 3 * 44100 + 2000);
     }
     assert(status(p).state == SURFACE_AUDIO_PLAYING);
     turns(p, 200);
@@ -312,7 +315,7 @@ static void test_failures(void)
 /* A STREAM                                                                  */
 /*---------------------------------------------------------------------------*/
 
-static struct { uint8_t bytes[32768]; uint32_t size, at, allowed; int closed; } air;
+static struct { uint8_t bytes[32768]; uint32_t size, at, allowed; int closed, starved; } air;
 
 static int32_t air_read(void *ctx, void *out, uint32_t max)
 {
@@ -327,10 +330,17 @@ static int32_t air_read(void *ctx, void *out, uint32_t max)
     return (int32_t)n;
 }
 
+static void air_starved(void *ctx)
+{
+    (void)ctx;
+    assert(spk.running && spk.head == spk.tail);
+    air.starved++;
+}
+
 static int air_open(void *ctx, surface_audio_source_t *source, char *why, size_t max)
 {
     (void)why; (void)max;
-    *source = (surface_audio_source_t){air_read, NULL, ctx, 0};
+    *source = (surface_audio_source_t){air_read, NULL, ctx, 0, air_starved};
     return 0;
 }
 
@@ -350,11 +360,13 @@ static void test_stream(void)
     jobs();
     turns(p, 300);
     assert(status(p).state == SURFACE_AUDIO_OPENING && !spk.running);
-    air.allowed = 8000;                         /* a second */
+    air.allowed = 8000;                         /* 0.4 s */
     turns(p, 200);
     assert(status(p).state == SURFACE_AUDIO_PLAYING);
-    turns(p, 1500);
-    assert(status(p).state == SURFACE_AUDIO_STARVED);
+    turns(p, 100);
+    assert(status(p).state == SURFACE_AUDIO_PLAYING && !air.starved);
+    turns(p, 1400);
+    assert(status(p).state == SURFACE_AUDIO_STARVED && air.starved);
     air.allowed = air.size;
     turns(p, 200);
     assert(status(p).state == SURFACE_AUDIO_PLAYING);
@@ -364,18 +376,155 @@ static void test_stream(void)
     assert(air.closed == 1);
 }
 
+/*---------------------------------------------------------------------------*/
+/* A LONG SOUND                                                              */
+/*---------------------------------------------------------------------------*/
+
+#define LONG_RATE 44100u
+#define LONG_BYTES (44u + 2u * 40u * LONG_RATE)     /* 40 s of a WAV file */
+
+static uint32_t long_at, long_most = LONG_BYTES;
+static uint32_t late_at, late;      /* the read past this byte takes as long as these samples play */
+
+/** @brief The sample @p i, which tells where it is from: every other second
+ *         is quiet. */
+static int16_t long_sample(uint32_t i)
+{
+    return (int16_t)((int16_t)(i * 7919u >> 3) / (i / LONG_RATE % 2u ? 1 : 16));
+}
+
+static int32_t long_read(void *ctx, void *out, uint32_t max)
+{
+    static const uint8_t head[44] = {
+        'R', 'I', 'F', 'F', 0, 0, 0, 0, 'W', 'A', 'V', 'E', 'f', 'm', 't', ' ', 16, 0, 0, 0, 1, 0, 1, 0,
+        LONG_RATE & 255u, LONG_RATE >> 8, 0, 0, LONG_RATE * 2u & 255u, LONG_RATE * 2u >> 8 & 255u,
+        LONG_RATE * 2u >> 16, 0, 2, 0, 16, 0, 'd', 'a', 't', 'a',
+        (LONG_BYTES - 44u) & 255u, (LONG_BYTES - 44u) >> 8 & 255u, (LONG_BYTES - 44u) >> 16 & 255u, 0};
+    uint8_t *to = out;
+    uint32_t n = long_most - long_at < max ? long_most - long_at : max;
+
+    (void)ctx;
+    if (!n && long_most < LONG_BYTES) return SURFACE_AUDIO_WAIT;
+    if (late && long_at + n > late_at) {
+        spk_play(late);
+        late = 0;
+    }
+    for (uint32_t i = 0; i < n; i++, long_at++) {
+        uint16_t v = (uint16_t)long_sample((long_at - 44u) / 2u);
+
+        to[i] = long_at < 44u ? head[long_at] : (uint8_t)(long_at & 1u ? v >> 8 : v);
+    }
+    return (int32_t)n;
+}
+
+static int long_seek(void *ctx, uint32_t at) { (void)ctx; long_at = at; return 0; }
+
+static int long_open(void *ctx, surface_audio_source_t *source, char *why, size_t max)
+{
+    (void)why; (void)max;
+    long_at = 0;
+    *source = (surface_audio_source_t){long_read, long_seek, ctx, LONG_BYTES, NULL};
+    return 0;
+}
+
+static void long_close(void *ctx) { (void)ctx; }
+
+/** @brief The speaker has four seconds in reserve, no more, and plays on
+ *         while the desktop has no turn. */
+static void test_reserve(void)
+{
+    const surface_audio_input_t input = {long_open, long_close, NULL};
+    surface_audio_player_t *p = surface_audio_player_open(&input, 1, 50);
+    uint32_t from;
+
+    jobs();
+    turns(p, 100);                              /* a second with each job */
+    spk.dry = 0;
+    for (int i = 0; i < 300; i++) {
+        uint32_t has, at, second;
+        uint8_t level[4];
+
+        turns(p, 20);
+        has = spk.head - spk.tail;
+        assert(has < 4 * LONG_RATE + 2 * BLOCK && has > 4 * LONG_RATE - LONG_RATE / 2);
+        assert(status(p).ahead <= 4100 && status(p).ahead >= 3500);
+        at = status(p).position % 1000u;        /* the sound heard, not that decoded */
+        second = status(p).position / 1000u;
+        surface_audio_player_levels(p, level, 4);
+        if (at >= 250u && at < 900u) assert(second % 2u ? level[3] > 200 : level[3] < 20);
+    }
+    spk_play(3 * LONG_RATE);
+    turns(p, 1000);
+    assert(spk.dry == 0 && spk.head - spk.tail > 3 * LONG_RATE);
+    assert(near(status(p).position, 10000, 100));
+
+    /* A pause gives all of it back, and it goes on where it was. */
+    from = spk.tail;
+    surface_audio_player_play(p, 0);
+    turns(p, 300);
+    assert(status(p).state == SURFACE_AUDIO_PAUSED && !spk.running);
+    surface_audio_player_play(p, 1);
+    turns(p, 1000);
+    assert(spk.head > 4 * LONG_RATE);
+    for (uint32_t i = 0; i < spk.head; i++) assert(spk.kept[i] == long_sample(from + LONG_RATE / 50u + i));
+    surface_audio_player_close(p);
+}
+
+/** @brief A stream that gives no more is asked four times a second while the
+ *         speaker has over a second of it. */
+static void test_calm(void)
+{
+    const surface_audio_input_t input = {long_open, long_close, NULL};
+    surface_audio_player_t *p = surface_audio_player_open(&input, 1, 50);
+
+    long_most = 44u + 6u * LONG_RATE;           /* three seconds */
+    jobs();
+    turns(p, 500);
+    posted = 0;
+    turns(p, 1000);
+    assert(status(p).state == SURFACE_AUDIO_PLAYING && posted >= 3 && posted <= 5);
+    long_most = LONG_BYTES;
+    surface_audio_player_close(p);
+}
+
+/** @brief The first sound outlasts a decoder that is held up for over half a
+ *         second right after it began. */
+static void test_held_up(void)
+{
+    const surface_audio_input_t input = {long_open, long_close, NULL};
+    surface_audio_player_t *p = surface_audio_player_open(&input, 1, 50);
+
+    spk.dry = 0;
+    late_at = 44u + 2u * LONG_RATE * 3u / 2u;
+    late = LONG_RATE * 6u / 10u;
+    jobs();
+    turns(p, 1000);
+    assert(!late && spk.dry == 0 && status(p).state == SURFACE_AUDIO_PLAYING);
+    surface_audio_player_close(p);
+
+    p = surface_audio_player_open(&input, 1, 50);
+    late_at = 44u + 2u * LONG_RATE * 4u / 10u;
+    late = LONG_RATE * 6u / 10u;
+    spk.head = spk.tail = spk.dry = 0;
+    jobs();
+    assert(!late && spk.head >= LONG_RATE && spk.tail == 0);
+    surface_audio_player_close(p);
+}
+
 /** @brief A worker beside a busy one waits a tick for each call to the
  *         kernel, and the speaker does not run empty. */
 static void test_slow_calls(void)
 {
-    surface_audio_player_t *p = file("ladder.mp3", 1);
+    const surface_audio_input_t input = {long_open, long_close, NULL};
+    surface_audio_player_t *p = surface_audio_player_open(&input, 1, 50);
 
     jobs();
     turns(p, 100);
     spk.dry = 0;
     slow = spk.rate / 125u;
-    turns(p, 1500);
+    turns(p, 10000);
     assert(status(p).state == SURFACE_AUDIO_PLAYING && spk.dry == 0);
+    assert(spk.head - spk.tail > 3 * LONG_RATE);
     slow = 0;
     surface_audio_player_close(p);
 }
@@ -383,6 +532,9 @@ static void test_slow_calls(void)
 int main(void)
 {
     test_whole();
+    test_reserve();
+    test_calm();
+    test_held_up();
     test_slow_calls();
     test_pause();
     test_pause_at_end();

@@ -50,6 +50,7 @@ typedef struct {
     int state;
     int known;                  /**< info holds what the sound is */
     uint32_t position;          /**< milliseconds heard, from the beginning */
+    uint32_t ahead;             /**< milliseconds the speaker still has to play */
     surface_audio_info_t info;
     char why[128];              /**< a sentence in SURFACE_AUDIO_BROKEN */
 } surface_audio_status_t;

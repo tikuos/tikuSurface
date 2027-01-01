@@ -41,7 +41,7 @@
 #define TRIES 6u                /* in a row that gave no sound */
 #define PAUSE_MS 1000u          /* before the second try, twice as long each time */
 #define PAUSE_MAX_MS 16000u
-#define START_MS 2500u          /* of sound to have before the first is read */
+#define START_MS 2500u          /* of sound to have before it is read */
 #define START_MIN 24576u
 #define START_MAX 131072u
 #define KBPS_GUESS 128u
@@ -536,13 +536,29 @@ void surface_radio_stop(uint32_t id)
     net->wake();
 }
 
-void surface_radio_status(uint32_t id, surface_radio_status_t *out)
+/** @brief The size of @p ms of sound; the lock is held. */
+static uint32_t bytes_of(uint32_t ms)
 {
+    return (uint32_t)((uint64_t)(air.status.kbps ? air.status.kbps : KBPS_GUESS) * ms / 8u);
+}
+
+void surface_radio_starved(uint32_t id)
+{
+    net->lock();
+    if (air.id == id) air.filling = 1;
+    net->unlock();
+}
+
+void surface_radio_status(uint32_t id, uint32_t ahead, surface_radio_status_t *out)
+{
+    uint32_t unheard;
+
     memset(out, 0, sizeof *out);
     if (!id) return;
     net->lock();
     if (air.id == id) {
-        if (air.coming && (int32_t)(air.tail - air.next_at) >= 0) show_next();
+        unheard = bytes_of(ahead);
+        if (air.coming && (int32_t)(air.tail - unheard - air.next_at) >= 0) show_next();
         *out = air.status;
         out->buffered = air.head - air.tail;
     }
@@ -550,10 +566,10 @@ void surface_radio_status(uint32_t id, surface_radio_status_t *out)
 }
 
 /** @brief The bytes to have before the first is read, and again after the
- *         ring ran empty. */
+ *         reader starved. */
 static uint32_t enough(void)
 {
-    uint32_t n = (air.status.kbps ? air.status.kbps : KBPS_GUESS) * START_MS / 8u;
+    uint32_t n = bytes_of(START_MS);
 
     return n < START_MIN ? START_MIN : n > START_MAX ? START_MAX : n;
 }
@@ -569,7 +585,6 @@ int32_t surface_radio_read(uint32_t id, void *out, uint32_t max)
         net->lock();
         have = air.head - air.tail;
         ended = air.id != id || (!have && air.status.state == SURFACE_RADIO_ERROR);
-        if (!ended && !have) air.filling = 1;
         if (air.filling && (have >= enough() || air.status.state == SURFACE_RADIO_ERROR)) air.filling = 0;
         at = air.tail % RING;
         run = RING - at < max - done ? RING - at : max - done;

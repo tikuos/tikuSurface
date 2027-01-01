@@ -213,7 +213,8 @@ folders in them, up to 500, by the titles and artists the files name. A tap
 plays a song and the ones after it follow; Shuffle plays each song once
 before any comes again. The space bar plays and pauses, the arrow keys move
 ten seconds, `n` and `p` change the song, and `+` and `-` the volume, which
-is kept in `~/Music/.player`.
+is kept in `~/Music/.player`. Both programs keep four seconds of decoded sound
+in the speaker, which plays on while the desktop or the store is busy.
 
 TikuRadio plays stations that send MP3, Ogg Vorbis or Opus over plain HTTP.
 It comes with a list of them and keeps those the user adds in

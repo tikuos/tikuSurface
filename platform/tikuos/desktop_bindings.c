@@ -48,6 +48,12 @@ extern char __surface_psram_bss_end[] __attribute__((weak));
 #include "p4x_services.h"
 #endif
 
+#if TIKU_SPEAKER_ENABLE
+#include <services/audio/tiku_speaker.h>
+#include "../../desktop/speaker.h"
+_Static_assert(TIKU_SPEAKER_RING_SAMPLES >= SURFACE_SPEAKER_RING, "the kernel's ring takes the reserve");
+#endif
+
 /*---------------------------------------------------------------------------*/
 /* PRIVATE STATE                                                             */
 /*---------------------------------------------------------------------------*/

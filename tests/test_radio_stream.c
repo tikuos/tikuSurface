@@ -75,7 +75,7 @@ static surface_radio_status_t status(uint32_t id)
 {
     surface_radio_status_t st;
 
-    surface_radio_status(id, &st);
+    surface_radio_status(id, 0, &st);
     return st;
 }
 
@@ -172,6 +172,22 @@ static void test_title_order(void)
     turns(500);
     while (status(id).titles == 1 && surface_radio_read(id, (uint8_t[1]){0}, 1) == 1) got++;
     assert(got == 3000 && !strcmp(status(id).title, "Two - It's"));
+    surface_radio_stop(id);
+    turns(50);
+
+    /* What the speaker still has to play comes before the title. */
+    fresh();
+    answers(&answer[0], "ICY 200 OK\r\nicy-br:128\r\nicy-metaint:15000\r\n\r\n");
+    play(&answer[0], 0, 59000, 15000);
+    id = start("http://192.168.1.9:8000/;stream");
+    turns(1000);
+    for (uint32_t ahead = 500, read = 0; read < 59000; read += 1000) {
+        surface_radio_status_t st;
+
+        surface_radio_status(id, ahead, &st);           /* 16 bytes a millisecond */
+        assert(!strcmp(st.title, read < 45000 + 8000 ? "One" : "Two - It's"));
+        assert(surface_radio_read(id, (uint8_t[1000]){0}, 1000) == 1000);
+    }
     surface_radio_stop(id);
     turns(50);
 }
@@ -378,7 +394,7 @@ static void test_ring(void)
     assert(!world.open && !surface_radio_step());
 }
 
-/** @brief A ring that ran empty is filled again before it is read on. */
+/** @brief An empty ring is read on at once, unless the reader starved. */
 static void test_dry(void)
 {
     uint32_t id, at = 0;
@@ -389,10 +405,19 @@ static void test_dry(void)
     id = start("http://radio.example/");
     turns(1000);
     assert(listen(id, &at, 100000) == 50000);
-    play(&answer[0], 50000, 89000, 0);
+    assert(surface_radio_read(id, (uint8_t[8]){0}, 8) == -1);
+    play(&answer[0], 50000, 50500, 0);
+    turns(1000);
+    assert(listen(id, &at, 100000) == 500);
+    surface_radio_starved(id + 1);
+    play(&answer[0], 50500, 51000, 0);
+    turns(1000);
+    assert(listen(id, &at, 100000) == 500);
+    surface_radio_starved(id);
+    play(&answer[0], 51000, 90000, 0);
     turns(1000);
     assert(status(id).buffered == 39000 && listen(id, &at, 100000) == 0);
-    play(&answer[0], 89000, 90000, 0);          /* two and a half seconds */
+    play(&answer[0], 90000, 91000, 0);          /* two and a half seconds */
     turns(1000);
     assert(listen(id, &at, 100000) == 40000);
     surface_radio_stop(id);

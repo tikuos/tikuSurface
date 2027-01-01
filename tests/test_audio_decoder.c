@@ -67,7 +67,7 @@ static int bytes_seek(void *ctx, uint32_t at)
 
 static surface_audio_t *open_bytes(bytes_t *b, int *rc)
 {
-    surface_audio_source_t src = {bytes_read, b->piece ? NULL : bytes_seek, b, b->piece ? 0 : b->size};
+    surface_audio_source_t src = {bytes_read, b->piece ? NULL : bytes_seek, b, b->piece ? 0 : b->size, NULL};
     surface_audio_t *a = surface_audio_new(&src);
 
     assert(a);
