@@ -196,16 +196,20 @@ $(BUILD)/test-radio-observation: tests/tikuos/test_radio_observation.c platform/
 services-test: $(BUILD)/test-radio-observation
 
 # The radio's process and its stream with the kernel's resolver, over a
-# made-up UDP and TCP.
-RADIO_LINK_SOURCES := tests/tikuos/test_radio_link.c platform/tikuos/lookup.c desktop/radio_stream.c \
+# made-up UDP and TCP. The stream's statics are in a section of their own,
+# which the test clears as the desktop's first start does.
+RADIO_LINK_SOURCES := tests/tikuos/test_radio_link.c platform/tikuos/lookup.c \
     desktop/browser_http.c desktop/browser_filter.c $(TIKUOS_ROOT)/tikukits/net/ipv4/tiku_kits_net_dns.c
-$(BUILD)/test-radio-link: $(RADIO_LINK_SOURCES) platform/tikuos/radio_link.c platform/tikuos/lookup.h \
-    desktop/radio_stream.h platform/tikuos/sync_service.h mk/tikuos-test.mk | $(BUILD)
-	$(CC) -std=gnu11 -Wall -Wextra -Werror $(CFLAGS) -fsanitize=address,undefined \
-	    -include $(BENCH)/include/tiku.h -DTIKU_TEST_HOST=1 -DTIKU_CLOCK_ARCH_SECOND=128u -I$(TIKUOS_ROOT) \
-	    -I$(BENCH)/include -Idesktop \
-	    -Iplatform/tikuos -Iproduct/include $(addprefix -Ifoundation/kits/,support application) \
-	    $(RADIO_LINK_SOURCES) -o $@
+RADIO_LINK_FLAGS := -std=gnu11 -Wall -Wextra -Werror $(CFLAGS) -fsanitize=address,undefined \
+    -include $(BENCH)/include/tiku.h -DTIKU_TEST_HOST=1 -DTIKU_CLOCK_ARCH_SECOND=128u -I$(TIKUOS_ROOT) \
+    -I$(BENCH)/include -Idesktop \
+    -Iplatform/tikuos -Iproduct/include $(addprefix -Ifoundation/kits/,support application)
+$(BUILD)/radio-stream-cleared.o: desktop/radio_stream.c desktop/radio_stream.h mk/tikuos-test.mk | $(BUILD)
+	$(CC) $(RADIO_LINK_FLAGS) -c $< -o $@
+	objcopy --rename-section .bss=desktop_statics $@
+$(BUILD)/test-radio-link: $(RADIO_LINK_SOURCES) $(BUILD)/radio-stream-cleared.o platform/tikuos/radio_link.c \
+    platform/tikuos/lookup.h desktop/radio_stream.h platform/tikuos/sync_service.h mk/tikuos-test.mk | $(BUILD)
+	$(CC) $(RADIO_LINK_FLAGS) $(RADIO_LINK_SOURCES) $(BUILD)/radio-stream-cleared.o -o $@
 .PHONY: radio-link-test
 radio-link-test: $(BUILD)/test-radio-link
 	$(BUILD)/test-radio-link

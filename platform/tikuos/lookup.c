@@ -35,7 +35,8 @@ int surface_lookup(surface_lookup_t *q, const char *host, uint8_t ip[4])
         if (tiku_kits_net_dns_resolve(host) != TIKU_KITS_NET_OK) return -1;
         q->asked = 1u;
         q->polled = now;
-    } else if ((tiku_clock_time_t)(now - q->polled) >= (tiku_clock_time_t)TIKU_CLOCK_SECOND) {
+    } else if (tiku_kits_net_dns_answered() ||
+               (tiku_clock_time_t)(now - q->polled) >= (tiku_clock_time_t)TIKU_CLOCK_SECOND) {
         /* A poll without an answer counts as a try: one a second. */
         q->polled = now;
         (void)tiku_kits_net_dns_poll();

@@ -40,6 +40,8 @@ static struct {
     unsigned rate, volume, starts, stops, fds;
     uint32_t head, tail;
     uint32_t drift;           /**< played between a read of one count and the next */
+    uint32_t trip;            /**< played during each call to the kernel */
+    unsigned dry;             /**< times more was to play than waited */
     int16_t kept[SPK_KEEP];   /**< the samples written since the start */
 } spk = {.rate = 16000, .volume = 70};
 
@@ -48,6 +50,7 @@ static inline void spk_play(uint32_t n)
 {
     uint32_t waiting = spk.head - spk.tail;
 
+    spk.dry += n > waiting;
     spk.tail += n < waiting ? n : waiting;
 }
 
@@ -55,6 +58,7 @@ static inline void spk_play(uint32_t n)
 static inline int spk_open(const char *path, int flags)
 {
     (void)flags;
+    spk_play(spk.trip);
     for (int i = 0; i < SPK_NODES; i++) {
         if (strcmp(path, spk_nodes[i])) continue;
         if (spk.absent) break;
@@ -65,10 +69,16 @@ static inline int spk_open(const char *path, int flags)
     return -1;
 }
 
-static inline void spk_close(int fd) { assert(fd >= SPK_FD && spk.fds > 0); spk.fds--; }
+static inline void spk_close(int fd)
+{
+    assert(fd >= SPK_FD && spk.fds > 0);
+    spk_play(spk.trip);
+    spk.fds--;
+}
 
 static inline ssize_t spk_read(int fd, void *buf, size_t n)
 {
+    spk_play(spk.trip);
     switch (fd - SPK_FD) {
     case SPK_STATE:
         return snprintf(buf, n, "%s\n", spk.failed ? "failed" : spk.running ? "running" : "idle");
@@ -93,6 +103,7 @@ static inline ssize_t spk_write(int fd, const void *buf, size_t n)
 {
     const char *text = buf;
 
+    spk_play(spk.trip);
     switch (fd - SPK_FD) {
     case SPK_DEV:
         assert(n > 0 && n % 2 == 0);

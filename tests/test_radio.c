@@ -350,7 +350,6 @@ static void test_file(void)
 int main(void)
 {
     begin();
-    surface_radio_init(&test_net);
     test_given();
     test_play();
     test_trouble();

@@ -67,12 +67,13 @@ typedef struct {
     void (*wake)(void);                     /**< have surface_radio_step() called */
 } surface_radio_net_t;
 
+/** @brief The platform's network. It is a constant because the kernel's
+ *         processes run before the desktop clears its statics. */
+extern const surface_radio_net_t surface_radio_net;
+
 /*---------------------------------------------------------------------------*/
 /* FUNCTIONS                                                                 */
 /*---------------------------------------------------------------------------*/
-
-/** @brief Play through @p net; called once before anything else. */
-void surface_radio_init(const surface_radio_net_t *net);
 
 /** @brief Start on the stream at @p url, which ends one that runs.
  *  @return its number, or 0 with a sentence in @p why. */

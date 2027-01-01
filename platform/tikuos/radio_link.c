@@ -121,7 +121,7 @@ static int radio_online(void)
 
 static void radio_wake(void) { tiku_process_poll(&surface_radio_process); }
 
-static const surface_radio_net_t kernel_net = {
+const surface_radio_net_t surface_radio_net = {
     radio_lookup, radio_connect, radio_connected, radio_send, radio_receive, radio_close,
     radio_now, radio_online, tiku_atomic_enter, tiku_atomic_exit, radio_wake
 };
@@ -155,6 +155,5 @@ void surface_radio_link_start(void)
 
     if (started) return;
     started = 1u;
-    surface_radio_init(&kernel_net);
     tiku_process_start(&surface_radio_process, NULL);
 }

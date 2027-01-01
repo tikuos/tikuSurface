@@ -98,7 +98,7 @@ static void t_lock(void) { assert(!world.locked); world.locked = 1; }
 static void t_unlock(void) { assert(world.locked); world.locked = 0; }
 static void t_wake(void) { world.wakes++; }
 
-static const surface_radio_net_t test_net = {
+const surface_radio_net_t surface_radio_net = {
     t_lookup, t_connect, t_connected, t_send, t_receive, t_close, t_now, t_online, t_lock, t_unlock, t_wake
 };
 

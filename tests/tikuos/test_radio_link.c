@@ -196,8 +196,9 @@ static void test_lookup(void)
     assert(surface_lookup(&b, "two.example", ip) == 0 && queries == 2);
     assert(surface_lookup(&a, "three.example", ip) == 0 && queries == 2);
     surface_lookup_abort(&a);
-    answer(2);
-    ticks += TIKU_CLOCK_SECOND;
+    ticks++;
+    assert(surface_lookup(&b, "two.example", ip) == 0);
+    answer(2);                                  /* taken at once, not when the second is over */
     assert(surface_lookup(&b, "two.example", ip) == 1 && ip[3] == 2);
     /* No answer: a poll a second, and then the end. */
     assert(surface_lookup(&a, "three.example", ip) == 0 && queries == 3);
@@ -278,6 +279,16 @@ static void test_offline(void)
     assert(!reply_to && tiku_kits_net_dns_get_state() != TIKU_KITS_NET_DNS_STATE_SENT);
 }
 
+/** @brief Clear the stream's statics, as the desktop does with its own when
+ *         it first starts, after the kernel's processes. */
+__attribute__((no_sanitize("address"))) static void desktop_starts(void)
+{
+    extern char __start_desktop_statics[], __stop_desktop_statics[];
+
+    assert(__stop_desktop_statics - __start_desktop_statics > 1000);
+    for (volatile char *p = __start_desktop_statics; p < __stop_desktop_statics; p++) *p = 0;
+}
+
 int main(void)
 {
     tiku_kits_net_dns_init();
@@ -285,6 +296,7 @@ int main(void)
     test_lookup();
     surface_radio_link_start();
     surface_radio_link_start();
+    desktop_starts();
     test_station();
     test_offline();
     puts("radio link: PASS");

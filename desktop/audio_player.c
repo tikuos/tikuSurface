@@ -33,6 +33,7 @@
 /*---------------------------------------------------------------------------*/
 
 #define BLOCK 2048u             /* samples decoded at once */
+#define PIECES 4u               /* in a second of sound, each given to the speaker at once */
 #define KEPT 65536u             /* the last samples given to the speaker; a power of two */
 #define LEVELS 128u             /* a power of two: over a second ahead and one behind */
 #define LEVEL_HZ 25u
@@ -158,8 +159,7 @@ static void measure(surface_audio_player_t *p, const int16_t *pcm, uint32_t n, u
     }
 }
 
-/** @brief Give the speaker the last @p n samples kept, which a pause took
- *         from it. */
+/** @brief Give the speaker the last @p n samples kept; 0, or -1. */
 static int repeat(surface_audio_player_t *p, uint32_t n)
 {
     while (n) {
@@ -194,30 +194,42 @@ static int start(surface_audio_player_t *p, uint32_t rate)
     return !p->broken;
 }
 
-/** @brief Decode until a second waits in the speaker. */
-static void fill(surface_audio_player_t *p, uint32_t rate)
+/** @brief Decode @p want samples or a few more into those kept. @return how
+ *         many; fewer at the end, when nothing has come, or on a stop. */
+static uint32_t gather(surface_audio_player_t *p, uint32_t rate, uint32_t want)
 {
-    while (!load(&p->stop)) {
-        long waiting = surface_speaker_waiting(SURFACE_SPEAKER_PLAYER);
-        int32_t n;
+    uint32_t done = 0;
 
-        if (waiting < 0) {
-            fail(p, "The speaker was stopped.");
-            return;
-        }
-        if (waiting >= (long)rate) return;
-        n = surface_audio_read(p->audio, p->block, BLOCK);
+    while (done < want && !load(&p->stop)) {
+        int32_t n = surface_audio_read(p->audio, p->block, BLOCK);
+
         p->dry = n == SURFACE_AUDIO_WAIT;
         p->over = n == SURFACE_AUDIO_END;
         if (n == SURFACE_AUDIO_FAILED) fail(p, surface_audio_why(p->audio));
-        if (n <= 0) return;
-        if (surface_speaker_write(SURFACE_SPEAKER_PLAYER, p->block, (size_t)n) != 0) {
-            fail(p, "The speaker was stopped.");
-            return;
-        }
+        if (n <= 0) break;
         measure(p, p->block, (uint32_t)n, rate);
         for (int32_t i = 0; i < n; i++) p->kept[(p->total + (uint32_t)i) % KEPT] = p->block[i];
         p->total += (uint32_t)n;
+        done += (uint32_t)n;
+    }
+    return done;
+}
+
+/** @brief Decode until a second waits in the speaker. Beside a busy worker
+ *         each call to the kernel waits for a tick, so the speaker gets a
+ *         piece of many blocks at once. */
+static void fill(surface_audio_player_t *p, uint32_t rate)
+{
+    long waiting = surface_speaker_waiting(SURFACE_SPEAKER_PLAYER);
+
+    if (waiting < 0) fail(p, "The speaker was stopped.");
+    while (!p->broken && waiting < (long)rate) {
+        uint32_t left = rate - (uint32_t)waiting, want = left < rate / PIECES ? left : rate / PIECES;
+        uint32_t n = gather(p, rate, want);
+
+        if (n && repeat(p, n) != 0) fail(p, "The speaker was stopped.");
+        if (n < want) return;
+        waiting += (long)n;
     }
 }
 

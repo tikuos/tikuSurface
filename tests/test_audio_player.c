@@ -45,6 +45,8 @@ int tiku_work_post(const tiku_work_job_t *j)
     return 0;
 }
 
+static uint32_t slow;       /* played during each call of a job to the kernel */
+
 /** @brief The jobs posted until now, run and ended. */
 static void jobs(void)
 {
@@ -53,7 +55,9 @@ static void jobs(void)
 
         memmove(queue, queue + 1, sizeof queue - sizeof *queue);
         queued--;
+        spk.trip = slow;
         j.run(j.ctx);
+        spk.trip = 0;
         if (j.done) j.done(j.ctx);
         if (j.free) j.free(j.ctx);
     }
@@ -126,7 +130,10 @@ static void test_whole(void)
     for (int i = 0; i < 8; i++) assert(level[i] > 50 && level[i] < 75);     /* 8000 of 32767 */
     surface_audio_player_volume(p, 25);
     assert(spk.volume == 25);
-    turns(p, 1940);
+    for (int i = 0; i < 97; i++) {
+        turns(p, 20);
+        assert(spk.head - spk.tail < 44100 + 2 * BLOCK);
+    }
     assert(status(p).state == SURFACE_AUDIO_PLAYING);
     turns(p, 200);
     st = status(p);
@@ -357,9 +364,26 @@ static void test_stream(void)
     assert(air.closed == 1);
 }
 
+/** @brief A worker beside a busy one waits a tick for each call to the
+ *         kernel, and the speaker does not run empty. */
+static void test_slow_calls(void)
+{
+    surface_audio_player_t *p = file("ladder.mp3", 1);
+
+    jobs();
+    turns(p, 100);
+    spk.dry = 0;
+    slow = spk.rate / 125u;
+    turns(p, 1500);
+    assert(status(p).state == SURFACE_AUDIO_PLAYING && spk.dry == 0);
+    slow = 0;
+    surface_audio_player_close(p);
+}
+
 int main(void)
 {
     test_whole();
+    test_slow_calls();
     test_pause();
     test_pause_at_end();
     test_look();

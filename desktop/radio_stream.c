@@ -57,7 +57,7 @@ enum { CHUNK_NONE, CHUNK_SIZE, CHUNK_DATA, CHUNK_END };
 /* PRIVATE STATE                                                             */
 /*---------------------------------------------------------------------------*/
 
-static const surface_radio_net_t *net;
+static const surface_radio_net_t *const net = &surface_radio_net;
 
 /* Shared, under the lock. */
 static struct {
@@ -434,7 +434,6 @@ int surface_radio_step(void)
     uint8_t ip[4];
     int rc;
 
-    if (!net) return 0;
     net->lock();
     wanted = air.id;
     net->unlock();
@@ -492,18 +491,12 @@ int surface_radio_step(void)
 /* THE DESKTOP AND ITS WORKERS                                               */
 /*---------------------------------------------------------------------------*/
 
-void surface_radio_init(const surface_radio_net_t *under) { net = under; }
-
 uint32_t surface_radio_start(const char *text, char *why, size_t max)
 {
     surface_browser_url_t url;
     uint8_t *ring = NULL;
     uint32_t id;
 
-    if (!net) {
-        snprintf(why, max, "There is no network on this board.");
-        return 0;
-    }
     if (!surface_browser_url_parse(text, &url) || url.scheme == SURFACE_BROWSER_SCHEME_ABOUT) {
         snprintf(why, max, "This is no address of a station.");
         return 0;
@@ -531,7 +524,7 @@ void surface_radio_stop(uint32_t id)
 {
     uint8_t *ring = NULL;
 
-    if (!net || !id) return;
+    if (!id) return;
     net->lock();
     if (air.id == id) {
         air.id = 0;
@@ -546,7 +539,7 @@ void surface_radio_stop(uint32_t id)
 void surface_radio_status(uint32_t id, surface_radio_status_t *out)
 {
     memset(out, 0, sizeof *out);
-    if (!net || !id) return;
+    if (!id) return;
     net->lock();
     if (air.id == id) {
         if (air.coming && (int32_t)(air.tail - air.next_at) >= 0) show_next();

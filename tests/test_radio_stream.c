@@ -401,10 +401,6 @@ static void test_dry(void)
 
 int main(void)
 {
-    char why[96] = "";
-
-    assert(!surface_radio_start("http://radio.example/", why, sizeof why) && why[0]);
-    surface_radio_init(&test_net);
     test_titles();
     test_title_order();
     test_chunked();
