@@ -20,6 +20,9 @@
 #include "p4x_services.h"
 #include "boot.h"
 #include "sync_service.h"
+#if SURFACE_RADIO
+#include "radio_link.h"
+#endif
 #include <tiku.h>
 #include "p4x_store.h"
 #include "terminal.h"
@@ -94,6 +97,9 @@ int surface_p4x_services_start(void)
     surface_p4x_packages_start();
 #endif
     surface_sync_service_start();
+#if SURFACE_RADIO
+    surface_radio_link_start();
+#endif
     started = 1;
     return 1;
 }

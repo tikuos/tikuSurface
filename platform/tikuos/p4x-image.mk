@@ -133,8 +133,11 @@ P4_FLAGS += -DSURFACE_CARD_FAT=1 -DTIKU_POSIX_MEDIA_NAME=192u
 endif
 # SURFACE_PDF=0 leaves TikuPDF out.
 SURFACE_PDF ?= 1
-# SURFACE_MUSIC=0 leaves Music out.
+# SURFACE_MUSIC=0 leaves Music and TikuRadio out.
 SURFACE_MUSIC ?= $(if $(P4X_FLASH_BOOT),1,0)
+ifeq ($(SURFACE_MUSIC)$(SURFACE_P4X_NET),11)
+P4_FLAGS += -DSURFACE_RADIO=1
+endif
 # SURFACE_VIDEO=1 adds TikuVideo with the JPEG codec and Espressif's H.264
 # decoder library, which h264/fetch.sh fetches. The library uses the core's
 # hardware loops.
@@ -204,7 +207,7 @@ surface_src += arch/esp32p4/tiku_hosted_wifi_arch.c arch/esp32p4/tiku_hosted_wif
     tikukits/crypto/rsa/tiku_kits_crypto_rsa.c tikukits/crypto/p384/tiku_kits_crypto_p384.c \
     tikukits/crypto/sha384/tiku_kits_crypto_sha384.c \
     tikukits/crypto/pbkdf2/tiku_kits_crypto_pbkdf2_sha256.c \
-    $(surface)/platform/tikuos/sync_service.c \
+    $(surface)/platform/tikuos/sync_service.c $(surface)/platform/tikuos/lookup.c \
     $(surface)/platform/tikuos/wifi_store.c
 endif
 # The crypto kit's hashes, MACs and ciphers are names for kernel/crypto.
@@ -214,6 +217,9 @@ ifeq ($(SURFACE_P4X_CARD),1)
 surface_src += $(surface)/platform/tikuos/p4x_card.c services/storage/tiku_sd_volume.c \
     arch/esp32p4/tiku_sdcard_arch.c kernel/fs/tiku_media_probe.c kernel/fs/tiku_fat.c \
     compat/posix/tiku_posix_fat.c
+endif
+ifeq ($(SURFACE_MUSIC)$(SURFACE_P4X_NET),11)
+surface_src += $(surface)/platform/tikuos/radio_link.c
 endif
 ifeq ($(SURFACE_VIDEO),1)
 surface_src += $(surface)/platform/tikuos/video_p4x.c $(surface)/platform/tikuos/video_yuv_p4x.S \

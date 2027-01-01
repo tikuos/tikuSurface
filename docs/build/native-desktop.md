@@ -206,8 +206,8 @@ builds the service and its nodes into the S31 image. The P4X RAM desktop
 selects the ES8311 with `P4X_MIC=1`. Its `~/Recordings` directory lives in
 RAM and holds the WAV files until reset.
 
-Music (`desktop/music.c`) plays through the P4X's speaker; `SURFACE_MUSIC=0`
-leaves it out. Music lists the MP3, Ogg
+Music (`desktop/music.c`) and TikuRadio (`desktop/radio.c`) play through the
+P4X's speaker; `SURFACE_MUSIC=0` leaves them out. Music lists the MP3, Ogg
 Vorbis, Opus, FLAC and WAV files of `/Card/Music` and `~/Music` and of the
 folders in them, up to 500, by the titles and artists the files name. A tap
 plays a song and the ones after it follow; Shuffle plays each song once
@@ -215,11 +215,23 @@ before any comes again. The space bar plays and pauses, the arrow keys move
 ten seconds, `n` and `p` change the song, and `+` and `-` the volume, which
 is kept in `~/Music/.player`.
 
+TikuRadio plays stations that send MP3, Ogg Vorbis or Opus over plain HTTP.
+It comes with a list of them and keeps those the user adds in
+`~/Music/Stations.txt`, a station on each line: the address, a space and the
+name. The title a station sends is shown when its sound is heard. AAC
+stations and addresses that begin with `https://` are refused with the
+reason. A connection that ends is made again, up to six times in a row with
+growing pauses, while the 256 KiB of sound already received play on.
+
 The speaker plays one program at a time, and the system sounds are silent
-meanwhile; Sound Recorder says then that the speaker is in use.
+meanwhile. Music pauses when TikuRadio begins, TikuRadio ends when Music
+begins, and Sound Recorder says that the speaker is in use.
 `desktop/audio_player.c` reads and decodes on a job thread, mixes the channels
-into one and keeps a second of sound in the speaker's ring. The decoders are
-in `third_party/audio`, and libopus in TikuOS.
+into one and keeps a second of sound in the speaker's ring.
+`desktop/radio_stream.c` follows a station's redirects, chunks and titles in
+steps that do not wait; the kernel process `radio`
+(`platform/tikuos/radio_link.c`) runs them. The decoders are in
+`third_party/audio`, and libopus in TikuOS.
 
 TikuPDF (`desktop/pdf.c`) is Stomme's PDF reader
 (`foundation/packages/apps/apps/pdf`) on the P4X; `SURFACE_PDF=0` leaves it

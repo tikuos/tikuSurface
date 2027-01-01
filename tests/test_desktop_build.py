@@ -71,7 +71,7 @@ class FontCopy(unittest.TestCase):
 
 
 def music_objects(**options):
-    """The names of the objects of Music and its decoders."""
+    """The names of the objects of Music, TikuRadio and their decoders."""
     with tempfile.TemporaryDirectory(prefix='surface-music-') as tmp:
         opus = Path(tmp) / 'third_party/opus'
         opus.mkdir(parents=True)
@@ -85,21 +85,26 @@ def music_objects(**options):
     names = {Path(name).relative_to(tmp + '/build').as_posix() for name in listed
              if name.startswith(tmp)}
     return {name for name in names if name.startswith(
-        ('opus/', 'platform/audio_', 'platform/music'))}
+        ('opus/', 'platform/audio_', 'platform/music', 'platform/radio'))}
 
 
 class MusicSelection(unittest.TestCase):
-    """SURFACE_MUSIC adds Music and its decoders."""
+    """SURFACE_MUSIC adds the players; the radio needs the network as well."""
 
     SHARED = {'platform/audio_%s.o' % name for name in (
         'controls', 'decoder', 'flac', 'mp3', 'ogg', 'player', 'wav')}
+    RADIO = {'platform/radio.o', 'platform/radio_stream.o'}
 
     def test_left_out_by_default(self):
         self.assertEqual(music_objects(SURFACE_NET_PREFS=1), set())
 
-    def test_selected(self):
+    def test_without_a_network_there_is_no_radio(self):
         self.assertEqual(music_objects(SURFACE_MUSIC=1),
                          self.SHARED | {'platform/music.o', 'opus/src/opus.o'})
+
+    def test_with_a_network(self):
+        self.assertEqual(music_objects(SURFACE_MUSIC=1, SURFACE_NET_PREFS=1),
+                         self.SHARED | self.RADIO | {'platform/music.o', 'opus/src/opus.o'})
 
 
 def face(pictures):

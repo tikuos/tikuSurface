@@ -195,6 +195,22 @@ $(BUILD)/test-radio-observation: tests/tikuos/test_radio_observation.c platform/
 	$(CC) -std=c11 -Wall -Wextra -Werror -Wno-unused-function -Wno-unused-parameter $(CFLAGS) -include $(BENCH)/include/tiku.h -I$(TIKUOS_ROOT) -I$(BENCH)/include -DTIKU_WIRELESS_OBSERVE_ENABLE=1 -Iplatform/tikuos -ffunction-sections -fdata-sections $< platform/tikuos/services.c -Wl,--gc-sections -o $@
 services-test: $(BUILD)/test-radio-observation
 
+# The radio's process and its stream with the kernel's resolver, over a
+# made-up UDP and TCP.
+RADIO_LINK_SOURCES := tests/tikuos/test_radio_link.c platform/tikuos/lookup.c desktop/radio_stream.c \
+    desktop/browser_http.c desktop/browser_filter.c $(TIKUOS_ROOT)/tikukits/net/ipv4/tiku_kits_net_dns.c
+$(BUILD)/test-radio-link: $(RADIO_LINK_SOURCES) platform/tikuos/radio_link.c platform/tikuos/lookup.h \
+    desktop/radio_stream.h platform/tikuos/sync_service.h mk/tikuos-test.mk | $(BUILD)
+	$(CC) -std=gnu11 -Wall -Wextra -Werror $(CFLAGS) -fsanitize=address,undefined \
+	    -include $(BENCH)/include/tiku.h -DTIKU_TEST_HOST=1 -DTIKU_CLOCK_ARCH_SECOND=128u -I$(TIKUOS_ROOT) \
+	    -I$(BENCH)/include -Idesktop \
+	    -Iplatform/tikuos -Iproduct/include $(addprefix -Ifoundation/kits/,support application) \
+	    $(RADIO_LINK_SOURCES) -o $@
+.PHONY: radio-link-test
+radio-link-test: $(BUILD)/test-radio-link
+	$(BUILD)/test-radio-link
+services-test: radio-link-test
+
 $(BUILD)/test-transfer-control: tests/tikuos/test_transfer_control.c $(TRANSFER_STATUS_CORE) $(TIKUOS_ROOT)/services/storage/tiku_media_transfer_control.c $(TIKUOS_ROOT)/services/storage/tiku_media_transfer_control.h mk/tikuos-test.mk | $(BUILD)
 	$(CC) $(KERNEL_FLAGS) -include $(BENCH)/include/tiku.h $< $(TRANSFER_STATUS_CORE) -o $@
 $(BUILD)/test-transfer-control-names: tests/tikuos/test_transfer_control.c $(TRANSFER_STATUS_CORE) $(TIKUOS_ROOT)/services/storage/tiku_media_transfer_control.c $(TIKUOS_ROOT)/services/storage/tiku_media_transfer_control.h mk/tikuos-test.mk | $(BUILD)

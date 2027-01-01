@@ -17,6 +17,7 @@
 /*---------------------------------------------------------------------------*/
 
 #include "sync_service.h"
+#include "lookup.h"
 #include "tiku_app_http.h"
 #if SURFACE_FIXTURE_SOURCE
 #include "fixture_source.h"
@@ -194,7 +195,7 @@ static tiku_kits_net_tcp_conn_t *sync_tcp;
 static uint8_t                   sync_tcp_evt;
 static uint16_t                  next_local_port = TIKU_KITS_NET_HTTP_LOCAL_PORT;
 static tiku_clock_time_t         net_deadline;
-static tiku_clock_time_t         dns_last_poll;
+static surface_lookup_t          net_lookup;
 static tiku_clock_time_t         tcp_last_periodic;
 static tiku_clock_time_t         cooldown_until;
 static uint8_t                   net_abort_is_cancel;
@@ -688,7 +689,7 @@ static int deadline_expired(tiku_clock_time_t now, tiku_clock_time_t dl)
     return !TIKU_CLOCK_LT(now, dl);
 }
 
-static uint16_t alloc_local_port(void)
+uint16_t surface_sync_local_port(void)
 {
     uint16_t p = next_local_port++;
     if (next_local_port < 49152u || next_local_port > 65000u) {
@@ -799,7 +800,7 @@ static int ensure_worker_started(void)
 static int begin_tcp_connect(void)
 {
     close_sync_tcp();
-    sync_tcp = tiku_kits_net_tcp_connect(net_ip, job_port, alloc_local_port(),
+    sync_tcp = tiku_kits_net_tcp_connect(net_ip, job_port, surface_sync_local_port(),
                                          sync_tcp_recv_cb, sync_tcp_evt_cb);
     if (sync_tcp == NULL) {
         return 0;
@@ -814,9 +815,7 @@ static int start_net_request_ex(const char *host, uint16_t port,
                                 const char *user_agent, const char *accept,
                                 char *err_out, size_t err_cap)
 {
-    uint8_t dns_srv[4];
     int n;
-    int8_t drc;
     uint16_t def_port = use_tls ? 443u : 80u;
     const char *proto = (sync_sink_mode == SINK_BROWSER ||
                          sync_sink_mode == SINK_APP_HTTP) ? "HTTP/1.1"
@@ -874,33 +873,18 @@ static int start_net_request_ex(const char *host, uint16_t port,
         return 1;
     }
 
-    if (tiku_kits_net_dns_get_state() == TIKU_KITS_NET_DNS_STATE_SENT) {
-        snprintf(err_out, err_cap, "dns busy");
+    switch (surface_lookup(&net_lookup, job_host, net_ip)) {
+    case 0:
+        net_state = NET_DNS;
+        return 1;
+    case 1:
+        if (begin_tcp_connect()) return 1;
+        snprintf(err_out, err_cap, "tcp connect failed");
         return 0;
-    }
-    tiku_kits_net_dns_default_server(dns_srv);
-    if ((dns_srv[0] | dns_srv[1] | dns_srv[2] | dns_srv[3]) != 0u) {
-        (void)tiku_kits_net_dns_set_server(dns_srv);
-    }
-    drc = tiku_kits_net_dns_resolve(job_host);
-    if (drc != TIKU_KITS_NET_OK) {
+    default:
         snprintf(err_out, err_cap, "dns start failed");
         return 0;
     }
-
-    dns_last_poll = tiku_clock_time();
-
-    if (tiku_kits_net_dns_get_state() == TIKU_KITS_NET_DNS_STATE_DONE) {
-        tiku_kits_net_dns_get_addr(net_ip);
-        if (!begin_tcp_connect()) {
-            snprintf(err_out, err_cap, "tcp connect failed");
-            return 0;
-        }
-        return 1;
-    }
-
-    net_state = NET_DNS;
-    return 1;
 }
 
 static int start_net_request(const char *host, const char *path,
@@ -1613,7 +1597,7 @@ static void on_request_finished(int ok, const char *err_msg,
 static void abort_active(const char *reason)
 {
     if (net_state == NET_DNS) {
-        tiku_kits_net_dns_abort();
+        surface_lookup_abort(&net_lookup);
         sync_sink_mode = SINK_BUF;
         net_state = NET_IDLE;
     } else if (net_state == NET_TCP_CONNECT || net_state == NET_HTTP_PLAIN ||
@@ -1688,13 +1672,19 @@ static int sync_is_busy(void)
             sync_ntp_in_flight || bpend != 0u || apend != 0u);
 }
 
-static void pump_tcp_periodic(tiku_clock_time_t now)
+void surface_sync_tcp_timers(void)
 {
-    if (sync_tcp == NULL) return;
+    tiku_clock_time_t now = tiku_clock_time();
+
     if ((tiku_clock_time_t)(now - tcp_last_periodic) >= SYNC_TCP_PERIOD_TICKS) {
         tcp_last_periodic = now;
         tiku_kits_net_tcp_periodic();
     }
+}
+
+static void pump_tcp_periodic(void)
+{
+    if (sync_tcp != NULL) surface_sync_tcp_timers();
 }
 
 static uint8_t wifi_auth_to_drv(uint8_t auth)
@@ -1954,16 +1944,9 @@ static void sync_step_once(void)
         }
 
         if (net_state == NET_DNS) {
-            tiku_kits_net_dns_state_t dst = tiku_kits_net_dns_get_state();
-            if (dst == TIKU_KITS_NET_DNS_STATE_SENT &&
-                (tiku_clock_time_t)(now - dns_last_poll) >=
-                (tiku_clock_time_t)TIKU_CLOCK_SECOND) {
-                dns_last_poll = now;
-                (void)tiku_kits_net_dns_poll();
-                dst = tiku_kits_net_dns_get_state();
-            }
-            if (dst == TIKU_KITS_NET_DNS_STATE_DONE) {
-                tiku_kits_net_dns_get_addr(net_ip);
+            int found = surface_lookup(&net_lookup, job_host, net_ip);
+
+            if (found > 0) {
                 if (!begin_tcp_connect()) {
                     on_request_finished(0, "tcp connect failed", ns.link_gen);
                 } else if (sync_active_feed == SYNC_FEED_BROWSER) {
@@ -1973,19 +1956,19 @@ static void sync_step_once(void)
                 }
                 return;
             }
-            if (dst == TIKU_KITS_NET_DNS_STATE_ERROR) {
+            if (found < 0) {
                 on_request_finished(0, "dns failed", ns.link_gen);
                 return;
             }
             if (deadline_expired(now, net_deadline)) {
-                tiku_kits_net_dns_abort();
+                surface_lookup_abort(&net_lookup);
                 on_request_finished(0, "dns timeout", ns.link_gen);
             }
             return;
         }
 
         if (net_state == NET_TCP_CONNECT) {
-            pump_tcp_periodic(now);
+            pump_tcp_periodic();
             if (sync_tcp_evt == TIKU_KITS_NET_TCP_EVT_CONNECTED) {
                 if (job_use_tls) {
                     if (sync_active_feed == SYNC_FEED_BROWSER) {
@@ -2019,7 +2002,7 @@ static void sync_step_once(void)
         }
 
         if (net_state == NET_HTTP_PLAIN) {
-            pump_tcp_periodic(now);
+            pump_tcp_periodic();
             if (plain_tx_off < job_req_len) {
                 if (sync_tcp == NULL ||
                     sync_tcp_evt == TIKU_KITS_NET_TCP_EVT_ABORTED ||
@@ -2089,7 +2072,7 @@ static void sync_step_once(void)
             sync_mb_op_t op;
             int8_t trc;
 
-            pump_tcp_periodic(now);
+            pump_tcp_periodic();
 
             tiku_atomic_enter();
             ts = tls_state;
@@ -2186,7 +2169,7 @@ static void sync_step_once(void)
             case MB_RECONNECT:
                 close_sync_tcp();
                 sync_tcp = tiku_kits_net_tcp_connect(net_ip, job_port,
-                                                     alloc_local_port(),
+                                                     surface_sync_local_port(),
                                                      sync_tcp_recv_cb,
                                                      sync_tcp_evt_cb);
                 if (sync_tcp == NULL) {
