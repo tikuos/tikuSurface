@@ -19,6 +19,7 @@
 
 #include "widgets_more.h"
 #include "widgets_util.h"
+#include "tiku_sound.h"
 #include <ctype.h>
 #include <stdio.h>
 #include <time.h>
@@ -234,6 +235,7 @@ void surface_pomodoro_widget_tick(int64_t now)
     if (elapsed >= pomo_rem_sec) {
         pomo_rem_sec = 0;
         pomo_state = 3;
+        tiku_sound_play(TIKU_SOUND_TIMER);
         if (pomo_mode == 0 && pomo_completed < 999) {
             pomo_completed++;
         }
@@ -892,6 +894,7 @@ void surface_timer_widget_tick(int64_t now)
         if (sec >= sl->rem_sec) {
             sl->rem_sec = 0;
             sl->state = 3;
+            tiku_sound_play(TIKU_SOUND_TIMER);
         } else {
             sl->rem_sec -= sec;
         }
