@@ -20,10 +20,12 @@
 
 #include "recorder.h"
 #include "bridge.h"
+#include "speaker.h"
 #include "tiku_posix.h"
 #include "tiku_dialog.h"
 #include "tiku_font.h"
 #include "tiku_model.h"
+#include "tiku_sound.h"
 #include "tiku_text_layout_paint.h"
 #include "tiku_ui.h"
 #include "tiku_work.h"
@@ -50,18 +52,31 @@
 #define MAX_FILES 48
 #define ROW_H 22
 #define HOLD_US 1500000
+#define AHEAD (2u * RATE)       /* a playback is topped up below this */
 
 /*---------------------------------------------------------------------------*/
 /* PRIVATE TYPES                                                             */
 /*---------------------------------------------------------------------------*/
 
-enum { REC_RECORD = 1, REC_STOP };
+enum { REC_RECORD = 1, REC_STOP, REC_PLAY };
 
 /** @brief The smallest and largest sample under one column of a waveform. */
 typedef struct { int16_t lo, hi; } column_t;
 
 /** @brief One recording in ~/Recordings. */
 typedef struct { char name[64]; uint32_t bytes; } entry_t;
+
+/** @brief The recording being played. A worker's turn reads the file and
+ *  feeds the speaker; between turns the desktop's loop has it. */
+typedef struct {
+    char path[TIKU_PATH_MAX + 64], name[64], error[96];
+    FILE *file;
+    uint32_t samples, fed;   /**< in the recording, and given to the speaker */
+    uint32_t shown, total;   /**< position and length as the window shows them */
+    int volume, working, drained;
+    int stop;                /**< set by the loop, read by the worker's turn */
+    int16_t pcm[RATE];
+} play_t;
 
 /** @brief Sound Recorder's state; only the desktop's loop touches it. */
 typedef struct {
@@ -87,6 +102,8 @@ typedef struct {
     int64_t hold_until;
     entry_t files[MAX_FILES];
     int nfiles, selected, first;
+    play_t *play;          /**< NULL when nothing plays */
+    int speaker;           /**< the board has one */
     char status[160];
 } recorder_t;
 
@@ -257,24 +274,36 @@ typedef struct {
     int16_t *pcm;
 } overview_t;
 
+/** @brief Open a recording at its first sample; NULL with @p error set for
+ *  a file that does not open or is not a mono 16 kHz PCM16 WAV. */
+static FILE *wav_open(const char *path, uint32_t *samples, char *error, size_t max)
+{
+    uint8_t head[44];
+    FILE *f = fopen(path, "rb");
+
+    if (!f) {
+        snprintf(error, max, "%s", strerror(errno));
+        return NULL;
+    }
+    if (fread(head, 1, sizeof head, f) != sizeof head || memcmp(head, "RIFF", 4) ||
+        memcmp(head + 8, "WAVE", 4) || head[22] != 1 || head[34] != 16 ||
+        (head[24] | head[25] << 8 | head[26] << 16 | (uint32_t)head[27] << 24) != RATE) {
+        snprintf(error, max, "not a mono 16 kHz WAV");
+        fclose(f);
+        return NULL;
+    }
+    *samples = (head[40] | head[41] << 8 | head[42] << 16 | (uint32_t)head[43] << 24) / 2u;
+    return f;
+}
+
 static int16_t from_pcm(void *ctx, uint32_t i) { return ((overview_t *)ctx)->pcm[i]; }
 
 static void overview_run(void *ctx)
 {
     overview_t *job = ctx;
-    uint8_t head[44];
-    FILE *f = fopen(job->path, "rb");
+    FILE *f = wav_open(job->path, &job->samples, job->error, sizeof job->error);
 
-    if (!f) { snprintf(job->error, sizeof job->error, "%s", strerror(errno)); return; }
-    if (fread(head, 1, sizeof head, f) != sizeof head || memcmp(head, "RIFF", 4) ||
-        memcmp(head + 8, "WAVE", 4) || head[22] != 1 || head[34] != 16 ||
-        (head[24] | head[25] << 8 | head[26] << 16 | (uint32_t)head[27] << 24) != RATE) {
-        snprintf(job->error, sizeof job->error, "not a mono 16 kHz WAV");
-        fclose(f);
-        return;
-    }
-    uint32_t bytes = head[40] | head[41] << 8 | head[42] << 16 | (uint32_t)head[43] << 24;
-    job->samples = bytes / 2u;
+    if (!f) return;
     job->pcm = malloc((size_t)job->samples * 2u + 2u);
     if (!job->pcm) { snprintf(job->error, sizeof job->error, "not enough memory"); fclose(f); return; }
     job->samples = (uint32_t)(fread(job->pcm, 2, job->samples, f));
@@ -324,6 +353,150 @@ static void show(int index)
     if (tiku_work_post(&work) != 0) { free(job); return; }
     rec.reading = 1;
     note("Reading the recording...");
+}
+
+/*---------------------------------------------------------------------------*/
+/* PLAYBACK                                                                  */
+/*---------------------------------------------------------------------------*/
+
+/** @brief On a worker: open the recording and the speaker in the first
+ *  turn, then read and add a second at a time until two seconds wait. */
+static void play_run(void *ctx)
+{
+    play_t *p = ctx;
+    long waiting;
+
+    if (!p->file) {
+        int err;
+
+        if (!(p->file = wav_open(p->path, &p->samples, p->error, sizeof p->error))) return;
+        err = surface_speaker_open(SURFACE_SPEAKER_PLAYER, RATE);
+        if (err != 0) {
+            snprintf(p->error, sizeof p->error, "%s",
+                     err == EBUSY ? "the speaker is in use" : strerror(err));
+            return;
+        }
+    }
+    while (p->fed < p->samples && !__atomic_load_n(&p->stop, __ATOMIC_ACQUIRE)) {
+        uint32_t left = p->samples - p->fed;
+        size_t n;
+
+        waiting = surface_speaker_waiting(SURFACE_SPEAKER_PLAYER);
+        if (waiting < 0) return;    /* the tick says so */
+        if (waiting >= (long)AHEAD) return;
+        n = fread(p->pcm, 2, left < RATE ? left : RATE, p->file);
+        if (n == 0) {
+            p->samples = p->fed;    /* the file is shorter than its header says */
+            return;
+        }
+        for (size_t i = 0; i < n; i++) p->pcm[i] = (int16_t)(p->pcm[i] * p->volume / 100);
+        if (surface_speaker_write(SURFACE_SPEAKER_PLAYER, p->pcm, n) != 0) return;
+        p->fed += (uint32_t)n;
+    }
+}
+
+/** @brief The playback is over: give the speaker back and say @p text. */
+static void play_end(const char *text)
+{
+    play_t *p = rec.play;
+
+    rec.play = NULL;
+    surface_speaker_close(SURFACE_SPEAKER_PLAYER);
+    if (p->file) fclose(p->file);
+    free(p);
+    note(text);
+    redraw(rec.scope);
+    redraw(rec.clock);
+}
+
+/** @brief The worker's turn is over, or was never taken. */
+static void play_turned(void *ctx)
+{
+    play_t *p = ctx;
+    char text[200];
+
+    p->working = 0;
+    p->total = p->samples;
+    if (p->error[0]) {
+        snprintf(text, sizeof text, "%.60s was not played: %s.", p->name, p->error);
+        play_end(text);
+    } else if (p->stop) {
+        play_end("Stopped.");
+    }
+}
+
+/** @brief Give a worker a turn; 0, or -1 when none takes it. */
+static int play_turn(void)
+{
+    tiku_work_job_t work = {play_run, NULL, play_turned, rec.play, "recorder-play"};
+
+    rec.play->volume = tiku_sound_volume();
+    if (tiku_work_post(&work) != 0) return -1;
+    rec.play->working = 1;
+    return 0;
+}
+
+static void play_start(void)
+{
+    char dir[TIKU_PATH_MAX], text[160];
+    play_t *p;
+
+    if (rec.play || rec.recording || rec.selected < 0 || rec.selected >= rec.nfiles) return;
+    if ((p = calloc(1, sizeof *p)) == NULL) {
+        note("Not enough memory to play the recording.");
+        return;
+    }
+    folder(dir, sizeof dir);
+    memcpy(p->name, rec.files[rec.selected].name, sizeof p->name);
+    snprintf(p->path, sizeof p->path, "%s/%.63s", dir, p->name);
+    rec.play = p;
+    if (play_turn() != 0) {
+        play_end("The recording could not be queued for playing.");
+        return;
+    }
+    snprintf(text, sizeof text, "Playing %.60s.%s", p->name,
+             tiku_sound_volume() == 0 ? " The volume in Sounds preferences is 0." : "");
+    note(text);
+}
+
+/** @brief Silence at once; a worker's turn ends by itself before the rest
+ *  is put away. The flag comes first: a turn that opens the speaker after
+ *  the hush finds it set and adds nothing. */
+static void play_stop(void)
+{
+    if (!rec.play) return;
+    __atomic_store_n(&rec.play->stop, 1, __ATOMIC_RELEASE);
+    surface_speaker_hush(SURFACE_SPEAKER_PLAYER);
+    if (!rec.play->working) play_end("Stopped.");
+}
+
+/** @brief Each desktop turn: move the position, top the speaker up, and end
+ *  a turn after the last sample has left the ring for the speaker. */
+static void play_tick(void)
+{
+    play_t *p = rec.play;
+    uint32_t at;
+    long waiting;
+    char text[120];
+
+    if (p->working) return;
+    waiting = surface_speaker_waiting(SURFACE_SPEAKER_PLAYER);
+    if (waiting < 0) {
+        play_end("The speaker was stopped.");
+        return;
+    }
+    at = p->fed > (uint32_t)waiting ? p->fed - (uint32_t)waiting : 0u;
+    if (at / (RATE / 10u) != p->shown / (RATE / 10u)) {
+        redraw(rec.clock);
+        redraw(rec.scope);
+    }
+    p->shown = at;
+    if (p->fed < p->samples) {
+        if (waiting < (long)AHEAD && play_turn() != 0) play_end("The playback could not go on.");
+    } else if (waiting == 0 && p->drained++) {
+        snprintf(text, sizeof text, "Played %.60s.", p->name);
+        play_end(text);
+    }
 }
 
 /*---------------------------------------------------------------------------*/
@@ -473,7 +646,7 @@ static void start(void)
     int err;
     char text[160];
 
-    if (rec.recording || rec.saving) return;
+    if (rec.recording || rec.saving || rec.play) return;
     err = node_write("/sys/audio/mic/enable", "1");
     if (err != 0) {
         snprintf(text, sizeof text, "The microphone did not start: %s.", strerror(err));
@@ -543,6 +716,7 @@ void surface_recorder_tick(int64_t now)
 {
     const char *why = NULL;
 
+    if (rec.play) play_tick();
     if (!rec.recording) {
         if (rec.closing && !rec.saving) rec.closing = 0;
         return;
@@ -572,6 +746,7 @@ static void layout(tiku_rect_t r)
 {
     int bh = tiku_ui_button_h(), x = r.x + 8;
     int rw = tiku_ui_button_w("Record", 96), sw = tiku_ui_button_w("Stop", 80);
+    int pw = rec.speaker ? tiku_ui_button_w("Play", 80) + 6 : 0;
     int scope_h = r.h * 2 / 5 > 180 ? 180 : r.h * 2 / 5;
     int y;
 
@@ -580,19 +755,24 @@ static void layout(tiku_rect_t r)
     y = rec.meter.y + rec.meter.h + 8;
     tiku_dialog_begin(&rec.dialog, REC_RECORD, -1);
     (void)tiku_dialog_add(&rec.dialog, REC_RECORD, (tiku_rect_t){x, y, rw, bh}, TIKU_DIALOG_BUTTON,
-                          !rec.recording && !rec.saving);
-    (void)tiku_dialog_add(&rec.dialog, REC_STOP, (tiku_rect_t){x + rw + 6, y, sw, bh}, TIKU_DIALOG_BUTTON,
-                          rec.recording);
+                          !rec.recording && !rec.saving && !rec.play);
+    if (rec.speaker)
+        (void)tiku_dialog_add(&rec.dialog, REC_PLAY, (tiku_rect_t){x + rw + 6, y, pw - 6, bh},
+                              TIKU_DIALOG_BUTTON, rec.selected >= 0 && !rec.recording &&
+                              !rec.saving && !rec.play);
+    (void)tiku_dialog_add(&rec.dialog, REC_STOP, (tiku_rect_t){x + rw + pw + 6, y, sw, bh},
+                          TIKU_DIALOG_BUTTON, rec.recording || rec.play != NULL);
     tiku_dialog_end(&rec.dialog);
-    rec.clock = (tiku_rect_t){x + rw + sw + 24, y, 120, bh};
+    rec.clock = (tiku_rect_t){x + rw + pw + sw + 24, y, 120, bh};
     rec.status_rect = (tiku_rect_t){r.x + 8, r.y + r.h - ROW_H - 4, r.w - 16, ROW_H};
     rec.list = (tiku_rect_t){r.x + 8, y + bh + 8, r.w - 16, rec.status_rect.y - 4 - (y + bh + 8)};
     if (rec.list.h < 0) rec.list.h = 0;
 }
 
 /** @brief The waveform: the last four seconds while recording, else the
- *  take just made or the selected recording, on a dark field; full height
- *  is the loudest sample shown, or 2048 when every sample is quieter. */
+ *  take just made or the selected recording, on a dark field, with a line
+ *  at the position of a playback; full height is the loudest sample shown,
+ *  or 2048 when every sample is quieter. */
 static void draw_scope(tiku_surface_t *s)
 {
     tiku_rect_t r = rec.scope;
@@ -636,6 +816,9 @@ static void draw_scope(tiku_surface_t *s)
         if (bot < top) bot = top;
         tiku_vline(s, r.x + x, top, bot - top + 1, tiku_theme_color(0xFF6CE07Cu));
     }
+    if (rec.play && rec.play->shown > 0 && rec.play->shown < rec.play->total)
+        tiku_vline(s, r.x + (int)((uint64_t)rec.play->shown * (unsigned)r.w / rec.play->total),
+                   r.y, r.h, 0xFFF0F0F0u);
 }
 
 /** @brief The level of this turn's loudest sample, -60..0 dBFS, green to
@@ -661,7 +844,7 @@ static void draw_meter(tiku_surface_t *s)
 static void draw_clock(tiku_surface_t *s)
 {
     char text[32];
-    uint32_t t = rec.recording ? rec.samples : 0;
+    uint32_t t = rec.recording ? rec.samples : rec.play ? rec.play->shown : 0;
 
     snprintf(text, sizeof text, "%lu:%02lu.%lu", (unsigned long)(t / RATE / 60u),
              (unsigned long)(t / RATE % 60u), (unsigned long)(t % RATE / (RATE / 10u)));
@@ -717,7 +900,7 @@ static void draw(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r, void *ctx)
         for (int i = 0; i < rec.dialog.count; i++) {
             const tiku_dialog_control_t *d = &rec.dialog.control[i];
             tiku_ui_dialog_button(s, &rec.dialog, d->id, d->rect,
-                                  d->id == REC_RECORD ? "Record" : "Stop",
+                                  d->id == REC_RECORD ? "Record" : d->id == REC_PLAY ? "Play" : "Stop",
                                   d->enabled);
         }
     }
@@ -741,13 +924,18 @@ static int event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
     layout(tiku_window_content(w));
     res = tiku_dialog_event(&rec.dialog, ev);
     if (res.activated == REC_RECORD) start();
-    if (res.activated == REC_STOP) stop(NULL);
+    if (res.activated == REC_PLAY) play_start();
+    if (res.activated == REC_STOP) {
+        stop(NULL);
+        play_stop();
+    }
     if (!res.taken && ev->type == TIKU_EVENT_POINTER_DOWN && !rec.recording &&
         ev->x >= rec.list.x && ev->x < rec.list.x + rec.list.w &&
         ev->y >= rec.list.y && ev->y < rec.list.y + rec.list.h) {
         int i = rec.first + (ev->y - rec.list.y - 2) / ROW_H;
 
         if (i >= 0 && i < rec.nfiles && i != rec.selected) {
+            play_stop();
             rec.selected = i;
             show(i);
         }
@@ -762,11 +950,13 @@ static int event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
     return res.taken;
 }
 
-/** @brief The window went away: a take in progress stops and is saved. */
+/** @brief The window went away: a playback stops, and a take in progress
+ *  stops and is saved. */
 static void gone(tiku_window_t *w, void *ctx)
 {
     (void)w; (void)ctx;
     rec.window = NULL;
+    play_stop();
     if (rec.recording) rec.closing = 1;
 }
 
@@ -785,6 +975,7 @@ tiku_window_t *surface_recorder_open(tiku_workspace_t *workspace, tiku_rect_t ar
         tiku_window_set_opaque(rec.window, 1);
         tiku_dialog_init(&rec.dialog);
         rec.status[0] = 0;
+        rec.speaker = surface_speaker_present();
         refresh();
     }
     tiku_workspace_activate(workspace, rec.window);

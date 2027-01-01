@@ -7,8 +7,8 @@
  *
  * test_recorder.c - Recorder tests
  *
- * Provides microphone input through a host device fixture and checks Sound
- * Recorder operations.
+ * Provides the microphone and the speaker through host device fixtures and
+ * checks Sound Recorder operations.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -18,6 +18,7 @@
 /*---------------------------------------------------------------------------*/
 
 #include "../desktop/recorder.c"
+#include "speaker_fixture.h"
 #include <assert.h>
 #include <unistd.h>
 
@@ -45,6 +46,7 @@ static int16_t next_sample;
 
 int tiku_posix_open(const char *path, int flags)
 {
+    if (strstr(path, "speaker")) return spk_open(path, flags);
     if (!strcmp(path, "/sys/audio/mic/enable") && flags == O_WRONLY) return FD_ENABLE;
     if (!strcmp(path, "/sys/audio/mic/dropped") && flags == O_RDONLY) return FD_DROPPED;
     if (!strcmp(path, "/dev/mic") && flags == O_RDONLY && enabled) { mic_open = 1; return FD_MIC; }
@@ -54,6 +56,7 @@ int tiku_posix_open(const char *path, int flags)
 }
 ssize_t tiku_posix_write(int fd, const void *buf, size_t n)
 {
+    if (fd >= SPK_FD) return spk_write(fd, buf, n);
     assert(fd == FD_ENABLE && n == 1);
     if (enable_err) { errno = enable_err; return -1; }
     if (((const char *)buf)[0] == '1') { enabled = 1; starts_seen++; }
@@ -62,6 +65,7 @@ ssize_t tiku_posix_write(int fd, const void *buf, size_t n)
 }
 ssize_t tiku_posix_read(int fd, void *buf, size_t n)
 {
+    if (fd >= SPK_FD) return spk_read(fd, buf, n);
     if (fd == FD_DROPPED) return snprintf(buf, n, "%u\n", dropped);
     assert(fd == FD_MIC && mic_open && enabled);
     if (mic_fail) { errno = EIO; return -1; }
@@ -70,7 +74,12 @@ ssize_t tiku_posix_read(int fd, void *buf, size_t n)
     waiting -= (unsigned)samples;
     return (ssize_t)(samples * 2u);
 }
-int tiku_posix_close(int fd) { if (fd == FD_MIC) mic_open = 0; return 0; }
+int tiku_posix_close(int fd)
+{
+    if (fd >= SPK_FD) spk_close(fd);
+    if (fd == FD_MIC) mic_open = 0;
+    return 0;
+}
 uint64_t surface_desktop_now_us(void) { return 0; }
 
 /* The job runner: posted jobs run when the test says. */
@@ -88,8 +97,8 @@ static void run_jobs(void)
         tiku_work_job_t j = queue[0];
         memmove(queue, queue + 1, sizeof queue[0] * (size_t)--queued);
         j.run(j.ctx);
-        j.done(j.ctx);
-        j.free(j.ctx);
+        if (j.done) j.done(j.ctx);
+        if (j.free) j.free(j.ctx);
     }
 }
 
@@ -123,6 +132,39 @@ static int enabled_button(int id)
     for (int i = 0; i < rec.dialog.count; i++)
         if (rec.dialog.control[i].id == id) return rec.dialog.control[i].enabled;
     return -1;
+}
+
+/** @brief Write @p n samples counting from 1 as the recording @p name. */
+static void make_wav(const char *dir, const char *name, uint32_t n, uint32_t claimed)
+{
+    char path[700];
+    uint8_t head[44];
+    FILE *f;
+
+    snprintf(path, sizeof path, "%s/%s", dir, name);
+    f = fopen(path, "wb");
+    surface_recorder_wav_header(head, claimed);
+    assert(f && fwrite(head, 1, 44, f) == 44);
+    for (uint32_t i = 0; i < n; i++) {
+        int16_t v = (int16_t)(i % 30000u + 1u);
+        assert(fwrite(&v, 2, 1, f) == 1);
+    }
+    assert(!fclose(f));
+}
+
+/** @brief Select the listed recording @p name, its waveform read. */
+static void pick(const char *name)
+{
+    for (int i = 0; i < rec.nfiles; i++) {
+        tiku_event_t tap = {.type = TIKU_EVENT_POINTER_DOWN, .x = rec.list.x + 20, .button = 1,
+                            .y = rec.list.y + 2 + (i - rec.first) * ROW_H + ROW_H / 2};
+        if (strcmp(rec.files[i].name, name)) continue;
+        (void)event(rec.window, &tap, NULL);
+        run_jobs();
+        assert(rec.selected == i);
+        return;
+    }
+    assert(0);
 }
 
 static tiku_rgb_t pixels[800 * 480];
@@ -335,6 +377,139 @@ int main(void)
     run_jobs();
     assert(rec.nfiles == 8);
     for (int i = 0; i < 3; i++) assert(!strcmp(rec.files[i].name, order[i]));
-    puts("recorder: take, save, list, waveform, refusal, failure, close OK");
+
+    /* Play waits for a selected recording, and is there only on a board
+     * with a speaker. */
+    make_wav(dir, "recording-21000101-000000.wav", 100000, 100000);
+    make_wav(dir, "recording-21000101-000001.wav", 1000, 90000);
+    make_wav(dir, "recording-21000101-000002.wav", 0, 0);
+    refresh();
+    run_jobs();
+    rec.selected = -1;
+    draw_all();
+    assert(enabled_button(REC_PLAY) == 0 && enabled_button(REC_STOP) == 0);
+    rec.speaker = 0;
+    draw_all();
+    assert(enabled_button(REC_PLAY) == -1);
+    rec.speaker = 1;
+    draw_all();
+    pick("recording-21000101-000000.wav");
+    draw_all();
+    assert(enabled_button(REC_PLAY) == 1);
+
+    /* 6.25 s: the first turn hands over seconds until two of them wait,
+     * the rest follows as they play, in order and at the volume set. */
+    tiku_sound_set_volume(50);
+    press(REC_PLAY);
+    assert(rec.play && strstr(rec.status, "Playing recording-21000101-000000.wav."));
+    draw_all();
+    assert(enabled_button(REC_PLAY) == 0 && enabled_button(REC_RECORD) == 0 &&
+           enabled_button(REC_STOP) == 1);
+    surface_recorder_tick(0);              /* its turn has not run yet */
+    assert(rec.play && !spk.running);
+    run_jobs();
+    assert(spk.running && spk.rate == RATE && spk.head == 2u * RATE);
+    spk_play(8000);
+    damages = 0;
+    surface_recorder_tick(0);
+    assert(rec.play->shown == 8000 && damages == 2 && queued == 1);
+    draw_all();
+    assert((tiku_peek(&surface, rec.scope.x + 8000 * rec.scope.w / 100000, rec.scope.y + 1) &
+            0xFFFFFFu) == 0xF0F0F0u);
+    unsigned turns = 0;
+    while (spk.tail < 100000u) {
+        assert(rec.play && turns++ < 200 && spk.head - spk.tail <= 3u * RATE);
+        run_jobs();
+        spk_play(1200);
+        surface_recorder_tick(0);
+    }
+    assert(spk.head == 100000u && rec.play && spk.running);
+    for (uint32_t i = 0; i < 100000u; i++) assert(spk.kept[i] == (int16_t)((i % 30000u + 1u) / 2u));
+    surface_recorder_tick(0);
+    assert(!rec.play && !spk.running && strstr(rec.status, "Played recording-"));
+    draw_all();
+    assert(enabled_button(REC_PLAY) == 1);
+    tiku_sound_set_volume(100);
+
+    /* Stop is silent at once, also while a worker has its turn. */
+    press(REC_PLAY);
+    run_jobs();
+    press(REC_STOP);
+    assert(!rec.play && !spk.running && strstr(rec.status, "Stopped."));
+    press(REC_PLAY);
+    run_jobs();
+    spk_play(RATE);
+    surface_recorder_tick(0);
+    assert(queued == 1);
+    draw_all();
+    press(REC_STOP);
+    assert(rec.play && !spk.running);
+    run_jobs();
+    assert(!rec.play && !spk.running && strstr(rec.status, "Stopped."));
+    draw_all();
+
+    /* Another recording selected, and the window closed, stop it too. */
+    press(REC_PLAY);
+    run_jobs();
+    pick("recording-21000101-000001.wav");
+    assert(!rec.play && !spk.running);
+    draw_all();
+    /* This one is shorter than its header says: what there is, is played. */
+    press(REC_PLAY);
+    run_jobs();
+    assert(spk.head == 1000);
+    spk_play(1000);
+    surface_recorder_tick(0);
+    surface_recorder_tick(0);
+    assert(!rec.play && strstr(rec.status, "Played "));
+    draw_all();
+    pick("recording-21000101-000002.wav");
+    draw_all();
+    press(REC_PLAY);
+    run_jobs();
+    surface_recorder_tick(0);
+    surface_recorder_tick(0);
+    assert(!rec.play && !spk.running && strstr(rec.status, "Played "));
+
+    /* The speaker in use by a program, refused, and stopped by a program. */
+    pick("recording-21000101-000000.wav");
+    draw_all();
+    spk.running = 1;
+    press(REC_PLAY);
+    run_jobs();
+    assert(!rec.play && spk.running && strstr(rec.status, "the speaker is in use"));
+    spk.running = 0;
+    spk.enable_err = EIO;
+    draw_all();
+    press(REC_PLAY);
+    run_jobs();
+    assert(!rec.play && !spk.running && strstr(rec.status, "was not played"));
+    spk.enable_err = 0;
+    draw_all();
+    press(REC_PLAY);
+    run_jobs();
+    spk.running = 0;
+    surface_recorder_tick(0);
+    assert(!rec.play && strstr(rec.status, "The speaker was stopped."));
+
+    /* A recording that has gone. */
+    snprintf(path, sizeof path, "%s/recording-21000101-000000.wav", dir);
+    assert(!remove(path));
+    draw_all();
+    press(REC_PLAY);
+    run_jobs();
+    assert(!rec.play && !spk.running && strstr(rec.status, "was not played"));
+
+    /* A muted desktop says why nothing is heard. */
+    pick("recording-21000101-000001.wav");
+    tiku_sound_set_volume(0);
+    draw_all();
+    press(REC_PLAY);
+    assert(strstr(rec.status, "volume in Sounds preferences is 0"));
+    run_jobs();
+    assert(spk.head == 1000 && spk.kept[999] == 0);
+    tiku_workspace_close(ws, rec.window);
+    assert(!rec.play && !spk.running && !rec.closing && spk.fds == 0);
+    puts("recorder: take, save, list, waveform, refusal, failure, close, play OK");
     return 0;
 }

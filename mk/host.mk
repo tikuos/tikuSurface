@@ -367,14 +367,14 @@ $(BUILD)/test-camera: tests/test_camera.c desktop/camera.c desktop/camera.h desk
 	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined \
 	    -Idesktop $(addprefix -Ifoundation/kits/,support storage interface) \
 	    tests/test_camera.c $(SDK_LIBRARIES) -lm -o $@
-# Sound Recorder's window over a fake microphone behind the POSIX calls and
-# a job runner, drawn with the SDK's interface kit; takes are written as
+# Sound Recorder's window over a fake microphone and speaker behind the POSIX
+# calls and a job runner, drawn with the SDK's interface kit; takes are written as
 # real files.
-$(BUILD)/test-recorder: tests/test_recorder.c desktop/recorder.c desktop/recorder.h desktop/bridge.h \
-    $(HEADERS) $(LIBS) mk/host.mk | $(BUILD)
+$(BUILD)/test-recorder: tests/test_recorder.c tests/speaker_fixture.h desktop/recorder.c desktop/recorder.h \
+    desktop/speaker.c desktop/speaker.h desktop/bridge.h foundation/kits/media/tiku_sound.c $(HEADERS) $(LIBS) mk/host.mk | $(BUILD)
 	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g \
-	    -fsanitize=address,undefined -Idesktop $(addprefix -Ifoundation/kits/,support storage interface) \
-	    tests/test_recorder.c $(SDK_LIBRARIES) -lm -o $@
+	    -fsanitize=address,undefined -pthread -Idesktop $(addprefix -Ifoundation/kits/,support storage interface media) \
+	    tests/test_recorder.c desktop/speaker.c foundation/kits/media/tiku_sound.c $(SDK_LIBRARIES) -lm -o $@
 # The system sounds over desktop/speaker.c and a speaker that follows the
 # kernel's rules, at the boards' rate; then the sound kit's own tests, at
 # its rate and at theirs.
