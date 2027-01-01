@@ -291,8 +291,9 @@ LCD_TEST_RUNTIME := $(if $(filter 1,$(SURFACE_IMAGE)),tests/runtime_image.c,$(if
 
 $(BUILD)/test-runtime-lcd: platform/tikuos/media.c platform/tikuos/media.h tests/test_runtime_lcd.c tests/heap_trap.c $(PRODUCT) $(LCD_TEST_RUNTIME) platform/tikuos/runtime.c platform/tikuos/runtime.h platform/tikuos/presentation.c platform/tikuos/presentation.h platform/tikuos/display.h $(HEADERS) $(LIBS) mk/host.mk | $(BUILD)
 	$(CC) $(FLAGS) -DSURFACE_LCD_ENABLE=1 -Iplatform/tikuos tests/test_runtime_lcd.c tests/heap_trap.c $(PRODUCT) $(LCD_TEST_RUNTIME) platform/tikuos/presentation.c platform/tikuos/media.c $(SDK_LIBRARIES) -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free,--wrap=strdup -o $@
+AUDIO_TESTS := $(addprefix $(BUILD)/,test-audio-decoder test-audio-player test-music)
 SOUND_TESTS := $(foreach rate,44100 16000,$(BUILD)/test-sound-$(rate) $(BUILD)/test-score-$(rate))
-test: $(BUILD)/test-settings $(BUILD)/test-touch $(BUILD)/test-gesture $(BUILD)/test-sync-roots $(BUILD)/test-posix-layer $(BUILD)/test-board $(BUILD)/test-sys $(BUILD)/test-sys-ra8p1 $(BUILD)/test-camera $(BUILD)/test-recorder $(BUILD)/test-speaker $(SOUND_TESTS) $(BUILD)/test-video-file $(BUILD)/test-video-player $(BUILD)/test-video-player-tsan $(BUILD)/test-video $(BUILD)/test-pdf $(BUILD)/test-posix-threads-tsan $(BUILD)/test-posix-threads-asan $(BUILD)/test-surface $(BUILD)/test-runtime $(BUILD)/test-presentation $(BUILD)/test-runtime-lcd
+test: $(BUILD)/test-settings $(BUILD)/test-touch $(BUILD)/test-gesture $(BUILD)/test-sync-roots $(BUILD)/test-posix-layer $(BUILD)/test-board $(BUILD)/test-sys $(BUILD)/test-sys-ra8p1 $(BUILD)/test-camera $(BUILD)/test-recorder $(BUILD)/test-speaker $(SOUND_TESTS) $(BUILD)/test-video-file $(BUILD)/test-video-player $(BUILD)/test-video-player-tsan $(BUILD)/test-video $(AUDIO_TESTS) $(BUILD)/test-pdf $(BUILD)/test-posix-threads-tsan $(BUILD)/test-posix-threads-asan $(BUILD)/test-surface $(BUILD)/test-runtime $(BUILD)/test-presentation $(BUILD)/test-runtime-lcd
 	$(BUILD)/test-product-acceptance theme
 	$(BUILD)/test-product-acceptance reset
 	$(BUILD)/test-product-acceptance states
@@ -313,6 +314,7 @@ test: $(BUILD)/test-settings $(BUILD)/test-touch $(BUILD)/test-gesture $(BUILD)/
 	$(BUILD)/test-video-player
 	setarch $(HOST_MACHINE) -R $(BUILD)/test-video-player-tsan
 	$(BUILD)/test-video
+	for test in $(AUDIO_TESTS); do $$test || exit 1; done
 	$(BUILD)/test-pdf
 	setarch $(HOST_MACHINE) -R $(BUILD)/test-posix-threads-tsan
 	$(BUILD)/test-posix-threads-asan
@@ -416,6 +418,38 @@ $(BUILD)/test-video: tests/test_video.c desktop/video.c desktop/video.h desktop/
 	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) -D_DEFAULT_SOURCE -Wall -Wextra -Werror -O1 -g \
 	    -fsanitize=address,undefined -Idesktop $(addprefix -Ifoundation/kits/,support storage interface) \
 	    tests/test_video.c desktop/video_player.c desktop/video_render.c $(SDK_LIBRARIES) -lm -o $@
+# The sound decoders over small files and streams, whole and damaged; the
+# player over a speaker and a job runner the test steps; then Music's window.
+# The codecs shift and add past the sign bit, which -fwrapv defines.
+OPUS_ROOT := $(TIKUOS_ROOT)/third_party/opus
+include $(OPUS_ROOT)/sources.mk
+OPUS_OBJECTS := $(patsubst third_party/opus/%.c,$(BUILD)/opus/%.o,$(OPUS_PORT_SOURCES))
+$(OPUS_OBJECTS): $(BUILD)/opus/%.o: $(OPUS_ROOT)/%.c desktop/opus/config.h mk/host.mk
+	@mkdir -p $(@D)
+	$(CC) -O2 -fwrapv -w -DHAVE_CONFIG_H -Idesktop/opus -I$(OPUS_ROOT)/include -I$(OPUS_ROOT)/celt \
+	    -I$(OPUS_ROOT)/silk -I$(OPUS_ROOT)/silk/fixed -I$(OPUS_ROOT)/src -c $< -o $@
+$(BUILD)/libopus.a: $(OPUS_OBJECTS)
+	rm -f $@
+	$(AR) rcs $@ $^
+AUDIO_FLAGS := $(MEDIA_INCLUDES) $(SDK_CFLAGS) -D_GNU_SOURCE -Wall -Wextra -Werror -O1 -g \
+    -fsanitize=address,undefined -fno-sanitize=shift,signed-integer-overflow -fwrapv -Idesktop \
+    $(addprefix -Ifoundation/kits/,support storage interface media) -isystem third_party/audio \
+    -I$(OPUS_ROOT)/include '-DAUDIO_DATA="$(CURDIR)/tests/data/audio"'
+AUDIO_DECODER := $(addprefix desktop/,audio_decoder.c audio_mp3.c audio_ogg.c audio_flac.c audio_wav.c)
+AUDIO_PLAYER := desktop/audio_player.c desktop/speaker.c $(AUDIO_DECODER)
+AUDIO_HEADERS := $(wildcard desktop/audio_*.h desktop/music.h tests/data/audio/*) \
+    desktop/speaker.h $(addprefix tests/,speaker_fixture.h audio_fixture.h) $(wildcard third_party/audio/*)
+AUDIO_LIBRARIES = $(BUILD)/libopus.a $(SDK_LIBRARIES) -lm -pthread
+# A source that another includes is not given to the compiler a second time.
+audio_build = $(CC) $(AUDIO_FLAGS) $(filter-out third_party/% $(1),$(filter %.c,$^)) $(AUDIO_LIBRARIES) -o $@
+$(addprefix $(BUILD)/test-,audio-decoder audio-player music): \
+    $(AUDIO_HEADERS) $(HEADERS) $(LIBS) $(BUILD)/libopus.a mk/host.mk | $(BUILD)
+$(BUILD)/test-audio-decoder: tests/test_audio_decoder.c $(AUDIO_DECODER)
+	$(call audio_build)
+$(BUILD)/test-audio-player: tests/test_audio_player.c $(AUDIO_PLAYER)
+	$(call audio_build,desktop/audio_player.c)
+$(BUILD)/test-music: tests/test_music.c desktop/music.c desktop/audio_controls.c $(AUDIO_PLAYER)
+	$(call audio_build,desktop/music.c)
 # TikuPDF: Stomme's reader with the board's limits over documents the test
 # writes, a worker, and an allocator that counts and refuses.
 include desktop/pdf.mk

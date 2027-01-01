@@ -1,0 +1,3 @@
+# Kept as published.
+third_party/audio/*.h -whitespace
+third_party/audio/*.c -whitespace

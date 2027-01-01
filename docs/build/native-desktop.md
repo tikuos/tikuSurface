@@ -206,6 +206,21 @@ builds the service and its nodes into the S31 image. The P4X RAM desktop
 selects the ES8311 with `P4X_MIC=1`. Its `~/Recordings` directory lives in
 RAM and holds the WAV files until reset.
 
+Music (`desktop/music.c`) plays through the P4X's speaker; `SURFACE_MUSIC=0`
+leaves it out. Music lists the MP3, Ogg
+Vorbis, Opus, FLAC and WAV files of `/Card/Music` and `~/Music` and of the
+folders in them, up to 500, by the titles and artists the files name. A tap
+plays a song and the ones after it follow; Shuffle plays each song once
+before any comes again. The space bar plays and pauses, the arrow keys move
+ten seconds, `n` and `p` change the song, and `+` and `-` the volume, which
+is kept in `~/Music/.player`.
+
+The speaker plays one program at a time, and the system sounds are silent
+meanwhile; Sound Recorder says then that the speaker is in use.
+`desktop/audio_player.c` reads and decodes on a job thread, mixes the channels
+into one and keeps a second of sound in the speaker's ring. The decoders are
+in `third_party/audio`, and libopus in TikuOS.
+
 TikuPDF (`desktop/pdf.c`) is Stomme's PDF reader
 (`foundation/packages/apps/apps/pdf`) on the P4X; `SURFACE_PDF=0` leaves it
 out. It opens from the Applications menu, where **File → Open...** asks for a

@@ -38,12 +38,17 @@ SURFACE_NET_PREFS ?= 0
 SURFACE_VIDEO ?= 0
 # TikuPDF, with the stand-in faces of assets/fonts.
 SURFACE_PDF ?= 0
+# Music; the board has a speaker.
+SURFACE_MUSIC ?= 0
 # 1: the board's card is a FAT32 volume, read-only as /Card.
 SURFACE_CARD_FAT ?= 0
 SURFACE_EXTERNAL_WIDGETS ?= 0
 DESKTOP_PLATFORM_SRCS := $(wildcard $(DESKTOP_ROOT)/desktop/*.c)
 ifneq ($(SURFACE_VIDEO),1)
 DESKTOP_PLATFORM_SRCS := $(filter-out $(DESKTOP_ROOT)/desktop/video%.c,$(DESKTOP_PLATFORM_SRCS))
+endif
+ifneq ($(SURFACE_MUSIC),1)
+DESKTOP_PLATFORM_SRCS := $(filter-out $(addprefix $(DESKTOP_ROOT)/desktop/,audio_%.c music.c),$(DESKTOP_PLATFORM_SRCS))
 endif
 ifneq ($(SURFACE_PDF),1)
 DESKTOP_PLATFORM_SRCS := $(filter-out $(DESKTOP_ROOT)/desktop/pdf.c,$(DESKTOP_PLATFORM_SRCS))
@@ -128,7 +133,7 @@ DESKTOP_CFLAGS := $(DESKTOP_BOARD_FLAGS) $(DESKTOP_ARCH) -Os -g -std=gnu11 -D_DE
     -ffunction-sections -fdata-sections -fstack-usage -Wall -Wno-unused-parameter \
     -DTIKU_SURFACE_TIKUOS=1 -DSURFACE_NATIVE_DESKTOP=1 -DSURFACE_LCD_ENABLE=1 -DTIKU_SOUND_RATE=16000u -DTIKU_WORK_WORKERS=$(SURFACE_WORK_WORKERS) \
     -DSURFACE_TOUCH_MODE=$(SURFACE_TOUCH_MODE) -DSURFACE_TASK_MANAGER=$(SURFACE_TASK_MANAGER) \
-    -DSURFACE_NET_PREFS=$(SURFACE_NET_PREFS) -DSURFACE_VIDEO=$(SURFACE_VIDEO) -DSURFACE_PDF=$(SURFACE_PDF) $(if $(filter 1,$(SURFACE_CARD_FAT)),-DSURFACE_CARD_FAT=1 -DTIKU_POSIX_MEDIA_NAME=192u) -DSURFACE_EXTERNAL_WIDGETS=$(SURFACE_EXTERNAL_WIDGETS) -DTIKU_STATE_XATTR=1 \
+    -DSURFACE_NET_PREFS=$(SURFACE_NET_PREFS) -DSURFACE_VIDEO=$(SURFACE_VIDEO) -DSURFACE_PDF=$(SURFACE_PDF) -DSURFACE_MUSIC=$(SURFACE_MUSIC) $(if $(filter 1,$(SURFACE_CARD_FAT)),-DSURFACE_CARD_FAT=1 -DTIKU_POSIX_MEDIA_NAME=192u) -DSURFACE_EXTERNAL_WIDGETS=$(SURFACE_EXTERNAL_WIDGETS) -DTIKU_STATE_XATTR=1 \
     -I$(DESKTOP_ROOT)/product/include \
     -include $(DESKTOP_ROOT)/desktop/tikuos_libc.h \
     -include $(DESKTOP_GEN)/tiku_sdk_identity.h $(DESKTOP_LIMITS) $(DESKTOP_INCLUDES)
@@ -177,6 +182,22 @@ endif
 else
 $(error SURFACE_S31_COMPACT_TRACKER requires the S31 Korvo)
 endif
+endif
+
+ifeq ($(SURFACE_MUSIC),1)
+# The sound decoders, and TikuOS's copy of libopus with the settings of
+# desktop/opus. They shift and add past the sign bit, which -fwrapv defines.
+OPUS_ROOT := $(abspath third_party/opus)
+include $(OPUS_ROOT)/sources.mk
+DESKTOP_OPUS_OBJS := $(patsubst third_party/opus/%.c,$(DESKTOP_BUILD)/opus/%.o,$(OPUS_PORT_SOURCES))
+DESKTOP_CODEC_OBJS := $(addprefix $(DESKTOP_BUILD)/platform/audio_,mp3.o ogg.o flac.o)
+$(DESKTOP_CODEC_OBJS): private DESKTOP_CFLAGS += -O2 -fwrapv -isystem $(DESKTOP_ROOT)/third_party/audio -I$(OPUS_ROOT)/include
+$(DESKTOP_CODEC_OBJS) $(DESKTOP_OPUS_OBJS): $(DESKTOP_ROOT)/desktop/desktop.mk
+$(DESKTOP_OPUS_OBJS): $(DESKTOP_BUILD)/opus/%.o: $(OPUS_ROOT)/%.c $(DESKTOP_ROOT)/desktop/opus/config.h
+	@mkdir -p $(@D)
+	$(DESKTOP_CC) $(DESKTOP_ARCH) -O2 -g -std=gnu11 -fwrapv -ffunction-sections -fdata-sections -w -DHAVE_CONFIG_H \
+	    -include $(DESKTOP_ROOT)/desktop/tikuos_libc.h -I$(DESKTOP_ROOT)/desktop/opus -I$(DESKTOP_ROOT)/desktop \
+	    $(addprefix -I$(OPUS_ROOT)/,include celt silk silk/fixed src) -MMD -MP -c -o $@ $<
 endif
 
 # An argument list that does not match its format is an error in the shell,
@@ -236,7 +257,7 @@ DESKTOP_OBJS := $(DESKTOP_EDIT_OBJS) $(addprefix $(DESKTOP_BUILD)/apps/,$(DESKTO
     $(addprefix $(DESKTOP_BUILD)/kits/,$(DESKTOP_KIT_SRCS:.c=.o)) \
     $(DESKTOP_BUILD)/assets/tiku_icons_tiku.o $(DESKTOP_BUILD)/fonts/tiku_font.o \
     $(addprefix $(DESKTOP_BUILD)/surface/,$(DESKTOP_SURFACE_SRCS:.c=.o)) \
-    $(patsubst $(DESKTOP_ROOT)/desktop/%.c,$(DESKTOP_BUILD)/platform/%.o,$(DESKTOP_PLATFORM_SRCS))
+    $(patsubst $(DESKTOP_ROOT)/desktop/%.c,$(DESKTOP_BUILD)/platform/%.o,$(DESKTOP_PLATFORM_SRCS)) $(DESKTOP_OPUS_OBJS)
 # Bind the ESP newlib regex workspace to the calling application. Release
 # still uses free(), which selects the allocator that owns the pointer.
 ifeq ($(SURFACE_APP_PROCESSES),1)

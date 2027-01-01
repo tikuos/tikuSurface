@@ -49,6 +49,10 @@ long surface_speaker_waiting(surface_speaker_user_t user);
  *         takes no more samples. */
 void surface_speaker_hush(surface_speaker_user_t user);
 
+/** @brief Set the volume, 0 to 100, while @p user has the speaker; the one it
+ *         had returns when the speaker is given back. @return 0, or an errno. */
+int surface_speaker_volume(surface_speaker_user_t user, unsigned percent);
+
 /** @brief Give the speaker back. It is stopped unless another program has
  *         added samples of its own. */
 void surface_speaker_close(surface_speaker_user_t user);

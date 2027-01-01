@@ -20,6 +20,7 @@ import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+VENDORED = ('third_party/audio/minimp3.h', 'third_party/audio/stb_vorbis.c', 'third_party/audio/dr_flac.h')
 
 
 def main():
@@ -38,7 +39,8 @@ def main():
         print(problem)
     whitespace = subprocess.run(['git', '-C', str(ROOT), 'diff', '--check']).returncode
     staged = subprocess.run(['git', '-C', str(ROOT), 'diff', '--cached', '--check']).returncode
-    sources = [path for path in files.split('\0') if path.endswith(('.c', '.h'))]
+    sources = [path for path in files.split('\0') if path.endswith(('.c', '.h'))
+               and not path.startswith(VENDORED)]
     comments = subprocess.run([sys.executable, str(ROOT / 'foundation/tools/check_comment_style.py'),
         '--root=' + str(ROOT), '--prose=6', '--header=20', *sources], cwd=ROOT).returncode if sources else 0
     return int(bool(problems or whitespace or staged or comments))

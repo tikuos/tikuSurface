@@ -31,17 +31,17 @@
 static const char *const spk_nodes[] = {
     "/dev/speaker", "/sys/audio/speaker/enable", "/sys/audio/speaker/rate",
     "/sys/audio/speaker/state", "/sys/audio/speaker/buffered",
-    "/sys/audio/speaker/played"
+    "/sys/audio/speaker/played", "/sys/audio/speaker/volume"
 };
-enum { SPK_DEV, SPK_ENABLE, SPK_RATE, SPK_STATE, SPK_BUFFERED, SPK_PLAYED, SPK_NODES };
+enum { SPK_DEV, SPK_ENABLE, SPK_RATE, SPK_STATE, SPK_BUFFERED, SPK_PLAYED, SPK_VOLUME, SPK_NODES };
 
 static struct {
     int absent, running, failed, enable_err;
-    unsigned rate, starts, stops, fds;
+    unsigned rate, volume, starts, stops, fds;
     uint32_t head, tail;
     uint32_t drift;           /**< played between a read of one count and the next */
     int16_t kept[SPK_KEEP];   /**< the samples written since the start */
-} spk = {.rate = 16000};
+} spk = {.rate = 16000, .volume = 70};
 
 /** @brief Let @p n samples play, or what there is. */
 static inline void spk_play(uint32_t n)
@@ -82,6 +82,7 @@ static inline ssize_t spk_read(int fd, void *buf, size_t n)
         spk_play(spk.drift);
         return got;
     }
+    case SPK_VOLUME: return snprintf(buf, n, "%u\n", spk.volume);
     default: assert(0); return -1;
     }
 }
@@ -115,11 +116,17 @@ static inline ssize_t spk_write(int fd, const void *buf, size_t n)
         spk.starts++;
         spk.head = spk.tail = 0;
         return 1;
+    case SPK_VOLUME:
     case SPK_RATE: {
         char digits[8] = {0};
 
         assert(n < sizeof digits);
         memcpy(digits, buf, n);
+        if (fd - SPK_FD == SPK_VOLUME) {
+            assert(atoi(digits) >= 0 && atoi(digits) <= 100);
+            spk.volume = (unsigned)atoi(digits);
+            return (ssize_t)n;
+        }
         if (spk.running && (unsigned)atoi(digits) != spk.rate) return spk_refuse(EBUSY);
         spk.rate = (unsigned)atoi(digits);
         return (ssize_t)n;

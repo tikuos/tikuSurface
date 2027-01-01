@@ -46,6 +46,7 @@
 static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
 static surface_speaker_user_t owner;
 static uint32_t written;   /* samples the desktop added since the start */
+static int former = -1;    /* the volume before the owner set its own, or -1 */
 
 /*---------------------------------------------------------------------------*/
 /* KERNEL NODES                                                              */
@@ -174,11 +175,35 @@ void surface_speaker_hush(surface_speaker_user_t user)
     pthread_mutex_unlock(&lock);
 }
 
+/** @brief Write the volume; 0, or an errno. */
+static int set_volume(unsigned percent)
+{
+    char text[12];
+
+    snprintf(text, sizeof text, "%u", percent > 100u ? 100u : percent);
+    return put(NODES "volume", text, strlen(text));
+}
+
+int surface_speaker_volume(surface_speaker_user_t user, unsigned percent)
+{
+    int err = EPERM;
+
+    pthread_mutex_lock(&lock);
+    if (owner == user) {
+        if (former < 0) former = (int)count(NODES "volume");
+        err = set_volume(percent);
+    }
+    pthread_mutex_unlock(&lock);
+    return err;
+}
+
 void surface_speaker_close(surface_speaker_user_t user)
 {
     pthread_mutex_lock(&lock);
     if (owner == user) {
         if (!running() || only_ours()) (void)put(NODES "enable", "0", 1);
+        if (former >= 0) (void)set_volume((unsigned)former);
+        former = -1;
         owner = SURFACE_SPEAKER_FREE;
     }
     pthread_mutex_unlock(&lock);

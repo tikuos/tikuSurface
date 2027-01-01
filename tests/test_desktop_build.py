@@ -8,8 +8,8 @@
 #
 # test_desktop_build.py - Desktop build tests
 #
-# Checks the font data copied into the product when the desktop is built, and
-# the glyphs' coverage after it is overlapped.
+# Checks the font data copied into the product when the desktop is built, the
+# glyphs' coverage after it is overlapped, and the objects SURFACE_MUSIC adds.
 #
 # SPDX-License-Identifier: Apache-2.0
 
@@ -68,6 +68,38 @@ class FontCopy(unittest.TestCase):
         for name in SOURCES:
             with self.subTest(changed=name):
                 self.assertIn('cp ', plan(name))
+
+
+def music_objects(**options):
+    """The names of the objects of Music and its decoders."""
+    with tempfile.TemporaryDirectory(prefix='surface-music-') as tmp:
+        opus = Path(tmp) / 'third_party/opus'
+        opus.mkdir(parents=True)
+        (opus / 'sources.mk').write_text('OPUS_PORT_SOURCES = third_party/opus/src/opus.c\n')
+        listed = subprocess.run(
+            ['make', '-s', '-f', str(ROOT / 'desktop/desktop.mk'),
+             '--eval=show-objects: ; @echo $(DESKTOP_OBJS)',
+             'DESKTOP_ASSETS=' + tmp, 'DESKTOP_BUILD=' + tmp + '/build', 'show-objects',
+             *(name + '=' + str(value) for name, value in options.items())],
+            capture_output=True, text=True, cwd=tmp, check=True).stdout.split()
+    names = {Path(name).relative_to(tmp + '/build').as_posix() for name in listed
+             if name.startswith(tmp)}
+    return {name for name in names if name.startswith(
+        ('opus/', 'platform/audio_', 'platform/music'))}
+
+
+class MusicSelection(unittest.TestCase):
+    """SURFACE_MUSIC adds Music and its decoders."""
+
+    SHARED = {'platform/audio_%s.o' % name for name in (
+        'controls', 'decoder', 'flac', 'mp3', 'ogg', 'player', 'wav')}
+
+    def test_left_out_by_default(self):
+        self.assertEqual(music_objects(SURFACE_NET_PREFS=1), set())
+
+    def test_selected(self):
+        self.assertEqual(music_objects(SURFACE_MUSIC=1),
+                         self.SHARED | {'platform/music.o', 'opus/src/opus.o'})
 
 
 def face(pictures):

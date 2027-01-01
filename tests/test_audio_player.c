@@ -1,0 +1,373 @@
+/*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * test_audio_player.c - Sound player tests
+ *
+ * Plays fixtures and a made-up stream on a speaker of the test, with a job
+ * runner the test steps.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
+#include "../desktop/audio_player.c"
+#include "speaker_fixture.h"
+#include <math.h>
+
+/*---------------------------------------------------------------------------*/
+/* PRIVATE STATE                                                             */
+/*---------------------------------------------------------------------------*/
+
+static tiku_work_job_t queue[8];
+static int queued;
+static int64_t now = 1000000;
+
+/*---------------------------------------------------------------------------*/
+/* TEST SUPPORT                                                              */
+/*---------------------------------------------------------------------------*/
+
+int tiku_posix_open(const char *path, int flags) { return spk_open(path, flags); }
+ssize_t tiku_posix_read(int fd, void *buf, size_t n) { return spk_read(fd, buf, n); }
+ssize_t tiku_posix_write(int fd, const void *buf, size_t n) { return spk_write(fd, buf, n); }
+int tiku_posix_close(int fd) { spk_close(fd); return 0; }
+
+int tiku_work_post(const tiku_work_job_t *j)
+{
+    assert(queued < 8);
+    queue[queued++] = *j;
+    return 0;
+}
+
+/** @brief The jobs posted until now, run and ended. */
+static void jobs(void)
+{
+    while (queued) {
+        tiku_work_job_t j = queue[0];
+
+        memmove(queue, queue + 1, sizeof queue - sizeof *queue);
+        queued--;
+        j.run(j.ctx);
+        if (j.done) j.done(j.ctx);
+        if (j.free) j.free(j.ctx);
+    }
+}
+
+static surface_audio_status_t status(const surface_audio_player_t *p)
+{
+    surface_audio_status_t st;
+
+    surface_audio_player_status(p, &st);
+    return st;
+}
+
+/** @brief @p ms of the desktop's turns, 20 ms each, with the speaker
+ *         playing as long. */
+static void turns(surface_audio_player_t *p, unsigned ms)
+{
+    for (unsigned i = 0; i < ms; i += 20) {
+        now += 20000;
+        spk_play(spk.rate / 50u);
+        surface_audio_player_tick(p, now);
+        jobs();
+    }
+}
+
+static surface_audio_player_t *file(const char *name, int play)
+{
+    char path[256];
+
+    snprintf(path, sizeof path, "%s/%s", AUDIO_DATA, name);
+    return surface_audio_player_file(path, play, 40);
+}
+
+/** @brief The pitch of the 0.1 s from sample @p at of what the speaker got. */
+static double pitch(uint32_t at, uint32_t rate)
+{
+    unsigned crossings = 0;
+
+    assert(at + rate / 10 <= spk.head);
+    for (uint32_t i = at + 1; i < at + rate / 10; i++)
+        crossings += (spk.kept[i - 1] < 0) != (spk.kept[i] < 0);
+    return crossings * 5.0;
+}
+
+static int near(double a, double b, double by) { return fabs(a - b) <= by; }
+
+/*---------------------------------------------------------------------------*/
+/* TESTS                                                                     */
+/*---------------------------------------------------------------------------*/
+
+/** @brief From the start to the end: what it is, where it is, how loud. */
+static void test_whole(void)
+{
+    surface_audio_player_t *p = file("ladder.ogg", 1);
+    surface_audio_status_t st;
+    uint8_t level[8];
+
+    assert(p && status(p).state == SURFACE_AUDIO_OPENING);
+    jobs();
+    turns(p, 20);
+    st = status(p);
+    assert(st.state == SURFACE_AUDIO_PLAYING && st.known && st.info.duration == 3000);
+    assert(!strcmp(st.info.title, "Six steps"));
+    assert(spk.running && spk.rate == 44100 && spk.volume == 40);
+    assert(spk.head >= 44100 && spk.head < 44100 + 2 * BLOCK);
+    turns(p, 1000);
+    st = status(p);
+    assert(st.position >= 900 && st.position <= 1020);
+    surface_audio_player_levels(p, level, 8);
+    for (int i = 0; i < 8; i++) assert(level[i] > 50 && level[i] < 75);     /* 8000 of 32767 */
+    surface_audio_player_volume(p, 25);
+    assert(spk.volume == 25);
+    turns(p, 1940);
+    assert(status(p).state == SURFACE_AUDIO_PLAYING);
+    turns(p, 200);
+    st = status(p);
+    assert(st.state == SURFACE_AUDIO_ENDED && near(st.position, 3000, 5));
+    assert(!spk.running && spk.volume == 70 && spk.head == spk.tail);
+    surface_audio_player_levels(p, level, 8);
+    assert(level[7] == 0);
+
+    /* Playing at the end starts from the beginning. */
+    surface_audio_player_play(p, 1);
+    turns(p, 200);
+    st = status(p);
+    assert(st.state == SURFACE_AUDIO_PLAYING && st.position < 250);
+    assert(near(pitch(1000, 44100), 400, 15));
+    surface_audio_player_close(p);
+    assert(!spk.running && spk.volume == 70 && spk.fds == 0);
+}
+
+/** @brief A pause keeps what the speaker had not played. */
+static void test_pause(void)
+{
+    surface_audio_player_t *p = file("ladder.flac", 1);
+    static int16_t before[16000];
+    uint32_t at, left;
+
+    jobs();
+    turns(p, 700);
+    at = status(p).position;
+    left = spk.head - spk.tail;
+    memcpy(before, spk.kept + spk.tail, 8000 * sizeof *before);
+    surface_audio_player_play(p, 0);
+    surface_audio_player_tick(p, now += 1000);
+    assert(status(p).state == SURFACE_AUDIO_PAUSED && !spk.running && left > 8000);
+    at = status(p).position;
+    turns(p, 500);
+    assert(status(p).position == at && !spk.running);
+    surface_audio_player_play(p, 1);
+    surface_audio_player_tick(p, now += 1000);
+    jobs();
+    assert(spk.running && !memcmp(before, spk.kept, sizeof *before * 8000));
+    turns(p, 100);
+    assert(status(p).position >= at && status(p).position <= at + 120);
+    turns(p, 2600);
+    assert(status(p).state == SURFACE_AUDIO_ENDED);
+    surface_audio_player_close(p);
+}
+
+/** @brief Paused over the last samples, and a move while paused. */
+static void test_pause_at_end(void)
+{
+    surface_audio_player_t *p = file("ladder.flac", 1);
+
+    jobs();
+    turns(p, 2700);
+    assert(status(p).state == SURFACE_AUDIO_PLAYING);
+    surface_audio_player_play(p, 0);
+    turns(p, 100);
+    assert(status(p).state == SURFACE_AUDIO_PAUSED);
+    surface_audio_player_play(p, 1);
+    turns(p, 100);
+    assert(status(p).state == SURFACE_AUDIO_PLAYING);
+    turns(p, 500);
+    assert(status(p).state == SURFACE_AUDIO_ENDED);
+    surface_audio_player_seek(p, 1100);
+    assert(status(p).position == 1100);
+    turns(p, 100);
+    assert(status(p).state == SURFACE_AUDIO_PAUSED && status(p).position == 1100 && !spk.running);
+    surface_audio_player_play(p, 1);
+    turns(p, 60);
+    assert(near(pitch(1600, 16000), 800, 15));
+    surface_audio_player_seek(p, 2200);         /* while it plays */
+    turns(p, 60);
+    assert(near(pitch(1600, 16000), 1200, 15) && status(p).position >= 2200);
+    surface_audio_player_close(p);
+}
+
+/** @brief A player that only reads what a file is leaves the speaker alone. */
+static void test_look(void)
+{
+    unsigned starts = spk.starts;
+    surface_audio_player_t *p = file("ladder.mp3", 0);
+
+    assert(!strcmp(queue[0].key, "audio-read"));
+    jobs();
+    turns(p, 400);
+    assert(status(p).known && !strcmp(status(p).info.artist, "Tiku tests"));
+    assert(status(p).state == SURFACE_AUDIO_PAUSED && spk.starts == starts);
+    surface_audio_player_close(p);
+}
+
+/** @brief The speaker in another's hands, for a moment and for good. */
+static void test_busy(void)
+{
+    surface_audio_player_t *p;
+
+    assert(surface_speaker_open(SURFACE_SPEAKER_PLAYER, 16000) == 0);
+    p = file("ladder.flac", 1);
+    jobs();
+    turns(p, 400);
+    assert(status(p).state == SURFACE_AUDIO_STARVED);
+    surface_speaker_close(SURFACE_SPEAKER_PLAYER);
+    turns(p, 200);
+    assert(status(p).state == SURFACE_AUDIO_PLAYING);
+    surface_audio_player_close(p);
+
+    assert(surface_speaker_open(SURFACE_SPEAKER_PLAYER, 16000) == 0);
+    p = file("ladder.flac", 1);
+    jobs();
+    turns(p, 3000);
+    assert(status(p).state == SURFACE_AUDIO_BROKEN && strstr(status(p).why, "in use"));
+    assert(spk.running);                        /* the other goes on */
+    surface_audio_player_close(p);
+    assert(spk.running);
+    surface_speaker_close(SURFACE_SPEAKER_PLAYER);
+}
+
+/** @brief The latest to play has the speaker, the one before is paused. */
+static void test_two(void)
+{
+    surface_audio_player_t *a = file("ladder.flac", 1), *b;
+
+    jobs();
+    turns(a, 300);
+    b = file("ladder.ogg", 1);
+    for (int i = 0; i < 20; i++) {
+        turns(a, 20);
+        surface_audio_player_tick(b, now);
+        jobs();
+    }
+    assert(status(a).state == SURFACE_AUDIO_PAUSED && status(b).state == SURFACE_AUDIO_PLAYING);
+    assert(spk.rate == 44100);
+    surface_audio_player_volume(a, 90);
+    assert(spk.volume == 40);
+    surface_audio_player_close(a);
+    assert(spk.running);
+    surface_audio_player_close(b);
+    assert(!spk.running);
+
+    /* The first one's job has not begun when the second wants to play. */
+    a = file("ladder.flac", 1);
+    b = file("ladder.ogg", 1);
+    jobs();
+    assert(!a->speaker && b->speaker && spk.rate == 44100);
+    surface_audio_player_close(a);
+    surface_audio_player_close(b);
+    jobs();
+    assert(!spk.running);
+}
+
+static void test_failures(void)
+{
+    surface_audio_player_t *p = file("no such file", 1);
+
+    jobs();
+    turns(p, 40);
+    assert(status(p).state == SURFACE_AUDIO_BROKEN && strstr(status(p).why, "opened"));
+    surface_audio_player_play(p, 1);
+    surface_audio_player_close(p);
+
+    p = file("ladder.flac", 1);                 /* the speaker stops by itself */
+    jobs();
+    turns(p, 200);
+    spk.failed = 1;
+    turns(p, 200);
+    assert(status(p).state == SURFACE_AUDIO_BROKEN && strstr(status(p).why, "stopped"));
+    surface_audio_player_close(p);
+    spk.failed = 0;
+
+    p = file("ladder.flac", 1);                 /* closed with its job on the way */
+    assert(queued == 1);
+    surface_audio_player_close(p);
+    jobs();
+}
+
+/*---------------------------------------------------------------------------*/
+/* A STREAM                                                                  */
+/*---------------------------------------------------------------------------*/
+
+static struct { uint8_t bytes[32768]; uint32_t size, at, allowed; int closed; } air;
+
+static int32_t air_read(void *ctx, void *out, uint32_t max)
+{
+    uint32_t n = air.allowed - air.at;
+
+    (void)ctx;
+    if (air.at == air.size) return SURFACE_AUDIO_END;
+    if (!n) return SURFACE_AUDIO_WAIT;
+    if (n > max) n = max;
+    memcpy(out, air.bytes + air.at, n);
+    air.at += n;
+    return (int32_t)n;
+}
+
+static int air_open(void *ctx, surface_audio_source_t *source, char *why, size_t max)
+{
+    (void)why; (void)max;
+    *source = (surface_audio_source_t){air_read, NULL, ctx, 0};
+    return 0;
+}
+
+static void air_close(void *ctx) { (void)ctx; air.closed++; }
+
+/** @brief A stream that is late is waited for, before and while it plays. */
+static void test_stream(void)
+{
+    const surface_audio_input_t input = {air_open, air_close, NULL};
+    surface_audio_player_t *p;
+    FILE *f = fopen(AUDIO_DATA "/ladder.mp3", "rb");
+
+    assert(f);
+    air.size = (uint32_t)fread(air.bytes, 1, sizeof air.bytes, f);
+    fclose(f);
+    p = surface_audio_player_open(&input, 1, 50);
+    jobs();
+    turns(p, 300);
+    assert(status(p).state == SURFACE_AUDIO_OPENING && !spk.running);
+    air.allowed = 8000;                         /* a second */
+    turns(p, 200);
+    assert(status(p).state == SURFACE_AUDIO_PLAYING);
+    turns(p, 1500);
+    assert(status(p).state == SURFACE_AUDIO_STARVED);
+    air.allowed = air.size;
+    turns(p, 200);
+    assert(status(p).state == SURFACE_AUDIO_PLAYING);
+    turns(p, 3000);
+    assert(status(p).state == SURFACE_AUDIO_ENDED && !air.closed);
+    surface_audio_player_close(p);
+    assert(air.closed == 1);
+}
+
+int main(void)
+{
+    test_whole();
+    test_pause();
+    test_pause_at_end();
+    test_look();
+    test_busy();
+    test_two();
+    test_failures();
+    test_stream();
+    assert(spk.fds == 0 && spk.volume == 70);
+    puts("audio player: ok");
+    return 0;
+}
