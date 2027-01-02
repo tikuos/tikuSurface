@@ -17,6 +17,7 @@
 /* INCLUDES                                                                  */
 /*---------------------------------------------------------------------------*/
 
+#define TIKU_KITS_NET_TCP_RX_BUF_SIZE 32768     /* as platform/tikuos/p4x-image.mk has it */
 #include "../../platform/tikuos/radio_link.c"
 #include <tikukits/net/ipv4/tiku_kits_net_dns.h>
 #include <tikukits/net/ipv4/tiku_kits_net_udp.h>

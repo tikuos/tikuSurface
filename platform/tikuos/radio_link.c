@@ -37,6 +37,10 @@
 /* A received segment wakes the process too: this is the pace of the rest. */
 #define TURN_TICKS ((tiku_clock_time_t)(TIKU_CLOCK_SECOND / 20u))
 
+/* A server sends at most one receive buffer per round trip. */
+_Static_assert(TIKU_KITS_NET_TCP_RX_BUF_SIZE >= 320000 / 8 / 2,
+               "a 320 kbit/s station needs more than the buffer takes in round trips of 0.5 s");
+
 /*---------------------------------------------------------------------------*/
 /* PRIVATE STATE                                                             */
 /*---------------------------------------------------------------------------*/

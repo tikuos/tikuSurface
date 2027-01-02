@@ -34,7 +34,16 @@
 #include <kernel/process/tiku_process.h>
 #include <kernel/process/tiku_process_resources.h>
 #include <kernel/vfs/tree/tiku_vfs_tree_data.h>
+#if TIKU_DRV_WIFI_HOSTED_ENABLE
+#include <arch/esp32p4/tiku_hosted_sdio_arch.h>
+#include <tikukits/net/ipv4/tiku_kits_net_tcp.h>
+#endif
 #include <stdio.h>
+
+#if TIKU_DRV_WIFI_HOSTED_ENABLE
+_Static_assert(TIKU_P4_HOSTED_STA_QUEUE > TIKU_KITS_NET_TCP_RX_BUF_SIZE / TIKU_KITS_NET_TCP_MSS,
+               "the Wi-Fi queue has no room for a TCP window of full segments");
+#endif
 
 /* The image builder fills this section from the final ELF and link map. */
 _Static_assert(sizeof(tiku_process_image_owner_t) == 16 &&

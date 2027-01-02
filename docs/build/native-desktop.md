@@ -226,6 +226,9 @@ file store and stay after a restart; the rest of `~/Music` is in memory. AAC
 stations and addresses that begin with `https://` are refused with the
 reason. A connection that ends is made again, up to six times in a row with
 growing pauses, while the 256 KiB of sound already received play on.
+A server sends at most one TCP receive buffer per round trip. The P4X image
+has 32 KiB for each connection, which carries 320 kbit/s over round trips of
+up to 0.8 seconds.
 
 The Radio widget (`desktop/radio_widget.c`) plays the same stations in Widgets
 mode, with buttons for the station before, Play and the next, and the volume.
