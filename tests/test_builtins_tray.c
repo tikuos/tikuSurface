@@ -24,6 +24,7 @@
 #include "notes.h"
 #include "pdf.h"
 #include "timezone.h"
+#include "volume.h"
 #include "tiku_image_window.h"
 #include "tiku_trk_builtin.h"
 #include "widget_session.h"
@@ -175,6 +176,15 @@ int tiku_trk_builtin_shell_window_focus(uint32_t id)
 {
     g_window_focused = id;
     return 1;
+}
+
+static int g_speaker = 1;
+
+const char *surface_volume_icon(char *tip, size_t max)
+{
+    if (!g_speaker) return NULL;
+    snprintf(tip, max, "Volume 60%%");
+    return "volume_high";
 }
 
 tiku_window_t *surface_pdf_window(void) { return g_pdf_open ? &g_pdf : NULL; }
@@ -339,10 +349,11 @@ int main(void)
     static tiku_trk_builtin_shell_snapshot_t shell;
     int widget_windows;
 
-    /* A desktop with no window: the four utilities. */
+    /* A desktop with no window: the five utilities. */
     surface_builtins_tray_sync(&shell);
     CHECK(tray_find("touch-prefs") >= 0, "Touch Preferences is in the tray");
     CHECK(tray_find("network-prefs") >= 0, "the network is in the tray");
+    CHECK(tray_find("volume") >= 0, "the volume is in the tray");
     CHECK(tray_find("recorder") >= 0, "Sound Recorder is in the tray");
     CHECK(tray_find("terminal") >= 0, "Terminal is in the tray");
     CHECK(g_session_syncs == 1, "the widget session is kept in step");
@@ -355,7 +366,7 @@ int main(void)
     widget_windows = shell.win_count;
     surface_builtins_tray_sync(&shell);
     CHECK(widget_icons() == 0, "an open widget has no icon in the tray");
-    CHECK(g_tray_count == 4, "with widgets open the tray holds the utilities");
+    CHECK(g_tray_count == 5, "with widgets open the tray holds the utilities");
 
     /* Programs beside the widgets. */
     add_window(&shell, "Camera", 0);
@@ -378,15 +389,26 @@ int main(void)
           tray_find("basic-launcher") < 0,
           "a program that is not running has none");
     CHECK(widget_icons() == 0, "and the widgets still have none");
-    CHECK(g_tray_count == 11, "the tray holds the utilities and seven programs");
+    CHECK(g_tray_count == 12, "the tray holds the utilities and seven programs");
 
     /* The programs close; the widgets stay. */
     shell.win_count = widget_windows;
     g_running_count = 0;
     g_pdf_open = 0;
     surface_builtins_tray_sync(&shell);
-    CHECK(g_tray_count == 4 && widget_icons() == 0,
+    CHECK(g_tray_count == 5 && widget_icons() == 0,
           "closed programs leave the utilities");
+
+    /* A speaker that goes takes the volume with it. */
+    g_speaker = 0;
+    surface_builtins_tray_sync(&shell);
+    CHECK(g_tray_count == 4 && tray_find("volume") < 0,
+          "without a speaker there is no volume");
+    g_speaker = 1;
+    surface_builtins_tray_sync(&shell);
+    CHECK(tray_find("volume") >= 0, "and with one it is back");
+    CHECK(tiku_trk_builtin_tray_hit("volume") == 0,
+          "its icon is left to the shell, which opens the built-in of that id");
 
     /* A widget's id names no tray item to press. */
     for (int i = 0; i < WIDGETS; i++) {

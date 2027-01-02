@@ -32,10 +32,45 @@ static tiku_surface_t surface = {.w = 1024, .h = 600, .scale = 1, .px = pixels,
                                  .clip = {0, 0, 1024, 600}};
 static tiku_workspace_t *desk;
 
-int tiku_posix_open(const char *path, int flags) { return spk_open(path, flags); }
-ssize_t tiku_posix_read(int fd, void *buf, size_t n) { return spk_read(fd, buf, n); }
-ssize_t tiku_posix_write(int fd, const void *buf, size_t n) { return spk_write(fd, buf, n); }
-int tiku_posix_close(int fd) { spk_close(fd); return 0; }
+/* A record of the store, whatever its name under /data/ts. */
+#define RECORD_FD 200
+static struct {
+    char text[64];
+    int there;
+    unsigned writes;
+} record;
+
+int tiku_posix_open(const char *path, int flags)
+{
+    if (strncmp(path, "/data/ts/", 9)) return spk_open(path, flags);
+    if (!record.there && !(flags & O_CREAT)) return spk_refuse(ENOENT);
+    record.there = 1;
+    return RECORD_FD;
+}
+
+ssize_t tiku_posix_read(int fd, void *buf, size_t n)
+{
+    if (fd != RECORD_FD) return spk_read(fd, buf, n);
+    if (n > strlen(record.text)) n = strlen(record.text);
+    memcpy(buf, record.text, n);
+    return (ssize_t)n;
+}
+
+ssize_t tiku_posix_write(int fd, const void *buf, size_t n)
+{
+    if (fd != RECORD_FD) return spk_write(fd, buf, n);
+    assert(n < sizeof record.text);
+    memcpy(record.text, buf, n);
+    record.text[n] = '\0';
+    record.writes++;
+    return (ssize_t)n;
+}
+
+int tiku_posix_close(int fd)
+{
+    if (fd != RECORD_FD) spk_close(fd);
+    return 0;
+}
 
 int tiku_work_post(const tiku_work_job_t *j)
 {
@@ -148,7 +183,7 @@ static void finish(void)
     assert(spk.fds == 0 && !spk.running && spk.volume == 70);
 }
 
-static void file_text(const char *path, char *out, size_t max)
+static inline void file_text(const char *path, char *out, size_t max)
 {
     FILE *f = fopen(path, "r");
     size_t n = f ? fread(out, 1, max - 1, f) : 0;

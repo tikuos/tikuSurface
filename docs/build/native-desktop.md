@@ -207,7 +207,7 @@ selects the ES8311 with `P4X_MIC=1`. Its `~/Recordings` directory lives in
 RAM and holds the WAV files until reset.
 
 Music (`desktop/music.c`) and Radio (`desktop/radio.c`) play through the
-P4X's speaker; `SURFACE_MUSIC=0` leaves them out. Music lists the MP3, Ogg
+P4X's speaker; `SURFACE_MUSIC=0` leaves them and the volume in the Deskbar out. Music lists the MP3, Ogg
 Vorbis, Opus, FLAC and WAV files of `/Card/Music` and `~/Music` and of the
 folders in them, up to 500, by the titles and artists the files name. A tap
 plays a song and the ones after it follow; Shuffle plays each song once
@@ -235,6 +235,14 @@ on in the other mode. What was started in one of the two ends when that one
 closes, and goes on when the other does. Under `/surface/widgets/radio`,
 `open`, `playing`, `station` and `volume` are read and written, and `title`
 and `status` are read; `station` takes a name or a number of the list.
+
+The loudspeaker in the Deskbar's tray shows the system volume and opens its
+panel (`desktop/volume.c`): a track from 0 to 100 percent and a button that
+mutes. It scales what each program and the system sounds play at their own
+volume, through `/sys/audio/speaker/master`, and follows that node when the
+shell writes it. A press outside the panel or Escape closes it; the arrow keys
+move the volume by five and `m` mutes. The volume and the mute are kept in
+`/data/ts/volume`, a second after the last change.
 
 The speaker plays one program at a time, and the system sounds are silent
 meanwhile. Music pauses when Radio begins, Radio ends when Music

@@ -175,14 +175,25 @@ void surface_speaker_hush(surface_speaker_user_t user)
     pthread_mutex_unlock(&lock);
 }
 
-/** @brief Write the volume; 0, or an errno. */
-static int set_volume(unsigned percent)
+/** @brief Write a percentage to the node @p path; 0, or an errno. */
+static int set_percent(const char *path, unsigned percent)
 {
     char text[12];
 
     snprintf(text, sizeof text, "%u", percent > 100u ? 100u : percent);
-    return put(NODES "volume", text, strlen(text));
+    return put(path, text, strlen(text));
 }
+
+static int set_volume(unsigned percent) { return set_percent(NODES "volume", percent); }
+
+int surface_speaker_master(void)
+{
+    char text[12];
+
+    return get(NODES "master", text, sizeof text) == 0 ? (int)strtol(text, NULL, 10) : -1;
+}
+
+int surface_speaker_set_master(unsigned percent) { return set_percent(NODES "master", percent); }
 
 int surface_speaker_volume(surface_speaker_user_t user, unsigned percent)
 {

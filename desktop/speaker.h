@@ -57,6 +57,13 @@ void surface_speaker_hush(surface_speaker_user_t user);
  *         had returns when the speaker is given back. @return 0, or an errno. */
 int surface_speaker_volume(surface_speaker_user_t user, unsigned percent);
 
+/** @brief The percentage of each volume that is played, set for the whole
+ *         system, or -1 when the kernel has no such setting. */
+int surface_speaker_master(void);
+
+/** @brief Set it, 0 to 100, 0 silent. @return 0, or an errno. */
+int surface_speaker_set_master(unsigned percent);
+
 /** @brief Give the speaker back. It is stopped unless another program has
  *         added samples of its own. */
 void surface_speaker_close(surface_speaker_user_t user);

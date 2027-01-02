@@ -85,14 +85,15 @@ def music_objects(**options):
     names = {Path(name).relative_to(tmp + '/build').as_posix() for name in listed
              if name.startswith(tmp)}
     return {name for name in names if name.startswith(
-        ('opus/', 'platform/audio_', 'platform/music', 'platform/radio'))}
+        ('opus/', 'platform/audio_', 'platform/music', 'platform/radio', 'platform/volume'))}
 
 
 class MusicSelection(unittest.TestCase):
-    """SURFACE_MUSIC adds the players; the radio needs the network as well."""
+    """SURFACE_MUSIC adds the players and the volume; the radio needs the
+    network as well."""
 
     SHARED = {'platform/audio_%s.o' % name for name in (
-        'controls', 'decoder', 'flac', 'mp3', 'ogg', 'player', 'wav')}
+        'controls', 'decoder', 'flac', 'mp3', 'ogg', 'player', 'wav')} | {'platform/volume.o'}
     RADIO = {'platform/radio%s.o' % part for part in ('', '_stream', '_tuner', '_widget')}
 
     def test_left_out_by_default(self):

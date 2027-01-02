@@ -34,6 +34,7 @@
 #endif
 #include "mouse.h"
 #include "timezone.h"
+#include "volume.h"
 #include "tiku_event.h"
 #if SURFACE_CARD_FAT
 #include <compat/posix/tiku_posix_fat.h>
@@ -2220,6 +2221,9 @@ static void desktop_thread(void *arg)
 
     (void)arg;
     surface_mouse_load();
+#if SURFACE_MUSIC
+    surface_volume_load();
+#endif
     (void)surface_tz_sync_desktop();
     surface_desktop_selftest();
     surface_board_selftest();

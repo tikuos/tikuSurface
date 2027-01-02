@@ -44,6 +44,7 @@
 #endif
 #if SURFACE_MUSIC
 #include "music.h"
+#include "volume.h"
 #endif
 #if SURFACE_RADIO
 #include "radio.h"
@@ -241,6 +242,14 @@ void surface_builtins_tray_sync(const tiku_trk_builtin_shell_snapshot_t *shell)
     surface_net_tray_status(&net_avail, net_icon, sizeof net_icon,
                             net_tip, sizeof net_tip);
     sync_tray_utility("network-prefs", net_icon, net_tip, net_avail);
+#endif
+#if SURFACE_MUSIC
+    {
+        char tip[24] = "";
+        const char *icon = surface_volume_icon(tip, sizeof tip);
+
+        sync_tray_utility("volume", icon, tip, icon != NULL);
+    }
 #endif
     if (surface_tz_sync_desktop()) {
         surface_widgets_on_timezone_changed();
@@ -579,6 +588,9 @@ const tiku_trk_builtin_t *tiku_trk_builtins(int *count)
          .tick = surface_video_app_tick},
 #endif
 #if SURFACE_MUSIC
+        {.id = "volume", .name = "Volume", .icon = "volume_high",
+         .category = "settings", .open = surface_volume_open,
+         .tick = surface_volume_tick},
         {.id = "music", .name = "Music",
          .types = "audio/mpeg,audio/ogg,audio/opus,audio/flac", .icon = "cd",
          .category = "audio", .open = music_entry, .tick = surface_music_tick},

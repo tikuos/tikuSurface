@@ -291,7 +291,7 @@ LCD_TEST_RUNTIME := $(if $(filter 1,$(SURFACE_IMAGE)),tests/runtime_image.c,$(if
 
 $(BUILD)/test-runtime-lcd: platform/tikuos/media.c platform/tikuos/media.h tests/test_runtime_lcd.c tests/heap_trap.c $(PRODUCT) $(LCD_TEST_RUNTIME) platform/tikuos/runtime.c platform/tikuos/runtime.h platform/tikuos/presentation.c platform/tikuos/presentation.h platform/tikuos/display.h $(HEADERS) $(LIBS) mk/host.mk | $(BUILD)
 	$(CC) $(FLAGS) -DSURFACE_LCD_ENABLE=1 -Iplatform/tikuos tests/test_runtime_lcd.c tests/heap_trap.c $(PRODUCT) $(LCD_TEST_RUNTIME) platform/tikuos/presentation.c platform/tikuos/media.c $(SDK_LIBRARIES) -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free,--wrap=strdup -o $@
-AUDIO_TESTS := $(addprefix $(BUILD)/,test-audio-decoder test-audio-player test-radio-stream test-music test-radio test-radio-widget)
+AUDIO_TESTS := $(addprefix $(BUILD)/,test-audio-decoder test-audio-player test-radio-stream test-music test-radio test-radio-widget test-volume)
 SOUND_TESTS := $(foreach rate,44100 16000,$(BUILD)/test-sound-$(rate) $(BUILD)/test-score-$(rate))
 test: $(BUILD)/test-settings $(BUILD)/test-touch $(BUILD)/test-gesture $(BUILD)/test-sync-roots $(BUILD)/test-posix-layer $(BUILD)/test-board $(BUILD)/test-sys $(BUILD)/test-sys-ra8p1 $(BUILD)/test-camera $(BUILD)/test-recorder $(BUILD)/test-speaker $(SOUND_TESTS) $(BUILD)/test-video-file $(BUILD)/test-video-player $(BUILD)/test-video-player-tsan $(BUILD)/test-video $(AUDIO_TESTS) $(BUILD)/test-pdf $(BUILD)/test-posix-threads-tsan $(BUILD)/test-posix-threads-asan $(BUILD)/test-surface $(BUILD)/test-runtime $(BUILD)/test-presentation $(BUILD)/test-runtime-lcd
 	$(BUILD)/test-product-acceptance theme
@@ -439,12 +439,12 @@ AUDIO_FLAGS := $(MEDIA_INCLUDES) $(SDK_CFLAGS) -D_GNU_SOURCE -Wall -Wextra -Werr
 AUDIO_DECODER := $(addprefix desktop/,audio_decoder.c audio_mp3.c audio_ogg.c audio_flac.c audio_wav.c)
 AUDIO_PLAYER := desktop/audio_player.c desktop/speaker.c $(AUDIO_DECODER)
 RADIO_STREAM := desktop/radio_stream.c desktop/browser_http.c desktop/browser_filter.c
-AUDIO_HEADERS := $(wildcard desktop/audio_*.h desktop/radio*.h desktop/music.h tests/data/audio/*) \
+AUDIO_HEADERS := $(wildcard desktop/audio_*.h desktop/radio*.h desktop/music.h desktop/volume*.h tests/data/audio/*) \
     desktop/speaker.h $(addprefix tests/,speaker_fixture.h audio_fixture.h radio_fixture.h) $(wildcard third_party/audio/*)
 AUDIO_LIBRARIES = $(BUILD)/libopus.a $(SDK_LIBRARIES) -lm -pthread
 # A source that another includes is not given to the compiler a second time.
 audio_build = $(CC) $(AUDIO_FLAGS) $(filter-out third_party/% $(1),$(filter %.c,$^)) $(AUDIO_LIBRARIES) -o $@
-$(addprefix $(BUILD)/test-,audio-decoder audio-player radio-stream music radio radio-widget): \
+$(addprefix $(BUILD)/test-,audio-decoder audio-player radio-stream music radio radio-widget volume): \
     $(AUDIO_HEADERS) $(HEADERS) $(LIBS) $(BUILD)/libopus.a mk/host.mk | $(BUILD)
 $(BUILD)/test-audio-decoder: tests/test_audio_decoder.c $(AUDIO_DECODER)
 	$(call audio_build)
@@ -457,10 +457,13 @@ $(BUILD)/test-music: tests/test_music.c desktop/music.c desktop/audio_controls.c
 $(BUILD)/test-radio: tests/test_radio.c desktop/radio.c desktop/radio_tuner.c desktop/audio_controls.c \
     $(AUDIO_PLAYER) $(RADIO_STREAM)
 	$(call audio_build,desktop/radio.c desktop/radio_tuner.c)
-$(BUILD)/test-radio-widget: private AUDIO_FLAGS += -Ifoundation/packages/shell/system/desktop -Ifoundation/kits/application
+$(addprefix $(BUILD)/test-,radio-widget volume): private AUDIO_FLAGS += -Ifoundation/packages/shell/system/desktop -Ifoundation/kits/application
 $(BUILD)/test-radio-widget: tests/test_radio_widget.c desktop/radio_widget.c desktop/radio.c desktop/radio_tuner.c \
     desktop/widgets_util.h desktop/audio_controls.c $(AUDIO_PLAYER) $(RADIO_STREAM)
 	$(call audio_build,desktop/radio_widget.c desktop/radio.c desktop/radio_tuner.c)
+$(BUILD)/test-volume: private AUDIO_FLAGS += -Ifoundation/kits/translation
+$(BUILD)/test-volume: tests/test_volume.c desktop/volume.c desktop/audio_controls.c $(AUDIO_PLAYER)
+	$(call audio_build,desktop/volume.c)
 # TikuPDF: Stomme's reader with the board's limits over documents the test
 # writes, a worker, and an allocator that counts and refuses.
 include desktop/pdf.mk
@@ -932,7 +935,7 @@ $(BUILD)/test-builtins-tray $(BUILD)/test-builtins-tray-widgets: tests/test_buil
         tests/builtins_tray/tiku_app_product.h $(LIBS) | $(BUILD)
 	$(CC) $(MEDIA_INCLUDES) $(SDK_CFLAGS) $(CFLAGS) -std=gnu11 -Wall -Wextra -Werror \
 	    -Wno-unused-parameter -DSURFACE_NET_PREFS=1 -DSURFACE_RADIO=1 $(TRAY_WIDGETS) -DSURFACE_TOUCH_MODE=1 \
-	    -DSURFACE_TASK_MANAGER=1 -DSURFACE_PDF=1 -fsanitize=address,undefined --param asan-globals=0 \
+	    -DSURFACE_TASK_MANAGER=1 -DSURFACE_PDF=1 -DSURFACE_MUSIC=1 -fsanitize=address,undefined --param asan-globals=0 \
 	    -fno-omit-frame-pointer -Itests/builtins_tray -Idesktop -Iproduct/include -Ifoundation/kits/application \
 	    -Ifoundation/packages/shell/system/desktop \
 	    $(addprefix -Ifoundation/packages/apps/apps/,image shared) \

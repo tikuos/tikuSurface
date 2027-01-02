@@ -38,8 +38,9 @@ SURFACE_NET_PREFS ?= 0
 SURFACE_VIDEO ?= 0
 # TikuPDF, with the stand-in faces of assets/fonts.
 SURFACE_PDF ?= 0
-# Music, and Radio with its widget where SURFACE_NET_PREFS is 1; the
-# board has a speaker, and its image starts the radio's process (radio_stream.h).
+# Music, the volume in the Deskbar, and Radio with its widget where
+# SURFACE_NET_PREFS is 1; the board has a speaker, and its image starts the
+# radio's process (radio_stream.h).
 SURFACE_MUSIC ?= 0
 SURFACE_RADIO := $(if $(filter 11,$(SURFACE_MUSIC)$(SURFACE_NET_PREFS)),1,0)
 # 1: the board's card is a FAT32 volume, read-only as /Card.
@@ -50,7 +51,7 @@ ifneq ($(SURFACE_VIDEO),1)
 DESKTOP_PLATFORM_SRCS := $(filter-out $(DESKTOP_ROOT)/desktop/video%.c,$(DESKTOP_PLATFORM_SRCS))
 endif
 ifneq ($(SURFACE_MUSIC),1)
-DESKTOP_PLATFORM_SRCS := $(filter-out $(addprefix $(DESKTOP_ROOT)/desktop/,audio_%.c music.c radio%.c),$(DESKTOP_PLATFORM_SRCS))
+DESKTOP_PLATFORM_SRCS := $(filter-out $(addprefix $(DESKTOP_ROOT)/desktop/,audio_%.c music.c radio%.c volume.c),$(DESKTOP_PLATFORM_SRCS))
 else ifeq ($(SURFACE_NET_PREFS),0)
 DESKTOP_PLATFORM_SRCS := $(filter-out $(DESKTOP_ROOT)/desktop/radio%.c,$(DESKTOP_PLATFORM_SRCS))
 endif
