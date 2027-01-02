@@ -36,6 +36,8 @@
 #define PIECES 4u               /* in a second of sound, each given to the speaker at once */
 #define AHEAD 4u                /* seconds of sound the speaker has in reserve */
 #define KEPT SURFACE_SPEAKER_RING   /* the last samples given to the speaker */
+#define KEPT_BLOCK 32768u           /* of them, those in one block of the heap */
+#define KEPT_BLOCKS (KEPT / KEPT_BLOCK)
 #define LEVELS 256u             /* a power of two: more than AHEAD and a second behind */
 #define LEVEL_HZ 25u
 #define LOOK_US 50000           /* between two looks at the speaker */
@@ -43,6 +45,8 @@
 #define CALM_US 250000          /* the same while the speaker has over a second */
 #define BUSY_TRIES 15u          /* the speaker stays another's so long: 1.5 s */
 #define TAIL_US 40000           /* the speaker's buffers after the last sample */
+
+_Static_assert(KEPT % KEPT_BLOCK == 0, "the samples kept fill their blocks");
 
 /*---------------------------------------------------------------------------*/
 /* PRIVATE TYPES                                                             */
@@ -62,7 +66,7 @@ struct surface_audio_player {
     unsigned busy;              /* jobs that found the speaker in use */
     uint64_t total;             /* samples given to it since base */
     uint32_t resume;            /* of them, those a pause took back */
-    int16_t *kept;
+    int16_t *kept[KEPT_BLOCKS]; /* in blocks: a heap in use has no large piece free */
     uint32_t peak, peak_n;
     char why[128];
     int16_t block[BLOCK];
@@ -166,9 +170,10 @@ static void measure(surface_audio_player_t *p, const int16_t *pcm, uint32_t n, u
 static int repeat(surface_audio_player_t *p, uint32_t n)
 {
     while (n) {
-        uint32_t at = (uint32_t)(p->total - n) % KEPT, run = KEPT - at < n ? KEPT - at : n;
+        uint32_t at = (uint32_t)(p->total - n) % KEPT, in = at % KEPT_BLOCK;
+        uint32_t run = KEPT_BLOCK - in < n ? KEPT_BLOCK - in : n;
 
-        if (surface_speaker_write(SURFACE_SPEAKER_PLAYER, p->kept + at, run) != 0) return -1;
+        if (surface_speaker_write(SURFACE_SPEAKER_PLAYER, p->kept[at / KEPT_BLOCK] + in, run) != 0) return -1;
         n -= run;
     }
     return 0;
@@ -179,7 +184,8 @@ static int start(surface_audio_player_t *p, uint32_t rate)
 {
     int err;
 
-    if (!p->kept && (p->kept = malloc(KEPT * sizeof *p->kept)) == NULL) {
+    for (unsigned i = 0; i < KEPT_BLOCKS; i++) {
+        if (p->kept[i] || (p->kept[i] = malloc(KEPT_BLOCK * sizeof *p->kept[i])) != NULL) continue;
         fail(p, "There is not enough memory for the sound.");
         return 0;
     }
@@ -211,7 +217,11 @@ static uint32_t gather(surface_audio_player_t *p, uint32_t rate, uint32_t want)
         if (n == SURFACE_AUDIO_FAILED) fail(p, surface_audio_why(p->audio));
         if (n <= 0) break;
         measure(p, p->block, (uint32_t)n, rate);
-        for (int32_t i = 0; i < n; i++) p->kept[(p->total + (uint32_t)i) % KEPT] = p->block[i];
+        for (int32_t i = 0; i < n; i++) {
+            uint32_t at = (uint32_t)(p->total + (uint32_t)i) % KEPT;
+
+            p->kept[at / KEPT_BLOCK][at % KEPT_BLOCK] = p->block[i];
+        }
         p->total += (uint32_t)n;
         done += (uint32_t)n;
     }
@@ -296,7 +306,7 @@ static void destroy(surface_audio_player_t *p)
     if (p->speaker) surface_speaker_close(SURFACE_SPEAKER_PLAYER);
     surface_audio_free(p->audio);
     p->input.close(p->input.ctx);
-    free(p->kept);
+    for (unsigned i = 0; i < KEPT_BLOCKS; i++) free(p->kept[i]);
     free(p);
 }
 

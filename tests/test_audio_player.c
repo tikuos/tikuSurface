@@ -17,7 +17,11 @@
 /* INCLUDES                                                                  */
 /*---------------------------------------------------------------------------*/
 
+#include <stdlib.h>
+static void *test_malloc(size_t bytes);
+#define malloc test_malloc
 #include "../desktop/audio_player.c"
+#undef malloc
 #include "speaker_fixture.h"
 #include <math.h>
 
@@ -32,6 +36,16 @@ static int64_t now = 1000000;
 /*---------------------------------------------------------------------------*/
 /* TEST SUPPORT                                                              */
 /*---------------------------------------------------------------------------*/
+
+/* The heap of a desktop in use: free memory, in pieces of up to 128 KB. */
+static size_t largest = 131072;
+static int refuse_at;           /* the block refused, counted from 1; 0 for none */
+
+static void *test_malloc(size_t bytes)
+{
+    if (refuse_at && --refuse_at == 0) return NULL;
+    return bytes > largest ? NULL : malloc(bytes);
+}
 
 int tiku_posix_open(const char *path, int flags) { return spk_open(path, flags); }
 ssize_t tiku_posix_read(int fd, void *buf, size_t n) { return spk_read(fd, buf, n); }
@@ -311,6 +325,23 @@ static void test_failures(void)
     jobs();
 }
 
+/** @brief Without room for a part of its memory a player says so, and gives
+ *         back what it had: the sanitizer looks at the end. */
+static void test_no_room(void)
+{
+    surface_audio_player_t *p;
+
+    for (int at = 1; at <= (int)KEPT_BLOCKS; at++) {
+        p = file("ladder.flac", 1);
+        refuse_at = at;
+        jobs();
+        turns(p, 40);
+        assert(!refuse_at && !spk.running);
+        assert(status(p).state == SURFACE_AUDIO_BROKEN && strstr(status(p).why, "memory"));
+        surface_audio_player_close(p);
+    }
+}
+
 /*---------------------------------------------------------------------------*/
 /* A STREAM                                                                  */
 /*---------------------------------------------------------------------------*/
@@ -542,6 +573,7 @@ int main(void)
     test_busy();
     test_two();
     test_failures();
+    test_no_room();
     test_stream();
     assert(spk.fds == 0 && spk.volume == 70);
     puts("audio player: ok");
