@@ -9,12 +9,14 @@
 # test_desktop_build.py - Desktop build tests
 #
 # Checks the font data copied into the product when the desktop is built, the
-# glyphs' coverage after it is overlapped, and the objects SURFACE_MUSIC adds.
+# glyphs' coverage after it is overlapped, the objects SURFACE_MUSIC adds, and
+# the Stomme revision that the build and the package SDK carry.
 #
 # SPDX-License-Identifier: Apache-2.0
 
 """The desktop build copies the font's sources again when any of them changes
-(tikuSurface#11), and stores each glyph's coverage without its repeats."""
+(tikuSurface#11), stores each glyph's coverage without its repeats, and names
+the Stomme revision it is built from (tikuSurface#78)."""
 import os
 from pathlib import Path
 import random
@@ -25,6 +27,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
+import build_app_sdk  # noqa: E402
 import desktop_fonts  # noqa: E402
 
 SOURCES = ('tiku_font.c', 'tiku_font_utf8.inl', 'tiku_font_blend.inl')
@@ -68,6 +71,104 @@ class FontCopy(unittest.TestCase):
         for name in SOURCES:
             with self.subTest(changed=name):
                 self.assertIn('cp ', plan(name))
+
+
+# A hook's GIT_DIR would name its own repository in place of the test's.
+NO_HOOK = {name: value for name, value in os.environ.items() if not name.startswith('GIT_')}
+
+
+def commit(foundation):
+    """Add an empty commit to the repository at @p foundation, made when it is
+    absent, and return its revision."""
+    git = ['git', '-C', str(foundation), '-c', 'user.name=test', '-c', 'user.email=test@example.invalid',
+           '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null']
+    if not (foundation / '.git').exists():
+        foundation.mkdir(parents=True, exist_ok=True)
+        subprocess.run(git + ['init', '-q'], check=True, env=NO_HOOK)
+    subprocess.run(git + ['commit', '-q', '--allow-empty', '-m', 'test'], check=True, env=NO_HOOK)
+    return subprocess.check_output(git + ['rev-parse', 'HEAD'], text=True, env=NO_HOOK).strip()
+
+
+class FoundationRevision(unittest.TestCase):
+    """The desktop's identity header names the Stomme commit in the checkout."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix='surface-identity-')
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.header = self.root / 'build/generated/tiku_sdk_identity.h'
+
+    def build(self):
+        subprocess.run(
+            ['make', '-s', '-f', str(ROOT / 'desktop/desktop.mk'),
+             'DESKTOP_FOUNDATION=' + str(self.root / 'foundation'),
+             'DESKTOP_ASSETS=' + str(self.root), 'DESKTOP_BUILD=' + str(self.root / 'build'),
+             str(self.header)], cwd=self.root, check=True, capture_output=True, env=NO_HOOK)
+        return self.header.read_text()
+
+    def test_follows_the_checkout(self):
+        for _ in range(2):
+            self.assertIn('TIKU_FOUNDATION_REVISION "%s"' % commit(self.root / 'foundation'), self.build())
+
+    def test_stays_with_the_checkout(self):
+        commit(self.root / 'foundation')
+        self.build()
+        os.utime(self.header, (1000, 1000))
+        self.build()
+        self.assertEqual(self.header.stat().st_mtime, 1000, 'every object would be compiled again')
+
+
+# In place of the cross compiler: -E prints the headers of the directory after
+# -I, and each other call writes the five sizes of the SDK's layout.
+COMPILER = """#!%s
+import pathlib, sys
+a = sys.argv[1:]
+if '-E' in a:
+    for p in sorted(pathlib.Path(a[a.index('-I') + 1]).glob('*.h')):
+        print(p.name, p.read_text())
+else:
+    pathlib.Path(a[a.index('-o') + 1] if '-o' in a else a[-1]).write_bytes(bytes(20))
+""" % sys.executable
+
+
+class PackageFingerprint(unittest.TestCase):
+    """Packages stay valid until the interface they are built against changes."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix='surface-sdk-')
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        for tool in ('gcc', 'objcopy'):
+            (self.root / tool).write_text(COMPILER)
+            (self.root / tool).chmod(0o755)
+        for line in (ROOT / 'product/sdk/p4x-headers.txt').read_text().splitlines():
+            key, rest = line.split('/', 1)
+            if key == 'desktop':
+                path = self.root / 'assets' / rest
+            elif rest.startswith('foundation/'):
+                path = self.root / rest
+            else:
+                continue
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('/* ' + path.name + ' */\n')
+            self.header = path
+        commit(self.root / 'foundation')
+
+    def fingerprint(self):
+        with tempfile.TemporaryDirectory(dir=self.root) as work:
+            build_app_sdk.generate(Path(work), self.root / 'assets', self.root / 'foundation',
+                                   str(self.root) + '/', None)
+            return (Path(work) / 'identity.sha256').read_text()
+
+    def test_a_commit_keeps_it(self):
+        before = self.fingerprint()
+        commit(self.root / 'foundation')
+        self.assertEqual(self.fingerprint(), before)
+
+    def test_a_changed_header_changes_it(self):
+        before = self.fingerprint()
+        self.header.write_text('int added;\n')
+        self.assertNotEqual(self.fingerprint(), before)
 
 
 def music_objects(**options):

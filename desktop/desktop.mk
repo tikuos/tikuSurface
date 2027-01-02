@@ -281,10 +281,14 @@ endif
 DESKTOP_HEADERS := $(DESKTOP_GEN)/tiku_sdk_identity.h $(DESKTOP_GEN)/tiku_strings_default.h \
     $(DESKTOP_GEN)/tiku_scores_default.h $(DESKTOP_GEN)/tiku_saslprep_tables.h
 
-$(DESKTOP_GEN)/tiku_sdk_identity.h:
+# Made at each build and replaced when it differs: each object is compiled
+# again when this header is newer.
+.PHONY: desktop-identity
+$(DESKTOP_GEN)/tiku_sdk_identity.h: desktop-identity
 	@mkdir -p $(@D)
 	@printf '#define TIKU_SDK_IDENTITY "tikusurface-desktop"\n#define TIKU_FOUNDATION_REVISION "%s"\n#define TIKU_SDK_HOST "tikuos"\n' \
-	    "$$(git -C $(F) rev-parse HEAD)" > $@
+	    "$$(git -C $(F) rev-parse HEAD)" > $@.new
+	@cmp -s $@.new $@ || cp $@.new $@
 DESKTOP_WALLPAPERS := $(sort $(wildcard $(DESKTOP_ASSETS)/assets/system/wallpapers/*.jpg))
 $(DESKTOP_GEN)/surface_wallpapers.h: $(DESKTOP_WALLPAPERS) $(DESKTOP_ROOT)/desktop/wallpapers.py $(wildcard $(DESKTOP_ASSETS)/assets/system/wallpapers)
 	@mkdir -p $(@D)

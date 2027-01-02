@@ -44,9 +44,10 @@ def generate(work, desktop, foundation, prefix, table, packages=False, target_na
         if target.exists():
             raise ValueError(f"SDK header collision: {target.name}")
         shutil.copyfile(header, target)
-    rev = subprocess.check_output(["git", "-C", foundation, "rev-parse", "HEAD"], text=True).strip()
+    # The fingerprint covers this header. The Stomme revision is left out of it,
+    # so that packages stay valid while the interface is the same.
     (include/"tiku_sdk_identity.h").write_text('#define TIKU_SDK_IDENTITY "tikusurface-desktop"\n'
-            f'#define TIKU_FOUNDATION_REVISION "{rev}"\n#define TIKU_SDK_HOST "tikuos"\n')
+            '#define TIKU_SDK_HOST "tikuos"\n')
     shutil.copyfile(SPEC/"app_sdk.py", work/"app_sdk.py")
     imports_spec = {P4X: "p4x-imports.txt", S31: "s31-imports.txt", RA8P1: "ra8p1-imports.txt"}[target_name]
     shutil.copyfile(SPEC/imports_spec, work/"imports.txt")
