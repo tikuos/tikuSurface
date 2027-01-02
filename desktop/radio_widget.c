@@ -8,7 +8,8 @@
  * radio_widget.c - Radio widget
  *
  * Shows the station and what it plays, with buttons for the station before
- * and the next, Play and the volume, or the list of stations in their place.
+ * and the next, Play and the volume, or in their place the list: the stations
+ * of one group, and from its title back to the groups.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -45,7 +46,7 @@
 #define RWG_ROW_H 32
 #define RWG_LIT_US 200000       /* a button stays lit after its tap */
 
-enum { RWG_PREVIOUS = 1, RWG_PLAY, RWG_NEXT, RWG_STATIONS };
+enum { RWG_PREVIOUS = 1, RWG_PLAY, RWG_NEXT, RWG_STATIONS, RWG_GROUPS };
 
 /*---------------------------------------------------------------------------*/
 /* PRIVATE TYPES                                                             */
@@ -62,8 +63,9 @@ typedef struct {
     tiku_slider_t volume;
     tiku_scrollview_t list;
     wmore_drag_t drag;
-    tiku_rect_t bars, text, loud, loud_line, well;
+    tiku_rect_t bars, text, loud, loud_line, title, well;
     int choosing;               /* the list stands in the controls' place */
+    int group;                  /* whose stations it has, or -1 for the groups */
     int lit;                    /* the button tapped last, or 0 */
     int64_t lit_until;          /* 0 until the next turn */
     int64_t drawn;
@@ -81,6 +83,16 @@ static rwg_t *rwg;                      /* from the first opening on */
 
 static void rwg_redraw(void) { wmore_redraw(rwg->window, rwg->dirty); }
 
+/** @brief How many rows the list has. */
+static int rwg_rows(void)
+{
+    int n = 0;
+
+    if (rwg->group >= 0) return surface_tuner_group(rwg->group).count;
+    while (surface_tuner_listed(n) >= 0) n++;
+    return n;
+}
+
 static void rwg_layout(tiku_rect_t r)
 {
     int x = r.x + RWG_PAD, right = r.x + r.w - RWG_PAD, y = r.y + RWG_PAD, middle = r.x + r.w / 2;
@@ -88,6 +100,7 @@ static void rwg_layout(tiku_rect_t r)
 
     rwg->bars = (tiku_rect_t){x, y, RWG_HEAD, RWG_HEAD};
     rwg->text = (tiku_rect_t){x + RWG_HEAD + 10, y, right - RWG_LIST - x - RWG_HEAD - 10, RWG_HEAD};
+    rwg->title = (tiku_rect_t){x - 4, y - 4, right - RWG_LIST - 4 - x, RWG_LIST};
     tiku_dialog_begin(&rwg->dialog, TIKU_DIALOG_NONE, TIKU_DIALOG_NONE);
     (void)tiku_dialog_add(&rwg->dialog, RWG_STATIONS, (tiku_rect_t){right - RWG_LIST, y - 4, RWG_LIST, RWG_LIST},
                           TIKU_DIALOG_BUTTON, 1);
@@ -95,7 +108,10 @@ static void rwg_layout(tiku_rect_t r)
     rwg->loud = (tiku_rect_t){x, r.y + r.h - RWG_PAD - 28, 32, 28};
     rwg->loud_line = (tiku_rect_t){x + 36, rwg->loud.y, right - x - 36, 28};
     rwg->well = (tiku_rect_t){x, r.y + RWG_PAD + RWG_LIST, right - x, r.h - 2 * RWG_PAD - RWG_LIST};
-    if (!rwg->choosing) {
+    if (rwg->choosing) {
+        if (rwg->group >= 0 && surface_tuner_listed(1) >= 0)
+            (void)tiku_dialog_add(&rwg->dialog, RWG_GROUPS, rwg->title, TIKU_DIALOG_BUTTON, 1);
+    } else {
         (void)tiku_dialog_add(&rwg->dialog, RWG_PREVIOUS,
                               (tiku_rect_t){middle - RWG_PLAY_D / 2 - 14 - RWG_SIDE_W, side, RWG_SIDE_W, RWG_SIDE_H},
                               TIKU_DIALOG_BUTTON, 1);
@@ -117,12 +133,41 @@ static void rwg_button(tiku_surface_t *s, int id, int glyph, const char *label, 
 static void rwg_row(tiku_surface_t *s, tiku_rect_t r, int i, int selected, void *ctx)
 {
     tiku_rgb_t ink = selected ? TIKU_C_SELTEXT : TIKU_C_TEXT;
-    surface_tuner_station_t station = surface_tuner_station(i);
-    int on = surface_tuner_plays() && !strcmp(station.url, rwg->radio->url);
+    tiku_rect_t name = {r.x + 30, r.y, r.w - 34, r.h}, many = {r.x + r.w - 40, r.y, 36, r.h};
+    surface_tuner_station_t station;
+    char count[12];
+    int on;
 
     (void)ctx;
+    if (rwg->group < 0) {
+        surface_tuner_group_t group = surface_tuner_group(surface_tuner_listed(i));
+
+        snprintf(count, sizeof count, "%d", group.count);
+        name.w -= many.w;
+        tiku_text_line_draw(s, name, 0, group.name, ink);
+        tiku_text_line_draw(s, many, 0, count, tiku_dim(ink, selected ? TIKU_C_SELECT : TIKU_C_DOC));
+        return;
+    }
+    station = surface_tuner_station(surface_tuner_group(rwg->group).first + i);
+    on = surface_tuner_plays() && !strcmp(station.url, rwg->radio->url);
     if (on) surface_audio_glyph(s, (tiku_rect_t){r.x + 2, r.y + 4, 24, r.h - 8}, SURFACE_GLYPH_PLAY, ink);
-    tiku_text_line_draw(s, (tiku_rect_t){r.x + 30, r.y, r.w - 34, r.h}, on ? TIKU_FONT_BOLD : 0, station.name, ink);
+    tiku_text_line_draw(s, name, on ? TIKU_FONT_BOLD : 0, station.name, ink);
+}
+
+/** @brief What the list has; with a way back to the groups, a button. */
+static void rwg_draw_title(tiku_surface_t *s)
+{
+    int back = rwg->group >= 0 && surface_tuner_listed(1) >= 0;
+    tiku_rect_t t = rwg->title;
+
+    if (back) {
+        rwg_button(s, RWG_GROUPS, SURFACE_GLYPH_NONE, "Groups", 0);
+        surface_audio_glyph(s, (tiku_rect_t){t.x + 2, t.y, 28, t.h}, SURFACE_GLYPH_BACK, TIKU_C_TEXT);
+    }
+    t.w -= back ? 34 : 4;
+    t.x += back ? 32 : 4;
+    tiku_text_line_draw(s, t, TIKU_FONT_BOLD, rwg->group < 0 ? "Stations" : surface_tuner_group(rwg->group).name,
+                        TIKU_C_TEXT);
 }
 
 /** @brief The station, bold where that fits, and under it what it plays,
@@ -159,9 +204,8 @@ static void rwg_paint(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r, void *
     rwg_button(s, RWG_STATIONS, rwg->choosing ? SURFACE_GLYPH_CLOSE : SURFACE_GLYPH_LIST,
                rwg->choosing ? "Close" : "Stations", 0);
     if (rwg->choosing) {
-        tiku_text_line_draw(s, (tiku_rect_t){r.x + RWG_PAD, r.y + 8, r.w - 2 * RWG_PAD - RWG_LIST, RWG_LIST},
-                            TIKU_FONT_BOLD, "Stations", TIKU_C_TEXT);
-        tiku_scrollview_draw(&rwg->list, s, rwg->well, 0, rwg_row, NULL, "");
+        rwg_draw_title(s);
+        tiku_scrollview_draw(&rwg->list, s, rwg->well, 0, rwg_row, NULL, SURFACE_TUNER_NONE);
     } else {
         surface_audio_bars(s, rwg->bars, rwg->radio->player);
         rwg_draw_text(s);
@@ -185,16 +229,26 @@ static void rwg_toggle(void)
     else surface_tuner_start(SURFACE_TUNER_WIDGET);
 }
 
+/** @brief List the stations of the group @p g, or the groups with -1, with
+ *         the radio's station or its group chosen. */
+static void rwg_list(int g)
+{
+    int i = surface_tuner_find(rwg->radio->url), of = surface_tuner_group_of(i), row = -1;
+
+    rwg->group = g;
+    if (g >= 0 && of == g) row = i - surface_tuner_group(g).first;
+    for (int n = 0; g < 0 && surface_tuner_listed(n) >= 0; n++)
+        if (surface_tuner_listed(n) == of) row = n;
+    tiku_scrollview_init(&rwg->list, RWG_ROW_H, 1);
+    tiku_scrollview_set_count(&rwg->list, rwg_rows(), rwg->well);
+    if (row >= 0) tiku_scrollview_select(&rwg->list, row, rwg->well);
+}
+
 /** @brief Show the list with the radio's station in it, or the controls. */
 static void rwg_choose(int on)
 {
-    int at = surface_tuner_find(rwg->radio->url);
-
     rwg->choosing = on;
-    if (!on) return;
-    tiku_scrollview_init(&rwg->list, RWG_ROW_H, 1);
-    tiku_scrollview_set_count(&rwg->list, surface_tuner_count(), rwg->well);
-    if (at >= 0) tiku_scrollview_select(&rwg->list, at, rwg->well);
+    if (on) rwg_list(surface_tuner_at());
 }
 
 static void rwg_activate(int id)
@@ -202,6 +256,7 @@ static void rwg_activate(int id)
     if (id == RWG_PREVIOUS) surface_tuner_move(-1, SURFACE_TUNER_WIDGET);
     else if (id == RWG_NEXT) surface_tuner_move(1, SURFACE_TUNER_WIDGET);
     else if (id == RWG_PLAY) rwg_toggle();
+    else if (id == RWG_GROUPS) rwg_list(-1);
     else rwg_choose(!rwg->choosing);
     rwg->lit = id;
     rwg->lit_until = 0;
@@ -211,8 +266,10 @@ static int rwg_list_event(const tiku_event_t *ev)
 {
     int chosen, taken = surface_audio_list_event(&rwg->list, rwg->well, ev, &chosen);
 
-    if (chosen >= 0) {
-        surface_tuner_play(chosen, SURFACE_TUNER_WIDGET);
+    if (chosen >= 0 && rwg->group < 0) {
+        rwg_list(surface_tuner_listed(chosen));
+    } else if (chosen >= 0) {
+        surface_tuner_play(surface_tuner_group(rwg->group).first + chosen, SURFACE_TUNER_WIDGET);
         rwg_choose(0);
     }
     return taken;
@@ -298,6 +355,7 @@ tiku_window_t *surface_radio_widget_open(tiku_workspace_t *workspace, tiku_rect_
     tiku_dialog_init(&rwg->dialog);
     tiku_slider_init(&rwg->volume, 0, 100, radio->volume, 5);
     rwg->choosing = rwg->lit = 0;
+    rwg->group = -1;
     rwg->seen = radio->changes;
     rwg_redraw();
     return rwg->window;
@@ -323,7 +381,8 @@ void surface_radio_widget_tick(int64_t now)
     if (radio->changes != rwg->seen) {
         rwg->seen = radio->changes;
         if (!rwg->volume.tracking) (void)tiku_slider_set(&rwg->volume, radio->volume);
-        if (rwg->choosing) tiku_scrollview_set_count(&rwg->list, surface_tuner_count(), rwg->well);
+        if (rwg->group >= 0 && !surface_tuner_group(rwg->group).shown) rwg_list(surface_tuner_at());
+        if (rwg->choosing) tiku_scrollview_set_count(&rwg->list, rwg_rows(), rwg->well);
         again = 1;
     }
     if (again) {
@@ -351,6 +410,12 @@ void surface_radio_widget_status(surface_radio_widget_status_t *out)
     out->open = rwg && rwg->window;
     out->volume = radio ? radio->volume : -1;
     if (!radio) return;
+    for (int g = 1; radio->ready && g < SURFACE_TUNER_GROUPS; g++) {
+        surface_tuner_group_t group = surface_tuner_group(g);
+        size_t n = strlen(out->countries);
+
+        snprintf(out->countries + n, sizeof out->countries - n, "%s%s=%d", n ? " " : "", group.name, group.shown);
+    }
     out->playing = surface_tuner_plays();
     snprintf(out->station, sizeof out->station, "%s", radio->name);
     snprintf(out->title, sizeof out->title, "%s", radio->air.title);
@@ -380,6 +445,20 @@ void surface_radio_widget_station(const char *name)
             surface_tuner_tune(i, SURFACE_TUNER_WIDGET);
             return;
         }
+}
+
+void surface_radio_widget_ready(void) { (void)surface_tuner_use(); }
+
+void surface_radio_widget_country(const char *text)
+{
+    size_t n = strcspn(text, "=");
+
+    if (!surface_tuner_use() || !text[n]) return;
+    for (int g = 1; g < SURFACE_TUNER_GROUPS; g++) {
+        const char *name = surface_tuner_group(g).name;
+
+        if (strlen(name) == n && !strncasecmp(name, text, n)) surface_tuner_show(g, text[n + 1] == '1');
+    }
 }
 
 void surface_radio_widget_volume(int percent)

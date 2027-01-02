@@ -685,8 +685,8 @@ int surface_ui_read_radio_playing(char *buf, size_t cap);
 int surface_ui_write_radio_playing(const char *buf, size_t len);
 /** @brief Read the name of the station the radio is set to. */
 int surface_ui_read_radio_station(char *buf, size_t cap);
-/** @brief Set the radio to a station by its name or its number in the list,
- *         from 1; one that is not in the list leaves it as it is. */
+/** @brief Set the radio to a station by its name or its number among all
+ *         stations, from 1; one that does not exist leaves it as it is. */
 int surface_ui_write_radio_station(const char *buf, size_t len);
 /** @brief Read the radio's volume, 0 to 100; SURFACE_UI_EIO before the
  *         radio was used. */
@@ -697,6 +697,12 @@ int surface_ui_write_radio_volume(const char *buf, size_t len);
 int surface_ui_read_radio_title(char *buf, size_t cap);
 /** @brief Read what the radio does, or why it is silent. */
 int surface_ui_read_radio_status(char *buf, size_t cap);
+/** @brief Read which countries' stations are shown, such as
+ *         "Singapore=1 Sweden=0"; SURFACE_UI_EIO until the radio's settings
+ *         are read, which the first call asks for. */
+int surface_ui_read_radio_countries(char *buf, size_t cap);
+/** @brief Show a country's stations ("Sweden=1") or not ("Sweden=0"). */
+int surface_ui_write_radio_countries(const char *buf, size_t len);
 #endif
 
 #endif /* SURFACE_UI_VFS_H_ */

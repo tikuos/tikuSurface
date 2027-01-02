@@ -35,6 +35,8 @@ typedef struct {
     char station[48];
     char title[160];            /**< of what plays now, or empty */
     char status[96];            /**< in a few words */
+    char countries[96];         /**< each with "=1" when it is shown, else
+                                     "=0"; empty before the settings are read */
 } surface_radio_widget_status_t;
 
 /*---------------------------------------------------------------------------*/
@@ -57,10 +59,17 @@ void surface_radio_widget_status(surface_radio_widget_status_t *out);
 void surface_radio_widget_play(int on);
 
 /** @brief Set the radio to the station called @p name, in any case, or with
- *         that number in the list, which begins with 1. Another name leaves
- *         it as it is. */
+ *         that number in the list of all groups, shown or not, which begins
+ *         with 1. Another name leaves it as it is. */
 void surface_radio_widget_station(const char *name);
 
 void surface_radio_widget_volume(int percent);
+
+/** @brief Have the radio's settings read, if they are not yet. */
+void surface_radio_widget_ready(void);
+
+/** @brief Show a country's stations or not: "India=1" or "India=0", in any
+ *         case. Another name changes nothing. */
+void surface_radio_widget_country(const char *text);
 
 #endif

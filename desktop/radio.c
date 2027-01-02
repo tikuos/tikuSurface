@@ -7,8 +7,8 @@
  *
  * radio.c - Radio
  *
- * The window with the list of stations, the one that plays, and a form for
- * the user's own.
+ * The window with the stations of one group, a strip that changes the group,
+ * the station that plays, and a form for the user's own.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -39,12 +39,14 @@
 #define PAD 10
 #define BARS_W 104
 #define HEAD_H 72
+#define GROUPS_H 30
 
 /*---------------------------------------------------------------------------*/
 /* PRIVATE TYPES                                                             */
 /*---------------------------------------------------------------------------*/
 
-enum { RAD_PLAY = 1, RAD_ADD, RAD_REMOVE, RAD_NAME, RAD_ADDRESS, RAD_SAVE, RAD_CANCEL };
+enum { RAD_PLAY = 1, RAD_ADD, RAD_REMOVE, RAD_NAME, RAD_ADDRESS, RAD_SAVE, RAD_CANCEL,
+       RAD_GROUP /* and one for each group after it */ };
 
 /** @brief The window's state; only the desktop's loop touches it. */
 typedef struct {
@@ -54,11 +56,12 @@ typedef struct {
     void (*damage)(tiku_window_t *window, tiku_rect_t rect);
     const surface_tuner_t *radio;
     uint32_t seen, titles;      /* its changes and titles at the last drawing */
-    int at;                     /* the station it was set to */
+    char at[SURFACE_TUNER_URL_MAX];     /* the station it was set to */
+    int group;                  /* the one that is listed, or -1 */
     tiku_dialog_t dialog;
     tiku_slider_t volume;
     tiku_scrollview_t list;
-    tiku_rect_t bars, text, loud, loud_line, well, foot;
+    tiku_rect_t bars, text, loud, loud_line, groups, well, foot;
     tiku_rect_t field[2];
     int adding;                 /* the form stands in the list's place */
     tiku_field_t name, address;
@@ -75,24 +78,55 @@ static radio_t *rad;                    /* from the first opening on */
 
 _Static_assert(SURFACE_TUNER_URL_MAX == TIKU_FIELD_MAX, "the form takes an address the radio takes");
 
-/** @brief Show the stations as they are now, with the radio's own chosen
- *         when it was set to another. */
+static void layout(tiku_rect_t r);
+
+/** @brief The stations that are listed. */
+static surface_tuner_group_t listed(void)
+{
+    return rad->group < 0 ? (surface_tuner_group_t){0} : surface_tuner_group(rad->group);
+}
+
+/** @brief The chosen station, or -1. */
+static int chosen(void)
+{
+    int row = tiku_scrollview_chosen(&rad->list);
+
+    return row < 0 ? -1 : listed().first + row;
+}
+
+/** @brief List the group @p g, with the radio's station chosen when it is
+ *         one of them. */
+static void list(int g)
+{
+    int i = surface_tuner_find(rad->radio->url);
+
+    rad->group = g;
+    tiku_scrollview_init(&rad->list, ROW_H, 1);
+    layout(tiku_window_content(rad->window));
+    tiku_scrollview_set_count(&rad->list, listed().count, rad->well);
+    if (g >= 0 && surface_tuner_group_of(i) == g) tiku_scrollview_select(&rad->list, i - listed().first, rad->well);
+}
+
+/** @brief Show the stations as they are now, and the group of the radio's
+ *         own when it was set to another. */
 static void sync(void)
 {
-    int at = surface_tuner_find(rad->radio->url);
+    if (strcmp(rad->at, rad->radio->url) != 0) {
+        int g = surface_tuner_group_of(surface_tuner_find(rad->radio->url));
 
-    tiku_scrollview_set_count(&rad->list, surface_tuner_count(), rad->well);
-    if (at >= 0 && at != rad->at) tiku_scrollview_select(&rad->list, at, rad->well);
-    rad->at = at;
+        snprintf(rad->at, sizeof rad->at, "%s", rad->radio->url);
+        list(g >= 0 && surface_tuner_group(g).shown ? g : rad->group);
+    }
+    if (rad->group < 0 || !listed().shown) list(surface_tuner_at());
+    layout(tiku_window_content(rad->window));
+    tiku_scrollview_set_count(&rad->list, listed().count, rad->well);
     if (!rad->volume.tracking) (void)tiku_slider_set(&rad->volume, rad->radio->volume);
 }
 
 static void toggle(void)
 {
-    int chosen = tiku_scrollview_chosen(&rad->list);
-
     if (surface_tuner_plays()) surface_tuner_stop();
-    else if (chosen >= 0) surface_tuner_play(chosen, SURFACE_TUNER_WINDOW);
+    else if (chosen() >= 0) surface_tuner_play(chosen(), SURFACE_TUNER_WINDOW);
     else surface_tuner_start(SURFACE_TUNER_WINDOW);
 }
 
@@ -104,7 +138,6 @@ static void layout(tiku_rect_t r)
 {
     int bh = tiku_ui_button_h(), big = bh + 10, x = r.x + PAD, right = r.x + r.w - PAD, y = r.y + PAD;
     int wide = tiku_ui_button_w("Add station...", 100), side = tiku_ui_button_w("Remove", 80);
-    int chosen = tiku_scrollview_chosen(&rad->list);
 
     rad->bars = (tiku_rect_t){x, y, BARS_W, HEAD_H};
     rad->text = (tiku_rect_t){x + BARS_W + PAD, y, right - x - BARS_W - PAD, HEAD_H};
@@ -116,6 +149,20 @@ static void layout(tiku_rect_t r)
     rad->loud_line = (tiku_rect_t){rad->loud.x + bh, y + 8, right - rad->loud.x - bh, bh - 6};
     if (rad->loud_line.w > 180) rad->loud_line.w = 180;
     y += big + 8;
+    rad->groups = (tiku_rect_t){x, y, right - x, 0};
+    if (!rad->adding && surface_tuner_listed(1) >= 0) {
+        int n = 1;
+
+        while (surface_tuner_listed(n) >= 0) n++;
+        rad->groups.h = GROUPS_H;
+        for (int i = 0; i < n; i++) {
+            int from = i * rad->groups.w / n, to = (i + 1) * rad->groups.w / n;
+
+            (void)tiku_dialog_add(&rad->dialog, RAD_GROUP + surface_tuner_listed(i),
+                                  (tiku_rect_t){x + from, y, to - from, GROUPS_H}, TIKU_DIALOG_BUTTON, 1);
+        }
+        y += GROUPS_H + 8;
+    }
     rad->foot = (tiku_rect_t){r.x, r.y + r.h - PAD - bh, r.w, bh};
     rad->well = (tiku_rect_t){r.x + PAD, y, r.w - 2 * PAD, rad->foot.y - 8 - y};
     if (rad->well.h < 0) rad->well.h = 0;
@@ -134,7 +181,7 @@ static void layout(tiku_rect_t r)
         (void)tiku_dialog_add(&rad->dialog, RAD_ADD, (tiku_rect_t){x, rad->foot.y, wide, bh},
                               TIKU_DIALOG_BUTTON, surface_tuner_room());
         (void)tiku_dialog_add(&rad->dialog, RAD_REMOVE, (tiku_rect_t){x + wide + 8, rad->foot.y, side, bh},
-                              TIKU_DIALOG_BUTTON, surface_tuner_edits() && chosen >= 0 && chosen < surface_tuner_own());
+                              TIKU_DIALOG_BUTTON, surface_tuner_edits() && chosen() >= 0 && chosen() < surface_tuner_own());
     }
     tiku_dialog_end(&rad->dialog);
 }
@@ -146,7 +193,7 @@ static void layout(tiku_rect_t r)
 static void draw_row(tiku_surface_t *s, tiku_rect_t r, int i, int selected, void *ctx)
 {
     tiku_rgb_t ink = selected ? TIKU_C_SELTEXT : TIKU_C_TEXT;
-    surface_tuner_station_t station = surface_tuner_station(i);
+    surface_tuner_station_t station = surface_tuner_station(listed().first + i);
     int half = (r.w - 32) / 2, on = surface_tuner_plays() && !strcmp(station.url, rad->radio->url);
 
     (void)ctx;
@@ -180,6 +227,22 @@ static void draw_head(tiku_surface_t *s)
     tiku_text_line_draw(s, t, 0, rad->radio->air.title, TIKU_C_TEXT);
     t.y += h;
     tiku_text_line_draw(s, t, 0, line, tiku_dim(TIKU_C_TEXT, TIKU_C_PANEL));
+}
+
+static void draw_groups(tiku_surface_t *s)
+{
+    const char *name[SURFACE_TUNER_GROUPS];
+    int n = 0, on = -1, held = -1, g;
+    unsigned look = 0;
+
+    if (!rad->groups.h) return;
+    for (; (g = surface_tuner_listed(n)) >= 0; n++) {
+        name[n] = surface_tuner_group(g).name;
+        if (g == rad->group) on = n;
+        if (tiku_dialog_pressed(&rad->dialog, RAD_GROUP + g)) held = n;
+        if (tiku_dialog_focused(&rad->dialog, RAD_GROUP + g)) look = TIKU_S_FOCUS;
+    }
+    tiku_ui_segmented(s, rad->groups, name, n, on, held, look);
 }
 
 static void draw_form(tiku_surface_t *s)
@@ -227,8 +290,9 @@ static void draw(tiku_window_t *w, tiku_surface_t *s, tiku_rect_t r, void *ctx)
 
         if (label) tiku_ui_dialog_button(s, &rad->dialog, c->id, c->rect, label, c->enabled);
     }
+    draw_groups(s);
     if (rad->adding) draw_form(s);
-    else tiku_scrollview_draw(&rad->list, s, rad->well, 0, draw_row, NULL, "");
+    else tiku_scrollview_draw(&rad->list, s, rad->well, 0, draw_row, NULL, SURFACE_TUNER_NONE);
     s->clip = clip;
 }
 
@@ -258,18 +322,20 @@ static void save(void)
 {
     const char *url = rad->address.text + strspn(rad->address.text, " ");
     char clean[TIKU_FIELD_MAX];
+    int there;
 
     snprintf(clean, sizeof clean, "%s", url);
     clean[strcspn(clean, " \t")] = '\0';
     if (!strncmp(clean, "https:", 6)) {
         snprintf(rad->refused, sizeof rad->refused, "The radio plays addresses that begin with http://, not https://.");
-    } else if (surface_tuner_find(clean) >= 0) {
-        snprintf(rad->refused, sizeof rad->refused, "This station is in the list already.");
+    } else if ((there = surface_tuner_find(clean)) >= 0) {
+        snprintf(rad->refused, sizeof rad->refused, "This station is in the list already, under %s.",
+                 surface_tuner_group(surface_tuner_group_of(there)).name);
     } else if (!surface_tuner_add(rad->name.text, clean)) {
         snprintf(rad->refused, sizeof rad->refused, "This is no address of a station.");
     } else {
         rad->adding = 0;
-        sync();
+        list(SURFACE_TUNER_YOURS);
         tiku_scrollview_select(&rad->list, surface_tuner_own() - 1, rad->well);
     }
 }
@@ -296,9 +362,9 @@ static int form_event(const tiku_event_t *ev)
 
 static int list_event(const tiku_event_t *ev)
 {
-    int chosen, taken = surface_audio_list_event(&rad->list, rad->well, ev, &chosen);
+    int row, taken = surface_audio_list_event(&rad->list, rad->well, ev, &row);
 
-    if (chosen >= 0) surface_tuner_play(chosen, SURFACE_TUNER_WINDOW);
+    if (row >= 0) surface_tuner_play(listed().first + row, SURFACE_TUNER_WINDOW);
     return taken;
 }
 
@@ -327,9 +393,10 @@ static int event(tiku_window_t *w, const tiku_event_t *ev, void *ctx)
         taken = res.taken;
         if (res.activated == RAD_PLAY) toggle();
         else if (res.activated == RAD_ADD) open_form();
-        else if (res.activated == RAD_REMOVE) surface_tuner_remove(tiku_scrollview_chosen(&rad->list));
+        else if (res.activated == RAD_REMOVE) surface_tuner_remove(chosen());
         else if (res.activated == RAD_SAVE) save();
         else if (res.activated == RAD_CANCEL) rad->adding = 0;
+        else if (res.activated >= RAD_GROUP) list(res.activated - RAD_GROUP);
     }
     if (!taken && !rad->adding) taken = list_event(ev);
     if (taken) *rad->dirty = 1;
@@ -390,8 +457,8 @@ tiku_window_t *surface_radio_open(tiku_workspace_t *workspace, tiku_rect_t area,
         tiku_dialog_init(&rad->dialog);
         tiku_scrollview_init(&rad->list, ROW_H, 1);
         tiku_slider_init(&rad->volume, 0, 100, rad->radio->volume, 5);
-        layout(tiku_window_content(rad->window));
-        rad->at = -1;
+        rad->at[0] = '\0';
+        rad->group = -1;
         rad->seen = rad->radio->changes;
         sync();
     }

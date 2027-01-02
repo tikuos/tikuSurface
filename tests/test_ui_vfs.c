@@ -211,6 +211,10 @@ void surface_radio_widget_play(int on) { mock.radio.playing = on; }
 void surface_radio_widget_volume(int percent) { mock.radio.volume = percent; }
 void surface_radio_widget_station(const char *name)
 { snprintf(mock.radio.station, sizeof mock.radio.station, "%s", name); }
+void surface_radio_widget_ready(void)
+{ snprintf(mock.radio.countries, sizeof mock.radio.countries, "Singapore=1 Sweden=1"); }
+void surface_radio_widget_country(const char *text)
+{ snprintf(mock.radio.countries, sizeof mock.radio.countries, "told %s", text); }
 
 /* The armed fixture package as fixture_source.c gives it, NULL for none. */
 static const char *fixture_armed;
@@ -1348,6 +1352,20 @@ int main(void)
         assert(tiku_vfs_write("/surface/widgets/radio/station", "FIP Jazz", 8u) == TIKU_VFS_OK);
         tiku_trk_builtin_turn_hook();
         assert(!mock.radio.open && !mock.radio.playing);
+        /* The first reading of the countries asks for the radio's settings. */
+        assert(!mock.radio.countries[0]);
+        assert(tiku_vfs_read("/surface/widgets/radio/countries", buf, sizeof buf) < 0);
+        tiku_trk_builtin_turn_hook();
+        assert(tiku_vfs_read("/surface/widgets/radio/countries", buf, sizeof buf) > 0 &&
+               !strcmp(buf, "Singapore=1 Sweden=1\n"));
+        assert(tiku_vfs_write("/surface/widgets/radio/countries", "Sweden", 6u) == TIKU_VFS_EINVAL);
+        assert(tiku_vfs_write("/surface/widgets/radio/countries", "Sweden=2", 8u) == TIKU_VFS_EINVAL);
+        assert(tiku_vfs_write("/surface/widgets/radio/countries", "=1", 2u) == TIKU_VFS_EINVAL);
+        assert(tiku_vfs_write("/surface/widgets/radio/countries", "", 0u) == TIKU_VFS_EINVAL);
+        assert(tiku_vfs_write("/surface/widgets/radio/countries", "Sweden=0\n", 9u) == TIKU_VFS_OK);
+        tiku_trk_builtin_turn_hook();
+        assert(tiku_vfs_read("/surface/widgets/radio/countries", buf, sizeof buf) > 0 &&
+               !strcmp(buf, "told Sweden=0\n"));
         assert(tiku_vfs_read("/surface/widgets/radio/volume", buf, sizeof buf) > 0 && !strcmp(buf, "35\n"));
         assert(tiku_vfs_read("/surface/widgets/radio/station", buf, sizeof buf) > 0 && !strcmp(buf, "FIP Jazz\n"));
         assert(tiku_vfs_write("/surface/widgets/radio/playing", "1", 1u) == TIKU_VFS_OK);

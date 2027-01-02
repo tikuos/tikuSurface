@@ -62,6 +62,26 @@ static void turns(unsigned ms)
     }
 }
 
+/** @brief The station @p i of those the radio comes with. */
+static surface_tuner_station_t came(int i) { return surface_tuner_station(tuner->owns + i); }
+
+#define GIVEN (surface_tuner_count() - tuner->owns)
+
+/** @brief The place of the given station @p name among the given ones. */
+static int place(const char *name)
+{
+    int i = 0;
+
+    while (strcmp(came(i).name, name)) assert(++i < GIVEN);
+    return i;
+}
+
+/** @brief The station in the row @p i of the list. */
+static surface_tuner_station_t in_row(int i)
+{
+    return surface_tuner_station(surface_tuner_group(rwg->group).first + i);
+}
+
 static void open_widget(void)
 {
     assert(surface_radio_widget_open(desk, (tiku_rect_t){0, 0, 1024, 560}, &dirty, NULL) == rwg->window);
@@ -108,15 +128,6 @@ static tiku_rect_t row(int i)
 /* TESTS                                                                     */
 /*---------------------------------------------------------------------------*/
 
-/** @brief The place in the list of the radio's own station @p name. */
-static int place(const char *name)
-{
-    int i = 0;
-
-    while (strcmp(given[i].name, name)) assert(++i < GIVEN);
-    return i;
-}
-
 /** @brief Nothing of the radio is there before its first use, and Play goes
  *         to the kept station even before that was read. */
 static void test_begin(void)
@@ -129,22 +140,25 @@ static void test_begin(void)
     surface_radio_tick(now);
     surface_radio_widget_close();
     surface_radio_widget_status(&st);
-    assert(!st.open && !st.playing && st.volume == -1 && !st.station[0] && !tuner);
+    assert(!st.open && !st.playing && st.volume == -1 && !st.station[0] && !st.countries[0] && !tuner);
 
     surface_audio_home(path, sizeof path, "");
     assert(!mkdir(path, 0755));
     surface_audio_home(path, sizeof path, KEPT_NAME);
-    assert((f = fopen(path, "w")) != NULL && fprintf(f, "35 %s\n", given[place("BBC World Service")].url) > 0 && !fclose(f));
+    assert((f = fopen(path, "w")) != NULL && fputs("35 http://stream.live.vc.bbcmedia.co.uk/bbc_world_service\n", f) >= 0 && !fclose(f));
     stations(1);
     open_widget();
     assert(shows("Radio\n") && !rwg->radio->name[0]);
     press_button(RWG_PLAY);
     assert(surface_tuner_plays() && !world.connections && shows("Radio\nConnecting...\n"));
+    surface_radio_widget_status(&st);
+    assert(!st.countries[0]);                   /* not known yet */
     turns(1500);
     assert(plays() && spk.volume == 35 && shows("BBC World Service\nNews\n"));
     surface_radio_widget_status(&st);
     assert(st.open && st.playing && st.volume == 35 && !strcmp(st.station, "BBC World Service"));
     assert(!strncmp(st.status, "MP3, ", 5) && !st.title[0]);
+    assert(!strcmp(st.countries, "Singapore=1 Sweden=1 India=1 World=1"));
     press_button(RWG_PLAY);
     turns(100);
     assert(!plays() && !world.open && !rwg->radio->player);
@@ -194,26 +208,27 @@ static void test_steps(void)
     assert(!rwg->lit);
     turns(1200);
     assert(plays() && shows("NPR\n") && !strcmp(world.host, "npr-ice.streamguys1.com"));
-    for (int i = place("NPR"); i > 0; i--) press_button(RWG_PREVIOUS);
-    assert(!strcmp(rwg->radio->name, "Kiss92"));
-    press_button(RWG_PREVIOUS);                 /* the last one comes before the first */
-    assert(!strcmp(rwg->radio->name, given[GIVEN - 1].name));
+    press_button(RWG_PREVIOUS);
+    assert(!strcmp(rwg->radio->name, "BBC World Service"));
+    press_button(RWG_PREVIOUS);                 /* the group's last comes before its first */
+    assert(!strcmp(rwg->radio->name, came(GIVEN - 1).name));
     turns(1500);
-    assert(plays() && world.open && strstr(world.request, "secretagent"));
+    assert(plays() && world.open && strstr(world.request, "GET /asp-s "));
     press_button(RWG_PLAY);
     turns(1200);
     before = keeps;
     for (int i = 0; i < 3; i++) press_button(RWG_NEXT);
-    assert(!strcmp(rwg->radio->name, "Money FM 89.3") && shows("Money FM 89.3\nSingapore, business talk\n"));
+    assert(!strcmp(rwg->radio->name, "WNYC") && shows("WNYC\nNew York, talk\n"));
     turns(100);
     assert(!surface_tuner_plays() && !world.open && keeps == before);
     kept(text, sizeof text);
-    snprintf(expected, sizeof expected, "35 %s\n", given[2].url);
+    snprintf(expected, sizeof expected, "35 %s\n", came(place("WNYC")).url);
     assert(!strcmp(text, expected) && keeps == before + 1);
 }
 
-/** @brief The list: shown by a tap on the station or its button, scrolled by
- *         a drag, and left by a choice. */
+/** @brief The list: shown by a tap on the station or its button, with the
+ *         group of the radio's station, scrolled by a drag, and left by a
+ *         choice. */
 static void test_list(void)
 {
     tiku_rect_t r;
@@ -221,11 +236,11 @@ static void test_list(void)
 
     stations(2);
     tap(rwg->window, rwg->text.x + 20, rwg->text.y + 10);
-    assert(rwg->choosing && shows("Stations\n") && tiku_scrollview_chosen(&rwg->list) == 2);
+    assert(rwg->choosing && shows("World\n") && tiku_scrollview_chosen(&rwg->list) == 2);
     press_button(RWG_STATIONS);
     assert(!rwg->choosing && !surface_tuner_plays());
     press_button(RWG_STATIONS);
-    assert(rwg->choosing && shows("Kiss92\nONE FM 91.3\n"));
+    assert(rwg->choosing && shows("BBC World Service\nNPR\n"));
     top = rwg->list.list.top;
     r = row(top + 3);
     point(rwg->window, TIKU_EVENT_POINTER_DOWN, r.x + 60, r.y + 10);
@@ -235,7 +250,9 @@ static void test_list(void)
     assert(rwg->choosing && !surface_tuner_plays() && rwg->list.list.top > top);
     top = rwg->list.list.top;
     tap(rwg->window, rwg->text.x + 20, rwg->text.y + 10);
-    assert(rwg->choosing && rwg->list.list.top == top);
+    assert(rwg->choosing && rwg->group == -1);  /* the title, which leads to the groups */
+    rwg_list(SURFACE_TUNER_WORLD);
+    top = rwg->list.list.top;
     r = row(top + 1);                           /* ends on the next row, and plays none */
     point(rwg->window, TIKU_EVENT_POINTER_DOWN, r.x + 60, r.y + r.h - 2);
     point(rwg->window, TIKU_EVENT_POINTER_UP, r.x + 60, r.y + r.h + 2);
@@ -243,13 +260,102 @@ static void test_list(void)
     r = row(rwg->list.list.top + 1);
     tap(rwg->window, r.x + 60, r.y + r.h / 2);
     assert(!rwg->choosing && surface_tuner_plays());
-    assert(!strcmp(rwg->radio->url, given[rwg->list.list.top + 1].url));
+    assert(!strcmp(rwg->radio->url, in_row(rwg->list.list.top + 1).url));
     turns(1500);
     assert(plays());
     press_button(RWG_STATIONS);
     r = row(tiku_scrollview_chosen(&rwg->list));    /* the one that plays is in view */
-    assert(!strcmp(given[tiku_scrollview_chosen(&rwg->list)].url, rwg->radio->url));
+    assert(!strcmp(in_row(tiku_scrollview_chosen(&rwg->list)).url, rwg->radio->url));
     press_button(RWG_STATIONS);
+    assert(plays());
+}
+
+static void tap_row(int i)
+{
+    tiku_rect_t r = row(i);
+
+    tap(rwg->window, r.x + 60, r.y + r.h / 2);
+}
+
+/** @brief Whether the widget shows the groups @p names and their counts. */
+static int groups(const char *names)
+{
+    char text[200] = "Stations\n", name[20];
+    int n;
+
+    for (; sscanf(names, "%19s%n", name, &n) == 1; names += n)
+        for (int g = 0; g < SURFACE_TUNER_GROUPS; g++)
+            if (!strcmp(surface_tuner_group(g).name, name))
+                sprintf(text + strlen(text), "%s\n%d\n", name, surface_tuner_group(g).count);
+    return shows(text);
+}
+
+/** @brief The list's title leads to the groups, and a group to its stations;
+ *         the buttons stay in the group. */
+static void test_groups(void)
+{
+    surface_radio_widget_status_t st;
+
+    surface_tuner_stop();
+    stations(3);
+    press_button(RWG_STATIONS);
+    assert(rwg->group == SURFACE_TUNER_WORLD);
+    press_button(RWG_GROUPS);
+    assert(rwg->choosing && rwg->group == -1 && !surface_tuner_plays());
+    assert(groups("Singapore Sweden India World") && tiku_scrollview_chosen(&rwg->list) == 3);
+    for (int i = 0; i < rwg->dialog.count; i++) assert(rwg->dialog.control[i].id != RWG_GROUPS);
+    tap_row(1);
+    assert(rwg->choosing && rwg->group == SURFACE_TUNER_SWEDEN && !surface_tuner_plays());
+    assert(shows("Sweden\nP4 Uppland\nStudentradion 98,9\n") && tiku_scrollview_chosen(&rwg->list) == -1);
+    tap_row(0);
+    turns(1500);
+    assert(!rwg->choosing && plays() && shows("P4 Uppland\nUppsala, news and music\n"));
+    press_button(RWG_PREVIOUS);
+    assert(!strcmp(rwg->radio->name, "Radio Gällivare"));
+    press_button(RWG_NEXT);
+    assert(!strcmp(rwg->radio->name, "P4 Uppland"));
+    turns(1500);
+
+    /* A group that is switched off while its stations are listed. */
+    press_button(RWG_STATIONS);
+    assert(rwg->group == SURFACE_TUNER_SWEDEN);
+    surface_radio_widget_country("sweden=0");
+    turns(40);
+    assert(rwg->choosing && rwg->group == SURFACE_TUNER_SINGAPORE && shows("Singapore\nKiss92\n") && plays());
+    surface_radio_widget_status(&st);
+    assert(!strcmp(st.countries, "Singapore=1 Sweden=0 India=1 World=1") && !strcmp(st.station, "P4 Uppland"));
+    press_button(RWG_GROUPS);
+    assert(groups("Singapore India World") && rwg->list.list.count == 3);
+    tap_row(1);
+    assert(rwg->group == SURFACE_TUNER_INDIA);
+    press_button(RWG_GROUPS);
+    surface_radio_widget_country("India=0");
+    turns(40);
+    assert(rwg->list.list.count == 2 && groups("Singapore World"));
+    surface_radio_widget_country("Norway=0");
+    surface_radio_widget_country("World");
+    surface_radio_widget_country("Worl=0");
+    surface_radio_widget_country("=0");
+    surface_radio_widget_country("World=0");
+    press_button(RWG_STATIONS);
+    press_button(RWG_NEXT);                      /* to the first that is shown */
+    assert(!strcmp(rwg->radio->name, "Kiss92"));
+    press_button(RWG_STATIONS);                  /* one group needs no way back */
+    assert(shows("Singapore\nKiss92\n"));
+    for (int i = 0; i < rwg->dialog.count; i++) assert(rwg->dialog.control[i].id != RWG_GROUPS);
+    surface_radio_widget_country("Singapore=0");
+    turns(40);
+    assert(rwg->choosing && shows("Stations\n") && !rwg->list.list.count);
+    for (int g = 1; g < SURFACE_TUNER_GROUPS; g++) surface_tuner_show(g, 1);
+    turns(40);
+    assert(rwg->list.list.count == 4);
+    press_button(RWG_STATIONS);
+    surface_tuner_stop();
+    turns(100);
+    stations(1);
+    surface_radio_widget_station("BBC World Service");
+    press_button(RWG_PLAY);
+    turns(1500);
     assert(plays());
 }
 
@@ -297,7 +403,7 @@ static void test_together(void)
     stations(6);
     press_button(RWG_NEXT);                      /* the widget's from here on */
     turns(1500);
-    assert(plays() && tiku_scrollview_chosen(&rad->list) == surface_tuner_find(rwg->radio->url));
+    assert(plays() && chosen() == surface_tuner_find(rwg->radio->url));
     tiku_workspace_close(desk, rad->window);
     turns(200);
     assert(!rad->window && plays());
@@ -356,7 +462,7 @@ static void test_files(void)
     assert(!strcmp(rwg->radio->name, "Radio Swiss Jazz") && !surface_tuner_plays());
     surface_radio_widget_station("No such station");
     surface_radio_widget_station("0");
-    surface_radio_widget_station("99");
+    surface_radio_widget_station("999");
     assert(!strcmp(rwg->radio->name, "Radio Swiss Jazz"));
     surface_radio_widget_play(1);
     turns(1500);
@@ -365,7 +471,7 @@ static void test_files(void)
     turns(100);
     assert(world.connections == 1);
     surface_radio_widget_station("4");
-    assert(surface_tuner_plays() && !strcmp(rwg->radio->name, given[3].name));
+    assert(surface_tuner_plays() && !strcmp(rwg->radio->name, came(3).name));
     surface_radio_widget_volume(20);
     assert(rwg->radio->volume == 20);
     surface_radio_widget_play(0);
@@ -376,11 +482,15 @@ static void test_files(void)
  *         which is 4/3 of this one; a name is bold where that fits. */
 static void test_names(void)
 {
-    unsigned bold;
+    unsigned bold, wide = 0;
 
     assert(rwg->bars.x + rwg->bars.w < rwg->text.x);
     for (int i = 0; i < GIVEN; i++)
-        assert(tiku_text_width(tiku_font_plain(), given[i].name) * 4 <= rwg->text.w * 3);
+        if (tiku_text_width(tiku_font_plain(), came(i).name) * 4 > rwg->text.w * 3) {
+            fprintf(stderr, "Too wide: %s\n", came(i).name);
+            wide++;
+        }
+    assert(!wide);
     surface_radio_widget_station("BBC World Service");
     paint();
     bold = bold_lines;
@@ -409,14 +519,17 @@ static void test_keys(void)
     assert(!rwg->choosing);
     press_button(RWG_STATIONS);
     type_key(rwg->window, TIKU_KEY_DOWN);
-    assert(rwg->choosing && !surface_tuner_plays() && tiku_scrollview_chosen(&rwg->list) == place("NPR"));
+    assert(rwg->choosing && !surface_tuner_plays() && !strcmp(in_row(tiku_scrollview_chosen(&rwg->list)).name, "NPR"));
     type_key(rwg->window, TIKU_KEY_RETURN);
     assert(!rwg->choosing && surface_tuner_plays() && !strcmp(rwg->radio->name, "NPR"));
     surface_tuner_stop();
     press_button(RWG_STATIONS);
     assert(surface_tuner_add("Mine", "http://mine.example/live"));
     turns(40);
-    assert(rwg->list.list.count == GIVEN + 1);
+    press_button(RWG_GROUPS);
+    assert(rwg->list.list.count == 5 && groups("Singapore Sweden India World"));    /* scrolled to World */
+    type_key(rwg->window, TIKU_KEY_HOME);
+    assert(groups("Yours Singapore Sweden India"));
     surface_tuner_tune(0, SURFACE_TUNER_WIDGET);
     surface_tuner_remove(0);                     /* the station the radio is set to */
     press_button(RWG_STATIONS);
@@ -444,6 +557,7 @@ static void test_early(void)
 
     surface_tuner_tune(place("FIP"), SURFACE_TUNER_WIDGET);
     surface_tuner_volume(44);
+    surface_tuner_show(SURFACE_TUNER_INDIA, 0);
     kept(text, sizeof text);
     for (int choice = 0; choice < 2; choice++) {
         restart();
@@ -454,9 +568,9 @@ static void test_early(void)
         for (int i = 0; i < 100; i++) surface_tuner_tick(now += 20000);
         assert(keeps == before);
         jobs();
-        assert(rwg->radio->volume == 70 && !strcmp(rwg->radio->name, choice ? given[4].name : "FIP"));
+        assert(rwg->radio->volume == 70 && !strcmp(rwg->radio->name, choice ? came(4).name : "FIP"));
         kept(text, sizeof text);
-        snprintf(expected, sizeof expected, "70 %s\n", given[choice ? 4 : place("FIP")].url);
+        snprintf(expected, sizeof expected, "70 %s\nhide India", came(choice ? 4 : place("FIP")).url);
         assert(!strcmp(text, expected) && keeps == before + 1);
     }
 }
@@ -468,6 +582,7 @@ int main(void)
     test_drawing();
     test_steps();
     test_list();
+    test_groups();
     test_volume();
     test_together();
     test_trouble();

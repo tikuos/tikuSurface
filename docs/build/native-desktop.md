@@ -217,10 +217,14 @@ is kept in `~/Music/.player`. Both programs keep four seconds of decoded sound
 in the speaker, which plays on while the desktop or the store is busy.
 
 Radio plays stations that send MP3, Ogg Vorbis or Opus over plain HTTP.
-It comes with a list of them and keeps those the user adds in
+It comes with those of `desktop/radio_stations.h`, in four groups: Singapore,
+Sweden, India and World. The program keeps the stations the user adds in
 `~/Music/Stations.txt`, a station on each line: the address, a space and the
-name. The title a station sends is shown when its sound is heard. The volume
-and the last station are kept in `~/Music/.radio`, which is written once they
+name. They form a group of their own, Yours. The strip above the list changes
+the group. Settings, Widgets, Radio switches the four groups on and off; a
+station that plays goes on when its group is switched off. The title a station
+sends is shown when its sound is heard. The volume, the last station and the
+groups that are off are kept in `~/Music/.radio`, which is written once they
 have rested for a second. These two files and Music's are records of TikuOS's
 file store and stay after a restart; the rest of `~/Music` is in memory. AAC
 stations and addresses that begin with `https://` are refused with the
@@ -232,12 +236,16 @@ up to 0.8 seconds.
 
 The Radio widget (`desktop/radio_widget.c`) plays the same stations in Widgets
 mode, with buttons for the station before, Play and the next, and the volume.
-Its list button, or a tap on the station, shows the list. The widget and
-the program's window show and use one radio (`desktop/radio_tuner.c`). It plays
-on in the other mode. What was started in one of the two ends when that one
-closes, and goes on when the other does. Under `/surface/widgets/radio`,
-`open`, `playing`, `station` and `volume` are read and written, and `title`
-and `status` are read; `station` takes a name or a number of the list.
+The stations before and after are those of the same group. Its list button, or
+a tap on the station, shows the stations of that group, and a tap on the
+group's name shows the groups. The widget and the program's window show and
+use one radio (`desktop/radio_tuner.c`). It plays on in the other mode. What
+was started in one of the two ends when that one closes, and goes on when the
+other does. Under `/surface/widgets/radio`, `open`, `playing`, `station`,
+`volume` and `countries` are read and written, and `title` and `status` are
+read. `station` takes a name or the number of a station, counted over all
+groups. `countries` reads as `Singapore=1 Sweden=1 India=1 World=1` and takes
+one of them, such as `India=0`.
 
 The loudspeaker in the Deskbar's tray shows the system volume and opens its
 panel (`desktop/volume.c`): a track from 0 to 100 percent and a button that

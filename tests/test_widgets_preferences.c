@@ -74,6 +74,8 @@ static int  mock_open_stocks = 0;
 static int  mock_open_web = 0;
 static int  mock_open_news = 0;
 static int  mock_open_radio = 0;
+static char mock_countries[64] = "";        /* empty: the radio has not read its settings */
+static int  mock_countries_reads = 0, mock_countries_writes = 0, mock_countries_refuse = 0;
 static int  mock_open_clock = 1;
 static int  mock_open_wclk = 0;
 static int  mock_auto_snap = 0;
@@ -237,6 +239,10 @@ int tiku_posix_open(const char *path, int flags)
             snprintf(d, cap, "%d\n", mock_open_news);
         } else if (strcmp(path, "/surface/widgets/radio/open") == 0) {
             snprintf(d, cap, "%d\n", mock_open_radio);
+        } else if (strcmp(path, "/surface/widgets/radio/countries") == 0) {
+            mock_countries_reads++;
+            if (!mock_countries[0]) return -1;
+            snprintf(d, cap, "%s\n", mock_countries);
         } else if (strcmp(path, "/surface/widgets/news/url") == 0) {
             snprintf(d, cap, "%s\n", mock_news_url);
         } else if (strcmp(path, "/surface/widgets/news/source") == 0) {
@@ -372,6 +378,22 @@ ssize_t tiku_posix_write(int fd, const void *buf, size_t count)
         mock_open_news = (val[0] == '1');
     } else if (strcmp(p, "/surface/widgets/radio/open") == 0) {
         mock_open_radio = (val[0] == '1');
+    } else if (strcmp(p, "/surface/widgets/radio/countries") == 0) {
+        char *flag = strstr(mock_countries, val);
+
+        /* "India=0" finds no country that is at 0 already, and changes the other. */
+        if (mock_countries_refuse || flag != NULL) return -1;
+        CHECK(strchr(val, '=') != NULL);
+        {
+            char name[32];
+            size_t n = strcspn(val, "=") + 1u;
+
+            snprintf(name, sizeof name, "%.*s", (int)n, val);
+            flag = strstr(mock_countries, name);
+            CHECK(flag != NULL);
+            if (flag != NULL) flag[n] = val[n];
+        }
+        mock_countries_writes++;
     } else if (strcmp(p, "/surface/widgets/news/url") == 0) {
         copy_str(mock_news_url, sizeof mock_news_url, val);
     } else if (strcmp(p, "/surface/widgets/news/source") == 0) {
@@ -736,8 +758,29 @@ int main(int argc, char **argv)
     click(state, 216 + 370 - 30, main_y + 24);
     CHECK(mock_open_news == 1);
 
-    /* Row 4: Radio, which has a switch and no settings. */
+    /* Row 4: Radio, with a switch for each country once its settings are read. */
+    CHECK(mock_countries_reads == 0);
     click(state, 50, list_y + 4 * 24 + 12);
+    CHECK(mock_countries_reads > 0);
+    click(state, 500, gy + 14 + 2 * 27 + 13);
+    CHECK(mock_countries_writes == 0);
+    snprintf(mock_countries, sizeof mock_countries, "Singapore=1 Sweden=1 India=1 World=0");
+    surface_widgets_prefs_app.tick(state, 10000000);
+    click(state, 500, gy + 14 + 2 * 27 + 13);
+    CHECK(strcmp(mock_countries, "Singapore=1 Sweden=1 India=0 World=0") == 0);
+    click(state, 300, gy + 14 + 3 * 27 + 13);
+    CHECK(strcmp(mock_countries, "Singapore=1 Sweden=1 India=0 World=1") == 0);
+    click(state, 300, gy + 14 + 13);
+    CHECK(strcmp(mock_countries, "Singapore=0 Sweden=1 India=0 World=1") == 0);
+    click(state, 300, gy + 14 + 13);
+    click(state, 500, gy + 14 + 2 * 27 + 13);
+    CHECK(strcmp(mock_countries, "Singapore=1 Sweden=1 India=1 World=1") == 0 && mock_countries_writes == 5);
+    click(state, 300, gy + 14 + 4 * 27 + 13);      /* below the last */
+    mock_countries_refuse = 1;
+    click(state, 300, gy + 14 + 13);
+    mock_countries_refuse = 0;
+    click(state, 300, gy + 14 + 13);               /* a refused write left the switch on */
+    CHECK(strcmp(mock_countries, "Singapore=0 Sweden=1 India=1 World=1") == 0 && mock_countries_writes == 6);
     click(state, 216 + 370 - 30, main_y + 24);
     CHECK(mock_open_radio == 1);
     click(state, 216 + 370 - 30, main_y + 24);

@@ -75,6 +75,8 @@ void surface_audio_glyph(tiku_surface_t *s, tiku_rect_t r, int glyph, tiku_rgb_t
     int h = r.h / 2, x = r.x + (r.w - h) / 2, y = r.y + (r.h - h) / 2, bar = h / 5 > 2 ? h / 5 : 2;
 
     switch (glyph) {
+    case SURFACE_GLYPH_NONE:
+        break;
     case SURFACE_GLYPH_PLAY:
         triangle(s, x + h / 8, y, h, h, 0, ink);
         break;
@@ -102,6 +104,10 @@ void surface_audio_glyph(tiku_surface_t *s, tiku_rect_t r, int glyph, tiku_rgb_t
     case SURFACE_GLYPH_CLOSE:
         tiku_line(s, x + 1, y + 1, x + h - 2, y + h - 2, 2, ink);
         tiku_line(s, x + h - 2, y + 1, x + 1, y + h - 2, 2, ink);
+        break;
+    case SURFACE_GLYPH_BACK:
+        tiku_line(s, x + h * 2 / 3, y + 1, x + h / 4, y + h / 2, 2, ink);
+        tiku_line(s, x + h / 4, y + h / 2, x + h * 2 / 3, y + h - 2, 2, ink);
         break;
     default:                    /* a speaker */
         tiku_fill(s, (tiku_rect_t){x, y + h / 4, h / 4, h - 2 * (h / 4)}, ink);

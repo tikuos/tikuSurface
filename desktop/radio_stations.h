@@ -1,0 +1,263 @@
+/*
+ * Tiku Operating System v0.06
+ * Simple. Persistent. Intelligent.
+ * http://tiku-os.org
+ *
+ * Authors: Ambuj Varshney <ambuj@tiku-os.org>
+ *
+ * radio_stations.h - The stations the radio comes with
+ *
+ * One list for each country and one for the rest of the world. Each station
+ * sends MP3 over plain HTTP to any player.
+ *
+ * SPDX-License-Identifier: Apache-2.0
+ */
+
+#ifndef SURFACE_RADIO_STATIONS_H
+#define SURFACE_RADIO_STATIONS_H
+
+/*---------------------------------------------------------------------------*/
+/* INCLUDES                                                                  */
+/*---------------------------------------------------------------------------*/
+
+#include "radio_tuner.h"
+
+/*---------------------------------------------------------------------------*/
+/* STATIC DATA                                                               */
+/*---------------------------------------------------------------------------*/
+
+#define STREAM_WORLD "http://playerservices.streamtheworld.com/api/livestream-redirect/"
+#define SR(name) "http://live1.sr.se/" name "-mp3-96"
+#define BAUER(name) "http://live-bauerse-fm.sharp-stream.com/" name
+#define UBER(name) "http://drive.uber.radio/uber/" name "/icecast.audio"
+#define FRANCE(name) "http://icecast.radiofrance.fr/" name "-midfi.mp3"
+#define SWISS(name) "http://stream.srg-ssr.ch/m/" name "/mp3_128"
+#define GLOBAL(name) "http://media-ice.musicradio.com/" name "MP3"
+#define NRK(name) "http://lyd.nrk.no/nrk_radio_" name "_mp3_h"
+#define SOMA(name) "http://ice1.somafm.com/" name "-128-mp3"
+
+static const surface_tuner_station_t in_singapore[] = {
+    {"Kiss92", "Pop", STREAM_WORLD "KISS_92.mp3"},
+    {"ONE FM 91.3", "Classic hits", STREAM_WORLD "ONE_FM_913.mp3"},
+    {"Money FM 89.3", "Business talk", STREAM_WORLD "MONEY_893.mp3"},
+    {"UFM 100.3", "Mandarin, hits", STREAM_WORLD "UFM_1003.mp3"},
+    {"96.3 Hao FM", "Mandarin, older hits", STREAM_WORLD "HAO_963.mp3"},
+    {"88.3JIA", "Mandarin and English pop", STREAM_WORLD "883JIA.mp3"},
+    {"88.3JIA Cantopop", "Cantonese songs", STREAM_WORLD "HARRYS_S02.mp3"},
+    {"88.3JIA K-Pop", "Korean pop", STREAM_WORLD "JIA_KPOP_S01.mp3"},
+    {"Power 98 Love Songs", "Love songs", STREAM_WORLD "POWER98_LOVESONGS.mp3"},
+    {"AXR Singapore", "Hits", STREAM_WORLD "AXR_SINGAPORE.mp3"},
+    {"XRadio", "Electronic, rock and rap", "http://xradio.zone:9420/stream.mp3"},
+    {"Bible Witness Radio", "Christian",
+     "http://radio.biblewitness.com/listen/bible_witness_web_radio/radio.mp3"},
+};
+
+static const surface_tuner_station_t in_sweden[] = {
+    {"P4 Uppland", "Uppsala, news and music", SR("p4uppl")},
+    {"Studentradion 98,9", "Uppsala, student radio", "http://130.238.166.189:8004/stream"},
+    {"Sveriges Radio P1", "News and talk", SR("p1")},
+    {"Sveriges Radio P2", "Classical, jazz and folk", SR("p2")},
+    {"Sveriges Radio P3", "New music", SR("p3")},
+    {"P4 Plus", "Older hits", SR("p4plus")},
+    {"P2 Musik", "Classical", SR("p2musik")},
+    {"P3 Din gata", "Hip hop", SR("dingata")},
+    {"P6", "Many languages", SR("p6")},
+    {"Knattekanalen", "Songs for children", SR("knattekanalen")},
+    {"SR Finska", "In Finnish", SR("finska")},
+    {"SR Sápmi", "In Sami", SR("sameradion")},
+    {"P4 Blekinge", "Karlskrona, news and music", SR("p4blek")},
+    {"P4 Dalarna", "Falun, news and music", SR("p4dala")},
+    {"P4 Gotland", "Visby, news and music", SR("p4gotl")},
+    {"P4 Gävleborg", "Gävle, news and music", SR("p4gavl")},
+    {"P4 Göteborg", "Local news and music", SR("p4gbg")},
+    {"P4 Halland", "Halmstad, news and music", SR("p4hall")},
+    {"P4 Jämtland", "Östersund, news and music", SR("p4jmtl")},
+    {"P4 Jönköping", "Local news and music", SR("p4jkpg")},
+    {"P4 Kalmar", "Local news and music", SR("p4kalm")},
+    {"P4 Kristianstad", "Local news and music", SR("p4krist")},
+    {"P4 Kronoberg", "Växjö, news and music", SR("p4kron")},
+    {"P4 Malmöhus", "Malmö, news and music", SR("p4malm")},
+    {"P4 Norrbotten", "Luleå, news and music", SR("p4nbtn")},
+    {"P4 Skaraborg", "Skövde, news and music", SR("p4skbg")},
+    {"P4 Stockholm", "Local news and music", SR("p4sth")},
+    {"P4 Sörmland", "Eskilstuna, news and music", SR("p4sorm")},
+    {"P4 Värmland", "Karlstad, news and music", SR("p4vrml")},
+    {"P4 Väst", "Uddevalla, news and music", SR("p4vast")},
+    {"P4 Västerbotten", "Umeå, news and music", SR("p4vbtn")},
+    {"P4 Västernorrland", "Sundsvall, news and music", SR("p4vnrl")},
+    {"P4 Västmanland", "Västerås, news and music", SR("p4vstm")},
+    {"P4 Örebro", "Local news and music", SR("p4oreb")},
+    {"P4 Östergötland", "Norrköping, news and music", SR("p4ostg")},
+    {"Mix Megapol", "Pop", BAUER("mixmegapol_instream_se_mp3")},
+    {"NRJ", "Pop and dance", BAUER("nrj_instreamtest_se_mp3")},
+    {"Rockklassiker", "Classic rock", BAUER("rockklassiker_instream_se_mp3")},
+    {"Radio Nostalgi", "Older hits", BAUER("nostalgi_mp3")},
+    {"Pirate Rock", "Göteborg, rock", "http://stream.piraterock.se:8101/webradio"},
+    {"Rocket FM", "Stockholm, student radio", "http://stream.thsradio.se:8000/rocket_hi.mp3"},
+    {"Magic Radio", "Hits of the 70s and 80s", "http://stream.magicradio.se/magic"},
+    {"Fun Radio 95,3", "Hits", "http://stream.funradio.se:81/live192"},
+    {"Radio P5", "Hits of the 80s to 2000s", "http://stream.nsp.se/P5"},
+    {"Guldkanalen", "Older hits", "http://stream.dbmedia.se/gkMP3"},
+    {"Guldkanalen 60-tal", "The 60s", "http://stream.dbmedia.se/gk60talMP3"},
+    {"Guldkanalen 70-tal", "The 70s", "http://stream.dbmedia.se/gk70talMP3"},
+    {"Guldkanalen 80-tal", "The 80s", "http://stream.dbmedia.se/gk80talMP3"},
+    {"Dansbandskanalen", "Dance bands", "http://stream.dbmedia.se/dbkMP3"},
+    {"Country Rocks Radio", "Country", "http://stream.dbmedia.se/crrMP3"},
+    {"Svensk Folkmusik", "Swedish folk music", "http://mediaserv38.live-streams.nl:8107/stream"},
+    {"Radio Rivendell", "Fantasy and film music", "http://play.radiorivendell.com/radio/8000/radio.mp3"},
+    {"SLAY Radio", "Commodore 64 remixes", "http://relay1.slayradio.org:8000/"},
+    {"Northern Metal Radio", "Metal", "http://dc5.serverse.com/proxy/lvzgnvcj/stream"},
+    {"Radio Hope", "Christian", "http://s2.radio.co/sfbf5f5b85/listen"},
+    {"Göteborg 94,9", "Community radio", "http://lyssna.fnf.nu:8080/gnf094.mp3"},
+    {"Göteborg 102,6", "Community radio", "http://lyssna.fnf.nu:8080/gnf102.mp3"},
+    {"Göteborg 103,1", "Community radio", "http://lyssna.fnf.nu:8080/gnf103.mp3"},
+    {"Stockholm FM 88,0", "Community radio", "http://live.narradio.se:8010/;stream.mp3"},
+    {"Stockholm FM 95,3", "Community radio", "http://live.narradio.se:8020/;stream.mp3"},
+    {"Stockholm FM 101,1", "Community radio", "http://live.narradio.se:8030/;stream.mp3"},
+    {"Radio Nacka", "Talk and culture", "http://radiostreamone.mine.nu/9990MHz"},
+    {"Radio Österåker", "Local radio", "http://lyssna.osteraker.se/live-mp3-128"},
+    {"Tyresöradion", "Local radio", "http://s5.radio.co/s8ace52d32/listen"},
+    {"Radio Bohuslän", "Local radio", "http://rb.enson.se/rb1"},
+    {"Puls FM Borås", "Local radio", "http://stream.pulsfm.se:8908/stream"},
+    {"Puls FM Varberg", "Local radio", "http://pulsfmvbg.radioca.st/stream"},
+    {"Radio Halmstad", "Hits of the 70s to 90s", "http://s26.myradiostream.com:23322/listen.mp3"},
+    {"Kanon FM 98,6", "Kalmar, older hits", "http://stream.kanonfm.com:8000/live"},
+    {"Radio Trelleborg", "Local radio", "http://stream.nsp.se/RaTbg_MP3_Lo"},
+    {"Dunken FM", "Trelleborg, pop", "http://stream.nsp.se:8000/DFM_MP3_Hi"},
+    {"Radio Trollhättan", "Local radio", "http://radio.fnf.nu/radiotrollhattan.mp3"},
+    {"Radio Lidköping", "Local radio", "http://radio.fnf.nu/lidkoping.mp3"},
+    {"Radio Sandviken", "Local radio", "http://shout.rs8990.com/;"},
+    {"Radiosol Sollefteå", "Local radio", "http://live.radiosol.se:8000/;stream.mp3"},
+    {"Radio Krokom", "Local radio", "http://radiokrokom.ddns.net/"},
+    {"Radio Gällivare", "Local radio", "http://stream.radiogellivare.se/listen/977mhz/radio.mp3"},
+};
+
+static const surface_tuner_station_t in_india[] = {
+    {"Hindi Gold Radio", "Hindi, film classics", "http://azuracast.vibesounds.in:8010/radio.mp3"},
+    {"Radio BollyFM", "Hindi film songs", "http://stream.radiobollyfm.in:8201/hd"},
+    {"Bombay Beats", "Hindi film songs", "http://strmreg.1.fm/bombaybeats_mobile_mp3"},
+    {"Bollywood Now", "Hindi, new film songs", UBER("bollywoodnow")},
+    {"Bollywood 2010s", "Hindi film songs", UBER("bollywood2010s")},
+    {"Bollywood 2000s", "Hindi film songs", UBER("bollywood2000s")},
+    {"Bollywood 1990s", "Hindi film songs", UBER("bollywood1990s")},
+    {"Bollywood Dance", "Hindi film songs", UBER("bollywooddance")},
+    {"Bollywood Love", "Hindi film songs", UBER("bollywoodlove")},
+    {"A. R. Rahman", "Film songs", UBER("bollywoodarrahman")},
+    {"Arijit Singh", "Film songs", UBER("bollywoodaruitsingh")},
+    {"Kishore Kumar", "Film songs", UBER("bollywoodkishorekumar")},
+    {"Lata Mangeshkar", "Film songs", UBER("bollywoodlatamangeshkar")},
+    {"Shreya Ghoshal", "Film songs", UBER("bollywoodshreyaghosal")},
+    {"Radio Indradhanush", "Hindi, film classics",
+     "http://a12.asurahosting.com/listen/radio_indradhanush/radio.mp3"},
+    {"Shuddh Desi Radio", "Hindi film songs", "http://streamer.radio.co/se30891e37/listen"},
+    {"Shripad Radio", "Hindi and Marathi, 1950 to 1975",
+     "http://custom-azura1.asurahosting.com/listen/shripadradio/radio.mp3"},
+    {"Radio Nagpur", "Nagpur, Hindi", "http://a6.asurahosting.com:8360/radio.mp3"},
+    {"Radio SD 90.8", "Community radio, Hindi", "http://uk2.internet-radio.com:8066/stream"},
+    {"Radio Udaan", "Talk and songs, Hindi", "http://stream.radioudaan.com/listen/radio_udaan/radio.mp3"},
+    {"News Radio", "News, India", "http://a2.asurahosting.com:8160/radio.mp3"},
+    {"News Radio Hindi", "News in Hindi", "http://a1.asurahosting.com/listen/news_radio_hindi/radio.mp3"},
+    {"News Radio Kannada", "News in Kannada", "http://a5.asurahosting.com:8600/radio.mp3"},
+    {"News Radio Malayalam", "News in Malayalam",
+     "http://a1.asurahosting.com/listen/news_radio_malayalam/radio.mp3"},
+    {"AIR Bhuj", "Gujarat, public radio", "http://117.254.199.9:8081/source"},
+    {"Sahara FM", "Tamil film songs", "http://azuracast.vibesounds.in:8000/radio.mp3"},
+    {"Tamil Panpalai", "Tamil, film classics", "http://tamilpanpalai.radioca.st/ind"},
+    {"Vagai FM", "Tamil", "http://vtfm2020-vtfm.radioca.st/stream"},
+    {"Roobam FM", "Tamil film songs", "http://s3.radio.co/sadfae7495/listen"},
+    {"Eagle FM", "Tamil", "http://streaming.radio.co/sf833cd785/listen"},
+    {"Tamil Katerumbu FM", "Tamil film songs", "http://tamilkaterumbufm-prabak78.radioca.st/stream"},
+    {"AP9 FM", "Telugu", "http://stream.ap9fm.in/radio/8000/radio.mp3"},
+    {"Melody Radio", "Telugu film songs", "http://a1.asurahosting.com/listen/melody_radio/radio.mp3"},
+    {"Telugu NRI Radio", "Telugu", "http://cast5.asurahosting.com:2199/proxy/telugunr?mp=/stream"},
+    {"Ahalia FM 90.4", "Palakkad, Malayalam",
+     "http://cast1.my-control-panel.com/proxy/ahaliafm/stream"},
+    {"Aural Radio Kerala", "Malayalam", "http://live.auralradiokerala.in/auralradio/mp3"},
+    {"Kancheeravam Radio", "Malayalam", "http://radiosavre.com:8020/radio.mp3"},
+    {"Nammur Banuli 90.8", "Kannada", "http://198.245.61.103:8029/stream"},
+    {"Radio Girmit", "Kannada", "http://stream.radiojar.com/g6dgm6m6p3hvv"},
+    {"Punjab Rocks Radio", "Punjabi", "http://radio.punjabrocks.com:9988/;"},
+    {"Bol Punjabi Radio", "Punjabi", "http://bolpunjabi-ekamsoftware.radioca.st/stream"},
+    {"Gurbani Kirtan", "Sikh devotional", "http://gurbanikirtan.radioca.st/start.mp3"},
+    {"Shaiva Lahari", "Hindu devotional", "http://radio.shaivam.org/listen/shaiva-lahari/radio.mp3"},
+    {"Mahakatha Radio", "Mantras", "http://mahakatharadio.com/api/station/live.mp3"},
+};
+
+static const surface_tuner_station_t elsewhere[] = {
+    {"BBC World Service", "News", "http://stream.live.vc.bbcmedia.co.uk/bbc_world_service"},
+    {"NPR", "News, United States", "http://npr-ice.streamguys1.com/live.mp3"},
+    {"WNYC", "New York, talk", "http://fm939.wnyc.org/wnycfm"},
+    {"WBUR", "Boston, talk", "http://wbur-sc.streamguys.com/wbur"},
+    {"KNKX", "Seattle, news and jazz", "http://knkx-live-a.edge.audiocdn.com/6284_128k"},
+    {"LBC", "London, talk", GLOBAL("LBCUK")},
+    {"RTÉ Radio 1", "Ireland, news and talk", "http://icecast.rte.ie/radio1"},
+    {"RNZ National", "New Zealand, news and talk", "http://radionz-ice.streamguys.com/national.mp3"},
+    {"Deutschlandfunk", "News in German", "http://st01.sslstream.dlf.de/dlf/01/128/mp3/stream.mp3"},
+    {"DLF Kultur", "Culture in German", "http://st02.sslstream.dlf.de/dlf/02/128/mp3/stream.mp3"},
+    {"DLF Nova", "Pop and talk in German", "http://st03.sslstream.dlf.de/dlf/03/128/mp3/stream.mp3"},
+    {"BR24", "News in German", "http://dispatcher.rndfnk.com/br/br24/live/mp3/mid"},
+    {"SRF 4 News", "News from Switzerland", SWISS("drs4news")},
+    {"franceinfo", "News in French", FRANCE("franceinfo")},
+    {"France Inter", "Talk in French", FRANCE("franceinter")},
+    {"NRK P1", "Norway, news and music", NRK("p1_ostlandssendingen")},
+    {"NRK Nyheter", "News in Norwegian", NRK("alltid_nyheter")},
+    {"DR P1", "Talk in Danish", "http://live-icy.gss.dr.dk/A/A03H.mp3"},
+    {"Radio Paradise", "Rock and more", "http://stream.radioparadise.com/mp3-128"},
+    {"FIP", "Paris, every kind of music", FRANCE("fip")},
+    {"FIP Rock", "Rock", FRANCE("fiprock")},
+    {"FIP Groove", "Soul and funk", FRANCE("fipgroove")},
+    {"FIP Monde", "Music of the world", FRANCE("fipworld")},
+    {"FIP Electro", "Electronic", FRANCE("fipelectro")},
+    {"FIP Reggae", "Reggae", FRANCE("fipreggae")},
+    {"Radio Nova", "Paris, many kinds of music", "http://novazz.ice.infomaniak.ch/novazz-128.mp3"},
+    {"FM4", "Vienna, alternative", "http://orf-live.ors-shoutcast.at/fm4-q2a"},
+    {"NPO 3FM", "Netherlands, pop", "http://icecast.omroep.nl/3fm-bb-mp3"},
+    {"Studio Brussel", "Belgium, pop and rock", "http://icecast.vrtcdn.be/stubru-high.mp3"},
+    {"Radio Swiss Pop", "Pop", SWISS("rsp")},
+    {"Capital", "London, hits", GLOBAL("Capital")},
+    {"Heart", "London, pop", GLOBAL("HeartLondon")},
+    {"Smooth", "London, soft pop", GLOBAL("SmoothLondon")},
+    {"Radio X", "London, rock", GLOBAL("RadioXLondon")},
+    {"Gold", "London, older hits", GLOBAL("Gold")},
+    {"WFMU", "New Jersey, every kind of music", "http://stream0.wfmu.org/freeform-128k"},
+    {"dublab", "Los Angeles, many kinds of music", "http://dublab.out.airtime.pro:8000/dublab_a"},
+    {"FIP Jazz", "Jazz", FRANCE("fipjazz")},
+    {"Radio Swiss Jazz", "Jazz", SWISS("rsj")},
+    {"TSF Jazz", "Paris, jazz", "http://tsfjazz.ice.infomaniak.ch/tsfjazz-high.mp3"},
+    {"Jazz Radio Classic", "Classic jazz", "http://jazz-wr01.ice.infomaniak.ch/jazz-wr01-128.mp3"},
+    {"Jazz24", "Seattle, jazz", "http://knkx-live-a.edge.audiocdn.com/6285_128k"},
+    {"Linn Jazz", "Jazz", "http://radio.linn.co.uk:8000/autodj"},
+    {"DR P8 Jazz", "Denmark, jazz", "http://live-icy.gss.dr.dk/A/A22H.mp3"},
+    {"NRK Jazz", "Norway, jazz", NRK("jazz")},
+    {"Radio Swiss Classic", "Classical", SWISS("rsc_de")},
+    {"France Musique", "Classical", FRANCE("francemusique")},
+    {"Classic FM", "London, classical", GLOBAL("ClassicFM")},
+    {"WQXR", "New York, classical", "http://stream.wqxr.org/wqxr"},
+    {"BR-Klassik", "Munich, classical", "http://dispatcher.rndfnk.com/br/brklassik/live/mp3/mid"},
+    {"WDR 3", "Cologne, classical and culture",
+     "http://wdr-wdr3-live.icecastssl.wdr.de/wdr/wdr3/live/mp3/256/stream.mp3"},
+    {"Ö1", "Vienna, classical and talk", "http://orf-live.ors-shoutcast.at/oe1-q2a"},
+    {"NPO Klassiek", "Netherlands, classical", "http://icecast.omroep.nl/radio4-bb-mp3"},
+    {"Klara Continuo", "Belgium, classical", "http://icecast.vrtcdn.be/klaracontinuo-high.mp3"},
+    {"NRK Klassisk", "Norway, classical", NRK("klassisk")},
+    {"Linn Classical", "Classical", "http://radio.linn.co.uk:8004/autodj"},
+    {"New Sounds", "New York, new music", "http://q2stream.wqxr.org/q2"},
+    {"SomaFM Groove Salad", "Ambient", SOMA("groovesalad")},
+    {"SomaFM Drone Zone", "Ambient space", SOMA("dronezone")},
+    {"SomaFM Secret Agent", "Lounge", SOMA("secretagent")},
+    {"Space Station Soma", "SomaFM, space electronica", SOMA("spacestation")},
+    {"SomaFM Lush", "Electronic, mostly sung", SOMA("lush")},
+    {"SomaFM Beat Blender", "Deep house", SOMA("beatblender")},
+    {"SomaFM Indie Pop", "Indie pop", SOMA("indiepop")},
+    {"SomaFM Folk Forward", "Indie folk", SOMA("folkfwd")},
+    {"SomaFM 80s", "New wave and synthpop", SOMA("u80s")},
+    {"SomaFM 70s", "Mellow rock", SOMA("seventies")},
+    {"SomaFM Soul", "Vintage soul", SOMA("7soul")},
+    {"SomaFM Boot Liquor", "Americana", SOMA("bootliquor")},
+    {"SomaFM Reggae", "Reggae and ska", SOMA("reggae")},
+    {"SomaFM Thistle", "Celtic", SOMA("thistle")},
+    {"Suburbs of Goa", "SomaFM, Asian beats", SOMA("suburbsofgoa")},
+    {"Ambient Sleeping Pill", "Ambient", "http://radio.stereoscenic.com/asp-s"},
+};
+
+#endif

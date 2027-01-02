@@ -55,6 +55,9 @@ extern int surface_package_resource_read(const char *id, const char *name,
 #define WP_SB_W       16
 #define WP_ROW_H      24
 #define WP_POLL_US    300000
+/* Countries of the radio's stations, and the height of their rows. */
+#define WP_COUNTRY_MAX 6
+#define WP_COUNTRY_H  27
 /* Rows of the widget list: the built-in widgets and one per package slot. */
 #define WP_ITEM_MAX   48
 
@@ -131,7 +134,8 @@ enum {
     CTL_OPEN_BROWSER = 13,
     CTL_AUTO_SNAP_SW = 14,
     CTL_SNAP_ON_RELEASE = 15,
-    CTL_SNAP_ON_ENTER = 16
+    CTL_SNAP_ON_ENTER = 16,
+    CTL_COUNTRY = 20            /* and one for each country after it */
 };
 
 /** The placement switches in the order of their rows. */
@@ -236,6 +240,9 @@ typedef struct {
     uint16_t   news_refresh_min;
     uint8_t    news_large;
     uint8_t    news_open_news;
+#endif
+#if SURFACE_RADIO
+    char       radio_countries[96];     /* "Singapore=1 Sweden=0", or empty */
 #endif
 } wp_snap_t;
 
@@ -618,6 +625,24 @@ static void sync_selected_pkg_cfg(wp_prefs_t *st)
     }
 }
 
+#if SURFACE_RADIO
+/** @brief Find the country @p i of the radio and write its name.
+ *  @return its flag's place in the text, or NULL when there are fewer. */
+static char *radio_country(char *text, int i, char *name, size_t cap)
+{
+    char *flag = strchr(text, '=');
+
+    for (; flag != NULL && i > 0; i--) {
+        text = flag + 1 + strcspn(flag + 1, " ");
+        text += strspn(text, " ");
+        flag = strchr(text, '=');
+    }
+    if (flag == NULL) return NULL;
+    snprintf(name, cap, "%.*s", (int)(flag - text), text);
+    return flag + 1;
+}
+#endif
+
 /** @brief Find a widget row by its application identifier. */
 static int find_entry_by_id(const wp_snap_t *s, const char *id)
 {
@@ -812,6 +837,14 @@ static void refresh_snapshot(wp_prefs_t *st)
     seed_field_if_needed(st, WP_FIELD_NEWS, next.news_url);
 #endif
 
+#if SURFACE_RADIO
+    /* The first reading has the radio read its settings. */
+    if (st->selected == WP_W_RADIO) {
+        (void)vfs_read_str("/surface/widgets/radio/countries", next.radio_countries,
+                           sizeof next.radio_countries);
+    }
+#endif
+
     st->snap = next;
     if (st->selected >= st->snap.count) {
         st->selected = st->snap.count > 0 ? st->snap.count - 1 : 0;
@@ -994,6 +1027,22 @@ static void compute_layout(wp_prefs_t *st, wp_layout_t *L)
                         TIKU_DIALOG_BUTTON, 1);
         tiku_dialog_add(&st->dialog, CTL_OPEN_BROWSER, L->r_open,
                         TIKU_DIALOG_BUTTON, 1);
+#endif
+#if SURFACE_RADIO
+    } else if (bidx == WP_W_RADIO) {
+        char name[24];
+        int n = 0;
+
+        L->grp_cfg = (tiku_rect_t){ dx + 10, gy, dw - 20, 0 };
+        while (n < WP_COUNTRY_MAX &&
+               radio_country(st->snap.radio_countries, n, name, sizeof name) != NULL) {
+            tiku_dialog_add(&st->dialog, CTL_COUNTRY + n,
+                            (tiku_rect_t){ dx + 12, gy + 14 + n * WP_COUNTRY_H,
+                                           dw - 24, WP_COUNTRY_H },
+                            TIKU_DIALOG_TOGGLE, 1);
+            n++;
+        }
+        if (n > 0) L->grp_cfg.h = 18 + n * WP_COUNTRY_H;
 #endif
     } else if (bidx == WP_W_CLOCK) {
         int gx = dx + 10;
@@ -1440,10 +1489,18 @@ static void wp_paint(void *app, uint32_t id, tiku_surface_t *s)
 #endif
 #if SURFACE_RADIO
     } else if (bidx == WP_W_RADIO) {
+        char name[24];
+        const char *flag;
+
+        if (L.grp_cfg.h > 0) (void)tiku_ui_group(s, L.grp_cfg, "Stations Shown");
+        for (int n = 0; n < WP_COUNTRY_MAX &&
+             (flag = radio_country(st->snap.radio_countries, n, name, sizeof name)) != NULL; n++) {
+            draw_placement(s, &st->dialog, CTL_COUNTRY + n, name, "", *flag == '1', quiet);
+        }
         draw_wrapped(s, font,
-                     (tiku_rect_t){ L.detail.x + 14, L.detail.y + 62,
-                                    L.detail.w - 28, 52 },
-                     "Add stations of your own in the program Radio.",
+                     (tiku_rect_t){ L.grp_cfg.x + 4, L.grp_cfg.y + L.grp_cfg.h + 8,
+                                    L.grp_cfg.w - 8, 52 },
+                     "Your own stations are always shown. Add them in the program Radio.",
                      quiet);
 #endif
     } else if (bidx == WP_W_CLOCK) {
@@ -1733,6 +1790,24 @@ static void handle_activation(wp_prefs_t *st, int id)
             set_notice(st, 0, "Widgets keep their places when Widgets mode opens.");
         }
         return;
+#if SURFACE_RADIO
+    } else if (id >= CTL_COUNTRY && id < CTL_COUNTRY + WP_COUNTRY_MAX) {
+        char name[24];
+        char *flag = radio_country(st->snap.radio_countries, id - CTL_COUNTRY,
+                                   name, sizeof name);
+
+        if (flag == NULL) return;
+        snprintf(msg, sizeof msg, "%s=%c", name, *flag == '1' ? '0' : '1');
+        if (vfs_write_str("/surface/widgets/radio/countries", msg) != 0) {
+            set_notice(st, 1, "Could not change the radio's stations.");
+            return;
+        }
+        /* The desktop publishes the change on its next turn. */
+        *flag = *flag == '1' ? '0' : '1';
+        snprintf(msg, sizeof msg, "%s: stations %s.", name, *flag == '1' ? "shown" : "hidden");
+        set_notice(st, 0, msg);
+        return;
+#endif
     } else if (id == CTL_APPLY) {
         handle_apply(st);
     } else if (id == CTL_SYNC_NOW) {

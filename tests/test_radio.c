@@ -54,6 +54,37 @@ static void turns(unsigned ms)
     }
 }
 
+/** @brief The station @p i of those the radio comes with. */
+static surface_tuner_station_t came(int i) { return surface_tuner_station(tuner->owns + i); }
+
+#define GIVEN (surface_tuner_count() - tuner->owns)
+
+/** @brief Whether the strip has the groups @p names, each before a space. */
+static int strip(const char *names)
+{
+    char text[100] = "";
+
+    layout(tiku_window_content(rad->window));
+    for (int i = 0; i < rad->dialog.count; i++)
+        if (rad->dialog.control[i].id >= RAD_GROUP) {
+            strcat(text, surface_tuner_group(rad->dialog.control[i].id - RAD_GROUP).name);
+            strcat(text, " ");
+        }
+    return !strcmp(text, names);
+}
+
+/** @brief Whether anything is written in the empty list. */
+static int list_speaks(void)
+{
+    const uint32_t *row = pixels + (rad->well.y + 4) * surface.w, paper = row[rad->well.x + 4];
+    int ink = 0;
+
+    paint();
+    for (int y = 4; y < rad->well.h - 4; y++, row += surface.w)
+        for (int x = rad->well.x + 4; x < rad->well.x + rad->well.w - 24; x++) ink += row[x] != paper;
+    return ink > 200;
+}
+
 static void tap_row(int i)
 {
     tiku_rect_t rows, bar, r;
@@ -115,15 +146,16 @@ static void test_given(void)
 {
     open_window();
     jobs();
-    assert(surface_tuner_count() == GIVEN && tuner->read && tuner->owns == 0);
+    assert(GIVEN > 150 && tuner->shown.ready && tuner->owns == 0);
     for (int i = 0; i < GIVEN; i++) {
         surface_browser_url_t url;
 
-        assert(surface_browser_url_parse(given[i].url, &url) && url.scheme == SURFACE_BROWSER_SCHEME_HTTP);
-        assert(surface_tuner_find(given[i].url) == i && strlen(given[i].name) < sizeof rad->radio->name &&
-               strlen(given[i].url) < sizeof rad->radio->url);
+        assert(surface_browser_url_parse(came(i).url, &url) && url.scheme == SURFACE_BROWSER_SCHEME_HTTP);
+        assert(surface_tuner_find(came(i).url) == i && strlen(came(i).name) < sizeof rad->radio->name &&
+               strlen(came(i).note) < sizeof rad->radio->note && strlen(came(i).url) < sizeof rad->radio->url);
+        for (int k = 0; k < i; k++) assert(strcasecmp(came(i).name, came(k).name));
     }
-    assert(shows("Choose a station.") && shows("Kiss92\nSingapore, pop\n") && !spk.starts);
+    assert(shows("Choose a station.") && shows("Kiss92\nPop\n") && !spk.starts);
 }
 
 /** @brief From a tap to the sound, its title, and silence. */
@@ -144,7 +176,7 @@ static void test_play(void)
     turns(1000);
     assert(bar_damages - bars >= 11 && bar_damages - bars <= 14);
     kept(KEPT_NAME, text, sizeof text);
-    snprintf(expected, sizeof expected, "%d %s\n", SURFACE_AUDIO_VOLUME, given[1].url);
+    snprintf(expected, sizeof expected, "%d %s\n", SURFACE_AUDIO_VOLUME, came(1).url);
     assert(!strcmp(text, expected));
     press(rad->window, &rad->dialog, RAD_PLAY);
     turns(100);
@@ -158,7 +190,7 @@ static void test_play(void)
     world.open = 0;
     tap_row(3);
     turns(1500);
-    assert(!strcmp(rad->radio->name, given[3].name) && rad->radio->sound.state == SURFACE_AUDIO_PLAYING);
+    assert(!strcmp(rad->radio->name, came(3).name) && rad->radio->sound.state == SURFACE_AUDIO_PLAYING);
     assert(!rad->radio->air.title[0]);
 }
 
@@ -287,7 +319,8 @@ static void test_own(void)
     type_key(rad->window, TIKU_KEY_RETURN);
     assert(!rad->adding && tuner->owns == 1 && surface_tuner_count() == GIVEN + 1);
     assert(!strcmp(surface_tuner_station(0).name, "My p+y") && !strcmp(surface_tuner_station(0).url, "http://radio.example/live.mp3"));
-    assert(shows("My p+y\nAdded by you\n") && !strcmp(surface_tuner_station(1).url, given[0].url));
+    assert(rad->group == SURFACE_TUNER_YOURS && strip("Yours Singapore Sweden India World "));
+    assert(shows("My p+y\nAdded by you\n") && !strcmp(surface_tuner_station(1).url, came(0).url));
     kept(LIST_NAME, text, sizeof text);
     assert(!strcmp(text, "http://radio.example/live.mp3 My p+y\n"));
 
@@ -295,7 +328,7 @@ static void test_own(void)
     (void)tiku_dialog_focus(&rad->dialog, RAD_ADDRESS);
     type("radio.example/live.mp3");
     press(rad->window, &rad->dialog, RAD_SAVE);
-    assert(rad->adding && shows("in the list already"));
+    assert(rad->adding && shows("in the list already, under Yours"));
     tiku_field_start(&rad->address, "https://radio.example/live.mp3");
     press(rad->window, &rad->dialog, RAD_SAVE);
     assert(rad->adding && shows("not https://"));
@@ -309,7 +342,9 @@ static void test_own(void)
     assert(!strcmp(world.host, "radio.example") && strstr(world.request, "GET /live.mp3 "));
     assert(rad->radio->sound.state == SURFACE_AUDIO_PLAYING);
     press(rad->window, &rad->dialog, RAD_REMOVE);
-    assert(tuner->owns == 0 && surface_tuner_count() == GIVEN);
+    assert(tuner->owns == 0);
+    turns(20);
+    assert(rad->group == SURFACE_TUNER_SINGAPORE && strip("Singapore Sweden India World ") && shows("Kiss92\nPop\n"));
     kept(LIST_NAME, text, sizeof text);
     assert(!text[0]);
 }
@@ -354,7 +389,7 @@ static void test_file(void)
     restart();
     open_window();
     turns(40);
-    assert(tuner->owns == MAX_OWN && surface_tuner_count() == MAX_OWN + GIVEN && !tuner->whole);
+    assert(tuner->owns == MAX_OWN && !tuner->whole);
     layout(tiku_window_content(rad->window));
     for (int i = 0; i < rad->dialog.count; i++)
         if (rad->dialog.control[i].id == RAD_ADD || rad->dialog.control[i].id == RAD_REMOVE)
@@ -372,10 +407,116 @@ static void test_file(void)
     assert(!surface_tuner_add("Mine", "http://mine.example/live") && tuner->owns == 0);
 }
 
+/** @brief The stations by their groups, which the strip changes. */
+static void test_groups(void)
+{
+    static const char *const name[] = {"Singapore", "Sweden", "India", "World"};
+    int at = 0;
+
+    for (int g = 1; g < SURFACE_TUNER_GROUPS; g++) {
+        surface_tuner_group_t group = surface_tuner_group(g);
+
+        assert(!strcmp(group.name, name[g - 1]) && group.shown && group.first == at && group.count >= 10);
+        for (int i = 0; i < group.count; i++) assert(surface_tuner_group_of(at++) == g);
+        assert(surface_tuner_listed(g - 1) == g);
+        layout(tiku_window_content(rad->window));       /* at the P4X's text size, 4/3 of this one */
+        assert(tiku_text_width(tiku_font_plain(), group.name) * 4 / 3 + 4 <= rad->groups.w / 5);
+    }
+    assert(at == surface_tuner_count() && surface_tuner_group_of(-1) == -1 && surface_tuner_group_of(at) == -1);
+    assert(surface_tuner_listed(4) == -1);
+
+    assert(rad->group == SURFACE_TUNER_SINGAPORE && strip("Singapore Sweden India World ") && shows("Kiss92\nPop\n"));
+    press(rad->window, &rad->dialog, RAD_GROUP + SURFACE_TUNER_SWEDEN);
+    assert(rad->group == SURFACE_TUNER_SWEDEN && shows("P4 Uppland\nUppsala, news and music\n"));
+    assert(!surface_tuner_plays() && tiku_scrollview_chosen(&rad->list) == -1);
+    fresh();
+    station(&answer[0], NULL, 12);
+    tap_row(2);
+    turns(1500);
+    assert(!strcmp(rad->radio->name, "Sveriges Radio P1") && spk.running && rad->group == SURFACE_TUNER_SWEDEN);
+    press(rad->window, &rad->dialog, RAD_GROUP + SURFACE_TUNER_INDIA);
+    turns(100);                                 /* looking elsewhere leaves it playing */
+    assert(rad->group == SURFACE_TUNER_INDIA && spk.running && tiku_scrollview_chosen(&rad->list) == -1);
+    press(rad->window, &rad->dialog, RAD_GROUP + SURFACE_TUNER_SWEDEN);
+    assert(tiku_scrollview_chosen(&rad->list) == 2);
+    fresh();                                    /* another station: its group is listed */
+    world.open = 0;
+    surface_tuner_play(surface_tuner_find("http://stream.radioparadise.com/mp3-128"), SURFACE_TUNER_WIDGET);
+    turns(40);
+    assert(rad->group == SURFACE_TUNER_WORLD && shows("Radio Paradise\nRock and more\n"));
+    surface_tuner_stop();
+    turns(100);
+}
+
+/** @brief Groups that are switched off: not listed, kept over a restart, and
+ *         the radio's station stays. */
+static void test_hidden(void)
+{
+    char text[400], expected[400], path[256];
+    unsigned changes = tuner->shown.changes;
+    FILE *f;
+
+    surface_tuner_show(SURFACE_TUNER_YOURS, 0);          /* no given group */
+    surface_tuner_show(SURFACE_TUNER_GROUPS, 0);
+    assert(tuner->shown.changes == changes);
+    surface_tuner_show(SURFACE_TUNER_WORLD, 0);
+    turns(40);
+    assert(rad->group == SURFACE_TUNER_SINGAPORE && strip("Singapore Sweden India ") && shows("Kiss92\nPop\n"));
+    assert(!strcmp(rad->radio->name, "Radio Paradise") && tiku_scrollview_chosen(&rad->list) == -1);
+    surface_tuner_show(SURFACE_TUNER_SINGAPORE, 0);
+    surface_tuner_show(SURFACE_TUNER_SINGAPORE, 0);
+    kept(KEPT_NAME, text, sizeof text);
+    snprintf(expected, sizeof expected, "%d %s\nhide Singapore World", rad->radio->volume, rad->radio->url);
+    assert(!strcmp(text, expected) && rad->group == SURFACE_TUNER_SWEDEN);
+
+    tiku_workspace_close(desk, rad->window);
+    restart();
+    open_window();
+    surface_tuner_show(SURFACE_TUNER_WORLD, 1);          /* before the kept ones are read */
+    turns(40);
+    assert(rad->group == SURFACE_TUNER_WORLD && !strcmp(rad->radio->name, "Radio Paradise"));
+    assert(!surface_tuner_group(SURFACE_TUNER_SINGAPORE).shown && surface_tuner_group(SURFACE_TUNER_INDIA).shown);
+    kept(KEPT_NAME, text, sizeof text);
+    assert(strstr(text, "\nhide Singapore") && !strstr(text, "World"));
+
+    /* One group has no strip; none has a hint. */
+    surface_tuner_show(SURFACE_TUNER_SWEDEN, 0);
+    surface_tuner_show(SURFACE_TUNER_INDIA, 0);
+    turns(40);
+    assert(strip("") && !rad->groups.h && rad->group == SURFACE_TUNER_WORLD && shows("Radio Paradise\nRock and more\n"));
+    surface_tuner_show(SURFACE_TUNER_WORLD, 0);
+    turns(40);
+    assert(rad->group == -1 && surface_tuner_at() == -1 && list_speaks());
+    surface_tuner_move(1, SURFACE_TUNER_WIDGET);
+    assert(!strcmp(rad->radio->name, "Radio Paradise") && !surface_tuner_plays());
+    press(rad->window, &rad->dialog, RAD_ADD);           /* refused for a group that is off */
+    tiku_field_start(&rad->address, came(0).url);
+    press(rad->window, &rad->dialog, RAD_SAVE);
+    assert(rad->adding && shows("in the list already, under Singapore"));
+    press(rad->window, &rad->dialog, RAD_CANCEL);
+    for (int g = 1; g < SURFACE_TUNER_GROUPS; g++) surface_tuner_show(g, 1);
+    kept(KEPT_NAME, text, sizeof text);
+    assert(!strstr(text, "hide") && rad->groups.h);
+
+    /* A radio that is set to none begins with a station that is shown. */
+    tiku_workspace_close(desk, rad->window);
+    surface_audio_home(path, sizeof path, KEPT_NAME);
+    assert((f = fopen(path, "w")) != NULL && fputs("60 \nhide Singapore Nowhere\n", f) >= 0 && !fclose(f));
+    restart();
+    open_window();
+    turns(40);
+    assert(rad->group == SURFACE_TUNER_SWEDEN && !strcmp(rad->radio->name, "P4 Uppland"));
+    surface_tuner_show(SURFACE_TUNER_SINGAPORE, 1);
+    surface_tuner_tune(0, SURFACE_TUNER_WINDOW);
+    turns(40);
+}
+
 int main(void)
 {
     begin();
     test_given();
+    test_groups();
+    test_hidden();
     test_play();
     test_late();
     test_trouble();

@@ -226,7 +226,9 @@ typedef enum {
     , UI_CMD_RADIO_OPEN,
     UI_CMD_RADIO_PLAYING,
     UI_CMD_RADIO_STATION,
-    UI_CMD_RADIO_VOLUME
+    UI_CMD_RADIO_VOLUME,
+    UI_CMD_RADIO_READY,
+    UI_CMD_RADIO_COUNTRY
 #endif
 } ui_cmd_kind_t;
 
@@ -1004,6 +1006,12 @@ static void exec_cmd(const ui_cmd_t *cmd)
         break;
     case UI_CMD_RADIO_VOLUME:
         surface_radio_widget_volume(cmd->arg0);
+        break;
+    case UI_CMD_RADIO_READY:
+        surface_radio_widget_ready();
+        break;
+    case UI_CMD_RADIO_COUNTRY:
+        surface_radio_widget_country(cmd->text);
         break;
 #endif
     default:
@@ -4683,4 +4691,22 @@ int surface_ui_read_radio_title(char *buf, size_t cap)
 
 int surface_ui_read_radio_status(char *buf, size_t cap)
 { return read_radio_text(buf, cap, offsetof(surface_radio_widget_status_t, status)); }
+
+int surface_ui_read_radio_countries(char *buf, size_t cap)
+{
+    int n = read_radio_text(buf, cap, offsetof(surface_radio_widget_status_t, countries));
+
+    if (n != 1) return n;
+    (void)push_int_cmd(UI_CMD_RADIO_READY, 0);      /* only a line's end: not read yet */
+    return SURFACE_UI_EIO;
+}
+
+int surface_ui_write_radio_countries(const char *buf, size_t len)
+{
+    size_t n = 0u;
+
+    if (!trim_text(buf, len, &n) || n < 3u || buf[n - 2u] != '=' || (buf[n - 1u] != '0' && buf[n - 1u] != '1'))
+        return SURFACE_UI_EINVAL;
+    return push_str_cmd(UI_CMD_RADIO_COUNTRY, buf, n, UI_CMD_TEXT_MAX, 0);
+}
 #endif

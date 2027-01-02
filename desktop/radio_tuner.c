@@ -7,8 +7,8 @@
  *
  * radio_tuner.c - The radio's stations and what it plays
  *
- * Holds a list of stations that comes with the program and those the user
- * adds, which are kept in ~/Music/Stations.txt, and plays one of them.
+ * Holds the stations that come with the program, by country, and those the
+ * user adds, which are kept in ~/Music/Stations.txt, and plays one of them.
  *
  * SPDX-License-Identifier: Apache-2.0
  */
@@ -20,6 +20,7 @@
 #include "radio_tuner.h"
 #include "audio_controls.h"
 #include "browser_http.h"
+#include "radio_stations.h"
 #include "tiku_work.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,6 +32,8 @@
 
 #define MAX_OWN 40              /* stations the user adds */
 #define KEPT_NAME ".radio"
+#define KEPT_HIDE "hide"        /* before the names of the groups that are off */
+#define KEPT_TEXT (SURFACE_TUNER_URL_MAX + 80u)
 #define LIST_NAME "Stations.txt"
 #define LIST_TEXT (MAX_OWN * (SURFACE_BROWSER_URL_MAX + 50u))
 #define KEEP_US 1000000         /* the settings rest this long before they are written */
@@ -47,7 +50,7 @@ typedef struct {
 /** @brief The user's stations and the settings, read on a worker. */
 typedef struct {
     char stations[LIST_TEXT];
-    char kept[SURFACE_TUNER_URL_MAX + 8];
+    char kept[KEPT_TEXT];
 } listing_t;
 
 /** @brief The radio's state; only the desktop's loop touches it. */
@@ -55,7 +58,8 @@ typedef struct {
     surface_tuner_t shown;      /* first: what its users get */
     own_t own[MAX_OWN];
     char *others;               /* the lines of the file that are no stations */
-    int owns, listing, read;    /* read: the user's stations are known */
+    int owns, listing;
+    unsigned hidden, switched;  /* groups that are off, and that the user switched; a bit for each */
     int whole;                  /* all of the file was read: it may be written */
     surface_audio_player_t *player;
     uint32_t stream;            /* its number, for what it says of itself */
@@ -71,37 +75,18 @@ typedef struct {
 /* STATIC DATA                                                               */
 /*---------------------------------------------------------------------------*/
 
-#define WORLD "http://playerservices.streamtheworld.com/api/livestream-redirect/"
-#define SVERIGES "http://live1.sr.se/"
-
-/* Each offers MP3 over plain HTTP to any player. */
-static const surface_tuner_station_t given[] = {
-    {"Kiss92", "Singapore, pop", WORLD "KISS_92.mp3"},
-    {"ONE FM 91.3", "Singapore, classic hits", WORLD "ONE_FM_913.mp3"},
-    {"Money FM 89.3", "Singapore, business talk", WORLD "MONEY_893.mp3"},
-    {"P4 Uppland", "Uppsala, news and music", SVERIGES "p4uppl-mp3-96"},
-    {"Studentradion 98,9", "Uppsala, student radio", "http://130.238.166.189:8004/stream"},
-    {"Sveriges Radio P1", "Sweden, news and talk", SVERIGES "p1-mp3-96"},
-    {"Sveriges Radio P2", "Sweden, classical, jazz", SVERIGES "p2-mp3-96"},
-    {"Sveriges Radio P3", "Sweden, new music", SVERIGES "p3-mp3-96"},
-    {"P4 Plus", "Sweden, older hits", SVERIGES "p4plus-mp3-96"},
-    {"BBC World Service", "News", "http://stream.live.vc.bbcmedia.co.uk/bbc_world_service"},
-    {"NPR", "News from the United States", "http://npr-ice.streamguys1.com/live.mp3"},
-    {"WNYC", "New York, talk", "http://fm939.wnyc.org/wnycfm"},
-    {"Deutschlandfunk", "News in German", "http://st01.sslstream.dlf.de/dlf/01/128/mp3/stream.mp3"},
-    {"Radio Paradise", "Rock and more", "http://stream.radioparadise.com/mp3-128"},
-    {"FIP", "Paris, every kind of music", "http://icecast.radiofrance.fr/fip-midfi.mp3"},
-    {"FIP Jazz", "Jazz", "http://icecast.radiofrance.fr/fipjazz-midfi.mp3"},
-    {"Radio Swiss Jazz", "Jazz", "http://stream.srg-ssr.ch/m/rsj/mp3_128"},
-    {"Radio Swiss Classic", "Classical", "http://stream.srg-ssr.ch/m/rsc_de/mp3_128"},
-    {"France Musique", "Classical", "http://icecast.radiofrance.fr/francemusique-midfi.mp3"},
-    {"Classic FM", "Classical", "http://media-ice.musicradio.com/ClassicFMMP3"},
-    {"WQXR", "New York, classical", "http://stream.wqxr.org/wqxr"},
-    {"SomaFM Groove Salad", "Ambient", "http://ice1.somafm.com/groovesalad-128-mp3"},
-    {"SomaFM Drone Zone", "Ambient space", "http://ice1.somafm.com/dronezone-128-mp3"},
-    {"SomaFM Secret Agent", "Lounge", "http://ice1.somafm.com/secretagent-128-mp3"},
+/** @brief The groups after the user's own, in their order. */
+static const struct {
+    const char *name;
+    const surface_tuner_station_t *station;
+    int count;
+} given[] = {
+#define GROUP(name, list) {name, list, (int)(sizeof list / sizeof *list)}
+    GROUP("Singapore", in_singapore), GROUP("Sweden", in_sweden), GROUP("India", in_india), GROUP("World", elsewhere)
+#undef GROUP
 };
-#define GIVEN ((int)(sizeof given / sizeof *given))
+
+_Static_assert(sizeof given / sizeof *given == SURFACE_TUNER_GROUPS - 1, "each group has its stations");
 
 static tuner_t *tuner;                  /* from the first use on */
 
@@ -128,13 +113,17 @@ static void keep_soon(void)
 /** @brief Write them when they have; not before the kept ones were read. */
 static void keep_due(int64_t now)
 {
-    char text[sizeof tuner->shown.url + 16];
+    char text[KEPT_TEXT];
+    int n;
 
-    if (!tuner->unkept || !tuner->read) return;
+    if (!tuner->unkept || !tuner->shown.ready) return;
     if (!tuner->rest) tuner->rest = now + KEEP_US;
     if (now < tuner->rest) return;
     tuner->unkept = 0;
-    snprintf(text, sizeof text, "%d %s\n", tuner->shown.volume, tuner->shown.url);
+    n = snprintf(text, sizeof text, "%d %s\n", tuner->shown.volume, tuner->shown.url);
+    if (tuner->hidden) n += snprintf(text + n, sizeof text - (size_t)n, KEPT_HIDE);
+    for (int g = 1; g < SURFACE_TUNER_GROUPS; g++)
+        if (tuner->hidden & 1u << g) n += snprintf(text + n, sizeof text - (size_t)n, " %s", given[g - 1].name);
     surface_audio_keep(KEPT_NAME, text);
 }
 
@@ -142,12 +131,43 @@ static void keep_due(int64_t now)
 /* THE STATIONS                                                              */
 /*---------------------------------------------------------------------------*/
 
-int surface_tuner_count(void) { return tuner->owns + GIVEN; }
+surface_tuner_group_t surface_tuner_group(int g)
+{
+    surface_tuner_group_t group = {"Yours", 0, tuner->owns, tuner->owns > 0};
+
+    for (int k = 1; k <= g; k++) {
+        group.first += group.count;
+        group.count = given[k - 1].count;
+        group.name = given[k - 1].name;
+        group.shown = !(tuner->hidden & 1u << k);
+    }
+    return group;
+}
+
+int surface_tuner_count(void)
+{
+    surface_tuner_group_t last = surface_tuner_group(SURFACE_TUNER_GROUPS - 1);
+
+    return last.first + last.count;
+}
+
 int surface_tuner_own(void) { return tuner->owns; }
+
+int surface_tuner_group_of(int i)
+{
+    for (int g = 0; i >= 0 && g < SURFACE_TUNER_GROUPS; g++) {
+        surface_tuner_group_t group = surface_tuner_group(g);
+
+        if (i < group.first + group.count) return g;
+    }
+    return -1;
+}
 
 surface_tuner_station_t surface_tuner_station(int i)
 {
-    if (i >= tuner->owns) return given[i - tuner->owns];
+    int g = surface_tuner_group_of(i);
+
+    if (g > 0) return given[g - 1].station[i - surface_tuner_group(g).first];
     return (surface_tuner_station_t){tuner->own[i].name, "Added by you", tuner->own[i].url};
 }
 
@@ -156,6 +176,40 @@ int surface_tuner_find(const char *url)
     for (int i = 0; i < surface_tuner_count(); i++)
         if (!strcmp(surface_tuner_station(i).url, url)) return i;
     return -1;
+}
+
+int surface_tuner_listed(int n)
+{
+    for (int g = 0; g < SURFACE_TUNER_GROUPS; g++)
+        if (surface_tuner_group(g).shown && n-- == 0) return g;
+    return -1;
+}
+
+int surface_tuner_at(void)
+{
+    int g = surface_tuner_group_of(surface_tuner_find(tuner->shown.url));
+
+    return g >= 0 && surface_tuner_group(g).shown ? g : surface_tuner_listed(0);
+}
+
+void surface_tuner_show(int g, int on)
+{
+    unsigned bit = 1u << g;
+
+    if (g < 1 || g >= SURFACE_TUNER_GROUPS) return;
+    if (tuner->shown.ready && !(tuner->hidden & bit) == !!on) return;
+    tuner->switched |= bit;
+    tuner->hidden = on ? tuner->hidden & ~bit : tuner->hidden | bit;
+    keep_soon();
+    changed();
+}
+
+/** @brief The station a radio that is set to none begins with. */
+static int first_station(void)
+{
+    int g = surface_tuner_at();
+
+    return g < 0 ? 0 : surface_tuner_group(g).first;
 }
 
 /** @brief Set the radio to the station @p i, without playing it. */
@@ -254,16 +308,26 @@ static void list_run(void *ctx)
     (void)surface_audio_kept(KEPT_NAME, job->kept, sizeof job->kept);
 }
 
-/** @brief A station or a volume chosen meanwhile stands before the kept one. */
+/** @brief Switch off the groups @p names, apart from those the user switched
+ *         meanwhile. */
+static void take_hidden(char *names)
+{
+    for (char *name = strtok(names, " \n"); name; name = strtok(NULL, " \n"))
+        for (int g = 1; g < SURFACE_TUNER_GROUPS; g++)
+            if (!strcmp(name, given[g - 1].name) && !(tuner->switched & 1u << g)) tuner->hidden |= 1u << g;
+}
+
+/** @brief What was chosen meanwhile stands before what was kept. */
 static void list_done(void *ctx)
 {
     listing_t *job = ctx;
-    char *url;
+    char *url, *hide = strstr(job->kept, "\n" KEPT_HIDE " ");
     long volume;
     int i = -1;
 
-    tuner->read = 1;
+    tuner->shown.ready = 1;
     take_list(job->stations);
+    if (hide) take_hidden(hide + sizeof "\n" KEPT_HIDE);
     volume = strtol(job->kept, &url, 10);
     if (url != job->kept) {
         if (!tuner->loud) set_volume(volume);
@@ -271,7 +335,7 @@ static void list_done(void *ctx)
         url[strcspn(url, "\n")] = '\0';
         i = surface_tuner_find(url);
     }
-    if (!tuner->shown.url[0]) set_to(i >= 0 ? i : 0);
+    if (!tuner->shown.url[0]) set_to(i >= 0 ? i : first_station());
     changed();
     if (tuner->waiting) surface_tuner_start(tuner->waiting);
 }
@@ -287,7 +351,7 @@ static void read_list(void)
     listing_t *job;
     tiku_work_job_t work = {list_run, list_done, list_free, NULL, "radio"};
 
-    if (tuner->listing || tuner->read || (job = calloc(1, sizeof *job)) == NULL) return;
+    if (tuner->listing || tuner->shown.ready || (job = calloc(1, sizeof *job)) == NULL) return;
     work.ctx = job;
     if (tiku_work_post(&work) != 0) {
         free(job);
@@ -396,9 +460,13 @@ void surface_tuner_tune(int i, int by)
 
 void surface_tuner_move(int way, int by)
 {
-    int n = surface_tuner_count(), i = surface_tuner_find(tuner->shown.url);
+    int g = surface_tuner_at(), i = surface_tuner_find(tuner->shown.url);
+    surface_tuner_group_t in;
 
-    surface_tuner_tune(i < 0 ? 0 : (i + way + n) % n, by);
+    if (g < 0) return;
+    in = surface_tuner_group(g);
+    i -= in.first;
+    surface_tuner_tune(in.first + (i < 0 || i >= in.count ? 0 : (i + way + in.count) % in.count), by);
 }
 
 void surface_tuner_start(int by)
@@ -406,7 +474,7 @@ void surface_tuner_start(int by)
     if (tuner->shown.url[0]) {
         play(by);
     } else if (!tuner->listing) {
-        surface_tuner_play(0, by);
+        surface_tuner_play(first_station(), by);
     } else {
         tuner->waiting = by;
         changed();

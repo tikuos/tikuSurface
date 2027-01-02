@@ -1413,6 +1413,8 @@ static int radio_volume_read(char *b, size_t c) { return ui_read(surface_ui_read
 static int radio_volume_write(const char *b, size_t l) { return ui_write(surface_ui_write_radio_volume, b, l); }
 static int radio_title_read(char *b, size_t c) { return ui_read(surface_ui_read_radio_title, b, c); }
 static int radio_status_read(char *b, size_t c) { return ui_read(surface_ui_read_radio_status, b, c); }
+static int radio_countries_read(char *b, size_t c) { return ui_read(surface_ui_read_radio_countries, b, c); }
+static int radio_countries_write(const char *b, size_t l) { return ui_write(surface_ui_write_radio_countries, b, l); }
 #endif
 
 static void win_dyn_list_dir(const char *prefix, tiku_vfs_dyn_list_cb cb, void *ctx)
@@ -1821,7 +1823,9 @@ static const tiku_vfs_node_t radio_children[] = {
     {.name = "volume", .type = TIKU_VFS_FILE, .read = radio_volume_read,
      .write = radio_volume_write, .desc = &desc_pct, .req_cap = TIKU_VFS_CAP_SYS},
     {.name = "title", .type = TIKU_VFS_FILE, .read = radio_title_read, .desc = &desc_str},
-    {.name = "status", .type = TIKU_VFS_FILE, .read = radio_status_read, .desc = &desc_str}
+    {.name = "status", .type = TIKU_VFS_FILE, .read = radio_status_read, .desc = &desc_str},
+    {.name = "countries", .type = TIKU_VFS_FILE, .read = radio_countries_read,
+     .write = radio_countries_write, .desc = &desc_str, .req_cap = TIKU_VFS_CAP_SYS}
 };
 #endif
 
